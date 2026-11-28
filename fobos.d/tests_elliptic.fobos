@@ -1,0 +1,39 @@
+[modes]
+modes = test-elliptic-adapter-gnu                       test-elliptic-adapter-gnu-debug
+        test-elliptic-adapter-fnl-nvf
+        test-elliptic-adapter-xfail-gnu
+
+# The elliptic adapter (issue #136): ADAM's grid and field onto ELISHA's solver. The modes link FFTW (CPU) or cuFFT
+# (FNL), in the FFT modes' mod/obj directories (the solvers are compiled with the FFT macros).
+[test-elliptic-adapter-gnu]
+template = template-gnu
+mod_dir  = ./mod/gnu-fft/
+obj_dir  = ./obj/gnu-fft/
+preproc  = -D_MPI_ -D_FFTW -w
+ext_libs = z hdf5_fortran dl fftw3
+target   = test_elliptic_adapter.F90
+
+[test-elliptic-adapter-gnu-debug]
+template = template-gnu-debug
+mod_dir  = ./mod/gnu-fft/debug/
+obj_dir  = ./obj/gnu-fft/debug/
+preproc  = -D_MPI_ -D_FFTW -w
+ext_libs = z hdf5_fortran dl fftw3
+target   = test_elliptic_adapter.F90
+
+[test-elliptic-adapter-fnl-nvf]
+template = template-nvf
+mod_dir  = ./mod/nvf-fft/
+obj_dir  = ./obj/nvf-fft/
+preproc  = -D_FNL -D_MPI_ -DDEV_OAC -DHERALD_OAC -DCOMPILER_NVF -D_CUFFT -w
+lflags   = -acc -gpu=$NVF_CC$NVF_LTO -fast -Minfo=all -cudalib=cufft $NVF_SPLIT
+target   = test_elliptic_adapter.F90
+output   = test_elliptic_adapter_fnl
+
+[test-elliptic-adapter-xfail-gnu]
+template = template-gnu
+mod_dir  = ./mod/gnu-fft/
+obj_dir  = ./obj/gnu-fft/
+preproc  = -D_MPI_ -D_FFTW -w
+ext_libs = z hdf5_fortran dl fftw3
+target   = test_elliptic_adapter_xfail.F90

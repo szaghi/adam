@@ -58,6 +58,7 @@ paths =  fobos.d/templates.fobos
         ?fobos.d/nasto.fobos
         ?fobos.d/tests_amr.fobos
         ?fobos.d/tests_poisson.fobos
+        ?fobos.d/tests_elliptic.fobos
         ?fobos.d/tests_rk.fobos
         ?fobos.d/tests_seth.fobos
         ?fobos.d/tests_turbulence.fobos
