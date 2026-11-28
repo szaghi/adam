@@ -2,13 +2,13 @@
 # pic-open-t0: the t0 electric field of a PIC plasma inside exact/open faces (PRISM's Neumann; issue #84, E3c).
 #
 # THE CLAIM UNDER TEST: an exact/open face holds, in every ghost layer, the continuum free-space potential of the source,
-# -sum f dV / (4 pi r) (FLAIL_BC_FREE_GHOSTS). FLAIL sums it on rank 0 over the gathered source, so the t0 fields do not
+# -sum f dV / (4 pi r) (ELISHA_BC_FREE_GHOSTS). ELISHA sums it on rank 0 over the gathered source, so the t0 fields do not
 # depend on the rank count (the legacy smoother summed over each rank's own blocks; this nearly neutral plasma, far from
 # the faces, cannot show the difference: rmf-open-t0 does). The operator with prescribed ghosts is nonsingular, so div D = rho to the CG tolerance on the
 # cells that read no field-BC ghost (t0_elliptic.py open, margin = hs = 3).
 #
 # ACCEPTANCE, at -np 1 and -np 2:
-#   1. the run completes, and both t0 solves ran on FLAIL (no legacy fallback);
+#   1. the run completes, and both t0 solves ran on ELISHA (no legacy fallback);
 #   2. max|div D - rho| <= 1e-11 max|rho| beyond 3 cells of the domain faces, on the step-0 checkpoint (measured 6.6e-13;
 #      the legacy smoother, 10000 sweeps, reached 4.6e-16 on this source);
 #   3. the step-0 D and B of the two rank counts agree to 1e-12.

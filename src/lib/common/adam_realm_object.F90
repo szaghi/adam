@@ -41,7 +41,6 @@ use :: gideon, only : gideon_fd_curl_c, gideon_fd_divergence_c, gideon_fd_gradie
                       gideon_fv_divergence_c, gideon_fv_gradient_c
 use :: adam_field_object
 use :: adam_elliptic_object, only : elliptic_object
-use :: adam_flail_object
 use :: adam_flux_register_object
 use :: adam_ib_object
 use :: adam_io_object
@@ -78,7 +77,6 @@ type :: realm_object
    type(io_object)         :: io         !< IO handler.
    type(amr_object)        :: amr        !< AMR marker handler.
    type(slices_object)     :: slices     !< Slices handler.
-   type(flail_object)        :: flail        !< FLAIL, the elliptic solver library (issue #84).
    type(elliptic_object)     :: elliptic     !< The elliptic solver, ELISHA through the adapter (issue #136).
    type(weno_object)       :: weno       !< WENO reconstructor.
    logical                 :: with_weno=.true. !< Read [weno] and initialize `weno` (the app clears it when unused, #80 P5).

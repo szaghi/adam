@@ -23,7 +23,7 @@ backend from a common source tree under `src/app/<name>/common/`. Tested compile
 
 ```mermaid
 graph TD
-    A[Solver applications<br/>prism · flume · ripple] --> B[ADAM SDK — src/lib/common<br/>AMR · IB · WENO · RK · FLAIL · I/O · MPI]
+    A[Solver applications<br/>prism · flume · ripple] --> B[ADAM SDK — src/lib/common<br/>AMR · IB · WENO · RK · elliptic · I/O · MPI]
     A --> C{Hardware backend}
     C -->|CPU| CPU[CPU backend<br/>MPI + OpenMP]
     C -->|_FNL| E[FNL backend<br/>OpenACC or OpenMP offloading]
@@ -48,7 +48,7 @@ The SDK provides physics-agnostic building blocks reused identically by every ap
 | `adam_ib_object` | Immersed boundary method: solids on the Cartesian grid as eikonal signed-distance fields, boundary conditions reconstructed at the cut cells; in FLUME an `AMR_GEO_SOLID` marker refines around a solid (PRISM does not implement it); moving bodies are library only |
 | `adam_io_object` | `[IO]` configuration, history files (residuals, energy, divergence, charge), the XH5F field writer `save_field`: one HDF5 file per rank plus an XDMF index; restart and slice files in [cookbook IO](/cookbook/io) |
 | `mpih` (`adam_mpih_global`) | The MPI handler, an instance of [HERALD](https://github.com/szaghi/HERALD)'s `mpih_object` ([#158](https://github.com/szaghi/adam/issues/158)): ranks and node topology, `error_stop` (every rank stops), barrier, the host memory budget (`host_memory_avail()` for the block capacity), timers |
-| `adam_flail_object` | FLAIL, the elliptic solver library: a facade over the FFT (`adam_poisson_fft_object`) and AMR multigrid (`adam_poisson_mg_object`) Poisson solvers |
+| `adam_elliptic_object` | The elliptic adapter: ADAM's grid and field onto [ELISHA](https://github.com/szaghi/ELISHA)'s spectral (FFT) and hierarchical (AMR multigrid) Poisson solvers ([#136](https://github.com/szaghi/adam/issues/136)) |
 | GIDEON (`use gideon`) | The finite difference/volume operators (derivatives, face values, curl, divergence, gradient), [GIDEON](https://github.com/szaghi/GIDEON)'s since [#159](https://github.com/szaghi/adam/issues/159) |
 | `adam_riemann_euler_library` | Riemann solvers for the Euler equations (library only: used by no maintained application) |
 
@@ -62,7 +62,7 @@ Every library object belongs to a **realm** — the per-domain solver instance �
 | `io` | `io_object` | INI file handle, output/restart configuration |
 | `amr` | `amr_object` | refinement markers |
 | `weno`, `ts`, `ib` | `weno_object`, `stepper_object`, `ib_object` | reconstruction, time integration (SELAH), immersed boundary |
-| `slices`, `flail` | … | slices output, the FLAIL elliptic solver library (FFT and multigrid Poisson solvers) |
+| `slices`, `elliptic` | … | slices output, the elliptic adapter onto ELISHA's Poisson solvers |
 
 Library routines that need another object receive it **as an argument**, e.g. `call self%adam%field%update_ghost_local(grid=self%adam%grid, maps=self%adam%maps, q=q)`. Because each realm owns its objects, several realms (a multi-realm *forest*) coexist in one process without sharing state.
 

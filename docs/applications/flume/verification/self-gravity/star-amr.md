@@ -29,9 +29,9 @@ What the case catches:
 | Item | Choice | Code |
 |---|---|---|
 | Equations, scheme, boundaries | as [SV-7, SV-8](./polytrope): Euler, $\gamma = 2$, isolated self-gravity with $G = 1$, WENO5 flux splitting, SSP-RK3, `wall-inviscid` on every face | [models](../../models#self-gravity) |
-| Poisson solver | the multigrid's James step for isolated boundaries, its coarsest level on the FFT solver | [`adam_poisson_mg_object.F90`](https://github.com/szaghi/adam/blob/develop/src/lib/common/adam_poisson_mg_object.F90), [`adam_poisson_fft_object.F90`](https://github.com/szaghi/adam/blob/develop/src/lib/common/adam_poisson_fft_object.F90) |
+| Poisson solver | the multigrid's James step for isolated boundaries, its coarsest level on the FFT solver | ELISHA's hierarchical solver, [ELISHA's spectral solver](https://github.com/szaghi/adam/blob/develop/src/lib/common/adam_poisson_fft_object.F90) |
 | Reflux | `reflux_cadence = stage`: the seam fluxes, and the seam gravity work, reconciled every Runge–Kutta stage | [numerics](../../numerics#adaptive-mesh-refinement) |
-| Boundary refinement | a regrid that refines a block on the domain boundary is fatal (the James step needs every leaf on the boundary at the coarsest level) | [`adam_poisson_mg_object.F90`](https://github.com/szaghi/adam/blob/develop/src/lib/common/adam_poisson_mg_object.F90) |
+| Boundary refinement | a regrid that refines a block on the domain boundary is fatal (the James step needs every leaf on the boundary at the coarsest level) | ELISHA's hierarchical solver |
 | `[amr] regrid_prolongation` | `conservative` (default) or `conservative-state` (below) | `refine_conservative`, `refine_conservative_state`, [`adam_field_object.F90`](https://github.com/szaghi/adam/blob/develop/src/lib/common/adam_field_object.F90) |
 | Jeans marker | `[amr_marker_N] mode = 5`: refine where the cell spacing exceeds $\lambda_J$ / `jeans_cells`; `jeans_cells_derefine` > `jeans_cells` sets the hysteresis band; needs self-gravity | [numerics](../../numerics#adaptive-mesh-refinement); [input](../../input#setting-up-runtime-amr) |
 | Dual energy | `physical_model = euler-de`, switch 0.05 | [DE](../euler/dual-energy); [models](../../models#dual-energy) |

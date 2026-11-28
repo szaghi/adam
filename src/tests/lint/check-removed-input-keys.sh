@@ -11,9 +11,8 @@
 #                   the checkerboard component no D can carry); .true. stops the run, so no replacement. 29 inputs
 #                   carried it (all .false.) until E3d.
 #   [linear-algebra] -> removed by issue #84 E4 with the legacy smoothers that read it (adam_flail_legacy_object);
-#                   the t0 solves and FLUME's self-gravity take their options from FLAIL. 278 PRISM, FLUME and AMR test
-#                   inputs carried it until E4. The PATCH inputs are not checked (PATCH is not built against the
-#                   current library).
+#                   the t0 solves and FLUME's self-gravity take their options from FLAIL (ELISHA since #136). 278
+#                   PRISM, FLUME and AMR test inputs carried it until E4.
 #
 # Section-aware (a C key in another section is not the fWLayer one) and CRLF-tolerant. Git-ignored files (the
 # harnesses' work-* copies) are skipped.

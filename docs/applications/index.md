@@ -2,7 +2,7 @@
 
 Two applications are maintained against the current library, **FLUME** and **PRISM**. Both are built on the same
 library objects (`adam_grid_object`, `adam_field_object`, `adam_weno_object`, …) through `realm_object`, share its
-infrastructure (AMR, ghost-cell exchange, I/O, immersed boundaries, FLAIL) and specialise only in the equations and the
+infrastructure (AMR, ghost-cell exchange, I/O, immersed boundaries, the elliptic solvers of ELISHA) and specialise only in the equations and the
 methods they need.
 
 | Application | Equations solved | Physics domain | Backends |

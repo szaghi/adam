@@ -470,7 +470,6 @@ export default withMermaid({
             { text: 'Overview',                         link: '/developer/' },
             { text: 'Library objects',                  link: '/developer/library' },
             { text: 'FNL library (GPU)',                link: '/developer/fnl' },
-            { text: 'FLAIL elliptic solvers',           link: '/developer/flail' },
             { text: 'Elliptic adapter (ELISHA)',        link: '/developer/elliptic' },
             { text: 'FLUME source layout',              link: '/developer/flume-source' },
             { text: 'FLUME ghost fill and AMR gravity', link: '/developer/flume-ghost-fill' },

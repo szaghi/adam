@@ -5,7 +5,7 @@ Modes:
   gauss <workdir> <basename>  PIC: div D - rho = -c chi to round-off, chi = (-1)^(i+j+k) over the global cells and
                               c = <rho, chi> / N. PRISM's centred div and grad of order p annihilate chi, so with PEC
                               faces (the potential odd about them) D(G) is singular on chi and the component of rho
-                              along it is out of reach of any D: FLAIL drops it, everything else is matched exactly.
+                              along it is out of reach of any D: ELISHA drops it, everything else is matched exactly.
   open  <workdir> <basename> margin=<hs>  PIC with exact/open faces (free-space ghosts, #84 E3c): the operator is
                               nonsingular, so div D = rho to the CG tolerance (1e-11: the solve stops at 1e-12 of a
                               right-hand side that carries the ghost term), on the cells farther than `margin` from

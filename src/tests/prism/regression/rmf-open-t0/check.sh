@@ -3,12 +3,12 @@
 # Neumann; issue #84, E3c).
 #
 # THE CLAIM UNDER TEST: an exact/open face holds, in every ghost layer, the continuum free-space potential of the source,
-# -sum f dV / (4 pi r) (FLAIL_BC_FREE_GHOSTS), here of each component of -mu J. FLAIL sums it on rank 0 over the
+# -sum f dV / (4 pi r) (ELISHA_BC_FREE_GHOSTS), here of each component of -mu J. ELISHA sums it on rank 0 over the
 # gathered source, so the t0 field does not depend on the rank count; the legacy smoother summed over each rank's own
 # blocks. The coils reach the faces, so the ghost values are large and a partial sum shows (measured in #84 E3c).
 #
 # ACCEPTANCE, at -np 1 and -np 2:
-#   1. the run completes, and the three t0 solves ran on FLAIL (no legacy fallback);
+#   1. the run completes, and the three t0 solves ran on ELISHA (no legacy fallback);
 #   2. max|div B| h / max|B| <= 1e-12 beyond 3 cells of the domain faces (nearer, div B reads the B ghosts PRISM's
 #      Neumann field BC copies), on the step-0 checkpoint;
 #   3. the step-0 B of the two rank counts agrees to 1e-12.

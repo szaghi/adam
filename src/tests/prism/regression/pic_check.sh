@@ -2,7 +2,7 @@
 # Shared driver of the PIC regression cases (pic-periodic, pic-slab-pulse), called by each case's check.sh.
 #
 # The cases run the PIC path of the production runs: TSC, conserving current esirkepov_Q10 with the coherent gather, the
-# t0 FLAIL solves of D and B, FD6, RK SSP54, macroparticles (particle_weight, 2 per cell per species), fixed seed, no
+# t0 ELISHA solves of D and B, FD6, RK SSP54, macroparticles (particle_weight, 2 per cell per species), fixed seed, no
 # pairing.
 #   pic-periodic   uniform plasma, periodic on every face (closure grounded), plane wave of one box length,
 #                  32x24x24 cells (dx = c/(16 w_pe)), 40 steps: periodic current fold and particle wrap on three axes.
@@ -104,7 +104,7 @@ print(f'>> charge: max |Q_deposition_error|, |dQ_num_net| = {err:.3e} C = {err/q
 sys.exit(0 if err <= 1e-12*q else 1)
 EOF
 
-   # Gauss law at t0 after the FLAIL solve, on the step-0 checkpoint: div D = rho to round-off, up to the checkerboard
+   # Gauss law at t0 after the ELISHA solve, on the step-0 checkpoint: div D = rho to round-off, up to the checkerboard
    # chi = (-1)^(i+j+k) (out of reach of PRISM's centred div of any D), which the matched deposit leaves out of rho
    "$PY" - "$wd" "$BASE" <<'EOF' || { echo "FAIL [$tag] Gauss law at t0"; fail=1; }
 import glob, re, sys

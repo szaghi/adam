@@ -10,7 +10,7 @@ use :: adam_realm_object
 use :: adam_forest_object
 use :: adam_forest_manifest
 use :: adam_field_object
-use :: adam_flail_object
+use :: adam_elliptic_object
 use :: adam_flux_register_object
 use :: adam_grid_object
 use :: adam_ib_object

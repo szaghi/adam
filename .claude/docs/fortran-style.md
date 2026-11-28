@@ -537,7 +537,7 @@ On the device builds the same `mpih` binds the rank to its device, once per proc
 | Reached as | Object |
 |------------|--------|
 | `self%adam%grid`, `self%adam%tree`, `self%adam%field`, `self%adam%maps` | grid, octree, field storage, communication maps (`adam_object` value components) |
-| `self%io`, `self%amr`, `self%weno`, `self%rk`, `self%ib`, `self%slices`, `self%flail` | `realm_object` value components |
+| `self%io`, `self%amr`, `self%weno`, `self%rk`, `self%ib`, `self%slices`, `self%elliptic` | `realm_object` value components |
 | `self%field_fnl`, `self%ib_fnl`, `self%rk_fnl`, `self%weno_fnl` | FNL helpers, components of the app's FNL type |
 
 ### Accessing Objects

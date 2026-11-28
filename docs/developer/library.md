@@ -2,7 +2,7 @@
 
 `src/lib` holds the ADAM SDK: the physics-agnostic core that every application is built on. This page is the reference
 for the common layer (`src/lib/common`) and for the realm/forest contract an application implements. The GPU layer is
-on [FNL library](./fnl); the elliptic solvers are on [FLAIL](./flail).
+on [FNL library](./fnl); the elliptic solves on [the elliptic adapter](./elliptic) (ELISHA).
 
 ## Directory overview
 
@@ -27,7 +27,7 @@ whole API (the exceptions are listed in the [module summary](#module-summary)).
 The only program-scope singleton is the MPI handler, one per process: `mpih` (`adam_mpih_global`, HERALD's
 `mpih_object`); on the FNL backend it also binds the device (`bind_device`, [FNL](./fnl)). Every other object
 is a component of a realm (`self%adam%grid`, `self%adam%field`, `self%adam%maps`, `self%rk`, `self%weno`, `self%ib`,
-`self%flail`, …) and reaches library routines as an argument:
+`self%elliptic`, …) and reaches library routines as an argument:
 
 ```fortran
 call self%adam%field%update_ghost_local(q=q, grid=self%adam%grid, maps=self%adam%maps)
@@ -368,8 +368,9 @@ conductivity `kd`; conversions between primitive and conservative variables), `[
 
 ### Elliptic solvers
 
-`adam_flail_object` (the realm component `flail`), `adam_flail_parameters`, `adam_poisson_fft_object`,
-`adam_poisson_mg_object` and `adam_lattice_green_library` are described on [FLAIL](./flail).
+`adam_elliptic_object` (the realm component `elliptic`) is the adapter onto [ELISHA](https://github.com/szaghi/ELISHA)'s
+spectral and hierarchical Poisson solvers, described on [the elliptic adapter](./elliptic) (#136; FLAIL's five modules
+were deleted with it).
 
 ## Infrastructure
 
@@ -423,7 +424,7 @@ A forest couples several realms in one synchronized time loop. The user view (ma
 ### `adam_realm_object`
 
 `realm_object` is the concrete parent of every application. It owns every library object as a component (`adam` with
-`grid`, `tree`, `field`, `maps`; `io`, `amr`, `slices`, `weno`, `ib`, `rk`, `flail`, …) and declares the
+`grid`, `tree`, `field`, `maps`; `io`, `amr`, `slices`, `weno`, `ib`, `rk`, `elliptic`, …) and declares the
 `_forest`-suffixed type-bound procedures the forest dispatches on.
 
 | TBP | Role | Default |
@@ -633,11 +634,7 @@ The keys live on `adam_io_object`. The monitor covers intra-realm 2:1 faces and 
 | `adam_turbulence_object` | Physics | `adam_turbulence_object.F90` |
 | `adam_turbulence_library` | Physics | `adam_turbulence_library.F90` (+ `adam_turbulence_body.INC`) |
 | `adam_turbulence_kernels` | Physics | `adam_turbulence_kernels.F90` |
-| `adam_flail_object` | Elliptic | `adam_flail_object.F90` |
-| `adam_flail_parameters` | Elliptic | `adam_flail_parameters.F90` |
-| `adam_poisson_fft_object` | Elliptic | `adam_poisson_fft_object.F90` |
-| `adam_poisson_mg_object` | Elliptic | `adam_poisson_mg_object.F90` |
-| `adam_lattice_green_library` | Elliptic | `adam_lattice_green_library.F90` |
+| `adam_elliptic_object` | Elliptic (the ELISHA adapter) | `adam_elliptic_object.F90` |
 | `adam_io_object` | Infrastructure | `adam_io_object.F90` |
 | `adam_slices_object` | Infrastructure | `adam_slices_object.F90` |
 | `adam_adam_object` | Infrastructure | `adam_adam_object.F90` |
@@ -652,5 +649,5 @@ The keys live on `adam_io_object`. The monitor covers intra-realm 2:1 faces and 
 | `adam_globals` | Singleton aggregator | `adam_globals.F90` |
 
 `adam_common_library` does not re-export `adam_amr_criterion_object`, `adam_seam_interpolation_library`,
-`adam_flail_parameters` (its `FLAIL_BC_*` kinds come through `adam_flail_object`), `adam_poisson_fft_object`,
-`adam_poisson_mg_object` and `adam_lattice_green_library`: use them directly.
+and ELISHA itself (the adapter re-exports the `ELISHA_BC_*` kinds, `ELISHA_PATH_*` and `MG_SEAM_GHOST_SCALE`): use them
+directly.

@@ -43,7 +43,7 @@ LEGS=(
    # (the IB and marker legs add only the [solid_1] / [amr_marker_1] section: the counts default to the sections, #80 F5)
    # issue #84 E3b: the t0 elliptic solves (here the magnetic one: the coils carry their current at t0) need a uniform
    # grid; the wide D(G) across 2:1 faces is not defined yet (E7). The first IC pass runs on the uniform grid (PEC faces:
-   # the FLAIL path), the marker refines, the second pass must refuse
+   # the ELISHA path), the marker refines, the second pass must refuse
    "t0-elliptic-amr|cpu fnl|s/^type = Neumann/type = PEC/;s/^time_delay = .*/time_delay = 0.0/;s/^amr_iterations = 0/amr_iterations = 1/;s/^iu_ref_levels  = 2/iu_ref_levels  = 1/;s/^\\[grid\\]$/[amr_marker_1]\nmode = 1\ngeo_type = primitive-box\ndelta_type = max\ndelta_fine = 0.0\ndelta_coarse = 0.0\nbox_xmin = -0.06\nbox_ymin = -0.06\nbox_zmin = -0.06\nbox_xmax = 0.0\nbox_ymax = 0.06\nbox_zmax = 0.06\ntarget_level = 2\n\n[grid]/|needs a uniform grid"
    # issue #84 E3d: [PIC] elliptic_correction is removed; .true. must stop (a PIC input: the PIC section is read)
    "elliptic-correction|cpu fnl|s/^\\[PIC\\]$/[PIC]\\nelliptic_correction = .true./|elliptic_correction) is removed|pic-pec-t0"

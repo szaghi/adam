@@ -34,7 +34,7 @@ The pointwise libraries (`*_library.F90`) are `pure`, take explicit-size argumen
 | `adam_flume_seam_sync_object.F90` | Per-stage seam flux synchronisation data of the positivity limiter at 2:1 seams (issue #50) |
 | `adam_flume_time_object.F90` | `[time]`: CFL, iteration and time limits |
 | `adam_flume_diagnostics_object.F90` | `[diagnostics]`: conservation (and div(B)) history cadence |
-| `adam_flume_common_object.F90` | `flume_common_object`: initialization and cross-section checks, AMR markers (box, gradient, Löhner, solid, Jeans) and runtime regrids, gravity and self-gravity sources (the solve by the library's FLAIL), sink particles' deposit and gather, seam flux accumulation for reflux, immersed-boundary spacing, restart, slices, auxiliary and MHD derived fields |
+| `adam_flume_common_object.F90` | `flume_common_object`: initialization and cross-section checks, AMR markers (box, gradient, Löhner, solid, Jeans) and runtime regrids, gravity and self-gravity sources (the solve by the library's ELISHA (through the realm's `elliptic` adapter)), sink particles' deposit and gather, seam flux accumulation for reflux, immersed-boundary spacing, restart, slices, auxiliary and MHD derived fields |
 | `adam_flume_common_library.F90` | Barrel re-export of all common modules |
 
 The user documentation (models, numerics, input reference, verification gallery) is in `docs/applications/flume/`.

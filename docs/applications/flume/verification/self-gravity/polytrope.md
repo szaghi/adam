@@ -23,7 +23,7 @@ What the case catches:
 | Item | Choice | Code |
 |---|---|---|
 | Equations | compressible Euler, $\gamma = 2$ (the adiabatic exponent of $p = K\rho^2$), isolated self-gravity, $G = 1$ | [models](../../models#self-gravity) |
-| Poisson solver | FFT with isolated boundaries (`poisson_bc = isolated`): zero padding and the lattice Green's function | [`adam_poisson_fft_object.F90`](https://github.com/szaghi/adam/blob/develop/src/lib/common/adam_poisson_fft_object.F90), [`adam_fnl_poisson_fft_object.F90`](https://github.com/szaghi/adam/blob/develop/src/lib/fnl/adam_fnl_poisson_fft_object.F90) |
+| Poisson solver | FFT with isolated boundaries (`poisson_bc = isolated`): zero padding and the lattice Green's function | ELISHA's spectral solver ([isolated solver](https://szaghi.github.io/ELISHA/verification/isolated-solver)), [`adam_fnl_poisson_fft_object.F90`](https://github.com/szaghi/adam/blob/develop/src/lib/fnl/adam_fnl_poisson_fft_object.F90) |
 | Coupling | one solve per Runge–Kutta stage, the potential path | `solve_potential`, [`adam_flume_common_object.F90`](https://github.com/szaghi/adam/blob/develop/src/app/flume/common/adam_flume_common_object.F90); `add_potential_sources`, [`adam_flume_cpu_object.F90`](https://github.com/szaghi/adam/blob/develop/src/app/flume/cpu/adam_flume_cpu_object.F90) |
 | Space | WENO5 (`weno-u-5`) flux splitting on characteristic variables (`weno`) | [numerics](../../numerics#scheme-space-weno-flux-splitting) |
 | Time | SSP Runge–Kutta, 3 stages, CFL 0.4 (SV-8: 0.4, 0.2, 0.1) | [`adam_stepper_object.F90`](https://github.com/szaghi/adam/blob/develop/src/lib/common/adam_stepper_object.F90) (SELAH) |

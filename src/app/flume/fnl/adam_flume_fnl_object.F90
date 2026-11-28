@@ -1707,7 +1707,7 @@ contains
 
    subroutine solve_potential_gpu(self, q_gpu, energy)
    !< Solve the self-gravity potential of the device state `q_gpu` (issue #81, M8-P3): a device kernel packs the
-   !< interior density, which comes to the host and goes to the library solver (`solve_potential_packed`, FLAIL). On a
+   !< interior density, which comes to the host and goes to the library solver (`solve_potential_packed`, ELISHA). On a
    !< uniform grid the solver is the distributed slab FFT on each rank's GPU (cuFFT, transposes by GPU-aware
    !< MPI_ALLTOALLV, #84 E5d); on an AMR grid the multigrid's FCG iteration and V-cycle run on the device, its
    !< right-hand side, coarsest level (cuFFT), James step and ghost-fill placement through the host (#84 E6a). The

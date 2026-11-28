@@ -1,14 +1,14 @@
 #!/usr/bin/env bash
 # rmf-pec-t0: the t0 magnetic field of four coils carrying their current at t0, inside PEC walls (issue #84, E3b).
 #
-# THE CLAIM UNDER TEST: FLAIL's t0 solves D(G) A_d = -mu J_d (one per component: PEC makes A_d even about the faces
+# THE CLAIM UNDER TEST: ELISHA's t0 solves D(G) A_d = -mu J_d (one per component: PEC makes A_d even about the faces
 # normal to d, odd about the others), then B <- B + curl A, give a divergence-free B (div curl = 0 with PRISM's centred
-# operators) whatever the rank count. The solve itself is the FFT one verified by test_flail_bc (E3a: PRISM's own
-# operators applied to FLAIL's solution reproduce the source to 1e-15). The legacy smoother stopped after 11 iterations
+# operators) whatever the rank count. The solve itself is the FFT one verified by ELISHA's face-kind tests (E3a, formerly ADAM's test_flail_bc: PRISM's own
+# operators applied to the solution reproduce the source to 1e-15). The legacy smoother stopped after 11 iterations
 # here with max|B| 2.5 times smaller (measured in #84 E3b).
 #
 # ACCEPTANCE, at -np 1 and -np 2:
-#   1. the run completes, and the three t0 solves ran on FLAIL (no legacy fallback);
+#   1. the run completes, and the three t0 solves ran on ELISHA (no legacy fallback);
 #   2. max|div B| h / max|B| <= 1e-12 on the step-0 checkpoint;
 #   3. the step-0 B of the two rank counts agrees to 1e-12.
 #

@@ -387,7 +387,7 @@ $\omega^2 = c^2k^2 - 4\pi G\rho_0$: a wavelength shorter than the Jeans length $
 oscillates, a longer one grows; an n = 1 polytrope star is an isolated equilibrium ([verification](./verification/self-gravity/)).
 
 **Solvers.** Every Runge–Kutta stage solves $\Phi$ from that stage's density, after the ghost update, by
-[ELISHA](https://github.com/szaghi/ELISHA) (the elliptic solver library extracted from ADAM's FLAIL, bitwise the
+[ELISHA](https://github.com/szaghi/ELISHA) (the elliptic solver library extracted from ADAM's former FLAIL, bitwise the
 same; ADAM calls it through `adam_elliptic_object`, [#136](https://github.com/szaghi/adam/issues/136)): its spectral (FFT)
 solver and its hierarchical (multigrid) one. `poisson_solver = auto` takes the FFT solver on a uniform grid and the
 multigrid solver on an AMR grid; a refused setup stops the run naming the key and ELISHA's code, e.g.

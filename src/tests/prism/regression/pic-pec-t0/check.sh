@@ -1,14 +1,14 @@
 #!/usr/bin/env bash
 # pic-pec-t0: the t0 electric field of a PIC plasma between PEC walls (issue #84, E3b).
 #
-# THE CLAIM UNDER TEST: FLAIL's t0 solve D(G) phi = -rho/eps, then D <- D - eps G phi, gives div D = rho with PRISM's own
+# THE CLAIM UNDER TEST: ELISHA's t0 solve D(G) phi = -rho/eps, then D <- D - eps G phi, gives div D = rho with PRISM's own
 # divergence, to round-off, up to the one component no D can carry: PRISM's centred div and grad of order p annihilate
 # the checkerboard chi = (-1)^(i+j+k), so with PEC faces (the potential odd about them) D(G) is singular on chi and
 # div D - rho = -c chi, c = <rho, chi> / N (t0_elliptic.py gauss). The legacy smoother left 3.4e-5 max|rho| beyond
 # that (measured in #84 E3b); here it is ~1e-16.
 #
 # ACCEPTANCE, at -np 1 and -np 2:
-#   1. the run completes, and both t0 solves ran on FLAIL (no legacy fallback);
+#   1. the run completes, and both t0 solves ran on ELISHA (no legacy fallback);
 #   2. max|div D - rho + c chi| <= 1e-12 max|rho| on the step-0 checkpoint;
 #   3. the step-0 D and B of the two rank counts agree to 1e-12 (the solves gather to rank 0).
 #

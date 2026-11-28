@@ -7,7 +7,7 @@ common layer and the FNL backend; no maintained application builds NVF or GMP.
 
 | Directory | Role | Parallelism | Entry point |
 |-----------|------|-------------|-------------|
-| `common/` | Portable core objects: grid, tree, field, numerics, FLAIL, I/O, realm and forest | CPU · MPI · OpenMP | `adam_common_library` |
+| `common/` | Portable core objects: grid, tree, field, numerics, the elliptic adapter (ELISHA), I/O, realm and forest | CPU · MPI · OpenMP | `adam_common_library` |
 | `fnl/` | GPU backend (FUNDAL-based), built by PRISM and FLUME | OpenACC or OpenMP target · MPI | `adam_fnl_library` |
 | `nvf/` | CUDA Fortran backend; no build mode builds it | CUDA Fortran · MPI | `adam_nvf_library` |
 | `gmp/` | OpenMP target offloading backend; no build mode builds it | OpenMP target · MPI | `adam_gmp_library` |

@@ -43,10 +43,10 @@ features:
     link: /developer/fnl
     linkText: The FNL library
   - icon: 🎯
-    title: FLAIL elliptic solvers
+    title: Elliptic solvers (ELISHA)
     details: One entry point for every elliptic solve. A direct FFT solver on uniform grids and a multigrid-preconditioned conjugate gradient on 2:1 AMR grids, each with a device twin.
-    link: /developer/flail
-    linkText: FLAIL
+    link: /developer/elliptic
+    linkText: ELISHA
   - icon: 🌊
     title: FLUME, Euler and MHD
     details: Compressible Euler, Navier–Stokes and ideal MHD with GLM or EGLM cleaning, WENO flux splitting or WENO with Riemann fluxes, a positivity limiter, ideal, isothermal and barotropic gases.
@@ -64,7 +64,7 @@ features:
     linkText: Turbulence
   - icon: 🔌
     title: PRISM, Maxwell and PIC
-    details: Maxwell's equations with centred finite differences or finite volumes, coils, PEC, Silver–Müller and periodic faces, perfectly matched layers, particle-in-cell plasmas and t0 fields from FLAIL.
+    details: Maxwell's equations with centred finite differences or finite volumes, coils, PEC, Silver–Müller and periodic faces, perfectly matched layers, particle-in-cell plasmas and t0 fields from ELISHA's elliptic solvers.
     link: /applications/prism/
     linkText: PRISM
   - icon: 🔧

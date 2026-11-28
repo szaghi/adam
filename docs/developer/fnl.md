@@ -268,56 +268,10 @@ They call the pointwise models of `adam_turbulence_library`; the body is `adam_f
 
 ## Poisson solvers
 
-The device twins of the [FLAIL](./flail) solvers. Both extend their common parent.
-
-### `adam_fnl_poisson_mg_object`
-
-Extends `poisson_mg_object`. The leaves, the hierarchy and every CSR operator are assembled on the host; `work_place_fnl`
-then puts the operators, the level diagonals, colours and leaf maps, the cell volumes and the work vectors on the
-device until `destroy`, with halo buffers sized for the largest operator.
-
-| Part | Implementation |
-|------|----------------|
-| `apply_fnl` | Packs the halo on the device, exchanges it by `MPI_ALLTOALLV` on device buffers (GPU-aware MPI; none on one rank), one row per thread in the host's order |
-| `smooth_fnl` | One kernel per colour after its halo exchange. It equals the host's sequential Gauss-Seidel: the colour is the global cell parity and the level operators are 7-point, so no row couples to its own colour (no such entry in 5704 smoother calls over the AMR, isolated, boundary-kind and sub-block suites) |
-| Vector hooks | Device kernels; dots and max-norm as device reductions |
-| Root | Through the host to the FFT solver, cuFFT by default (`initialize_fnl` passes `poisson_fft_fnl_object` when no `coarse` is given), at most 32^3 cells (`root_cells_max_fnl`) |
-| On the host | Right-hand side, James step, ghost-fill placement |
-
-`initialize_fnl` releases and places the device copies itself, since the parent's `initialize` dispatches to the
-host's no-op hooks. Results equal the host's to round-off (summation order of the dots, FMA contraction). FLUME's FNL
-backend and `bench_poisson_fnl` set `flail%mg_mold` to it; `test-poisson-mg-fnl-nvf` builds `test_poisson_mg` on it.
-
-| Root size on cuFFT, 3.9 M AMR cells | Cost per solve |
-|-------------------------------------|----------------|
-| 32^3 (default) | 1× |
-| 128^3 | 2.4× to 6.8× |
-
-### `adam_fnl_poisson_fft_object`
-
-Extends `poisson_fft_object` with cuFFT. In the distributed slab transform the block planes are redistributed on the
-host; the transform runs on each rank's GPU with its arrays resident (`slab_r`, `slab_c`, `pen`, `khat_pen`, the
-transpose buffers, created with the plans):
-
-| Hook | Device work |
-|------|-------------|
-| `slab_update_fnl` | `slab_r` up and down |
-| `slab_planes_fnl` | One D2Z/Z2D plan for one plane, executed on every plane |
-| `slab_transpose_fnl` | Pack and unpack on the device, `MPI_ALLTOALLV` on device buffers (none on one rank) |
-| `slab_lines_fnl` | One Z2Z plan for one row of z-lines, executed on every row |
-| `slab_spectral_fnl` | Division by the eigenvalues, or product with the kernel spectrum |
-
-The result does not depend on the rank count. The rank-0 path remains for PRISM's CG solves and the multigrid's small
-root: the global source goes to the device, D2Z, a kernel divides by the eigenvalues (host-computed tables), Z2D, and
-the potential comes back. cuFFT is bound to the stream of the synchronous OpenACC queue
-(`acc_get_cuda_stream(acc_async_sync)`), so transforms and kernels are ordered. Isolated: the padded transforms, with
-the kernel spectrum `khat` made once on the device (`enter data`, released by `destroy_plans`).
-
-| Item | Detail |
-|------|--------|
-| Build | `-D_CUFFT -cudalib=cufft` (mode `test-poisson-fft-fnl-nvf`); `cufft` and `openacc` are intrinsic modules in `fobos.d/templates.fobos`. NVIDIA only: without `_CUFFT` (AMD) making the plans stops the run |
-| Memory | Not FUNDAL-agnostic: the arrays live in an OpenACC data region around the cuFFT calls (`host_data use_device`) |
-| Verification | SV-2 against the discrete solution at round-off, SV-6 against the exact potentials of two spheres; both against the FFTW solver (`selfgravity/poisson_oracle.py compare`, isolated: `1.6e-15`) |
+The device solvers are ELISHA's (`elisha_spectral_solver_cufft_object`, `elisha_hierarchical_solver_oac_object`):
+FLUME's FNL backend and PRISM's take them through `elliptic%use_device_backend` (FNL builds with cuFFT); see
+[the elliptic adapter](./elliptic) and [ELISHA's device backends](https://szaghi.github.io/ELISHA/). ADAM's own
+device twins (`adam_fnl_poisson_fft_object`, `adam_fnl_poisson_mg_object`) were deleted with FLAIL (#136).
 
 ## Device binding
 
@@ -342,6 +296,4 @@ The binding described in [Program-scope singletons](#program-scope-singletons): 
 | `adam_fnl_ib_kernels` | Eikonal evolution, sphere distance, momentum inversion | — |
 | `adam_fnl_maps_object` | Communication tables and MPI buffers | — |
 | `adam_fnl_turbulence_kernels` | Subgrid-scale eddy viscosity | — |
-| `adam_fnl_poisson_fft_object` | FFT Poisson solver on cuFFT (not re-exported) | `poisson_fft_object` |
-| `adam_fnl_poisson_mg_object` | Multigrid Poisson solver on the device (not re-exported) | `poisson_mg_object` |
 | `adam_fnl_device` | `bind_device`: the device binding of the process (HERALD, then FUNDAL) | — |

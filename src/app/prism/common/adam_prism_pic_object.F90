@@ -944,7 +944,7 @@ contains
       endselect
    endif
 
-   ! elliptic_correction is removed (issue #84, E3d): after the t0 solve on FLAIL div D - rho is at round-off up to the
+   ! elliptic_correction is removed (issue #84, E3d): after the t0 solve on ELISHA div D - rho is at round-off up to the
    ! checkerboard component of rho, which no D can carry and the correction could not remove either. .true. stops the
    ! run, so that no input loses silently a correction it asked for; .false. is ignored
    block

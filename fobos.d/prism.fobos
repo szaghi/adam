@@ -3,7 +3,7 @@ modes = prism-cpu-gnu prism-cpu-gnu-debug prism-fnl-nvf prism-fnl-nvf-debug pris
 
 # Every mode has its own mod_dir/obj_dir, ./mod/prism/<toolchain>/ (issue #72): PRISM and FLUME compile the same library
 # sources, and with one directory per compiler an incremental build of one app left the other's modules stale.
-# Every mode links an FFT library for FLAIL's t0 elliptic solves (issue #84, E3b): FFTW on the host (-D_FFTW, the CPU
+# Every mode links an FFT library for ELISHA's t0 elliptic solves (issue #84, E3b): FFTW on the host (-D_FFTW, the CPU
 # and AMD modes; cuFFT is NVIDIA only), cuFFT on the NVIDIA FNL modes (-D_CUFFT, -cudalib=cufft).
 
 [prism-cpu-gnu]

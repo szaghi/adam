@@ -19,7 +19,7 @@ src/lib/common/  (CPU base layer)
 ├── io_object
 ├── amr_object
 ├── adam_object  (owns: grid, tree, field, maps as VALUE components — issue #10 Step 1; b40dc451)
-├── realm_object (formerly equation_object — issue #10 Step 6 rename, 356cac46; owns: adam, io, amr, ib, ts, weno, flail, slices)
+├── realm_object (formerly equation_object — issue #10 Step 6 rename, 356cac46; owns: adam, io, amr, ib, ts, weno, elliptic, slices)
 └── forest_object (behavior-only orchestrator over realm(:) — issue #10 Step 6 Phase C, 2d74fb6d + a294681a)
 
 src/lib/fnl/  (OpenACC GPU backend)
@@ -54,7 +54,7 @@ The former `adam_{grid,field,maps,tree,weno,ib,rk}_global`, `adam_fnl_{field,ib,
 
 | Where | Components |
 |-------|-----------|
-| `realm_object` | `io, amr, slices, flail, weno, ib, ts, adam` |
+| `realm_object` | `io, amr, slices, elliptic, weno, ib, ts, adam` |
 | `adam_object` (`self%adam`) | `grid, tree, field, maps` |
 | app FNL type (e.g. `prism_fnl_object`) | `field_fnl, ib_fnl` (+ app-specific: `coil_fnl, pic_fnl, pml_fnl, …`); no WENO helper (SETH, #139) |
 
@@ -106,7 +106,7 @@ type :: realm_object
    type(stepper_object)    :: ts       ! time integrator on SELAH (#132; replaced rk_object and the deleted
                                        ! blanesmoan/cfm/leapfrog components)
    type(slices_object)     :: slices
-   type(flail_object)        :: flail        ! FLAIL elliptic solver library (issue #84: poisson_fft/mg facade)
+   type(elliptic_object)     :: elliptic     ! ELISHA's Poisson solvers through the adapter (issue #136; FLAIL until then)
    ! FDV scheme metadata (used by backend dispatch):
    character(:), allocatable :: fdv_scheme
    integer(I4P)              :: fdv_order, fdv_half_stencil, fdv_half_stencils(6)
@@ -453,7 +453,7 @@ adam_common_library
  ├── adam_maps_object, adam_weno_object, adam_stepper_object, adam_time_object, adam_ib_object, herald (mpih_object)
  ├── adam_realm_object, adam_forest_object, adam_forest_manifest, adam_seam_exchange, adam_flux_register_object
  ├── adam_io_object, adam_amr_object, adam_refinement_plan_object, adam_parameters
- ├── adam_eos_ic_object, adam_flail_object, adam_slices_object
+ ├── adam_eos_ic_object, adam_elliptic_object (ELISHA), adam_slices_object
  ├── adam_turbulence_object, adam_turbulence_library, adam_turbulence_kernels
  ├── adam_tree_node_object, adam_tree_bucket_object
  ├── adam_riemann_euler_library  (the FD/FV operators are GIDEON's, `use gideon`, #159)

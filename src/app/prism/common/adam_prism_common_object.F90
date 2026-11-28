@@ -1857,7 +1857,7 @@ contains
    !< The electric field (PIC): D(G) phi = -rho/eps, then D <- D - eps G phi. The magnetic field: D(G) A_d = -mu J_d per
    !< component, then B <- B + curl A. D(G) is PRISM's own operator, the order-p centred derivative composed with itself
    !< (`fdv_order`), so the corrected field satisfies div D = rho to round-off with PRISM's divergence (issue #84, E3a).
-   !< The solves run by FLAIL's FFT solver (E3b); an exact/open face holds the free-space potential of the source in its
+   !< The solves run by ELISHA's FFT solver (E3b); an exact/open face holds the free-space potential of the source in its
    !< ghosts, summed over the whole domain (E3c). A refined grid is refused: the wide operator across 2:1 faces is not
    !< defined yet (E7).
    !<
@@ -2042,7 +2042,7 @@ contains
       endsubroutine refuse_refined_grid
 
       subroutine solve_time_zero(nv_solve, f, phi, label)
-      !< Solve D(G) phi_c = f_c for every component c by FLAIL. Every rank calls it, with or without blocks: the solves
+      !< Solve D(G) phi_c = f_c for every component c by ELISHA. Every rank calls it, with or without blocks: the solves
       !< gather to rank 0.
       !<
       !< The face kinds, the legacy ghost rules (`apply_bc_elliptic_from_faces`): periodic stays periodic; PRISM's
@@ -2051,7 +2051,7 @@ contains
       !< component normal to it (`ELISHA_BC_NEUMANN`); exact/open holds the free-space potential of the source,
       !< -sum f dV / (4 pi r), in every ghost layer (`ELISHA_BC_FREE_GHOSTS`), summed over the whole domain (the legacy
       !< sum ran over the rank's own blocks, so the result depended on the rank count). A null axis takes the periodic
-      !< kind: D(G) reads nothing along it. FLAIL drops the null modes of a singular problem itself (the mean and the
+      !< kind: D(G) reads nothing along it. ELISHA drops the null modes of a singular problem itself (the mean and the
       !< checkerboard of the wide operator).
       integer(I4P), intent(in)    :: nv_solve !< Components.
       real(R8P),    intent(in)    :: f(1:,1-self%ngc:,1-self%ngc:,1-self%ngc:,1:)   !< Forcing.
@@ -2263,7 +2263,7 @@ contains
       endsubroutine impose_isolated_mean
 
       subroutine check_charge_null_modes(f)
-      !< Measure the part of the charge forcing in the null space of D(G) for phi, which the solve cannot reach (FLAIL
+      !< Measure the part of the charge forcing in the null space of D(G) for phi, which the solve cannot reach (ELISHA
       !< drops it): the modes chi = (-1)^(a1 i + a2 j + a3 k), a_d among the parities axis d admits: periodic 0 (the mean)
       !< and 1 (the checkerboard, global cell count even), PEC 1 (phi odd about the face), a null axis 0. A Dirichlet or
       !< exact/open face makes D(G) nonsingular: nothing to check. sum_m |<f,chi_m>|/N bounds the div D - rho left after
@@ -2363,7 +2363,7 @@ contains
 
    function global_max(local) result(global)
    !< Return the maximum of `local` over all MPI ranks; every rank must call it.
-   !< The FLAIL convergence tests use it (issue #84): a rank-local test let ranks leave the elliptic iterations at
+   !< The elliptic convergence tests used it (issue #84): a rank-local test let ranks leave the elliptic iterations at
    !< different counts, and the inter-block ghost exchange of the next sweep then waited forever on the ranks that left.
    real(R8P), intent(in) :: local  !< This rank's value.
    real(R8P)             :: global !< Maximum over all ranks.
