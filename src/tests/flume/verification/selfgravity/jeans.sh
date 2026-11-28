@@ -168,8 +168,8 @@ for leg in $LEGS; do
                --min-order "$MIN_DRIFT_ORDER" --tol-mass "$TOL_MASS" --label "Jeans AMR, per-stage reflux" \
                || FAILED=1
          fi
-         refuse sv10-isolated 'isolated boundaries on a periodic grid' jeans2d --solver multigrid --poisson-bc isolated
-         refuse sv10-fft-amr 'poisson_solver) = fft needs a uniform grid' jeans2d --box --solver fft ;;
+         refuse sv10-isolated 'ELISHA_ERR_ISOLATED_PERIODIC' jeans2d --solver multigrid --poisson-bc isolated
+         refuse sv10-fft-amr 'poisson_solver) = fft: ELISHA_ERR_MESH_LEVELS' jeans2d --box --solver fft ;;
       sv10-wave)
          echo ">> SV-10: the stable Jeans wave across 2:1 seams, 2-D and 3-D"
          ws=()

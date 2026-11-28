@@ -46,7 +46,7 @@ features:
     linkText: Equations of state
   - icon: 🌌
     title: Gravity, self-gravity, sinks
-    details: External gravity with a well-balanced mode; self-gravity, periodic or isolated, uniform or AMR, solved by FLAIL every stage; sink particles on the finest level.
+    details: External gravity with a well-balanced mode; self-gravity, periodic or isolated, uniform or AMR, solved by [ELISHA](https://github.com/szaghi/ELISHA) every stage; sink particles on the finest level.
     link: /applications/flume/models#external-gravity
     linkText: Gravity
   - icon: 🌀

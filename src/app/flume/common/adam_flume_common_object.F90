@@ -17,8 +17,8 @@ use :: gideon,                        only : gideon_fd_d1_c
 use :: adam_flux_register_object,     only : face_tangential_ratios, flux_register_object, restrict_fine_face_to_quadrant, &
                                              SEAM_KIND_INTER_REALM, SEAM_KIND_INTRA_REALM_AMR
 use :: adam_parameters,               only : AMR_PROLONGATION_CONSERVATIVE, TO_BE_DEREFINED, TO_BE_REFINED, TO_NOT_TOUCH
-use :: adam_flail_object,             only : FLAIL_BACKEND_AUTO, FLAIL_BACKEND_FFT, FLAIL_BACKEND_MULTIGRID
-use :: adam_poisson_mg_object,        only : MG_SEAM_GHOST_SCALE
+use :: adam_elliptic_object,          only : ELISHA_PATH_AUTO, ELISHA_PATH_HIERARCHICAL, ELISHA_PATH_SPECTRAL, &
+                                             MG_SEAM_GHOST_SCALE
 use :: adam_maps_object,              only : maps_object
 use :: adam_realm_object,             only : realm_object
 use :: adam_turbulence_object,        only : turbulence_object
@@ -1113,7 +1113,7 @@ contains
    real(R8P)                                  :: g             !< Face gravity, -(Phi_+ - Phi_-) / dx.
    real(R8P)                                  :: phi_f, phi_g, phi_mean, phi_c !< Potentials.
 
-   if (.not.(self%physics%gravity%self_gravity .and. self%flail%is_multigrid())) return
+   if (.not.(self%physics%gravity%self_gravity .and. self%elliptic%is_multigrid())) return
    if (has_inert_energy(self%physics%model)) return ! a barotropic gas has no energy row (issue #100, P4)
    sgn_idx = self%adam%maps%inter_realm_face_register_index(b, fec)
    if (sgn_idx == 0_I4P) return
@@ -1315,7 +1315,7 @@ contains
    call self%ts%destroy
    if (allocated(self%q_aux))      deallocate(self%q_aux)
    if (allocated(self%phi_grav))   deallocate(self%phi_grav)
-   call self%flail%destroy
+   call self%elliptic%destroy
    if (allocated(self%q_name))     deallocate(self%q_name)
    if (allocated(self%dq_name))    deallocate(self%dq_name)
    if (allocated(self%q_aux_name)) deallocate(self%q_aux_name)
@@ -2169,7 +2169,7 @@ contains
    !< block arrays; call it after the initial grid and after every regrid.
    class(flume_common_object), intent(inout) :: self    !< The equation.
    integer(I4P)                              :: b, i, j, k !< Counters.
-   integer(I4P)                              :: backend !< FLAIL backend for the Poisson solve (issue #84).
+   integer(I4P)                              :: path    !< ELISHA's path for the Poisson solve (issue #136).
 
    if (allocated(self%phi_grav)) deallocate(self%phi_grav)
    if (.not.self%physics%gravity%has_potential) then
@@ -2182,12 +2182,12 @@ contains
                              1:self%nb))
       self%phi_grav = 0._R8P
       select case(self%physics%gravity%poisson_solver)
-      case(POISSON_SOLVER_FFT)       ; backend = FLAIL_BACKEND_FFT
-      case(POISSON_SOLVER_MULTIGRID) ; backend = FLAIL_BACKEND_MULTIGRID
-      case default                   ; backend = FLAIL_BACKEND_AUTO
+      case(POISSON_SOLVER_FFT)       ; path = ELISHA_PATH_SPECTRAL
+      case(POISSON_SOLVER_MULTIGRID) ; path = ELISHA_PATH_HIERARCHICAL
+      case default                   ; path = ELISHA_PATH_AUTO
       endselect
-      call self%flail%setup(grid=self%adam%grid, field=self%adam%field, isolated=self%physics%gravity%isolated, &
-                            backend=backend, option_name='[gravity].(poisson_solver)')
+      call self%elliptic%setup(grid=self%adam%grid, field=self%adam%field, isolated=self%physics%gravity%isolated, &
+                               path=path, option_name='[gravity].(poisson_solver)')
       call self%solve_potential(q=self%q)
       return
    endif
@@ -2242,8 +2242,8 @@ contains
          return
       endif
    endif
-   call self%flail%solve(field=self%adam%field, q=q, iv=IQ_R, factor=self%physics%gravity%four_pi_g, phi=self%phi_grav, &
-                         energy=energy)
+   call self%elliptic%solve(field=self%adam%field, q=q, iv=IQ_R, factor=self%physics%gravity%four_pi_g, &
+                            phi=self%phi_grav, energy=energy)
    self%poisson_wall = MPI_WTIME() - t0
    endsubroutine solve_potential
 
@@ -2262,13 +2262,13 @@ contains
          allocate(buf_sinks(size(buf))) ! explicit: no reallocation on assignment (see create_sinks)
          buf_sinks(:) = buf(:)
          call self%deposit_sinks(buf=buf_sinks)
-         call self%flail%solve_packed(field=self%adam%field, buf=buf_sinks, factor=self%physics%gravity%four_pi_g, &
-                                      phi=self%phi_grav, energy=energy)
+         call self%elliptic%solve_packed(field=self%adam%field, buf=buf_sinks, factor=self%physics%gravity%four_pi_g, &
+                                         phi=self%phi_grav, energy=energy)
          return
       endif
    endif
-   call self%flail%solve_packed(field=self%adam%field, buf=buf, factor=self%physics%gravity%four_pi_g, phi=self%phi_grav, &
-                                energy=energy)
+   call self%elliptic%solve_packed(field=self%adam%field, buf=buf, factor=self%physics%gravity%four_pi_g, &
+                                   phi=self%phi_grav, energy=energy)
    endsubroutine solve_potential_packed
 
    subroutine sink_stencil(self, point, npt, pts, w, h)
@@ -3537,7 +3537,7 @@ contains
 
    if (.not.self%physics%gravity%self_gravity) return
    solver = ''
-   if (self%flail%is_multigrid()) solver = ', multigrid solver, '//trim(str(self%poisson_iterations(), .true.))// &
+   if (self%elliptic%is_multigrid()) solver = ', multigrid solver, '//trim(str(self%poisson_iterations(), .true.))// &
                                             ' FCG iterations'
    rmax = 0._R8P
    if (self%blocks_number > 0) rmax(1) = maxval(self%q(IQ_R,1:self%ni,1:self%nj,1:self%nk,1:self%blocks_number))
@@ -3558,7 +3558,7 @@ contains
    integer(I4P)                           :: iterations !< Iterations.
 
    iterations = 0_I4P
-   iterations = self%flail%iterations()
+   iterations = self%elliptic%iterations()
    endfunction poisson_iterations
 
    subroutine check_dissipation(self)

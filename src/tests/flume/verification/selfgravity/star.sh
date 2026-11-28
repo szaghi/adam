@@ -162,7 +162,7 @@ for leg in $LEGS; do
             "$VENV_PY" "$CASE_DIR/jeans_oracle.py" conservation "${ws[@]}" --tol-momentum "$TOL_MOMENTUM" \
                --min-order "$MIN_DRIFT_ORDER" --tol-mass "$TOL_MASS" --label "Polytrope AMR" || FAILED=1
          fi
-         refuse sv14-boundary 'touches the domain boundary' starc --regrid 2 --boundary-box --time-max 0.2 ;;
+         refuse sv14-boundary 'ELISHA_ERR_ISOLATED_BOUNDARY_LEAF' starc --regrid 2 --boundary-box --time-max 0.2 ;;
       sv15)
          echo ">> SV-15: the runtime-AMR collapse, a regrid every 5 steps (issue #88)"
          if run sv15-state starc --radius "$SV14_RADIUS" --reflux-cadence stage --regrid 5 \

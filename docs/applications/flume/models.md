@@ -386,21 +386,25 @@ The coupling is second order in space whatever the WENO order. A linear Jeans mo
 $\omega^2 = c^2k^2 - 4\pi G\rho_0$: a wavelength shorter than the Jeans length $\lambda_J = c\sqrt{\pi/(G\rho_0)}$
 oscillates, a longer one grows; an n = 1 polytrope star is an isolated equilibrium ([verification](./verification/self-gravity/)).
 
-**Solvers.** Every Runge–Kutta stage solves $\Phi$ from that stage's density, after the ghost update.
-`poisson_solver = auto` takes the FFT solver on a uniform grid and the multigrid solver on an AMR grid.
+**Solvers.** Every Runge–Kutta stage solves $\Phi$ from that stage's density, after the ghost update, by
+[ELISHA](https://github.com/szaghi/ELISHA) (the elliptic solver library extracted from ADAM's FLAIL, bitwise the
+same; ADAM calls it through `adam_elliptic_object`, [#136](https://github.com/szaghi/adam/issues/136)): its spectral (FFT)
+solver and its hierarchical (multigrid) one. `poisson_solver = auto` takes the FFT solver on a uniform grid and the
+multigrid solver on an AMR grid; a refused setup stops the run naming the key and ELISHA's code, e.g.
+`[gravity].(poisson_solver) = fft: ELISHA_ERR_MESH_LEVELS: ...`.
 
 - **FFT** (FFTW on the CPU, cuFFT on FNL; the `*-fft` build modes): distributed over the z-planes of the transform
   array, bitwise the same on every rank count, with $\Phi$ returned with every ghost layer filled. Periodic: each
   Fourier mode is divided by the eigenvalue of $L_h$, so the discrete residual is round-off. Isolated: the density sits
   in a zero-padded array of $2(N + n_{gc})$ cells per direction and is convolved with the lattice Green's function of
-  $L_h$ (Hockney–Eastwood), whose residual is about $10^{-13}$ per offset (`scripts/lattice_green.py`); the residual of
+  $L_h$ (Hockney–Eastwood), whose residual is about $10^{-13}$ per offset ([ELISHA's generator](https://szaghi.github.io/ELISHA/verification/isolated-solver)); the residual of
   $\Phi$ is that summed over the source, $2\cdot10^{-11}$ of $4\pi G\rho$ at $64^3$, and the ghosts beyond the domain
-  hold the free-space potential. On FNL the slab transform runs on each rank's GPU (`adam_fnl_poisson_fft_object`):
+  hold the free-space potential. On FNL the slab transform runs on each rank's GPU (ELISHA's cuFFT backend):
   cuFFT plane and line plans, the transposes packed on the device and exchanged by `MPI_ALLTOALLV` on device buffers
   (GPU-aware MPI, as the ghost exchange). The density and $\Phi$ cross the host every stage: the backend hands the
   solver a host copy of the density and gets $\Phi$ back on the host (`solve_potential_gpu`).
-- **Multigrid** (`adam_poisson_mg_object`): the composite Laplacian of the AMR leaves, flexible CG preconditioned by a
-  V-cycle, its coarsest level solved by the FFT solver of the backend. On FNL (`adam_fnl_poisson_mg_object`) the FCG
+- **Multigrid** (ELISHA's hierarchical solver): the composite Laplacian of the AMR leaves, flexible CG preconditioned by a
+  V-cycle, its coarsest level solved by the FFT solver of the backend. On FNL (ELISHA's OpenACC backend) the FCG
   iteration and the V-cycle run on the device: the operators and work vectors stay there, the red-black Gauss–Seidel
   smoother runs one kernel per colour, the halo exchange is GPU-aware `MPI_ALLTOALLV`. The right-hand side, the
   coarsest level (through the host to cuFFT), the James step and the ghost fill's placement go through the host, and
