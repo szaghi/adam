@@ -47,3 +47,49 @@ delivered phi, as FLAIL did.
 `test_elliptic_adapter_xfail.F90` (`test-elliptic-adapter-xfail-gnu`, a refused setup must stop). The solvers' own
 verification (exactness, orders, face kinds, the James step, scaling) is ELISHA's:
 [verification](https://szaghi.github.io/ELISHA/verification/).
+
+## Performance
+
+The applications' time with ELISHA against FLAIL (develop a9ddd29a), medooza, one node used exclusively, whole-run
+wall time, the two executables interleaved (#136 S7). The adapter pins FLAIL's V-cycle, the host assembly and the CSR
+level operators (D9), so the solves do the same arithmetic as FLAIL's; ELISHA's speedups that change results (the
+stencil level operators on OpenACC, the device assembly) are not taken.
+
+CPU (gfortran 16.2, Open MPI 5.0.11; job 1370746, 3 runs each, mean in s). FLUME's cases are the regression inputs
+with `it_max` and `time_max` times 10 (x10); PRISM's are the regression inputs as they are (the t0 solves, then 10
+or 4 steps):
+
+| Case | Solver | np | FLAIL | ELISHA |
+|---|---|---|---|---|
+| FLUME `selfgravity-star-amr`, x10 | multigrid, isolated (James step), AMR | 2 | 212.5 | 213.8 |
+| | | 4 | 149.9 | 148.3 |
+| FLUME `selfgravity-star`, x10 | FFT, isolated | 2 | 15.8 | 14.7 |
+| | | 4 | 7.3 | 7.8 |
+| FLUME `selfgravity-jeans`, x10 | FFT, periodic | 2 | 10.7 | 11.9 |
+| | | 4 | 5.6 | 5.6 |
+| PRISM `pic-open-t0` | t0 CG solves, free-space ghosts | 2 | 60.3 | 60.1 |
+| PRISM `rmf-pec-t0` | t0 CG solves, PEC | 2 | 26.1 | 26.1 |
+
+The PRISM rows are medians of 5 runs (job 1370765): both executables alternate between two levels (about 60 or 68 s,
+26 or 31 s), which three runs (job 1370746) sampled unevenly. Every difference lies within that run-to-run spread.
+
+FNL (nvfortran 26.9, A30; job 1370747, 3 runs each, mean in s; the GPU A/B of every regression case is bitwise, these
+cases included):
+
+| Case | Solver | np | FLAIL | ELISHA |
+|---|---|---|---|---|
+| FLUME `selfgravity-star-amr`, x10 | multigrid on the device, isolated (James step), AMR | 1 | 61.1 | 40.5 |
+| | | 2 | 58.6 | 38.5 |
+| FLUME `selfgravity-jeans`, x10 | cuFFT, periodic | 1 | 8.6 | 8.6 |
+| | | 2 | 12.2 | 12.2 |
+| PRISM `pic-open-t0` | t0 CG solves, free-space ghosts | 1 | 97.3 | 97.2 |
+| | | 2 | 100.9 | 101.1 |
+| PRISM `rmf-pec-t0` | t0 CG solves, PEC | 1 | 99.5 | 99.3 |
+| | | 2 | 98.1 | 98.3 |
+
+The FLUME multigrid run is 34 % faster on the A30 with the same results: ELISHA keeps the V-cycle's root on the device
+(its audit C4, bitwise; FLAIL went through the host at every V-cycle), which the adapter takes because it changes no
+result. ELISHA measures 0.65-0.68 of FLAIL's time on its isolated AMR solve alone.
+
+The solvers' own timings and scaling (strong to 16 ranks, weak at 8, CPU and A30) are ELISHA's:
+[performance](https://szaghi.github.io/ELISHA/guide/performance).
