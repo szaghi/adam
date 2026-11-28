@@ -158,21 +158,15 @@ The gravity force and its energy source to design order, stratified atmospheres 
 
 ## Self-gravity
 
-The Poisson solvers (FFT, isolated, multigrid on AMR) against exact potentials, Jeans modes against the dispersion relation, the exact exchange of kinetic and potential energy, and the $n=1$ polytrope in equilibrium and collapse on uniform and adaptive grids. [Group page](./self-gravity/).
+Jeans modes against the dispersion relation, the exact exchange of kinetic and potential energy, and the $n=1$ polytrope in equilibrium and collapse on uniform and adaptive grids. [Group page](./self-gravity/).
 
 <div class="adam-gallery adam-catalog">
 
 [![Gravity from a cell potential](/flume/selfgravity-potential.png)<strong>Gravity from a cell potential</strong><span>the potential path reproduces the constant-g oracles of M7</span><em>physics</em>](./self-gravity/potential)
 
-[![The FFT Poisson solver](/flume/selfgravity-poisson.png)<strong>The FFT Poisson solver</strong><span>the periodic solver is exact for $L_h$, second order against the continuum</span><em>physics</em>](./self-gravity/fft-poisson)
-
 [![Jeans modes](/flume/selfgravity-jeans.png)<strong>Jeans modes</strong><span>the coupling: dispersion relation, growth rate, symmetry, exact $E + W$ exchange, scaling covariance</span><em>physics + contract</em>](./self-gravity/jeans)
 
-[![The isolated solver](/flume/selfgravity-isolated.png)<strong>The isolated solver</strong><span>zero padding with the lattice Green's function: free-space potential of the mass on the grid</span><em>physics</em>](./self-gravity/isolated-solver)
-
 [![The n = 1 polytrope](/flume/selfgravity-star.png)<strong>The n = 1 polytrope</strong><span>a star in equilibrium and a collapsing one under isolated self-gravity, uniform grid</span><em>physics</em>](./self-gravity/polytrope)
-
-[![The multigrid solver on AMR grids](/flume/selfgravity-amr.png)<strong>The multigrid solver on AMR grids</strong><span>the mimetic 2:1 coupling (symmetric and consistent), the FCG solver, Dirichlet faces, isolated boundaries by the symmetric James step</span><em>physics</em>](./self-gravity/multigrid-amr)
 
 [![Jeans modes on a static AMR grid](/flume/selfgravity-amr-jeans.png)<strong>Jeans modes on a static AMR grid</strong><span>the multigrid coupling, the seam gravity work, the per-stage reflux</span><em>physics</em>](./self-gravity/amr-jeans)
 
@@ -181,6 +175,11 @@ The Poisson solvers (FFT, isolated, multigrid on AMR) against exact potentials, 
 [![The polytrope on AMR](/flume/selfgravity-star-amr.png)<strong>The polytrope on AMR</strong><span>the star on a static AMR box; its collapse under runtime AMR with the conservative-state prolongation, a Jeans marker and dual energy; the Jeans-marker contract</span><em>physics + contract</em>](./self-gravity/star-amr)
 
 </div>
+
+The Poisson solvers themselves (FFT, isolated, multigrid on AMR) are verified by
+[ELISHA](https://szaghi.github.io/ELISHA/verification/) since [#136](https://github.com/szaghi/adam/issues/136): see
+[FFT Poisson solver](./self-gravity/fft-poisson), [isolated solver](./self-gravity/isolated-solver),
+[multigrid on AMR](./self-gravity/multigrid-amr).
 
 ## Sink particles
 

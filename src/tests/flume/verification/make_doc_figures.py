@@ -1565,134 +1565,6 @@ def fig_selfgravity_potential(out: Path, runs: Path) -> None:
     fig.savefig(out / "selfgravity-potential.png", dpi=DPI)
     plt.close(fig)
 
-def fig_selfgravity_poisson(out: Path, runs: Path) -> None:
-    """SV-2 (issue #81, M8-P2): the FFT Poisson solver on the anisotropic periodic box [0,1] x [0,2] x [0,3] for
-    rho = rho0 + sin(k1 x) cos(k1 y) cos(k1 z) + 0.5 cos(k2 . x) (test_poisson_fft, CPU, 2 ranks). Left: against N, the
-    max error of Phi against the continuum solution (second order, 3-D octree and 2-D quadtree), against the discrete
-    solution and the discrete residual (round-off). Middle and right: the 2-D potential at N = 64 and its error against
-    the continuum solution."""
-    sys.path.insert(0, str(HERE / "selfgravity"))
-    import poisson_oracle  # noqa: PLC0415
-
-    work = runs / "sv2-poisson"
-    rows: dict[str, list[tuple[int, float, float, float]]] = {}
-    pattern = re.compile(r"(3-D octree|2-D quadtree|3-D one block),\s+N = (\d+): \|Phi - Phi_h\| (\S+), "
-                         r"residual (\S+), \|Phi - Phi_exact\| (\S+),")
-    for line in (work / "log.txt").read_text().splitlines():
-        m = pattern.search(line)
-        if m:
-            rows.setdefault(m[1], []).append((int(m[2]), float(m[3]), float(m[4]), float(m[5])))
-    fig, axs = plt.subplots(1, 3, figsize=(14.0, 4.8), constrained_layout=True, width_ratios=(1.6, 1.0, 1.0))
-    for name, color in (("3-D octree", "tab:blue"), ("2-D quadtree", "tab:red")):
-        n, disc, res, cont = (np.array(v) for v in zip(*rows[name], strict=True))
-        order = math.log(cont[-2] / cont[-1]) / math.log(n[-1] / n[-2])
-        axs[0].loglog(n, cont, "o-", color=color, label=f"{name}: |Phi - Phi_exact|, order {order:.2f}")
-        axs[0].loglog(n, disc, "s--", color=color, alpha=0.7, label=f"{name}: |Phi - Phi_h| / max|Phi_h|")
-        axs[0].loglog(n, res, "^:", color=color, alpha=0.7, label=f"{name}: residual of L_h, relative")
-    ns = np.array([16.0, 64.0])
-    axs[0].loglog(ns, 1.5e-3 * (ns[0] / ns) ** 2, "-", color="0.6", lw=0.8)
-    axs[0].annotate("dx^2", (32.0, 1.5e-3 * (ns[0] / 32.0) ** 2), xytext=(0, -12), textcoords="offset points",
-                    fontsize=8, color="0.4")
-    axs[0].set_xlabel("N (cells along x)")
-    axs[0].set_ylabel("max error")
-    axs[0].set_ylim(1e-16, 1e-1)
-    axs[0].legend(fontsize=7)
-    axs[0].set_title("second order against the PDE, round-off against L_h", fontsize=10)
-    phi = poisson_oracle.load(work / "phi-r4-nk1-l3-p0.bin")[:, :, 0]
-    nx, ny = phi.shape
-    x = (np.arange(nx) + 0.5) / nx
-    y = 2.0 * (np.arange(ny) + 0.5) / ny
-    xx, yy = np.meshgrid(x, y, indexing="ij")
-    k1 = 2.0 * np.pi * np.array([1.0, 1.0])
-    k2 = 2.0 * np.pi * np.array([2.0, 0.5])
-    exact = 4.0 * np.pi * (np.sin(k1[0] * xx) * np.cos(k1[1] * yy) / -(k1 @ k1)
-                           + 0.5 * np.cos(k2[0] * xx + k2[1] * yy) / -(k2 @ k2))
-    extent = (0.0, 1.0, 0.0, 2.0)
-    im = axs[1].imshow(phi.T, origin="lower", extent=extent, cmap="RdBu_r")
-    fig.colorbar(im, ax=axs[1], shrink=0.85)
-    axs[1].set_title("2-D, N = 64: Phi", fontsize=10)
-    im = axs[2].imshow((phi - exact).T, origin="lower", extent=extent, cmap="PuOr")
-    fig.colorbar(im, ax=axs[2], shrink=0.85)
-    axs[2].set_title(f"Phi - Phi_exact (max {np.max(np.abs(phi - exact)):.1e})", fontsize=10)
-    for ax in axs[1:]:
-        ax.set_xlabel("x")
-        ax.set_ylabel("y")
-    fig.suptitle("SV-2: the FFT Poisson solver, L_h Phi = 4 pi (rho - mean rho) on a periodic box (CPU, 2 ranks)")
-    fig.savefig(out / "selfgravity-poisson.png", dpi=DPI)
-    plt.close(fig)
-
-def fig_selfgravity_isolated(out: Path, runs: Path) -> None:
-    """SV-6 (issue #81, M8-P4): the FFT Poisson solver with isolated boundaries on the cube [-1, 1]^3 (test_poisson_fft
-    --isolated, CPU, 2 ranks), two spheres of radius 1/2, G = 1. Left: against N, the max error of Phi against the
-    exact potential over every cell and ghost (the n = 1 polytrope and the uniform sphere) and the residual of L_h.
-    Middle: Phi of the polytrope at N = 64 along the line through the centre, over the whole padded array (the domain
-    and its free-space continuation on both sides), against the exact Phi (-G M / r outside). Right: the error on the
-    plane through the centre."""
-    sys.path.insert(0, str(HERE / "selfgravity"))
-    import poisson_oracle  # noqa: PLC0415
-
-    work = runs / "sv6-poisson"
-    rows: dict[str, list[tuple[int, float, float]]] = {}
-    pattern = re.compile(r"(polytrope n=1|uniform sphere),\s+N = (\d+): \|Phi - Phi_h\| \S+, residual (\S+), "
-                         r"\|Phi - Phi_exact\| (\S+),")
-    for line in (work / "log.txt").read_text().splitlines():
-        m = pattern.search(line)
-        if m:
-            rows.setdefault(m[1], []).append((int(m[2]), float(m[3]), float(m[4])))
-    fig, axs = plt.subplots(1, 3, figsize=(15.0, 4.8), constrained_layout=True, width_ratios=(1.3, 1.3, 1.0))
-    for name, color in (("polytrope n=1", "tab:blue"), ("uniform sphere", "tab:red")):
-        n, res, cont = (np.array(v) for v in zip(*rows[name], strict=True))
-        order = -np.polyfit(np.log(n), np.log(cont), 1)[0]
-        axs[0].loglog(n, cont, "o-", color=color, label=f"{name}: |Phi - Phi_exact|, least-squares order {order:.2f}")
-        axs[0].loglog(n, res, "^:", color=color, alpha=0.7, label=f"{name}: residual of L_h, relative")
-    ns = np.array([16.0, 64.0])
-    axs[0].loglog(ns, 1.0e-2 * (ns[0] / ns) ** 2, "-", color="0.6", lw=0.8)
-    axs[0].annotate("dx^2", (32.0, 1.0e-2 * (ns[0] / 32.0) ** 2), xytext=(0, -12), textcoords="offset points",
-                    fontsize=8, color="0.4")
-    axs[0].set_xlabel("N (cells per side)")
-    axs[0].set_ylabel("max error")
-    axs[0].set_ylim(1e-15, 1e-1)
-    axs[0].legend(fontsize=7)
-    axs[0].set_title("second order against the PDE; the residual is the kernel's", fontsize=10)
-    phi = poisson_oracle.load(work / "phi-r8-nk8-l3-p1.bin")
-    m, n, h = phi.shape[0], 64, 2.0 / 64
-    a, kk = 0.5, math.pi / 0.5
-    mass = 4.0 * a**3 / math.pi
-
-    def exact(r: np.ndarray) -> np.ndarray:
-        kr = np.maximum(kk * r, 1e-300)
-        inside = -mass / a - 4.0 * math.pi / kk**2 * np.sin(kr) / kr
-        return np.where(r < a, inside, -mass / np.maximum(r, 1e-300))
-
-    # the padded array holds the free-space potential at the cell offsets -(m - n)/2 .. n - 1 + (m - n)/2 (wrapped)
-    t = np.arange(m)
-    t = np.where(t >= n + (m - n) // 2, t - m, t)
-    order_t = np.argsort(t)
-    x = -1.0 + (t[order_t] + 0.5) * h
-    line = phi[order_t, n // 2, n // 2]
-    yc = -1.0 + (n // 2 + 0.5) * h
-    r_line = np.sqrt(x**2 + 2.0 * yc**2)
-    axs[1].plot(x, line, ".", ms=3, color="tab:blue", label="Phi, the padded array (N = 64)")
-    axs[1].plot(x, exact(r_line), "-", color="0.3", lw=0.8, label="exact, -G M / r outside")
-    axs[1].axvspan(-1.0, 1.0, color="0.92", zorder=0, label="the domain")
-    axs[1].set_xlabel("x (y = z = h/2)")
-    axs[1].set_ylabel("Phi")
-    axs[1].legend(fontsize=7)
-    axs[1].set_title("the polytrope's potential and its free-space continuation", fontsize=10)
-    xs = -1.0 + (np.arange(n) + 0.5) * h
-    xx, yy = np.meshgrid(xs, xs, indexing="ij")
-    err = phi[:n, :n, n // 2] - exact(np.sqrt(xx**2 + yy**2 + yc**2))
-    im = axs[2].imshow(err.T, origin="lower", extent=(-1.0, 1.0, -1.0, 1.0), cmap="PuOr")
-    fig.colorbar(im, ax=axs[2], shrink=0.85)
-    axs[2].set_title(f"Phi - Phi_exact, z = h/2 (max {np.max(np.abs(err)):.1e})", fontsize=10)
-    axs[2].set_xlabel("x")
-    axs[2].set_ylabel("y")
-    fig.suptitle("SV-6: the FFT Poisson solver with isolated boundaries, zero padding and the lattice Green's function "
-                 "(CPU, 2 ranks)")
-    fig.savefig(out / "selfgravity-isolated.png", dpi=DPI)
-    plt.close(fig)
-
-
 def fig_selfgravity_star(out: Path, runs: Path) -> None:
     """SV-7 and SV-8 (issue #81, M8-P4): the n = 1 polytrope star of selfgravity/make_polytrope.py (radius 1/2,
     rho_c = 1, G = 1, gamma = 2) in the closed box [-1, 1]^3 under isolated self-gravity (CPU, 2 ranks). Top: SV-7, the
@@ -4277,77 +4149,6 @@ def fig_selfgravity_jeans(out: Path, runs: Path) -> None:
     plt.close(fig)
 
 
-def fig_selfgravity_amr(out: Path, runs: Path) -> None:
-    """SV-9 (issue #81, M8-P5a): the composite Laplacian across 2:1 faces and the multigrid solver on it. Left and
-    middle: the 2-D model of selfgravity/seam_operators.py (doubly periodic, coarse x < 1/2, fine x > 1/2, two seams),
-    N = 8 to 48, three seam couplings: Tomida & Stone's flux matching (B), its symmetrisation (S1) and the mimetic mean
-    flux (M, the one adam_poisson_mg_object assembles); left the max truncation error, middle the seam face gradient
-    error (each operator's own seam flux) and the potential error. Right: the multigrid solver on the octree and the
-    quadtree of test_poisson_mg (CPU, 2 ranks; the central box refined once, base levels 2 and 3): the potential
-    error and the 2:1 face gravity error against the fine cells, the growth of the max truncation error."""
-    sys.path.insert(0, str(HERE / "selfgravity"))
-    import seam_operators  # noqa: PLC0415
-
-    pattern = re.compile(r"SV-9b, AMR (\S+) \S+,\s+base level (\d+), leaves \d+ \(levels \d+-\d+\): iterations (\d+), "
-                         r"factor \S+, symmetry (\S+), truncation (\S+), \|Phi - Phi_exact\| (\S+), "
-                         r"2:1 face gravity error (\S+),")
-    amr: dict[str, list[tuple[int, int, float, float, float, float]]] = {}
-    for line in (runs / "sv9-poisson" / "log.txt").read_text(errors="replace").splitlines():
-        m = pattern.search(line)
-        if m:
-            amr.setdefault(m[1], []).append((int(m[2]), int(m[3]), float(m[4]), float(m[5]), float(m[6]),
-                                             float(m[7])))
-    if not amr:
-        raise FileNotFoundError("no SV-9b line in sv9-poisson/log.txt")
-    rows = seam_operators.ladder([8, 16, 32, 48])
-    style = {"B": ("tab:orange", "s", "B, flux matching (not symmetric)"),
-             "S1": ("tab:red", "^", "S1 = (B + B^T) / 2 (symmetric, inconsistent)"),
-             "M": ("tab:blue", "o", "M, mimetic mean flux (symmetric, consistent)")}
-    fig, axs = plt.subplots(1, 3, figsize=(15.0, 4.8), constrained_layout=True)
-    for kind, (color, marker, label) in style.items():
-        n, e_phi, tau, e_face, _ = (np.array(v) for v in zip(*rows[kind], strict=True))
-        axs[0].loglog(n, tau, marker + "-", color=color, label=label)
-        axs[1].loglog(n, e_face, marker + "-", color=color, label=f"{kind}: seam face gradient")
-        axs[1].loglog(n, e_phi, marker + ":", color=color, alpha=0.6, label=f"{kind}: potential")
-    ns = np.array([8.0, 48.0])
-    axs[0].loglog(ns, 30.0 * ns / ns[0], "-", color="0.6", lw=0.8)
-    axs[0].annotate("1/h", (24.0, 30.0 * 3.0), xytext=(-18, 2), textcoords="offset points", fontsize=8, color="0.4")
-    axs[0].set_xlabel("N (coarse cells per side)")
-    axs[0].set_ylabel("max |A Phi_exact / V - Lap Phi_exact|")
-    axs[0].legend(fontsize=7)
-    axs[0].set_title("truncation: bounded (B, M), growing as 1/h (S1)", fontsize=10)
-    for p, y0, lab in ((1, 2.0, "h"), (2, 0.2, "h^2")):
-        axs[1].loglog(ns, y0 * (ns[0] / ns) ** p, "-", color="0.6", lw=0.8)
-        axs[1].annotate(lab, (20.0, y0 * (8.0 / 20.0) ** p), xytext=(0, -12), textcoords="offset points", fontsize=8,
-                        color="0.4")
-    axs[1].set_xlabel("N (coarse cells per side)")
-    axs[1].set_ylabel("max error")
-    axs[1].legend(fontsize=6, ncol=2)
-    axs[1].set_title("the seam gradient converges for B and M, not for S1", fontsize=10)
-    for dim, color in (("3-D", "tab:blue"), ("2-D", "tab:green")):
-        lev, _, _, tau, e_phi, e_g = (np.array(v) for v in zip(*sorted(amr[dim]), strict=True))
-        nf = 8.0 * 2.0 ** (lev + 1)  # fine cells along x: 8 per block side, the box refined once
-
-        def order(e: np.ndarray, nf: np.ndarray = nf) -> float:
-            return float(np.log(e[0] / e[-1]) / np.log(nf[-1] / nf[0]))
-
-        axs[2].loglog(nf, e_phi, "o-", color=color,
-                      label=f"{dim}: potential, order {order(e_phi):.2f} (truncation growth {tau[-1] / tau[0]:.3f})")
-        axs[2].loglog(nf, e_g, "s--", color=color, label=f"{dim}: 2:1 face gravity, order {order(e_g):.2f}")
-    axs[2].set_xticks([64, 128], ["64", "128"])
-    axs[2].minorticks_off()
-    axs[2].set_xlim(56, 146)
-    axs[2].set_ylim(2e-4, 2e-1)
-    axs[2].set_xlabel("fine cells along x")
-    axs[2].set_ylabel("max error")
-    axs[2].legend(fontsize=7, loc="upper right")
-    axs[2].set_title("the multigrid solver on M (box refined once)", fontsize=10)
-    fig.suptitle("SV-9: a symmetric, consistent composite Laplacian across 2:1 faces and its multigrid solver "
-                 "(CPU, 2 ranks)")
-    fig.savefig(out / "selfgravity-amr.png", dpi=DPI)
-    plt.close(fig)
-
-
 def fig_selfgravity_amr_jeans(out: Path, runs: Path) -> None:
     """SV-10 (issue #81, M8-P5b): self-gravity on a static AMR grid, the Jeans cases of selfgravity/make_jeans.py with
     `--box` (the central box refined once: 2:1 seams the wave crosses; the multigrid solver, the seam gravity work in the
@@ -4431,70 +4232,6 @@ def _draw_composite_density(fig: plt.Figure, ax: plt.Axes, work: Path, step: int
     ax.set_xlabel("x")
     ax.set_ylabel("y")
     ax.set_title(f"the density at t = {tc:.2f}, {len(blocks)} blocks (max {rmax:.3f})", fontsize=10)
-
-
-def fig_selfgravity_amr_isolated(out: Path, runs: Path) -> None:
-    """SV-13 (issue #87, P2): isolated boundaries on AMR, the symmetric James step of adam_poisson_mg_object, from the
-    log of test_poisson_mg --isolated (CPU, 2 ranks): SV-6's stars (radius 1/2) on the cube [-1,1]^3, uniform (16^3,
-    32^3) or with the star's box refined once over base levels 2 and 3. Left: the max error of the potential on the
-    leaves (solid) and of the James ghost values against the exact potential (dashed) against the finest cells per side.
-    Right: the two exactness measures against their bounds, the multigrid against the FFT solver's isolated mode
-    (uniform) and the symmetry defect of the solution map in situ (the first grid of each leg)."""
-    pattern = re.compile(r"(SV-13[ab]), isolated, (uniform|AMR), (polytrope n=1|uniform sphere),\s+base level (\d+), "
-                         r"leaves \d+: iterations (\d+) \+ (\d+)(.*?), \|Phi - Phi_exact\| (\S+), "
-                         r"boundary ghosts (\S+),")
-    legs: dict[str, list[tuple[int, float, float]]] = {}
-    exact: list[tuple[str, float, str]] = []
-    for line in (runs / "sv13-poisson" / "log.txt").read_text(errors="replace").splitlines():
-        m = pattern.search(line)
-        if not m:
-            continue
-        key = f"{m[2]}, {m[3]}"
-        legs.setdefault(key, []).append((int(m[4]), float(m[8]), float(m[9])))
-        fft = re.search(r"\|Phi_mg - Phi_fft\| / max\|Phi\| ([^,\s]+)", m[7])
-        sym = re.search(r"symmetry of V K ([^,\s]+)", m[7])
-        tick = f"{m[2]}\n{'polytrope' if m[3].startswith('poly') else 'sphere'}\nlevel {m[4]}"
-        if fft:
-            exact.append((tick, float(fft[1]), "multigrid - FFT"))
-        if sym:
-            exact.append((tick, float(sym[1]), "symmetry of V K"))
-    if not legs:
-        raise FileNotFoundError("no SV-13 line in sv13-poisson/log.txt")
-    fig, axs = plt.subplots(1, 2, figsize=(13.5, 4.9), constrained_layout=True, width_ratios=(1.1, 1.0))
-    colors = {"uniform, polytrope n=1": "tab:gray", "AMR, polytrope n=1": "tab:blue",
-              "AMR, uniform sphere": "tab:orange"}
-    for key, rows in legs.items():
-        lev, e_phi, e_gh = (np.array(v) for v in zip(*sorted(rows), strict=True))
-        nf = 8.0 * 2.0 ** (lev + (1 if key.startswith("AMR") else 0))  # finest cells per side
-        order = float(np.log(e_phi[0] / e_phi[-1]) / np.log(nf[-1] / nf[0]))
-        axs[0].loglog(nf, e_phi, "o-", color=colors[key], label=f"{key}: potential, order {order:.2f}")
-        axs[0].loglog(nf, e_gh, "s--", color=colors[key], alpha=0.7, label=f"{key}: boundary ghosts")
-    ns = np.array([16.0, 128.0])
-    axs[0].loglog(ns, 2e-2 * (ns[0] / ns) ** 2, "-", color="0.6", lw=0.8)
-    axs[0].annotate("h^2", (40.0, 2e-2 * (16.0 / 40.0) ** 2), xytext=(0, -12), textcoords="offset points", fontsize=8,
-                    color="0.4")
-    axs[0].set_xticks([16, 32, 64, 128], ["16", "32", "64", "128"])
-    axs[0].minorticks_off()
-    axs[0].set_xlabel("finest cells per side")
-    axs[0].set_ylabel("max |Phi - Phi_exact|")
-    axs[0].set_ylim(1e-5, 1e-1)
-    axs[0].legend(fontsize=7, loc="upper right")
-    axs[0].set_title("second order on AMR; the James ghosts converge with the potential", fontsize=10)
-    ax = axs[1]
-    kinds = {"multigrid - FFT": ("tab:green", 1e-9), "symmetry of V K": ("tab:purple", 1e-9)}
-    for i, (lab, val, kind) in enumerate(exact):
-        ax.bar(i, val, color=kinds[kind][0], label=kind if kind not in [e[2] for e in exact[:i]] else None)
-    ax.axhline(1e-9, color="tab:red", lw=1.0, ls="--", label="bound, 1e-9")
-    ax.axhline(1e-12, color="0.5", lw=0.8, ls=":", label="FCG tolerance, 1e-12")
-    ax.set_yscale("log")
-    ax.set_ylim(1e-16, 1e-7)
-    ax.set_xticks(range(len(exact)), [e[0] for e in exact], fontsize=8)
-    ax.set_ylabel("relative defect")
-    ax.legend(fontsize=7, loc="upper left")
-    ax.set_title("the free-space solution of the FFT solver; a symmetric map", fontsize=10)
-    fig.suptitle("SV-13: isolated self-gravity on AMR, the symmetric James step (CPU, 2 ranks)")
-    fig.savefig(out / "selfgravity-amr-isolated.png", dpi=DPI)
-    plt.close(fig)
 
 
 def fig_selfgravity_amr_regrid(out: Path, runs: Path) -> None:
@@ -5508,13 +5245,10 @@ FIGURES = {"sod": fig_sod, "lax": fig_lax, "shu-osher": fig_shu_osher, "vortex":
            "gravity-rt-linear": fig_gravity_rt_linear, "gravity-rt": fig_gravity_rt,
            "gravity-rt-symmetry": fig_gravity_rt_symmetry, "ranks": fig_ranks,
            "selfgravity-potential": fig_selfgravity_potential,
-           "selfgravity-poisson": fig_selfgravity_poisson,
            "selfgravity-jeans": fig_selfgravity_jeans,
-           "selfgravity-isolated": fig_selfgravity_isolated,
            "selfgravity-star": fig_selfgravity_star,
-           "selfgravity-amr": fig_selfgravity_amr, "selfgravity-amr-jeans": fig_selfgravity_amr_jeans,
+           "selfgravity-amr-jeans": fig_selfgravity_amr_jeans,
            "selfgravity-amr-regrid": fig_selfgravity_amr_regrid,
-           "selfgravity-amr-isolated": fig_selfgravity_amr_isolated,
            "selfgravity-star-amr": fig_selfgravity_star_amr,
            "selfgravity-star-regrid": fig_selfgravity_star_regrid,
            "dual-energy": fig_dual_energy,

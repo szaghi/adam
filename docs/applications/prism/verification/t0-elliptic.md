@@ -60,7 +60,7 @@ Each `check.sh` runs its case at 1 and 2 ranks. The open cases use 64 blocks so 
 | `src/tests/prism/regression/{rmf,pic}-{pec,open}-t0/input.ini` | the cases |
 | `src/tests/prism/regression/{rmf,pic}-{pec,open}-t0/check.sh` | the runs at 1 and 2 ranks and the oracle calls (`--build`; `PRISM_EXE`, `PRISM_PY`) |
 | `src/tests/prism/regression/t0_elliptic.py` | the oracles: `gauss`, `open`, `divb`, `same` |
-| `src/tests/poisson/test_flail_bc.F90` (E3a, mode `test-flail-bc-gnu`) | PRISM's operators applied to FLAIL's solution reproduce the source to $10^{-15}$ |
+| ELISHA's [face kinds](https://szaghi.github.io/ELISHA/verification/face-kinds) (E3a, formerly ADAM's `test_flail_bc`, retired by #136) | PRISM's operators applied to the solution reproduce the source to $10^{-15}$ |
 
 ```bash
 cd src/tests/prism/regression/pic-pec-t0 && ./check.sh             # CPU

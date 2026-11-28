@@ -2,7 +2,7 @@
 
 # Build modes
 
-The fobos files define 125 modes. Build one with `fobis build --mode <mode>`; the executables go to `exe/`.
+The fobos files define 115 modes. Build one with `fobis build --mode <mode>`; the executables go to `exe/`.
 
 - **Varsets.** A varset selects the machine and toolchain: the HDF5 build (`$HDF5_PREFIX`) and, for nvfortran, the GPU compute capability (`$NVF_CC`). The default varset is `local_gnu`. Every nvfortran mode needs `--varset` with an NVF varset, or `-gpu=$NVF_CC` stays unexpanded and the first nvfortran call fails. The varset table is on the [install page](/start/install#varsets-one-per-machine-and-toolchain). In the tables, **default** is `local_gnu` (or the machine's GNU varset: `ci_gnu`, `iac_gnu`); **NVF** is a varset that sets `$NVF_CC` (`local_nvf`, `iac_nvf`, `leonardo`, `spacehpc`); **AMD** is a varset that sets the amdflang HDF5 (`local_amd`, `thera_amd`), combined with a `gfx*` varset to change `$GPU_ARCH` from its default, gfx942.
 - **Names.** `<target>-<backend>-<compiler>[-<variant>]`: `cpu` is the CPU backend (MPI, optionally OpenMP), `fnl` the GPU backend (OpenACC with `nvf`, OpenMP offload with `omp-amd`). Build clean after switching compiler: `.mod` files work only with the compiler that wrote them.
@@ -161,14 +161,6 @@ Status: does not build.
 | `test-tree-balance-gnu-cov` | CPU (gfortran) | coverage instrumentation | default |
 | `test-amr-regrid-roundtrip-gnu-cov` | CPU (gfortran) | coverage instrumentation | default |
 | `test-quadtree-seam-ghost-gnu-cov` | CPU (gfortran) | coverage instrumentation | default |
-| `test-poisson-fft-gnu` | CPU (gfortran) | links the FFT library of the self-gravity solvers (FFTW, cuFFT on nvfortran) | default |
-| `test-poisson-fft-gnu-debug` | CPU (gfortran) | debug flags, links the FFT library of the self-gravity solvers (FFTW, cuFFT on nvfortran) | default |
-| `test-poisson-fft-fnl-nvf` | FNL, OpenACC (nvfortran) | links the FFT library of the self-gravity solvers (FFTW, cuFFT on nvfortran) | NVF |
-| `test-poisson-mg-gnu` | CPU (gfortran) | — | default |
-| `test-poisson-mg-gnu-debug` | CPU (gfortran) | debug flags | default |
-| `test-poisson-mg-fnl-nvf` | FNL, OpenACC (nvfortran) | — | NVF |
-| `test-flail-bc-gnu` | CPU (gfortran) | — | default |
-| `test-flail-bc-fnl-nvf` | FNL, OpenACC (nvfortran) | — | NVF |
 | `test-elliptic-adapter-gnu` | CPU (gfortran) | — | default |
 | `test-elliptic-adapter-gnu-debug` | CPU (gfortran) | debug flags | default |
 | `test-elliptic-adapter-fnl-nvf` | FNL, OpenACC (nvfortran) | — | NVF |
@@ -189,10 +181,3 @@ Status: does not build.
 | `test-ini-extends-gnu-debug` | CPU (gfortran) | debug flags | default |
 | `test-ib-rectangle-phi-gnu` | CPU (gfortran) | — | default |
 | `test-ib-rectangle-phi-gnu-debug` | CPU (gfortran) | debug flags | default |
-
-## Benchmarks
-
-| Mode | Backend | Variant | Varset |
-|------|---------|---------|--------|
-| `bench-poisson-gnu` | CPU (gfortran) | — | default |
-| `bench-poisson-fnl-nvf` | FNL, OpenACC (nvfortran) | — | NVF |

@@ -23,21 +23,17 @@
 #           no block until the first regrid (2 runs, under a minute)
 #   selfgravity sv1-box2d-{uniform,linear}: the closed box (M7 box2d, 16 cells per block side) to t = 0.2, about 20
 #           checkpoints; sv1-wave-{uniform,linear}-{8,16,32}: the falling wave (GV-9) to t = 0.2; each through the
-#           constant-g path and through the potential path (#81, SV-1) (8 runs, 2 min); sv2-poisson: the SV-2 unit
-#           test of the FFT Poisson solver (POISSON_EXE, default exe/test_poisson_fft, mode test-poisson-fft-gnu) with
-#           its log and the potential of every level dumped (1 run, seconds)
+#           constant-g path and through the potential path (#81, SV-1) (8 runs, 2 min); the Poisson solver's own
+#           verification (SV-2) is ELISHA's (#136): https://szaghi.github.io/ELISHA/verification/fft-poisson
 #   jeans   the Jeans cases of selfgravity/jeans.sh (#81, SV-3, SV-4) with the FFT executable (JEANS_EXE, default
 #           exe/adam_flume_cpu_fft, mode flume-cpu-gnu-fft): sv3-2d-{8,16,32}, sv3-3d-{8,16}, sv4-linear (a checkpoint
 #           every 5 steps), sv4-collapse-{0.4,0.2,0.1} (8 runs, about 15 min)
-#   isolated the isolated self-gravity cases (#81, P4): sv6-poisson, the SV-6 unit test (`--isolated`, POISSON_EXE) with
-#           its log and dumps; sv7-l{2,3}, the equilibrium star of selfgravity/star.sh at 32^3 and 64^3 (a light
+#   isolated the isolated self-gravity cases (#81, P4; the solver's SV-6 is ELISHA's, #136): sv7-l{2,3}, the equilibrium star of selfgravity/star.sh at 32^3 and 64^3 (a light
 #           atmosphere, the positivity limiter) to t = 2; sv8-collapse-{0.4,0.2,0.1}, the collapsing star, a checkpoint
 #           every 10 steps (JEANS_EXE, default exe/adam_flume_cpu_fft); sv14-{uniform,box},
 #           sv14-collapse-{0.4,0.2,0.1}, the smaller star (radius 0.3) on AMR (#87, P3: isolated self-gravity by the
 #           multigrid's James step) as selfgravity/star.sh runs them (11 runs)
-#   amr     sv9-poisson: the SV-9 unit test of the multigrid Poisson solver on AMR grids (#81, P5a; POISSON_MG_EXE,
-#           default exe/test_poisson_mg, mode test-poisson-mg-gnu) with its log; sv13-poisson, the same with
-#           `--isolated` (#87, P2: the James step, SV-13); the SV-10 Jeans cases on the
+#   amr     (the multigrid solver's SV-9 and SV-13 are ELISHA's, #136) the SV-10 Jeans cases on the
 #           box-refined grid (#81, P5b; JEANS_EXE): sv10-2d-{8,16,32}, the stable wave, sv10-uniform-{8,16,32}, the
 #           same on the uniform grid, sv10-collapse-{0.4,0.2,0.1}, the collapse, sv10-stage-{0.4,0.2,0.1}, the same
 #           with reflux_cadence = stage (P5c), and sv11-regrid, the collapse (base 32^2) under runtime AMR with a
@@ -318,13 +314,7 @@ for g in $GROUPS_; do
                run input.ini
             done
          done
-         fresh sv2-poisson
-         POISSON_EXE="${POISSON_EXE:-$REPO_ROOT/exe/test_poisson_fft}"
-         if (cd "$W" && mpirun -np "$NP" "$POISSON_EXE" --dump "$W" > log.txt 2>&1); then
-            echo "   $(basename "$W"): done"
-         else
-            echo "   $(basename "$W"): FAILED, see $W/log.txt" ; FAILED=1
-         fi ;;
+         ;;
       jeans)
          JEANS_EXE="${JEANS_EXE:-$REPO_ROOT/exe/adam_flume_cpu_fft}"
          jeans() { # jeans <case dir> <make_jeans arguments>: write and run one Jeans case with the FFT executable
@@ -341,13 +331,6 @@ for g in $GROUPS_; do
          jeans sv4-linear jeansu2d --cells 16 --it-save 5
          for cfl in 0.4 0.2 0.1; do jeans "sv4-collapse-$cfl" jeansc2d --cells 16 --cfl "$cfl" ; done ;;
       isolated)
-         fresh sv6-poisson
-         POISSON_EXE="${POISSON_EXE:-$REPO_ROOT/exe/test_poisson_fft}"
-         if (cd "$W" && mpirun -np "$NP" "$POISSON_EXE" --isolated --dump "$W" > log.txt 2>&1); then
-            echo "   $(basename "$W"): done"
-         else
-            echo "   $(basename "$W"): FAILED, see $W/log.txt" ; FAILED=1
-         fi
          STAR_EXE="${JEANS_EXE:-$REPO_ROOT/exe/adam_flume_cpu_fft}"
          star() { # star <case dir> <make_polytrope arguments>: write and run one polytrope case with the FFT executable
             fresh "$1" ; shift
@@ -513,19 +496,6 @@ for g in $GROUPS_; do
             run input.ini
          done ;;
       amr)
-         fresh sv9-poisson
-         POISSON_MG_EXE="${POISSON_MG_EXE:-$REPO_ROOT/exe/test_poisson_mg}"
-         if (cd "$W" && mpirun -np "$NP" "$POISSON_MG_EXE" > log.txt 2>&1); then
-            echo "   $(basename "$W"): done"
-         else
-            echo "   $(basename "$W"): FAILED, see $W/log.txt" ; FAILED=1
-         fi
-         fresh sv13-poisson
-         if (cd "$W" && mpirun -np "$NP" "$POISSON_MG_EXE" --isolated > log.txt 2>&1); then
-            echo "   $(basename "$W"): done"
-         else
-            echo "   $(basename "$W"): FAILED, see $W/log.txt" ; FAILED=1
-         fi
          JEANS_EXE="${JEANS_EXE:-$REPO_ROOT/exe/adam_flume_cpu_fft}"
          amr_jeans() { # amr_jeans <case dir> <make_jeans arguments>: one Jeans case (with --box: the box-refined grid)
             fresh "$1" ; shift

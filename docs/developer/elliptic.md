@@ -44,11 +44,7 @@ delivered phi, as FLAIL did.
 
 ## Tests
 
-`src/tests/elliptic/test_elliptic_adapter.F90` (modes `test-elliptic-adapter-gnu`, `-gnu-debug`, `-fnl-nvf`) runs
-FLAIL's facade and the adapter on the same realms and compares phi on every cell, the energy and the iterations,
-bitwise: periodic uniform and AMR with a regrid, D(G) with face kinds, AMR with boundary values, AMR 2-D, the
-hierarchical path forced on a uniform grid, isolated uniform and AMR (the James step); then D9 (ELISHA's own default
-V-cycle gives a different phi on AMR) and D11 (one FCG iteration warns and returns phi).
-`test_elliptic_adapter_xfail.F90` (`test-elliptic-adapter-xfail-gnu`): the spectral path on AMR must stop with
-`ELISHA_ERR_MESH_LEVELS`. The solvers' own verification (exactness, orders, face kinds, the James step, scaling) is
-ELISHA's: [verification](https://szaghi.github.io/ELISHA/verification/).
+`src/tests/elliptic/test_elliptic_adapter.F90` (modes `test-elliptic-adapter-gnu`, `-fnl-nvf`) and
+`test_elliptic_adapter_xfail.F90` (`test-elliptic-adapter-xfail-gnu`, a refused setup must stop). The solvers' own
+verification (exactness, orders, face kinds, the James step, scaling) is ELISHA's:
+[verification](https://szaghi.github.io/ELISHA/verification/).

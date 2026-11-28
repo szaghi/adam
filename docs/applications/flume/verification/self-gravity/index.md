@@ -37,11 +37,11 @@ The figures are regenerated with `make_doc_runs.sh <dir> <group>` and `make_doc_
 
 | `make_doc_runs.sh` group | Executables it needs | `make_doc_figures.py --only` |
 |---|---|---|
-| `selfgravity` | `exe/adam_flume_cpu`, `exe/test_poisson_fft` (mode `test-poisson-fft-gnu`) | `selfgravity-potential selfgravity-poisson` |
+| `selfgravity` | `exe/adam_flume_cpu` | `selfgravity-potential` |
 | `jeans` | `exe/adam_flume_cpu_fft` (mode `flume-cpu-gnu-fft`) | `selfgravity-jeans` |
-| `isolated` | `exe/test_poisson_fft`, `exe/adam_flume_cpu_fft` | `selfgravity-isolated selfgravity-star selfgravity-star-amr` |
+| `isolated` | `exe/adam_flume_cpu_fft` | `selfgravity-star selfgravity-star-amr` |
 | `collapse-regrid` | `exe/adam_flume_cpu_fft` | `selfgravity-star-regrid` |
-| `amr` | `exe/test_poisson_mg` (mode `test-poisson-mg-gnu`), `exe/adam_flume_cpu_fft` | `selfgravity-amr selfgravity-amr-jeans selfgravity-amr-regrid` |
+| `amr` | `exe/adam_flume_cpu_fft` | `selfgravity-amr-jeans selfgravity-amr-regrid` |
 
 ## How it was built
 

@@ -1,30 +1,29 @@
-!< ADAM test (#136 S2): the elliptic adapter (ELISHA) against FLAIL, bit for bit, and its fixed options (D9, D11).
+!< ADAM test (#136): the elliptic adapter (ELISHA) on analytic and consistency oracles, and its fixed options (D9, D11).
 program test_elliptic_adapter
-!< ADAM test (#136 S2): the elliptic adapter (ELISHA) against FLAIL, bit for bit, and its fixed options (D9, D11).
+!< ADAM test (#136): the elliptic adapter (ELISHA) on analytic and consistency oracles, and its fixed options (D9, D11).
 !<
-!< Every case sets up FLAIL's facade and the adapter on the same realm and solves the same source: phi on every cell and
-!< ghost, the energy and the iterations must be equal bit for bit. The cases cover both paths and the clients' uses:
-!< periodic and isolated (the James step) boundaries, uniform (spectral) and AMR (hierarchical) grids, 3-D octrees and a
-!< 2-D quadtree, every face kind with boundary values (`ghost`), the wide D(G) with zero and free ghosts (PRISM's t0
-!< solves), and a regrid (a second setup on the refined grid).
-!<
-!< D9: on an AMR case, ELISHA's solver set up with its own default V-cycle (the symmetric one) must differ from the
-!< adapter's, which is FLAIL's: if ELISHA's defaults or names change again, this test fails before a golden does.
-!< D11: a solve capped at one FCG iteration warns (ELISHA_ERR_NOT_CONVERGED) and returns phi, the run goes on.
-!< The FNL build runs the same cases on the device backends (cuFFT, OpenACC) against FLAIL's FNL twins.
+!< ELISHA verifies its solvers itself (its suite and CI, the physics verification of #136 EV); this test checks ADAM's
+!< side of the wiring: the mesh the adapter builds from the grid and the field, the packing of `q(iv,...)`, the paths,
+!< the boundary kinds and values, the regrid rebuild, the backends and the fixed options. Its oracles are not FLAIL
+!< (deleted, #136 S6):
+!< - the discrete residual of the compact Laplacian on a uniform periodic grid (round-off: the spectral solve is exact);
+!< - the continuum potential of the periodic source, uniform and on AMR (second order: a wiring error is O(1));
+!< - the spectral and the hierarchical paths on the same problem (uniform grids: periodic, every face kind with
+!<   homogeneous values, isolated), equal to the hierarchical tolerance;
+!< - a regrid: the adapter set up again on the refined grid equals a fresh adapter, bit for bit.
+!< D9: ELISHA's own default V-cycle (symmetric) differs from the adapter's (ADAM's) on AMR: if ELISHA's defaults or names
+!< change again, this test fails before a golden does. D11: a solve capped at one FCG iteration warns and returns phi.
+!< D3 (a refused setup stops with ELISHA's code) is test_elliptic_adapter_xfail. The FNL build runs the same checks on
+!< the device backends (cuFFT, OpenACC).
 use :: adam_common_library,     only : realm_object
-use :: adam_elliptic_object,    only : elliptic_object, ELISHA_BC_DIRICHLET, ELISHA_BC_DIRICHLET_GHOST, ELISHA_BC_FREE_GHOSTS, &
-                                       ELISHA_BC_NEUMANN, ELISHA_BC_PERIODIC, ELISHA_BC_ZERO_GHOSTS, ELISHA_PATH_AUTO, &
-                                       ELISHA_PATH_HIERARCHICAL
-use :: adam_flail_object,       only : flail_object, FLAIL_BACKEND_AUTO, FLAIL_BACKEND_MULTIGRID
+use :: adam_elliptic_object,    only : elliptic_object, ELISHA_BC_DIRICHLET, ELISHA_BC_DIRICHLET_GHOST, ELISHA_BC_NEUMANN, &
+                                       ELISHA_BC_PERIODIC, ELISHA_PATH_AUTO, ELISHA_PATH_HIERARCHICAL, ELISHA_PATH_SPECTRAL
 use :: adam_mpih_global,        only : mpih
 use :: adam_parameters,         only : BC_PERIODIC, TO_BE_REFINED
 use :: adam_tree_node_object,   only : tree_node_object
 use :: elisha,                  only : elisha_diagnostics_object, elisha_solver_object, ELISHA_OK
 #ifdef _FNL
-use :: adam_fnl_device,             only : bind_device
-use :: adam_fnl_poisson_fft_object, only : poisson_fft_fnl_object
-use :: adam_fnl_poisson_mg_object,  only : poisson_mg_fnl_object
+use :: adam_fnl_device,         only : bind_device
 #endif
 use :: mpi
 use :: penf,                    only : I4P, R8P, str
@@ -45,39 +44,27 @@ integer(I4P), parameter :: P_=ELISHA_BC_PERIODIC         !< Periodic.
 integer(I4P), parameter :: D_=ELISHA_BC_DIRICHLET        !< Dirichlet at the face.
 integer(I4P), parameter :: N_=ELISHA_BC_NEUMANN          !< Neumann at the face.
 integer(I4P), parameter :: G_=ELISHA_BC_DIRICHLET_GHOST  !< Dirichlet at the ghost centre.
-integer(I4P), parameter :: Z_=ELISHA_BC_ZERO_GHOSTS      !< Every ghost layer zero (wide D(G)).
-integer(I4P), parameter :: F_=ELISHA_BC_FREE_GHOSTS      !< Free-space ghosts (wide D(G)).
 integer(I4P), parameter :: BC_A(2,3)=reshape([P_, P_, D_, N_, N_, D_], [2, 3]) !< Mixed periodicity, mixed axes.
-integer(I4P), parameter :: BC_B(2,3)=reshape([D_, D_, N_, N_, G_, G_], [2, 3]) !< Every bounded kind, one per axis.
-integer(I4P), parameter :: BC_D(2,3)=reshape([N_, D_, P_, P_, P_, P_], [2, 3]) !< 2-D: N/D along x, periodic y.
-integer(I4P), parameter :: BC_Z(2,3)=reshape([P_, P_, P_, P_, Z_, Z_], [2, 3]) !< PRISM PEC-like: zero ghosts along z.
-integer(I4P), parameter :: BC_F(2,3)=reshape([P_, P_, P_, P_, F_, F_], [2, 3]) !< PRISM open-like: free ghosts along z.
+integer(I4P), parameter :: BC_B(2,3)=reshape([D_, D_, D_, D_, G_, G_], [2, 3]) !< Every axis bounded.
 real(R8P),    parameter :: THETA(3)=[0.3_R8P, 0.7_R8P, 1.1_R8P] !< Phases of the manufactured potential.
-logical                 :: test_passed               !< Overall result.
-integer(I4P)            :: ierr                      !< MPI status.
+real(R8P),    parameter :: TOL_RESIDUAL=1.e-10_R8P       !< Discrete residual, relative to max |f|.
+real(R8P),    parameter :: TOL_CONTINUUM=2.e-2_R8P       !< |phi - phi_exact| / max |phi_exact| at level 2, second order (9e-3
+                                                         !< measured, uniform and AMR; 3.5e-2 at level 1).
+real(R8P),    parameter :: TOL_PATHS=1.e-8_R8P           !< |phi_hierarchical - phi_spectral| / max |phi_spectral|.
+logical                 :: test_passed                   !< Overall result.
+integer(I4P)            :: ierr                          !< MPI status.
 
 call mpih%initialize(do_mpi_init=.true., do_device_init=.false.)
 #ifdef _FNL
 call bind_device()
 #endif
 test_passed = .true.
-call check_pair(label='uniform 3-D, periodic (spectral)            ', ratio=8_I4P, nk=8_I4P, level=1_I4P, amr=.false.)
-call check_pair(label='AMR 3-D, periodic (hierarchical)            ', ratio=8_I4P, nk=8_I4P, level=2_I4P, amr=.true., &
-                regrid=.true.)
-call check_pair(label='uniform 3-D, P/P D/N N/D, D(G) p 4 (spectral) ', ratio=8_I4P, nk=8_I4P, level=1_I4P, amr=.false., &
-                bc=BC_A, dg_order=4_I4P)
-call check_pair(label='uniform 3-D, P/P P/P Z/Z, D(G) p 4 (spectral) ', ratio=8_I4P, nk=8_I4P, level=1_I4P, amr=.false., &
-                bc=BC_Z, dg_order=4_I4P)
-call check_pair(label='uniform 3-D, P/P P/P F/F, D(G) p 2 (spectral) ', ratio=8_I4P, nk=8_I4P, level=1_I4P, amr=.false., &
-                bc=BC_F, dg_order=2_I4P)
-call check_pair(label='AMR 3-D, D/D N/N G/G, ghost values (hier.)  ', ratio=8_I4P, nk=8_I4P, level=2_I4P, amr=.true., &
-                bc=BC_B)
-call check_pair(label='AMR 2-D, N/D P/P (hierarchical)              ', ratio=4_I4P, nk=1_I4P, level=2_I4P, amr=.true., &
-                bc=BC_D)
-call check_pair(label='uniform 3-D, P/P D/N N/D, multigrid forced    ', ratio=8_I4P, nk=8_I4P, level=1_I4P, amr=.false., &
-                bc=BC_A, force_multigrid=.true.)
-call check_isolated(label='isolated uniform cube, polytrope (spectral)', refine=.false.)
-call check_isolated(label='isolated AMR star, polytrope (James step)  ', refine=.true.)
+call check_periodic(label='uniform 3-D, periodic', amr=.false.)
+call check_periodic(label='AMR 3-D, periodic    ', amr=.true.)
+call check_paths(label='uniform 3-D, P/P D/N N/D, homogeneous', bc=BC_A)
+call check_paths(label='uniform 3-D, D/D D/D G/G, homogeneous', bc=BC_B)
+call check_paths(label='uniform cube, isolated (James step)  ')
+call check_regrid
 call check_d9_d11
 if (mpih%myrank == 0) then
    if (test_passed) then
@@ -90,126 +77,170 @@ call mpih%finalize
 if (.not.test_passed) error stop 1
 
 contains
-   subroutine check_pair(label, ratio, nk, level, amr, bc, dg_order, regrid, force_multigrid)
-   !< FLAIL and the adapter on one realm, one source: phi (every cell and ghost), energy, iterations, bit for bit; with
-   !< `bc` and the hierarchical path, the manufactured potential's boundary values as `ghost`; with `regrid`, the
-   !< corner refined once more and both set up again.
-   character(*), intent(in)           :: label           !< Label.
-   integer(I4P), intent(in)           :: ratio           !< Tree ratio.
-   integer(I4P), intent(in)           :: nk              !< Cells per block along z.
-   integer(I4P), intent(in)           :: level           !< Base level.
-   logical,      intent(in)           :: amr             !< Refine (hierarchical path), else uniform.
-   integer(I4P), intent(in), optional :: bc(2,3)         !< Kinds per face.
-   integer(I4P), intent(in), optional :: dg_order        !< The wide D(G).
-   logical,      intent(in), optional :: regrid          !< Regrid and solve again.
-   logical,      intent(in), optional :: force_multigrid !< The hierarchical path on a uniform grid.
-   type(realm_object)                 :: realm           !< Realm.
-   real(R8P), allocatable             :: q(:,:,:,:,:)    !< Source.
-   integer(I4P)                       :: pass            !< Pass (1, and 2 after the regrid).
-   type(tree_node_object), pointer    :: node            !< A tree node.
-   integer(I4P)                       :: b               !< Counter.
-   logical                            :: regrid_         !< Regrid.
+   subroutine setup_backend(ell)
+   !< The build's backend: the FNL build takes ELISHA's device solvers.
+   type(elliptic_object), intent(inout) :: ell !< The adapter.
 
-   regrid_ = .false. ; if (present(regrid)) regrid_ = regrid
-   if (present(bc)) then
-      call build(realm, ratio, nk, level, sphere=amr, q=q, periodic=.false., corner=.true.)
-      call set_grid_bc(realm, bc)
-   else
-      call build(realm, ratio, nk, level, sphere=amr, q=q)
-   endif
-   do pass=1, merge(2_I4P, 1_I4P, regrid_)
-      if (pass == 2) then ! refine the leaves at the highest level that touch the low corner once more
-         do b=1, realm%adam%field%blocks_number
-            if (all(realm%adam%field%emin(:,b) < 0.2_R8P * L .or. realm%adam%grid%null_xyz)) then
-               node => realm%adam%tree%node(code=realm%adam%field%code(b))
-               node%refinement_needed = TO_BE_REFINED
-            endif
-         enddo
-         call realm%adam%amr_update(q=q, is_marked_by_tree=.true., do_mpi_redistribute=.true., do_blocks_reorder=.false.)
-         call fill_source(realm, q)
-      endif
-      call compare(label//merge(' regrid', '       ', pass == 2), realm, q, isolated=.false., bc=bc, dg_order=dg_order, &
-                   force_multigrid=force_multigrid)
-   enddo
-   endsubroutine check_pair
-
-   subroutine check_isolated(label, refine)
-   !< FLAIL and the adapter with isolated boundaries on the cube [-1,1]^3: the spectral path (uniform) or the James step
-   !< of the hierarchical one (the star's box refined).
-   character(*), intent(in) :: label  !< Label.
-   logical,      intent(in) :: refine !< Refine the star's box.
-   type(realm_object)       :: realm  !< Realm.
-   real(R8P), allocatable   :: q(:,:,:,:,:) !< Source.
-
-   call build_star(realm, level=2_I4P, refine=refine, boundary=.false., prof=PROFILE_POLYTROPE, q=q)
-   call compare(label, realm, q, isolated=.true.)
-   endsubroutine check_isolated
-
-   subroutine compare(label, realm, q, isolated, bc, dg_order, force_multigrid)
-   !< One comparison: FLAIL's facade against the adapter, bit for bit.
-   character(*),       intent(in)           :: label           !< Label.
-   type(realm_object), intent(inout)        :: realm           !< Realm.
-   real(R8P),          intent(in)           :: q(:,:,:,:,:)    !< Source.
-   logical,            intent(in)           :: isolated        !< Free-space boundaries.
-   integer(I4P),       intent(in), optional :: bc(2,3)         !< Kinds per face.
-   integer(I4P),       intent(in), optional :: dg_order        !< The wide D(G).
-   logical,            intent(in), optional :: force_multigrid !< The hierarchical path.
-   type(flail_object)                       :: flail           !< FLAIL.
-   type(elliptic_object)                    :: ell             !< The adapter.
-   real(R8P), allocatable                   :: phi_f(:,:,:,:), phi_e(:,:,:,:), ghost(:) !< Potentials, boundary values.
-   integer(I4P), allocatable                :: kinds(:), dir(:) !< Boundary faces.
-   real(R8P),    allocatable                :: x(:,:)          !< Boundary face positions.
-   real(R8P)                                :: e_f, e_e, diff  !< Energies, max |phi_f - phi_e|.
-   integer(I4P)                             :: i, it_f, it_e   !< Counter, iterations.
-   logical                                  :: ok, active(3), mg !< Pass flag, active directions, hierarchical.
-
-   allocate(phi_f(lbound(q,2):ubound(q,2),lbound(q,3):ubound(q,3),lbound(q,4):ubound(q,4),ubound(q,5)))
-   allocate(phi_e, mold=phi_f)
-   phi_f = SENTINEL ; phi_e = SENTINEL
-   active = .not.realm%adam%grid%null_xyz
-   mg = .false. ; if (present(force_multigrid)) mg = force_multigrid
 #ifdef _FNL
-   allocate(poisson_fft_fnl_object :: flail%fft)
-   allocate(poisson_mg_fnl_object :: flail%mg_mold)
    call ell%use_device_backend
 #endif
-   call flail%setup(grid=realm%adam%grid, field=realm%adam%field, isolated=isolated, &
-                    backend=merge(FLAIL_BACKEND_MULTIGRID, FLAIL_BACKEND_AUTO, mg), bc=bc, dg_order=dg_order)
-   call ell%setup(grid=realm%adam%grid, field=realm%adam%field, isolated=isolated, &
-                  path=merge(ELISHA_PATH_HIERARCHICAL, ELISHA_PATH_AUTO, mg), bc=bc, dg_order=dg_order)
-   ok = flail%is_multigrid() .eqv. ell%is_multigrid()
-   if (ell%is_multigrid() .and. present(bc)) then
-      call ell%boundary_faces(kinds=kinds, dir=dir, x=x)
-      ok = ok .and. size(kinds) == flail%mg%nbnd
-      allocate(ghost(max(size(kinds),1))) ; ghost = 0._R8P
-      do i=1, size(kinds)
-         ok = ok .and. kinds(i) == flail%mg%bnd_kind(i) .and. dir(i) == flail%mg%bnd_dir(i) .and. &
-              all(x(:,i) == flail%mg%bnd_x(:,i))
-         if (kinds(i) == ELISHA_BC_NEUMANN) then
-            ghost(i) = sign(1_I4P, dir(i)) * grad_m(x(:,i), active, abs(dir(i)))
-         else
-            ghost(i) = phi_m(x(:,i), active)
-         endif
-      enddo
-      call flail%solve(field=realm%adam%field, q=q, iv=1_I4P, factor=FACTOR, phi=phi_f, energy=e_f, ghost=ghost)
-      call ell%solve(field=realm%adam%field, q=q, iv=1_I4P, factor=FACTOR, phi=phi_e, energy=e_e, ghost=ghost)
-   else
-      call flail%solve(field=realm%adam%field, q=q, iv=1_I4P, factor=FACTOR, phi=phi_f, energy=e_f)
-      call ell%solve(field=realm%adam%field, q=q, iv=1_I4P, factor=FACTOR, phi=phi_e, energy=e_e)
-   endif
-   it_f = flail%iterations() ; it_e = merge(ell%iterations(), 0_I4P, ell%is_multigrid())
-   diff = 0._R8P
-   if (size(phi_f) > 0) diff = maxval(abs(phi_f - phi_e))
-   call MPI_ALLREDUCE(MPI_IN_PLACE, diff, 1, MPI_REAL8, MPI_MAX, MPI_COMM_WORLD, ierr)
-   ok = ok .and. diff == 0._R8P .and. e_f == e_e .and. it_f == it_e
-   if (mpih%myrank == 0) print '(A)', '   '//label//' '//trim(merge('hierarchical', 'spectral    ', ell%is_multigrid()))// &
-      ' |phi_flail - phi_elisha| '//trim(str(diff, .true.))//', energy '//trim(str(e_f, .true.))//' vs '//    &
-      trim(str(e_e, .true.))//', iterations '//trim(str(it_f, .true.))//' vs '//trim(str(it_e, .true.))//     &
-      merge('  PASS', '  FAIL', ok)
+   endsubroutine setup_backend
+
+   subroutine report(label, value, bound, below)
+   !< One measure against its bound, every rank's maximum.
+   character(*), intent(in) :: label !< Label.
+   real(R8P),    intent(in) :: value !< This rank's value.
+   real(R8P),    intent(in) :: bound !< Bound.
+   logical,      intent(in) :: below !< Pass when below the bound (else: above).
+   real(R8P)                :: v     !< Every rank's maximum.
+   logical                  :: ok    !< Pass flag.
+
+   v = value
+   call MPI_ALLREDUCE(MPI_IN_PLACE, v, 1, MPI_REAL8, MPI_MAX, MPI_COMM_WORLD, ierr)
+   ok = merge(v < bound, v > bound, below)
+   if (mpih%myrank == 0) print '(A)', '   '//label//' '//trim(str(v, .true.))//merge(' < ', ' > ', below)// &
+                                      trim(str(bound, .true.))//merge('  PASS', '  FAIL', ok)
    test_passed = test_passed .and. ok
-   call flail%destroy
+   endsubroutine report
+
+   subroutine check_periodic(label, amr)
+   !< Periodic boundaries: the continuum potential (uniform and AMR, auto path) and, uniform, the discrete residual of
+   !< the compact Laplacian (the spectral solve is exact).
+   character(*), intent(in) :: label !< Label.
+   logical,      intent(in) :: amr   !< Refine the central box.
+   type(realm_object)       :: realm !< Realm.
+   type(elliptic_object)    :: ell   !< The adapter.
+   real(R8P), allocatable   :: q(:,:,:,:,:), phi(:,:,:,:) !< Source, potential.
+   real(R8P)                :: err, pmax, res, fmax, mean(2), dx(3), lap, f !< Measures.
+   integer(I4P)             :: b, i, j, k, d, ngc, o(3) !< Counters.
+   logical                  :: active(3) !< Active directions.
+
+   call build(realm, 8_I4P, 8_I4P, 2_I4P, sphere=amr, q=q) ! uniform or with the central box refined once more
+   ngc = realm%adam%grid%ngc
+   allocate(phi(1-ngc:realm%adam%grid%ni+ngc,1-ngc:realm%adam%grid%nj+ngc,1-ngc:realm%adam%grid%nk+ngc, &
+                realm%adam%field%nb))
+   phi = SENTINEL
+   active = .not.realm%adam%grid%null_xyz
+   call setup_backend(ell)
+   call ell%setup(grid=realm%adam%grid, field=realm%adam%field, isolated=.false., path=ELISHA_PATH_AUTO)
+   call ell%solve(field=realm%adam%field, q=q, iv=1_I4P, factor=FACTOR, phi=phi)
+   err = 0._R8P ; pmax = 0._R8P
+   do b=1, realm%adam%field%blocks_number
+      do k=1, realm%adam%grid%nk ; do j=1, realm%adam%grid%nj ; do i=1, realm%adam%grid%ni
+         f = phi_exact([realm%adam%field%x_cell(i,b), realm%adam%field%y_cell(j,b), realm%adam%field%z_cell(k,b)], active)
+         err = max(err, abs(phi(i,j,k,b) - f)) ; pmax = max(pmax, abs(f))
+      enddo ; enddo ; enddo
+   enddo
+   call MPI_ALLREDUCE(MPI_IN_PLACE, pmax, 1, MPI_REAL8, MPI_MAX, MPI_COMM_WORLD, ierr)
+   call report(label//', '//trim(merge('hierarchical', 'spectral    ', ell%is_multigrid()))// &
+               ': |phi - phi_continuum| / max |phi_continuum|', err/pmax, TOL_CONTINUUM, .true.)
+   if (.not.amr) then
+      mean = 0._R8P
+      do b=1, realm%adam%field%blocks_number
+         mean = mean + [sum(q(1,1:realm%adam%grid%ni,1:realm%adam%grid%nj,1:realm%adam%grid%nk,b)), &
+                        real(realm%adam%grid%ni*realm%adam%grid%nj*realm%adam%grid%nk, R8P)]
+      enddo
+      call MPI_ALLREDUCE(MPI_IN_PLACE, mean, 2, MPI_REAL8, MPI_SUM, MPI_COMM_WORLD, ierr)
+      res = 0._R8P ; fmax = 0._R8P
+      do b=1, realm%adam%field%blocks_number
+         dx = realm%adam%field%dxyz(:,b)
+         do k=1, realm%adam%grid%nk ; do j=1, realm%adam%grid%nj ; do i=1, realm%adam%grid%ni
+            lap = 0._R8P
+            do d=1, 3
+               if (.not.active(d)) cycle
+               o = 0 ; o(d) = 1
+               lap = lap + (phi(i+o(1),j+o(2),k+o(3),b) - 2._R8P * phi(i,j,k,b) + phi(i-o(1),j-o(2),k-o(3),b)) / dx(d)**2
+            enddo
+            f = FACTOR * (q(1,i,j,k,b) - mean(1) / mean(2))
+            res = max(res, abs(lap - f)) ; fmax = max(fmax, abs(f))
+         enddo ; enddo ; enddo
+      enddo
+      call MPI_ALLREDUCE(MPI_IN_PLACE, fmax, 1, MPI_REAL8, MPI_MAX, MPI_COMM_WORLD, ierr)
+      call report(label//', spectral    : discrete residual |L_h phi - f| / max |f|           ', res/fmax, &
+                  TOL_RESIDUAL, .true.)
+   endif
    call ell%destroy
-   endsubroutine compare
+   endsubroutine check_periodic
+
+   subroutine check_paths(label, bc)
+   !< The spectral and the hierarchical paths on the same uniform problem: `bc` with homogeneous values (the
+   !< hierarchical path with zero boundary values), or isolated boundaries (without `bc`: the spectral free-space solve
+   !< against the hierarchical James step).
+   character(*), intent(in)           :: label   !< Label.
+   integer(I4P), intent(in), optional :: bc(2,3) !< Kinds per face.
+   type(realm_object)                 :: realm   !< Realm.
+   type(elliptic_object)              :: es, eh  !< The two adapters.
+   real(R8P), allocatable             :: q(:,:,:,:,:), ps(:,:,:,:), ph(:,:,:,:), ghost(:) !< Fields, boundary values.
+   integer(I4P), allocatable          :: kinds(:), dir(:) !< Boundary faces.
+   real(R8P),    allocatable          :: x(:,:)  !< Boundary face positions.
+   real(R8P)                          :: err, pmax !< Measures.
+   logical                            :: isolated !< Free-space boundaries.
+
+   isolated = .not.present(bc)
+   if (isolated) then
+      call build_star(realm, level=1_I4P, refine=.false., boundary=.false., prof=PROFILE_POLYTROPE, q=q)
+   else
+      call build(realm, 8_I4P, 8_I4P, 1_I4P, sphere=.false., q=q, periodic=.false., corner=.true.)
+      call set_grid_bc(realm, bc)
+   endif
+   allocate(ps(lbound(q,2):ubound(q,2),lbound(q,3):ubound(q,3),lbound(q,4):ubound(q,4),ubound(q,5)))
+   allocate(ph, mold=ps) ; ps = SENTINEL ; ph = SENTINEL
+   call setup_backend(es) ; call setup_backend(eh)
+   call es%setup(grid=realm%adam%grid, field=realm%adam%field, isolated=isolated, path=ELISHA_PATH_SPECTRAL, bc=bc)
+   call eh%setup(grid=realm%adam%grid, field=realm%adam%field, isolated=isolated, path=ELISHA_PATH_HIERARCHICAL, bc=bc, &
+                 tolerance=1.e-12_R8P, max_iterations=200_I4P)
+   call es%solve(field=realm%adam%field, q=q, iv=1_I4P, factor=FACTOR, phi=ps)
+   if (isolated) then
+      call eh%solve(field=realm%adam%field, q=q, iv=1_I4P, factor=FACTOR, phi=ph)
+   else
+      call eh%boundary_faces(kinds=kinds, dir=dir, x=x)
+      allocate(ghost(max(size(kinds),1))) ; ghost = 0._R8P
+      call eh%solve(field=realm%adam%field, q=q, iv=1_I4P, factor=FACTOR, phi=ph, ghost=ghost)
+   endif
+   err = 0._R8P ; pmax = 0._R8P
+   if (realm%adam%field%blocks_number > 0) then ! interior cells (the hierarchical ghost fill leaves the corners)
+      associate(ni=>realm%adam%grid%ni, nj=>realm%adam%grid%nj, nk=>realm%adam%grid%nk, nb=>realm%adam%field%blocks_number)
+      err = maxval(abs(ph(1:ni,1:nj,1:nk,1:nb) - ps(1:ni,1:nj,1:nk,1:nb)))
+      pmax = maxval(abs(ps(1:ni,1:nj,1:nk,1:nb)))
+      endassociate
+   endif
+   call MPI_ALLREDUCE(MPI_IN_PLACE, pmax, 1, MPI_REAL8, MPI_MAX, MPI_COMM_WORLD, ierr)
+   call report(label//': |phi_hierarchical - phi_spectral| / max |phi_spectral|', err/pmax, TOL_PATHS, .true.)
+   call es%destroy ; call eh%destroy
+   endsubroutine check_paths
+
+   subroutine check_regrid
+   !< A regrid: the adapter set up again on the refined grid equals a fresh adapter on it, bit for bit.
+   type(realm_object)              :: realm  !< Realm.
+   type(elliptic_object)           :: e1, e2 !< The reused and the fresh adapter.
+   real(R8P), allocatable          :: q(:,:,:,:,:), p1(:,:,:,:), p2(:,:,:,:) !< Fields.
+   type(tree_node_object), pointer :: node   !< A tree node.
+   integer(I4P)                    :: b      !< Counter.
+
+   call build(realm, 8_I4P, 8_I4P, 2_I4P, sphere=.true., q=q)
+   allocate(p1(lbound(q,2):ubound(q,2),lbound(q,3):ubound(q,3),lbound(q,4):ubound(q,4),ubound(q,5)))
+   allocate(p2, mold=p1) ; p1 = SENTINEL ; p2 = SENTINEL
+   call setup_backend(e1)
+   call e1%setup(grid=realm%adam%grid, field=realm%adam%field, isolated=.false., path=ELISHA_PATH_AUTO)
+   call e1%solve(field=realm%adam%field, q=q, iv=1_I4P, factor=FACTOR, phi=p1)
+   do b=1, realm%adam%field%blocks_number
+      if (all(realm%adam%field%emin(:,b) < 0.2_R8P * L .or. realm%adam%grid%null_xyz)) then
+         node => realm%adam%tree%node(code=realm%adam%field%code(b))
+         node%refinement_needed = TO_BE_REFINED
+      endif
+   enddo
+   call realm%adam%amr_update(q=q, is_marked_by_tree=.true., do_mpi_redistribute=.true., do_blocks_reorder=.false.)
+   call fill_source(realm, q)
+   p1 = SENTINEL
+   call e1%setup(grid=realm%adam%grid, field=realm%adam%field, isolated=.false., path=ELISHA_PATH_AUTO)
+   call e1%solve(field=realm%adam%field, q=q, iv=1_I4P, factor=FACTOR, phi=p1)
+   call setup_backend(e2)
+   call e2%setup(grid=realm%adam%grid, field=realm%adam%field, isolated=.false., path=ELISHA_PATH_AUTO)
+   call e2%solve(field=realm%adam%field, q=q, iv=1_I4P, factor=FACTOR, phi=p2)
+   call report('regrid: |phi_reused - phi_fresh| (every cell and ghost), must be 0         ', &
+               merge(maxval(abs(p1 - p2)), 0._R8P, size(p1) > 0), tiny(1._R8P), .true.)
+   call e1%destroy ; call e2%destroy
+   endsubroutine check_regrid
 
    subroutine check_d9_d11
    !< D9: ELISHA's own default V-cycle differs from the adapter's (FLAIL's) on AMR. D11: a solve capped at one FCG
@@ -226,9 +257,7 @@ contains
    call build(realm, 8_I4P, 8_I4P, 2_I4P, sphere=.true., q=q)
    allocate(phi_e(lbound(q,2):ubound(q,2),lbound(q,3):ubound(q,3),lbound(q,4):ubound(q,4),ubound(q,5)))
    allocate(phi_o, mold=phi_e) ; phi_e = SENTINEL ; phi_o = SENTINEL
-#ifdef _FNL
-   call ell%use_device_backend
-#endif
+   call setup_backend(ell)
    call ell%setup(grid=realm%adam%grid, field=realm%adam%field, isolated=.false., path=ELISHA_PATH_AUTO)
    call ell%solve(field=realm%adam%field, q=q, iv=1_I4P, factor=FACTOR, phi=phi_e)
    allocate(buf(max(realm%adam%field%blocks_number*product(ell%mesh%nijk),1)))
@@ -258,9 +287,7 @@ contains
    call ell%destroy
    ! D11: one FCG iteration at most: ELISHA_ERR_NOT_CONVERGED, a warning, phi delivered
    phi_e = SENTINEL
-#ifdef _FNL
-   call ell%use_device_backend
-#endif
+   call setup_backend(ell)
    call ell%setup(grid=realm%adam%grid, field=realm%adam%field, isolated=.false., path=ELISHA_PATH_AUTO, &
                   max_iterations=1_I4P)
    call ell%solve(field=realm%adam%field, q=q, iv=1_I4P, factor=FACTOR, phi=phi_e)

@@ -327,8 +327,8 @@ sized for physics validation. They are not regression anchors, and `run.sh` neve
 
 The library and application unit tests are separate build modes (`test-*` in [build modes](/reference/build-modes)),
 run as `mpirun -np <N> exe/<test_executable>`. The families are AMR (`test-amr-*`, `test-tree-closest-block`, `test-periodic-ghost`), seams
-(`test-seam-interpolation`, `test-quadtree-seam-ghost`), the Poisson solvers and FLAIL (`test-poisson-fft`,
-`test-poisson-mg`, `test-flail-bc`), the SELAH time integrators (`test-selah-stepper-smoke`, CPU and FNL: the
+(`test-seam-interpolation`, `test-quadtree-seam-ghost`), the elliptic adapter (`test-elliptic-adapter`, its
+`-xfail` twin: ELISHA's own solvers are tested in ELISHA), the SELAH time integrators (`test-selah-stepper-smoke`, CPU and FNL: the
 dependency builds and steps on each backend; `test-stepper-object`, `test-stepper-object-xfail`: the adapter,
 [#132](https://github.com/szaghi/adam/issues/132)), PRISM reflux (`test-prism-reflux-apply`),
 turbulence (`test-sgs`, `test-kep`, `test-wm`, `test-df`), and FLUME's libraries and user criteria (`test-flume-*`,

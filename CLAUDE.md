@@ -250,12 +250,12 @@ fobis build --mode prism-fnl-nvf-debug --varset local_nvf
 ## Running Tests
 
 The FD/FV operators are GIDEON's and are tested in GIDEON (its verification suite and CI, #159). ADAM's own unit tests
-are the AMR, tree, seam, FLAIL, SELAH and SETH drivers (`fobos.d/tests_*.fobos`), e.g.:
+are the AMR, tree, seam, elliptic-adapter, SELAH and SETH drivers (`fobos.d/tests_*.fobos`), e.g.:
 
 ```bash
 fobis build --mode test-seam-interpolation-gnu
 fobis build --mode test-tree-balance-gnu
-fobis build --mode test-flail-bc-gnu
+fobis build --mode test-elliptic-adapter-gnu
 
 # Run with MPI (executables are in exe/)
 mpirun -np <N> exe/<test_executable>
