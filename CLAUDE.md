@@ -50,7 +50,7 @@ src/
 │   ├── nvf/          # CUDA Fortran GPU implementations
 │   └── gmp/          # OpenMP offloading (in development)
 ├── tests/            # Unit and integration tests
-└── third_party/      # Git submodules (PENF, StringiFor, FiNeR, VTKFortran, etc.)
+└── third_party/      # fetched by `fobis fetch` (PENF, StringiFor, FiNeR, VTKFortran, SELAH, SETH, GIDEON, ELISHA, HERALD, ...)
 ```
 
 ### Core Objects (src/lib/common/)

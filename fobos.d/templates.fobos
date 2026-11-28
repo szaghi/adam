@@ -47,6 +47,13 @@ exclude_dirs = references/
                FUNDAL/src/tests/
                FUNDAL/src/third_party/
                FUNDAL/compilers_proofs/
+               ELISHA/build/
+               ELISHA/docs/
+               ELISHA/notes/
+               ELISHA/scripts/
+               ELISHA/src/bench/
+               ELISHA/src/tests/
+               ELISHA/src/third_party/
                GIDEON/build/
                GIDEON/docs/
                GIDEON/notes/
