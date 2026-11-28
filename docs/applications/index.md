@@ -10,8 +10,9 @@ methods they need.
 | [FLUME](/applications/flume/) | Compressible Euler and ideal MHD | Compressible flow, magnetohydrodynamics, astrophysics | CPU · FNL |
 | [PRISM](/applications/prism/) | Maxwell + PIC | Electromagnetics and plasmas | CPU · FNL |
 
-NASTO, CHASE, PATCH and ASCOT are in the source tree but unmaintained, and not documented on this site: NASTO, CHASE and
-PATCH predate the realm refactor (CHASE and PATCH do not build), and FLUME supersedes CHASE.
+NASTO, CHASE and ASCOT are in the source tree but unmaintained, and not documented on this site: NASTO and CHASE
+predate the realm refactor (CHASE does not build), and FLUME supersedes CHASE. PATCH, a Poisson application on the
+legacy FLAIL API, was retired with [#136](https://github.com/szaghi/adam/issues/136).
 
 ## Common design pattern
 

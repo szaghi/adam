@@ -82,7 +82,7 @@ def operators(path: Path) -> list[str]:
     return out
 
 
-ARCHIVED = ('nasto', 'chase', 'patch', 'ascot')  # archived apps, not maintained
+ARCHIVED = ('nasto', 'chase', 'ascot')  # archived apps, not maintained
 
 
 def sources(root: Path) -> list[Path]:

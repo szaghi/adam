@@ -41,7 +41,6 @@ src/
 │   ├── nasto/        # Navier-Stokes solver (CPU, NVF, FNL, GMP backends)
 │   ├── prism/        # Maxwell equations solver
 │   ├── chase/        # Euler solver (deprecated, superseded by FLUME)
-│   ├── patch/        # Patch-based application
 │   ├── flume/        # Compressible Euler (M1), MHD in development; supersedes CHASE
 │   └── ascot/        # Binary-to-ASCII converter utility
 ├── lib/              # Core libraries
@@ -83,7 +82,7 @@ call self%field_fnl%initialize(grid=self%adam%grid, field=self%adam%field, maps=
 call self%ib_fnl%initialize(grid=self%adam%grid, field=self%adam%field, ib=self%ib)
 ```
 
-Do **not** create new `*_global` singletons. NASTO/CHASE/PATCH predate this refactor (they still reference the deleted singletons); **only PRISM is maintained against the current library** (CHASE verified not to build, 2026-09-23; its successor is FLUME, [issue #35](https://github.com/szaghi/adam/issues/35)).
+Do **not** create new `*_global` singletons. NASTO/CHASE predate this refactor (they still reference the deleted singletons); **only PRISM is maintained against the current library** (CHASE verified not to build, 2026-09-23; its successor is FLUME, [issue #35](https://github.com/szaghi/adam/issues/35)).
 
 ### Backend Pattern
 
@@ -232,10 +231,8 @@ fobis build --mode nasto-fnl-nvf --varset local_nvf       # OpenACC with NVF
 fobis build --mode prism-cpu-gnu                          # CPU with GNU compiler
 fobis build --mode prism-fnl-nvf --varset local_nvf       # OpenACC with NVF
 
-# Build other applications (NASTO, CHASE, PATCH are NOT maintained against the current library)
+# Build other applications (NASTO, CHASE are NOT maintained against the current library; PATCH retired, #136)
 fobis build --mode chase-cpu-gnu                          # CHASE app (CPU/GNU) — does not build (drifted)
-fobis build --mode patch-cpu-gnu                          # PATCH app (CPU/GNU)
-fobis build --mode patch-fnl-nvf --varset local_nvf       # PATCH app (OpenACC/NVF)
 fobis build --mode ascot-nvf-cuda --varset local_nvf      # ASCOT converter (CUDA Fortran)
 
 # Build ADAM core libraries

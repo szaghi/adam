@@ -29,7 +29,6 @@ APPS = {
     "ascot": ("ASCOT", "utility, not maintained"),
     "nasto": ("NASTO", "not maintained"),
     "chase": ("CHASE", "does not build (superseded by FLUME)"),
-    "patch": ("PATCH", "does not build"),
 }
 
 # Variant suffixes and what they add.

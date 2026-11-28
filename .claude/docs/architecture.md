@@ -42,10 +42,6 @@ src/app/prism/  (Maxwell equations solver)
 src/app/chase/
 └── chase_common_object
     └── chase_cpu_object  extends chase_common_object
-
-src/app/patch/
-└── patch_common_object
-    └── patch_cpu_object  extends patch_common_object
 ```
 
 ---
@@ -542,7 +538,7 @@ All physical field arrays use shape `(nv, ni+2*ngc, nj+2*ngc, nk+2*ngc, nb)`:
 
 | Backend | Macro | Compiler | GPU API | Applies to |
 |---------|-------|----------|---------|------------|
-| cpu | (none) | gfortran / ifort | — | NASTO, PRISM, CHASE, PATCH |
+| cpu | (none) | gfortran / ifort | — | NASTO, PRISM, CHASE |
 | nvf | `_NVF` | nvfortran | CUDA Fortran | NASTO |
 | fnl | `_FNL` | nvfortran | OpenACC (FUNDAL) | NASTO, PRISM |
 | gmp | `_GMP` | nvfortran / ifort | OpenMP target | NASTO (experimental) |

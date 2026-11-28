@@ -4,7 +4,6 @@ src_dir: ../src
 exclude_dir: ../src/third_party
              ../src/app/nasto
              ../src/app/chase
-             ../src/app/patch
              ../src/app/ascot
 output_dir: html/publish/
 project_github: https://github.com/szaghi/adam

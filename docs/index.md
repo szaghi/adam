@@ -163,7 +163,7 @@ Open MPI 5.0.11, 2 ranks), not typed.
 | [PRISM](/applications/prism/) | Maxwell equations solver for electromagnetic and plasma (PIC) simulations |
 | RIPPLE (`src/app/ripple`) | Scalar advection, the application of the [build-your-own tutorial](/tutorials/build-your-own/core) |
 
-NASTO, CHASE and PATCH are in the source tree but unmaintained, and not documented on this site. ASCOT is the
+NASTO and CHASE are in the source tree but unmaintained, and not documented on this site. ASCOT is the
 slice-file converter ([cookbook IO](/cookbook/io)). The [concepts](/concepts/architecture) explain the realm, the
 forest and the library objects.
 
