@@ -7,7 +7,7 @@
 ## Case and scope
 
 Two cases run the PIC path of the production runs: TSC particle weighting, the charge-conserving current
-`esirkepov_Q10` with the coherent gather, the t0 FLAIL solves of $\mathbf D$ and $\mathbf B$, FD6, SSP (5,4), two
+`esirkepov_Q10` with the coherent gather, the t0 ELISHA solves of $\mathbf D$ and $\mathbf B$, FD6, SSP (5,4), two
 macroparticles per cell per species, a fixed seed and no pairing.
 
 - `pic-periodic`: a uniform plasma periodic on every face, with a plane wave of one box length. It exercises the
@@ -36,7 +36,7 @@ $t\,\omega_{pe} = 32$ with three probe planes, the same input matches the exact 
 | Model | `physical_model = PIC`, electrons and ions, Maxwellian ($T_e = 30000$ K, $T_i = 300$ K), density $5.663678\cdot10^{31}$ m⁻³ | [particle-in-cell](../pic#particles) |
 | Weighting | TSC charge; conserving current `esirkepov_Q10`; field gather `esirkepov_Q10` (coherent) | `deposit_matched_current`, [`adam_prism_cpu_object.F90`](https://github.com/szaghi/adam/blob/develop/src/app/prism/cpu/adam_prism_cpu_object.F90); [`adam_prism_fnl_pic_conserving_object.F90`](https://github.com/szaghi/adam/blob/develop/src/app/prism/fnl/adam_prism_fnl_pic_conserving_object.F90); [charge-conserving currents](../pic#charge-conserving-currents) |
 | Particle faces | periodic → fold and end-of-step wrap; other kinds → legacy | [`adam_prism_pic_bc_object.F90`](https://github.com/szaghi/adam/blob/develop/src/app/prism/common/adam_prism_pic_bc_object.F90) |
-| t0 fields | FLAIL solves of $\phi$ and $\mathbf A$; closure `grounded` (`pic-periodic`), `isolated` (`pic-slab-pulse`) | [the fields at t0](../pic#the-fields-at-t0) |
+| t0 fields | ELISHA solves of $\phi$ and $\mathbf A$; closure `grounded` (`pic-periodic`), `isolated` (`pic-slab-pulse`) | [the fields at t0](../pic#the-fields-at-t0) |
 | Time | SSP Runge–Kutta (5,4); CFL 0.5 (`pic-periodic`), 0.25 (`pic-slab-pulse`: at CFL 0.5 $\omega_{\max}\Delta t \approx 0.07$ hits the plasma-frequency limit) | [`adam_prism_plasma_frequencies_object.F90`](https://github.com/szaghi/adam/blob/develop/src/app/prism/common/adam_prism_plasma_frequencies_object.F90) |
 | Diagnostic | `charge_conservation_save = 1`: `Q_deposition_error`, `dQ_num_net` per step | [charge conservation diagnostic](../pic#charge-conservation-diagnostic) |
 

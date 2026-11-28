@@ -61,11 +61,11 @@ The far-wave layer and the perfectly matched layer, on uniform and refined grids
 
 ## Elliptic solves and particles
 
-The $t = 0$ fields of the initial charge and current by FLAIL solves, and the particle-in-cell path of the production runs.
+The $t = 0$ fields of the initial charge and current by ELISHA solves, and the particle-in-cell path of the production runs.
 
 <div class="adam-gallery adam-catalog">
 
-[<strong>t0 elliptic solves on FLAIL</strong><span>the fields of the initial charge and current at $t = 0$ by elliptic solves with PRISM's own operators, PEC and open boundaries</span><em>physics</em>](./t0-elliptic)
+[<strong>t0 elliptic solves on ELISHA</strong><span>the fields of the initial charge and current at $t = 0$ by elliptic solves with PRISM's own operators, PEC and open boundaries</span><em>physics</em>](./t0-elliptic)
 
 [<strong>PIC: periodic faces and the Fresnel slab</strong><span>the production PIC path on a periodic plasma and a Fresnel slab: the periodic current fold, charge conservation, the slab against the exact cold slab</span><em>physics</em>](./pic)
 
@@ -100,7 +100,7 @@ The pages in the order the capabilities were implemented, with the issues that b
 | [#31](https://github.com/szaghi/adam/issues/31), [#58](https://github.com/szaghi/adam/issues/58), [#95](https://github.com/szaghi/adam/issues/95) (P5.1) | [Absorbing layers on AMR](./absorbing-layers-amr) | `rmf-fwl`, `rmf-fwl-amr`, `rmf-pml-amr` (digests) |
 | [#145](https://github.com/szaghi/adam/issues/145) | [PML reflection at normal incidence](./pml-reflection) | `src/tests/prism/verification/pml-reflection/sweep.sh` (16 runs; a measurement, not a leg) |
 | [#11](https://github.com/szaghi/adam/issues/11), [#55](https://github.com/szaghi/adam/issues/55), [#56](https://github.com/szaghi/adam/issues/56), [#57](https://github.com/szaghi/adam/issues/57), [#61](https://github.com/szaghi/adam/issues/61), [#84](https://github.com/szaghi/adam/issues/84), [#111](https://github.com/szaghi/adam/issues/111) | [Input validation and refusals](./refusals) | `refusals.sh` (24 legs); `rmf-hyperbolic` (digest, `nv = 11`) |
-| [#84](https://github.com/szaghi/adam/issues/84) (E3b, E3c) | [t0 elliptic solves on FLAIL](./t0-elliptic) | `rmf-pec-t0`, `rmf-open-t0`, `pic-pec-t0`, `pic-open-t0` (`check.sh` each) |
+| [#84](https://github.com/szaghi/adam/issues/84) (E3b, E3c) | [t0 elliptic solves on ELISHA](./t0-elliptic) | `rmf-pec-t0`, `rmf-open-t0`, `pic-pec-t0`, `pic-open-t0` (`check.sh` each) |
 | [#111](https://github.com/szaghi/adam/issues/111), [#112](https://github.com/szaghi/adam/issues/112) | [PIC: periodic faces and the Fresnel slab](./pic) | `pic-periodic`, `pic-slab-pulse` (`pic_check.sh` legs) |
 | — | [Slices output](./slices) | `slices/check.sh` (oracle, decomposition, adimensional, `--convergence`, input) |
 

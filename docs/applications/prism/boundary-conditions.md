@@ -51,5 +51,5 @@ The particles' closure at a face follows its field kind: a periodic face wraps t
 the legacy closure, where a particle leaving the domain stops the run ([PIC](./pic#particle-boundaries)).
 
 When adding a face kind, update the three `select case`s that see it: the field parser (`adam_prism_bc_object`), the
-elliptic map (`build_elliptic_bc_types`) and the FLAIL map (`solve_time_zero`); and the particle closure
+elliptic map (`build_elliptic_bc_types`) and the ELISHA map (`solve_time_zero`); and the particle closure
 (`adam_prism_pic_bc_object`), whose map is total.

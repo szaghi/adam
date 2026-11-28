@@ -136,7 +136,7 @@ inter-realm seam on the committed state before it measures. Worked cases:
 ## t0 elliptic solves
 
 When the initial state has a charge or a current, PRISM solves for the fields they generate before the first step
-(`impose_pic_fields_time_zero`), with FLAIL, the library's elliptic solver
+(`impose_pic_fields_time_zero`), with ELISHA, the elliptic solver library (through `adam_elliptic_object`, #136)
 ([#84](https://github.com/szaghi/adam/issues/84)):
 
 - **Electric field** (PIC models, `[PIC] electric_field_elliptic_initialization`, default on):
@@ -158,7 +158,7 @@ branch at $\theta = \pi$, which the solver drops exactly. The face kinds come fr
 
 On a singular problem (no Dirichlet face) the mean of the forcing is removed per component; for $\mathbf A$ that mean is
 the uniform current, which by periodicity carries no magnetostatic field. A refined grid is refused at the solve (the
-wide operator across a 2:1 face is not defined), and so is `fdv_order = 10` (FLAIL accepts 2 to 8).
+wide operator across a 2:1 face is not defined), and so is `fdv_order = 10` (ELISHA accepts 2 to 8).
 
 **Mean fields between PEC walls (`[PIC] elliptic_initialization_closure`).** With one axis $n$ closed by PEC faces and
 the others periodic (or null), the transverse mean ($k_\perp = 0$) of the fields is a 1-D problem, and the PEC cavity

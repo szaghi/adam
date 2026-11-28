@@ -12,7 +12,7 @@ src/app/prism/
 │   ├── adam_prism_parameters.F90                # Physical constants and eigenvector matrices
 │   ├── adam_prism_physics_object.F90            # Physical model, variable counts, eigenvectors
 │   ├── adam_prism_numerics_object.F90           # Temporal and spatial scheme selection
-│   ├── adam_prism_common_object.F90             # prism_common_object base type (t0 elliptic solves on FLAIL)
+│   ├── adam_prism_common_object.F90             # prism_common_object base type (t0 elliptic solves on ELISHA)
 │   ├── adam_prism_bc_object.F90                 # Boundary conditions handler
 │   ├── adam_prism_ic_object.F90                 # Initial conditions handler
 │   ├── adam_prism_rk_bc_object.F90              # RK sub-stepping for boundary conditions

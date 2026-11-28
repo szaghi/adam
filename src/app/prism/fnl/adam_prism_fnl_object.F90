@@ -12,7 +12,6 @@ use :: adam_prism_common_library
 ! PRISM FNL modules
 use :: adam_prism_fnl_library
 #ifdef _CUFFT
-use :: adam_fnl_poisson_fft_object, only : poisson_fft_fnl_object
 #endif
 ! third party modules
 use :: adam_ini_library, only : ini_check, ini_get
@@ -745,9 +744,9 @@ contains
    endif
 
 #ifdef _CUFFT
-   ! FLAIL's FFT solver on cuFFT for the t0 elliptic solves (issue #84, E3b); without cuFFT (the AMD build) FLAIL sets up
-   ! the host solver (FFTW)
-   allocate(poisson_fft_fnl_object :: self%flail%fft)
+   ! ELISHA's spectral solver on cuFFT for the t0 elliptic solves (issues #84 E3b, #136); without cuFFT (the AMD build)
+   ! the adapter sets up the host solver (FFTW)
+   call self%elliptic%use_device_backend(spectral_only=.true.)
 #endif
    call self%field_fnl%initialize(grid=self%adam%grid, field=self%adam%field, maps=self%adam%maps, verbose=.true.)
    call self%ib_fnl%initialize(grid=self%adam%grid, field=self%adam%field, ib=self%ib)

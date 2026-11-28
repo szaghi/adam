@@ -72,6 +72,7 @@ type :: elliptic_object
       procedure, pass(self) :: diagnostics        !< The diagnostics of the last setup and solve.
       procedure, pass(self) :: is_multigrid       !< True when the setup chose the hierarchical (multigrid) solver.
       procedure, pass(self) :: iterations         !< Iterations of the last solve.
+      procedure, pass(self) :: release            !< Free the solver, keep the context and the backend.
       procedure, pass(self) :: setup              !< Set the solver up for the current grid.
       procedure, pass(self) :: solve              !< Solve for phi from one variable of q.
       procedure, pass(self) :: solve_packed       !< Solve for phi from the packed interior source.
@@ -132,6 +133,15 @@ contains
    d = self%solver%diagnostics()
    iterations = d%iterations
    endfunction iterations
+
+   subroutine release(self)
+   !< Free the solver and the mesh (plans, global arrays) and keep the communication context and the backend molds: a
+   !< later `setup` builds the solver on the same backend (PRISM's t0 solves).
+   class(elliptic_object), intent(inout) :: self !< The adapter.
+
+   call self%solver%destroy
+   call self%mesh%destroy
+   endsubroutine release
 
    subroutine setup(self, grid, field, isolated, path, option_name, bc, dg_order, root_cells, tolerance, max_iterations)
    !< Build the mesh from the grid and the field and set the solver up for it; call it on the initial grid and after

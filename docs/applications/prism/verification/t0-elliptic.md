@@ -1,4 +1,4 @@
-# t0 elliptic solves on FLAIL
+# t0 elliptic solves on ELISHA
 
 | Cases | Issues | Type | Backends | Figure | Regression |
 |---|---|---|---|---|---|
@@ -7,7 +7,7 @@
 ## Case and scope
 
 At $t = 0$ PRISM builds the electric field of the initial charge and the magnetic field of the initial current by
-elliptic solves on FLAIL, with PRISM's own discrete operators ([numerics](../numerics#t0-elliptic-solves)):
+elliptic solves on ELISHA, with PRISM's own discrete operators ([numerics](../numerics#t0-elliptic-solves)):
 
 - electric: $D(G)\,\phi = -\rho/\varepsilon$, then $\mathbf D \leftarrow \mathbf D - \varepsilon\,G\phi$;
 - magnetic: $D(G)\,A_d = -\mu J_d$ for each component, then $\mathbf B \leftarrow \mathbf B + \nabla_h\times\mathbf A$.
@@ -18,11 +18,11 @@ kinds are covered:
 - **PEC** (E3b): the potential is odd about the faces, $A_d$ even about the faces normal to $d$ and odd about the
   others;
 - **exact/open**, PRISM's `Neumann` (E3c): every ghost layer holds the continuum free-space potential of the source,
-  $-\sum f\,dV/(4\pi r)$ (`FLAIL_BC_FREE_GHOSTS`), summed on rank 0 over the gathered source.
+  $-\sum f\,dV/(4\pi r)$ (`ELISHA_BC_FREE_GHOSTS`), summed on rank 0 over the gathered source.
 
 What the cases catch:
 - a t0 field that does not satisfy the constraint it was solved for (Gauss's law, $\nabla\cdot\mathbf B = 0$);
-- a fall-back to the legacy smoother: the log must report every FLAIL solve;
+- a fall-back to the legacy smoother: the log must report every ELISHA solve;
 - a t0 field that depends on the rank count: the legacy smoother summed the free-space potential over each rank's own
   blocks.
 
@@ -37,7 +37,7 @@ The oracle measures the residual after removing it.
 |---|---|---|
 | Equations | Maxwell, SI (`rmf-*`, 4 rectangular coils carrying their current at t0, `time_delay = 0`); PIC (`pic-*`, a plasma box) | [models](../models#models); [the fields at t0](../pic#the-fields-at-t0) |
 | Space | centred finite differences of order 6, `ngc = 6` | [GIDEON](https://github.com/szaghi/GIDEON) (`gideon_fd_*_c`) |
-| t0 solve | FLAIL; PEC → `FLAIL_BC_DIRICHLET` ($\phi$, tangential $A$) or `FLAIL_BC_NEUMANN` (normal $A$); exact/open → `FLAIL_BC_FREE_GHOSTS` | `impose_pic_fields_time_zero`, `solve_time_zero`, [`adam_prism_common_object.F90`](https://github.com/szaghi/adam/blob/develop/src/app/prism/common/adam_prism_common_object.F90); [`adam_flail_object.F90`](https://github.com/szaghi/adam/blob/develop/src/lib/common/adam_flail_object.F90); [hazards](../hazards#elliptic-boundary-map) |
+| t0 solve | ELISHA; PEC → `ELISHA_BC_DIRICHLET` ($\phi$, tangential $A$) or `ELISHA_BC_NEUMANN` (normal $A$); exact/open → `ELISHA_BC_FREE_GHOSTS` | `impose_pic_fields_time_zero`, `solve_time_zero`, [`adam_prism_common_object.F90`](https://github.com/szaghi/adam/blob/develop/src/app/prism/common/adam_prism_common_object.F90); [`adam_flail_object.F90`](https://github.com/szaghi/adam/blob/develop/src/lib/common/adam_flail_object.F90); [hazards](../hazards#elliptic-boundary-map) |
 | PIC deposit | TSC, non-conserving current (the conserving CPU deposit is single-block, single-rank) | [particle-in-cell](../pic#deposition-and-gather) |
 | Time | SSP Runge–Kutta (5,4), CFL 0.5; the oracles read the step-0 checkpoint | — |
 
@@ -69,7 +69,7 @@ PRISM_EXE=$PWD/../../../../../exe/adam_prism_fnl ./check.sh        # FNL
 
 ## Results
 
-Each case asserts, at 1 and 2 ranks: the run exits 0; the log reports the expected number of `FLAIL t0 solve` lines
+Each case asserts, at 1 and 2 ranks: the run exits 0; the log reports the expected number of `elliptic t0 solve` lines
 (3 for the `rmf` cases, $A$ only; 4 for the `pic` cases, $\phi$ then $A$); the oracle below on the step-0 checkpoint;
 then the step-0 fields of the two rank counts agree.
 

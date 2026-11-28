@@ -41,9 +41,9 @@ for np in 1 2; do
    if ! ( cd "$wd" && timeout 600 mpirun -np "$np" "$EXE" > run.log 2>&1 ); then
       echo "FAIL [pic-pec-t0/$BACKEND/np$np] the run exited non-zero, see $wd/run.log"; fail=1; continue
    fi
-   n="$(grep -ac 'FLAIL t0 solve' "$wd/run.log" || true)"
+   n="$(grep -ac 'elliptic t0 solve' "$wd/run.log" || true)"
    if [[ "$n" -ne 4 ]]; then
-      echo "FAIL [pic-pec-t0/$BACKEND/np$np] expected 4 FLAIL t0 solves (D, then A x3), found $n"; fail=1
+      echo "FAIL [pic-pec-t0/$BACKEND/np$np] expected 4 elliptic t0 solves (D, then A x3), found $n"; fail=1
    fi
    "$PY" "$CHECK" gauss "$wd" "$BASE" || { echo "FAIL [pic-pec-t0/$BACKEND/np$np] Gauss law at t0"; fail=1; }
 done

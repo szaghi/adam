@@ -23,6 +23,9 @@ use :: adam_prism_particle_injection_object
 use :: adam_prism_probes_object
 use :: adam_prism_pml_stepper_object
 use :: adam_stepper_object, only : stepper_stored_fields, LAYOUT_V_FIRST
+use :: adam_elliptic_object, only : ELISHA_BC_DIRICHLET, ELISHA_BC_FREE_GHOSTS, ELISHA_BC_NEUMANN, ELISHA_BC_PERIODIC, &
+                                   ELISHA_BC_ZERO_GHOSTS, ELISHA_PATH_SPECTRAL
+use :: elisha, only : elisha_diagnostics_object
 use :: gideon, only : gideon_fd_curl_c, gideon_fd_d1_c, gideon_fv_curl_c
 use :: selah,               only : stepper
 use :: adam_prism_time_object
@@ -2043,10 +2046,10 @@ contains
       !< gather to rank 0.
       !<
       !< The face kinds, the legacy ghost rules (`apply_bc_elliptic_from_faces`): periodic stays periodic; PRISM's
-      !< Dirichlet writes zero into every ghost layer (`FLAIL_BC_ZERO_GHOSTS`); PEC reflects about the face, odd for the
-      !< potential and for a vector-potential component tangential to the face (`FLAIL_BC_DIRICHLET`), even for the
-      !< component normal to it (`FLAIL_BC_NEUMANN`); exact/open holds the free-space potential of the source,
-      !< -sum f dV / (4 pi r), in every ghost layer (`FLAIL_BC_FREE_GHOSTS`), summed over the whole domain (the legacy
+      !< Dirichlet writes zero into every ghost layer (`ELISHA_BC_ZERO_GHOSTS`); PEC reflects about the face, odd for the
+      !< potential and for a vector-potential component tangential to the face (`ELISHA_BC_DIRICHLET`), even for the
+      !< component normal to it (`ELISHA_BC_NEUMANN`); exact/open holds the free-space potential of the source,
+      !< -sum f dV / (4 pi r), in every ghost layer (`ELISHA_BC_FREE_GHOSTS`), summed over the whole domain (the legacy
       !< sum ran over the rank's own blocks, so the result depended on the rank count). A null axis takes the periodic
       !< kind: D(G) reads nothing along it. FLAIL drops the null modes of a singular problem itself (the mean and the
       !< checkerboard of the wide operator).
@@ -2055,7 +2058,8 @@ contains
       real(R8P),    intent(inout) :: phi(1:,1-self%ngc:,1-self%ngc:,1-self%ngc:,1:) !< Solution, ghosts filled.
       character(*), intent(in)    :: label    !< Field name, for the messages.
       real(R8P), allocatable      :: work(:,:,:,:) !< One component of the solution.
-      integer(I4P)                :: kinds(2,3)    !< FLAIL face kinds [lo/hi, axis].
+      integer(I4P)                :: kinds(2,3)    !< ELISHA face kinds [lo/hi, axis].
+      type(elisha_diagnostics_object) :: d         !< The solver's diagnostics.
       integer(I4P)                :: c, face       !< Counters.
 
       allocate(work(1-self%ngc:self%ni+self%ngc,1-self%ngc:self%nj+self%ngc,1-self%ngc:self%nk+self%ngc,1:self%nb))
@@ -2063,38 +2067,38 @@ contains
          do face=1, 6
             select case(elliptic_bc_type(face))
             case(ELL_BC_PERIODIC)
-               kinds(2-mod(face,2),(face+1)/2) = FLAIL_BC_PERIODIC
+               kinds(2-mod(face,2),(face+1)/2) = ELISHA_BC_PERIODIC
             case(ELL_BC_DIRICHLET)
-               kinds(2-mod(face,2),(face+1)/2) = FLAIL_BC_ZERO_GHOSTS
+               kinds(2-mod(face,2),(face+1)/2) = ELISHA_BC_ZERO_GHOSTS
             case(ELL_BC_PEC)
                if (ivar == VAR_BX .and. c == (face+1)/2) then
-                  kinds(2-mod(face,2),(face+1)/2) = FLAIL_BC_NEUMANN
+                  kinds(2-mod(face,2),(face+1)/2) = ELISHA_BC_NEUMANN
                else
-                  kinds(2-mod(face,2),(face+1)/2) = FLAIL_BC_DIRICHLET
+                  kinds(2-mod(face,2),(face+1)/2) = ELISHA_BC_DIRICHLET
                endif
             case(ELL_BC_EXACT_OPEN)
-               kinds(2-mod(face,2),(face+1)/2) = FLAIL_BC_FREE_GHOSTS
+               kinds(2-mod(face,2),(face+1)/2) = ELISHA_BC_FREE_GHOSTS
             case default
-               call mpih%error_stop(msg=': no FLAIL face kind for elliptic BC '//trim(str(elliptic_bc_type(face))))
+               call mpih%error_stop(msg=': no ELISHA face kind for elliptic BC '//trim(str(elliptic_bc_type(face))))
             endselect
          enddo
-         where (spread(self%adam%grid%null_xyz, 1, 2)) kinds = FLAIL_BC_PERIODIC
-         call self%flail%setup(grid=self%adam%grid, field=self%adam%field, isolated=.false., backend=FLAIL_BACKEND_FFT, &
-                               bc=kinds, dg_order=self%fdv_order)
+         where (spread(self%adam%grid%null_xyz, 1, 2)) kinds = ELISHA_BC_PERIODIC
+         call self%elliptic%setup(grid=self%adam%grid, field=self%adam%field, isolated=.false., path=ELISHA_PATH_SPECTRAL, &
+                                  bc=kinds, dg_order=self%fdv_order)
          work = 0._R8P
-         call self%flail%solve(field=self%adam%field, q=f, iv=c, factor=1._R8P, phi=work)
+         call self%elliptic%solve(field=self%adam%field, q=f, iv=c, factor=1._R8P, phi=work)
          phi(c,:,:,:,:) = work
          if (mpih%myrank == 0_I4P) then
-            if (self%flail%fft%pcg) then
-               call mpih%print_message('FLAIL t0 solve, '//label//' component '//trim(str(c,.true.))//': '// &
-                                       trim(str(self%flail%fft%iterations,.true.))//' CG iterations, residual '// &
-                                       trim(str(self%flail%fft%residual)))
+            d = self%elliptic%diagnostics()
+            if (d%pcg) then
+               call mpih%print_message('elliptic t0 solve, '//label//' component '//trim(str(c,.true.))//': '// &
+                                       trim(str(d%iterations,.true.))//' CG iterations, residual '//trim(str(d%residual)))
             else
-               call mpih%print_message('FLAIL t0 solve, '//label//' component '//trim(str(c,.true.))//': direct FFT')
+               call mpih%print_message('elliptic t0 solve, '//label//' component '//trim(str(c,.true.))//': direct FFT')
             endif
          endif
       enddo
-      call self%flail%fft%destroy ! the plans and the global arrays are not needed after t0
+      call self%elliptic%release ! the plans and the global arrays are not needed after t0
       endsubroutine solve_time_zero
 
       subroutine remove_singular_mean(f, mu)

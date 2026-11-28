@@ -165,7 +165,7 @@ device-path a plain field case does not:
 - **`pic-open-t0`**, **`rmf-open-t0`** — the same two solves with exact/open
   faces (PRISM's `Neumann`; [#84](https://github.com/szaghi/adam/issues/84)
   E3c): the ghosts hold the free-space potential of the source,
-  `-sum f dV / (4 pi r)`, summed by FLAIL over the whole domain. 64 blocks of 8³
+  `-sum f dV / (4 pi r)`, summed by ELISHA over the whole domain. 64 blocks of 8³
   (32³ cells) so that np 2 splits them 32/32 (with fewer blocks every block
   sits on rank 0 at t0 and np 2 tests nothing). `check.sh`: the t0 fields at
   np 1 and np 2 equal (the legacy smoother summed over each rank's blocks: its

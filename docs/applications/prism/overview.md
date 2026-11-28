@@ -17,7 +17,7 @@ charged macro-particles by a particle-in-cell (PIC) method, on CPUs (MPI + OpenM
 | Sources | Rectangular, circular, solenoid and helicon coils, DC or AC, with a smooth ramp; external rotating or uniform fields (acting on the particles) | [Initial conditions and sources](./initial-conditions) |
 | Boundaries | Extrapolation, Neumann, Dirichlet (zero), first-order Silver–Müller, PEC, periodic; perfectly matched layers (four formulations) and a far-wave damping layer | [Boundary conditions](./boundary-conditions), [Absorbing layers](./pml) |
 | Particles | Plasma (uniform, cylinder, slab, box) or a single test particle; Maxwellian or drift velocities; charge and current deposition from NGP to sixth order and Gaussian; charge-conserving currents with periodic faces; Runge–Kutta push | [Particle-in-cell](./pic) |
-| t0 fields | The electric field of the initial charge and the magnetic field of the initial current, solved by FLAIL with PRISM's own operator | [Numerical methods](./numerics#t0-elliptic-solves) |
+| t0 fields | The electric field of the initial charge and the magnetic field of the initial current, solved by ELISHA with PRISM's own operator | [Numerical methods](./numerics#t0-elliptic-solves) |
 | Input | One INI file per realm, every value checked, refusals at initialization | [Input reference](./input), [Hazards](./hazards) |
 | Output | XDMF + HDF5 field files (ParaView), restart files, slices, probes, residual, energy, divergence, RMS-field and charge-conservation histories | [Outputs](#outputs) |
 | Verification | Regression digests on both backends; oracle checks on AMR and inter-realm seams, the t0 solves, PIC, slices and the input refusals | [Verification](./verification/) |

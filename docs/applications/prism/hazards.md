@@ -80,16 +80,16 @@ Any other combination is fatal. The `[PML]` section itself is also checked at lo
 
 ## Elliptic boundary map
 
-The t0 solves ([numerics](./numerics#t0-elliptic-solves)) run on FLAIL's FFT solver with PRISM's own operator
+The t0 solves ([numerics](./numerics#t0-elliptic-solves)) run on ELISHA's spectral (FFT) solver with PRISM's own operator
 $\mathcal D(\mathcal G)$ of order `fdv_order`. Each face kind maps to an elliptic kind (`build_elliptic_bc_types`), then
-to a FLAIL face kind (`solve_time_zero`):
+to a ELISHA face kind (`solve_time_zero`):
 
-| `[bc_*] type` | Elliptic kind | FLAIL face kind |
+| `[bc_*] type` | Elliptic kind | ELISHA face kind |
 |---|---|---|
-| `periodic` | periodic | `FLAIL_BC_PERIODIC` |
-| `Dirichlet` | Dirichlet | `FLAIL_BC_ZERO_GHOSTS` (every ghost layer zero) |
-| `PEC` | PEC | `FLAIL_BC_DIRICHLET` (φ, tangential $\mathbf A$), `FLAIL_BC_NEUMANN` (normal $\mathbf A$) |
-| `Neumann`, `Silver_Muller` | exact/open | `FLAIL_BC_FREE_GHOSTS` (the free-space potential of the source in the ghosts, summed over the whole domain) |
+| `periodic` | periodic | `ELISHA_BC_PERIODIC` |
+| `Dirichlet` | Dirichlet | `ELISHA_BC_ZERO_GHOSTS` (every ghost layer zero) |
+| `PEC` | PEC | `ELISHA_BC_DIRICHLET` (φ, tangential $\mathbf A$), `ELISHA_BC_NEUMANN` (normal $\mathbf A$) |
+| `Neumann`, `Silver_Muller` | exact/open | `ELISHA_BC_FREE_GHOSTS` (the free-space potential of the source in the ghosts, summed over the whole domain) |
 | `extrapolation` | — | **fatal**, at the first t0 solve |
 
 The map is total, but it runs **only when a solve first touches the faces**. An input with an `extrapolation` face
@@ -115,7 +115,7 @@ periodic kind.
 | a PIC model on the staged path (2:1 faces, forests), any current model | the first staged step, both backends ([#137](https://github.com/szaghi/adam/issues/137)) |
 | `[PIC] current_weighting_model = conserving` with periodic faces and `current_conserving_solver = londrillo` or `esirkepov_tail_cleanup = .true.` | initialization, both backends ([PIC](./pic)) |
 | a refined grid that enters a t0 elliptic solve | the solve ([#84](https://github.com/szaghi/adam/issues/84) E7: the wide operator across 2:1 faces is not defined) |
-| `fdv_order = 10` with a t0 elliptic solve | the solve (FLAIL accepts 2, 4, 6, 8) |
+| `fdv_order = 10` with a t0 elliptic solve | the solve (ELISHA accepts 2, 4, 6, 8) |
 | an `extrapolation` face with a t0 elliptic solve | the solve ([above](#elliptic-boundary-map)) |
 
 Every refusal prints a message naming the combination. `src/tests/prism/regression/refusals.sh` keeps them refused,

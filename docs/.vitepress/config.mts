@@ -421,7 +421,7 @@ export default withMermaid({
                       text: 'Elliptic solves and particles',
                       collapsed: true,
                       items: [
-                        { text: 't0 elliptic solves on FLAIL', link: '/applications/prism/verification/t0-elliptic' },
+                        { text: 't0 elliptic solves', link: '/applications/prism/verification/t0-elliptic' },
                         { text: 'PIC: periodic faces and the Fresnel slab', link: '/applications/prism/verification/pic' },
                       ],
                     },

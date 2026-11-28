@@ -243,14 +243,14 @@ All cases use `fdv_order = 6`. The `rmf*`, `periodic-pulse-blocks` and `memory-s
 | `rmf-hyperbolic`       | single | — | fd | `rmf` with hyperbolic cleaning on D and B (`chi = 1`, damping `alpha = 1e9` 1/s): the GLM state layout, φ and ψ in slots 7 and 8, J in 9..11 ([#61](https://github.com/szaghi/adam/issues/61)). Its two init refusals (`hyperbolic` without constrained transport, `poisson`) are legs of `refusals.sh` |
 | `rmf-weno`             | single | — | weno | `rmf` on `scheme_space = weno` (`weno-u-5`): PRISM's WENO path (the Lax-Friedrichs split, the characteristic decomposition, the descaler); **CPU golden only**, FNL refuses `weno` at initialization ([#139](https://github.com/szaghi/adam/issues/139) S0) |
 | `periodic-pulse-blocks` | single | — | fd | a Gaussian pulse along +x in a box periodic on every face, 48³ cells as 64 blocks split 32/32 over the two ranks, 192 steps = one period: library periodicity across blocks and ranks |
-| `rmf-pec-t0`           | single | — | fd | the four `rmf` coils carrying their current at t0 inside PEC walls: FLAIL's t0 solves of A give a divergence-free B ([#84](https://github.com/szaghi/adam/issues/84) E3b); its `check.sh` asserts `max\|div B\| h / max\|B\| ≤ 1e-12` and np 1 = np 2 to 1e-12 |
+| `rmf-pec-t0`           | single | — | fd | the four `rmf` coils carrying their current at t0 inside PEC walls: the t0 solves of A (ELISHA) give a divergence-free B ([#84](https://github.com/szaghi/adam/issues/84) E3b); its `check.sh` asserts `max\|div B\| h / max\|B\| ≤ 1e-12` and np 1 = np 2 to 1e-12 |
 | `rmf-open-t0`          | single | — | fd | the same coils inside exact/open faces (`Neumann`): the free-space potential in the ghosts, summed on rank 0 ([#84](https://github.com/szaghi/adam/issues/84) E3c); same `check.sh` acceptance, away from the faces |
 | `pic-pec-t0`           | single | — | fd | the t0 electric field of a PIC plasma box between PEC walls: `div D = rho` up to the checkerboard mode ([#84](https://github.com/szaghi/adam/issues/84) E3b); `check.sh` bound `1e-12 max\|rho\|`, np 1 = np 2 |
 | `pic-open-t0`          | single | — | fd | the same plasma inside exact/open faces ([#84](https://github.com/szaghi/adam/issues/84) E3c); `check.sh` bound `1e-11 max\|rho\|` beyond 3 cells of the faces, np 1 = np 2 |
 
 #### PIC cases (`check.sh`-driven, goldens in `golden-check/`)
 
-Both run the production PIC path (TSC, conserving current `esirkepov_Q10` with the coherent gather, the t0 FLAIL solves,
+Both run the production PIC path (TSC, conserving current `esirkepov_Q10` with the coherent gather, the t0 elliptic solves (ELISHA),
 FD6, SSP(5,4), fixed seed) through the shared driver `pic_check.sh`, as legs: CPU np 1 on one block for the first 4
 steps, FNL np 1, and FNL np 2 on the same grid as 64 blocks. Every leg also asserts Gauss's law at t0 and charge
 conservation to round-off. Their goldens sit in `golden-check/`, not `golden/`, because `run.sh` runs every goldened case

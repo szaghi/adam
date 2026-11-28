@@ -55,7 +55,7 @@ features:
     link: /applications/prism/pic
     linkText: Particle-in-cell
   - icon: 🎯
-    title: t0 fields by FLAIL
+    title: t0 fields by ELISHA
     details: The electric field of the initial charge and the magnetic field of the initial current, solved with PRISM's own operator on PEC, open and periodic faces.
     link: /applications/prism/numerics#t0-elliptic-solves
     linkText: t0 elliptic solves
@@ -100,6 +100,6 @@ shorter checkpoint period) and `docs/scripts/make_gallery.py`; the figure by `sr
 
 The [verification catalog](./verification/) groups the oracle checks by capability: the fields on uniform and refined
 grids (uniform-grid identities, the FV reflux, the 2:1 seam divergence, quadtrees), forests of realms (inter-realm
-seams), absorbing layers on AMR, the t0 solves on FLAIL and PIC with periodic faces and the Fresnel slab, input
+seams), absorbing layers on AMR, the t0 solves on ELISHA and PIC with periodic faces and the Fresnel slab, input
 refusals and slices. Analytic
 oracles for the field physics are open ([#106](https://github.com/szaghi/adam/issues/106)).

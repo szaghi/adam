@@ -4,8 +4,9 @@
 uniform grids, periodic, with face kinds or isolated (the lattice Green's function), and the hierarchical
 (multigrid-preconditioned FCG) solver for any 2:1 grid, with their device backends (cuFFT, OpenACC). ADAM's side is one
 module, `src/lib/common/adam_elliptic_object.F90` ([#136](https://github.com/szaghi/adam/issues/136), D1), on the
-pattern of the SELAH adapter (`adam_stepper_object`). It sits beside [FLAIL](./flail) until the applications move to
-it (#136 S3 FLUME, S4 PRISM) and FLAIL is deleted (S6). Applications will `use adam_elliptic_object`, never `elisha`.
+pattern of the SELAH adapter (`adam_stepper_object`), the realm component `elliptic`. FLUME's self-gravity and PRISM's
+t0 solves use it; FLAIL's library stays until #136 S6 deletes it. Applications `use adam_elliptic_object`, never
+`elisha`.
 
 ## What the adapter does
 
@@ -13,11 +14,11 @@ it (#136 S3 FLUME, S4 PRISM) and FLAIL is deleted (S6). Applications will `use a
 |---|---|---|
 | `setup(grid, field, isolated, path, option_name, bc, dg_order, root_cells, tolerance, max_iterations)` | builds `elisha_mesh_object` (`nijk`, `ngc`, the level-0 blocks `nint((emax-emin)/block_dxyz(:,0))` and spacing `cell_dxyz(:,0)`, `emin`, the periodic and null axes, this rank's `field%coordinates`), then `elisha_solver_object%setup` | call it on the initial grid and after every regrid; `path` is `ELISHA_PATH_AUTO`, `_SPECTRAL` or `_HIERARCHICAL` (FLAIL's `auto`, `fft`, `multigrid`) |
 | `solve(field, q, iv, factor, phi, energy, ghost)` | packs `q(iv,1:ni,1:nj,1:nk,b)` block-major (`i` fastest), then `solve_packed` | phi gets every ghost layer |
-| `solve_packed(field, buf, factor, phi, energy, ghost)` | `solve_packed` | FLUME's FNL path will pack the density on the device (S3) |
-| `is_multigrid()`, `iterations()`, `diagnostics()` | `is_hierarchical()`, `diagnostics()` | PRISM's t0 log will read `pcg`, `iterations`, `residual` (S4) |
+| `solve_packed(field, buf, factor, phi, energy, ghost)` | `solve_packed` | FLUME's FNL path packs the density on the device |
+| `is_multigrid()`, `iterations()`, `diagnostics()` | `is_hierarchical()`, `diagnostics()` | PRISM's t0 log reads `pcg`, `iterations`, `residual` |
 | `boundary_faces(kinds, dir, x)` | `boundary_faces` | the faces whose values `ghost` holds (hierarchical path) |
 | `use_device_backend(spectral_only)` | the molds `elisha_spectral_solver_cufft_object`, `elisha_hierarchical_solver_oac_object` | FNL builds with `_CUFFT` only; without it the call stops |
-| `destroy()` | `destroy` | |
+| `release()`, `destroy()` | `destroy` | `release` keeps the communicator and the backend (PRISM after its t0 solves) |
 
 The boundary kinds are ELISHA's (`ELISHA_BC_PERIODIC`, `_DIRICHLET`, `_NEUMANN`, `_DIRICHLET_GHOST`, `_ZERO_GHOSTS`,
 `_FREE_GHOSTS`, the same values as FLAIL's), re-exported with `ELISHA_PATH_*` and `MG_SEAM_GHOST_SCALE`.
