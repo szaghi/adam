@@ -23,7 +23,10 @@ paths, the boundary values, the fixed options) with `test_elliptic_adapter` (mod
 `test-elliptic-adapter-fnl-nvf`), and FLUME's own results with the self-gravity runs of this section.
 
 The findings below were measured on ADAM's former drivers (`test_poisson_*`, `poisson.sh`), on the solvers ELISHA now
-holds unchanged; they stay here as the record.
+holds unchanged; they stay here as the record. Their iteration counts are FLAIL's V-cycle's: since #136 S9 FLUME runs
+ELISHA's symmetric V-cycle, whose preconditioner is symmetric on AMR too ([the elliptic adapter](/developer/elliptic));
+ELISHA measures 19-35 % fewer FCG iterations with it on AMR grids, and uniform grids are unchanged. FLUME's AMR runs
+moved below the FCG tolerance: 1e-14 to 2e-11 of the fields' maxima after 20 steps (medooza job 1370782).
 
 ## Findings
 

@@ -25,13 +25,22 @@ The boundary kinds are ELISHA's (`ELISHA_BC_PERIODIC`, `_DIRICHLET`, `_NEUMANN`,
 ## The options it fixes (D9)
 
 ADAM tracks ELISHA's head with no lock, and ELISHA's defaults moved once (v0.1.2: the symmetric V-cycle, the device
-assembly). `setup` therefore always passes the V-cycle (`ELISHA_VCYCLE_ADAM`), the assembly (`ELISHA_ASSEMBLY_HOST`)
-and the level operators (`ELISHA_OPERATOR_CSR`, on OpenACC too): the settings under which ELISHA is bitwise FLAIL's.
-ELISHA's OpenACC default, the stencil form of the level operators (10-15 % faster per its notes), differs from FLAIL
-FNL at round-off on AMR (1e-16 to 2e-15 in phi; CSR bitwise, medooza jobs 1370720, 1370721): adopting it is a results
-change, like the symmetric V-cycle and the device assembly.
-Changing one is a results change with its own golden refresh (#136 S9, S10). `test_elliptic_adapter` checks that
-ELISHA's own default V-cycle gives a different result on AMR, so a rename or a moved default fails the test first.
+assembly). `setup` therefore always passes the V-cycle, the assembly (`ELISHA_ASSEMBLY_HOST`) and the level operators
+(`ELISHA_OPERATOR_CSR`, on OpenACC too).
+
+- **V-cycle: `ELISHA_VCYCLE_SYMMETRIC` since #136 S9.** Until then the adapter passed FLAIL's, `ELISHA_VCYCLE_ADAM`,
+  bitwise FLAIL: it never applies the adjoint of the 2:1 seam coupling on the way down, so on AMR its preconditioner
+  is not symmetric and FCG can stall (ELISHA's E1c case: 200 iterations at residual 0.12, 15 with the symmetric one).
+  Uniform grids have no seam and are unchanged; the AMR self-gravity goldens were refreshed with S9.
+- **Assembly: the host's.** ELISHA's OpenACC default assembles the right-hand side and the fill of phi on the device,
+  a round-off change (#136 S10).
+- **Level operators: CSR.** ELISHA's OpenACC default, the stencil form (10-15 % faster per its notes), differs from
+  FLAIL FNL at round-off on AMR (1e-16 to 2e-15 in phi; CSR bitwise, medooza jobs 1370720, 1370721;
+  [ELISHA#3](https://github.com/szaghi/ELISHA/issues/3)).
+
+Changing one is a results change with its own golden refresh. `test_elliptic_adapter` checks that the adapter equals
+ELISHA set up with these options bit for bit, and that FLAIL's V-cycle gives a different result on AMR, so a rename or
+a change of an option's meaning fails the test first.
 
 ## Errors and non-convergence (D3, D11)
 
@@ -51,9 +60,9 @@ verification (exactness, orders, face kinds, the James step, scaling) is ELISHA'
 ## Performance
 
 The applications' time with ELISHA against FLAIL (develop a9ddd29a), medooza, one node used exclusively, whole-run
-wall time, the two executables interleaved (#136 S7). The adapter pins FLAIL's V-cycle, the host assembly and the CSR
-level operators (D9), so the solves do the same arithmetic as FLAIL's; ELISHA's speedups that change results (the
-stencil level operators on OpenACC, the device assembly) are not taken.
+wall time, the two executables interleaved (#136 S7). Measured before S9, with the adapter pinning FLAIL's V-cycle, the
+host assembly and the CSR level operators (D9), so the solves did the same arithmetic as FLAIL's; ELISHA's speedups
+that change results (the stencil level operators on OpenACC, the device assembly) are not taken.
 
 CPU (gfortran 16.2, Open MPI 5.0.11; job 1370746, 3 runs each, mean in s). FLUME's cases are the regression inputs
 with `it_max` and `time_max` times 10 (x10); PRISM's are the regression inputs as they are (the t0 solves, then 10
@@ -90,6 +99,20 @@ cases included):
 The FLUME multigrid run is 34 % faster on the A30 with the same results: ELISHA keeps the V-cycle's root on the device
 (its audit C4, bitwise; FLAIL went through the host at every V-cycle), which the adapter takes because it changes no
 result. ELISHA measures 0.65-0.68 of FLAIL's time on its isolated AMR solve alone.
+
+**The symmetric V-cycle (#136 S9).** The same harness, S7's executables against S9's (jobs 1370779 CPU, 1370781
+A30, 3 runs each, mean in s): fewer FCG iterations on AMR make the multigrid runs faster.
+
+| Case | Backend | np | S7 (FLAIL's V-cycle) | S9 (symmetric) |
+|---|---|---|---|---|
+| FLUME `selfgravity-star-amr`, x10 | CPU | 2 | 214.4 | 193.3 |
+| | CPU | 4 | 148.5 | 132.6 |
+| | A30 | 1 | 38.1 | 36.5 |
+| | A30 | 2 | 37.9 | 35.7 |
+| FLUME `selfgravity-amr-stage`, x10 | A30 | 1 | 15.4 | 13.8 |
+| | A30 | 2 | 21.7 | 19.3 |
+
+The short CPU runs of `selfgravity-amr-stage` and `baro-jeans-box` (4 to 13 s) differ within their run-to-run spread.
 
 The solvers' own timings and scaling (strong to 16 ranks, weak at 8, CPU and A30) are ELISHA's:
 [performance](https://szaghi.github.io/ELISHA/guide/performance).

@@ -11,8 +11,9 @@ program test_elliptic_adapter
 !< - the spectral and the hierarchical paths on the same problem (uniform grids: periodic, every face kind with
 !<   homogeneous values, isolated), equal to the hierarchical tolerance;
 !< - a regrid: the adapter set up again on the refined grid equals a fresh adapter, bit for bit.
-!< D9: ELISHA's own default V-cycle (symmetric) differs from the adapter's (ADAM's) on AMR: if ELISHA's defaults or names
-!< change again, this test fails before a golden does. D11: a solve capped at one FCG iteration warns and returns phi.
+!< D9: the adapter equals ELISHA set up with the options it pins (the symmetric V-cycle since #136 S9, CSR level
+!< operators, host assembly), bit for bit, and differs from FLAIL's V-cycle on AMR: if ELISHA's names or the meaning of
+!< an option change, this test fails before a golden does. D11: a solve capped at one FCG iteration warns and returns phi.
 !< D3 (a refused setup stops with ELISHA's code) is test_elliptic_adapter_xfail. The FNL build runs the same checks on
 !< the device backends (cuFFT, OpenACC).
 use :: adam_common_library,     only : realm_object
@@ -21,7 +22,8 @@ use :: adam_elliptic_object,    only : elliptic_object, ELISHA_BC_DIRICHLET, ELI
 use :: adam_mpih_global,        only : mpih
 use :: adam_parameters,         only : BC_PERIODIC, TO_BE_REFINED
 use :: adam_tree_node_object,   only : tree_node_object
-use :: elisha,                  only : elisha_diagnostics_object, elisha_solver_object, ELISHA_OK
+use :: elisha,                  only : elisha_diagnostics_object, elisha_solver_object, ELISHA_ASSEMBLY_HOST, ELISHA_OK, &
+                                       ELISHA_OPERATOR_CSR, ELISHA_VCYCLE_ADAM, ELISHA_VCYCLE_SYMMETRIC
 #ifdef _FNL
 use :: adam_fnl_device,         only : bind_device
 #endif
@@ -243,14 +245,14 @@ contains
    endsubroutine check_regrid
 
    subroutine check_d9_d11
-   !< D9: ELISHA's own default V-cycle differs from the adapter's (FLAIL's) on AMR. D11: a solve capped at one FCG
-   !< iteration warns and returns phi.
+   !< D9: the adapter equals ELISHA with the pinned options (symmetric V-cycle, CSR, host assembly) bit for bit, and
+   !< differs from FLAIL's V-cycle on AMR. D11: a solve capped at one FCG iteration warns and returns phi.
    type(realm_object)            :: realm  !< Realm.
    type(elliptic_object)         :: ell    !< The adapter.
-   type(elisha_solver_object)    :: own    !< ELISHA's solver with its own defaults.
+   type(elisha_solver_object)    :: own    !< ELISHA's solver set up here with explicit options.
    real(R8P), allocatable        :: q(:,:,:,:,:), phi_e(:,:,:,:), phi_o(:,:,:,:), buf(:) !< Fields, packed source.
-   real(R8P)                     :: diff   !< Max |phi_adapter - phi_default|.
-   integer(I4P)                  :: stat, b, i, j, k, c !< Status, counters.
+   real(R8P)                     :: diff   !< Max |phi_adapter - phi_own|.
+   integer(I4P)                  :: stat, b, i, j, k, c, v !< Status, counters, V-cycle.
    logical                       :: ok     !< Pass flag.
    type(elisha_diagnostics_object) :: diag !< Diagnostics.
 
@@ -267,23 +269,35 @@ contains
          c = c + 1 ; buf(c) = q(1,i,j,k,b)
       enddo ; enddo ; enddo
    enddo
-   if (allocated(ell%hierarchical_mold)) then ! the device backend: ELISHA's defaults (symmetric V-cycle, device assembly)
-      call own%setup(mesh=ell%mesh, comm=ell%comm, stat=stat, spectral_mold=ell%spectral_mold, &
-                     hierarchical_mold=ell%hierarchical_mold)
-   else
-      call own%setup(mesh=ell%mesh, comm=ell%comm, stat=stat) ! ELISHA's defaults: the symmetric V-cycle
-   endif
-   ok = stat == ELISHA_OK
-   call own%solve_packed(mesh=ell%mesh, buf=buf, factor=FACTOR, phi=phi_o, stat=stat)
-   ok = ok .and. stat == ELISHA_OK
-   diff = 0._R8P
-   if (size(phi_e) > 0) diff = maxval(abs(phi_e - phi_o))
-   call MPI_ALLREDUCE(MPI_IN_PLACE, diff, 1, MPI_REAL8, MPI_MAX, MPI_COMM_WORLD, ierr)
-   ok = ok .and. diff > 0._R8P
-   if (mpih%myrank == 0) print '(A)', '   D9, AMR 3-D: the adapter (ADAM V-cycle) vs ELISHA''s default (symmetric): '// &
-      '|diff| '//trim(str(diff, .true.))//' (must be > 0)'//merge('  PASS', '  FAIL', ok)
-   test_passed = test_passed .and. ok
-   call own%destroy
+   do v=1, 2 ! 1: the options the adapter pins, bit for bit; 2: FLAIL's V-cycle, which must differ
+      if (allocated(ell%hierarchical_mold)) then ! the device backend: the same molds as the adapter's
+         call own%setup(mesh=ell%mesh, comm=ell%comm, stat=stat, spectral_mold=ell%spectral_mold,               &
+                        hierarchical_mold=ell%hierarchical_mold, level_operator=ELISHA_OPERATOR_CSR,             &
+                        vcycle=merge(ELISHA_VCYCLE_SYMMETRIC, ELISHA_VCYCLE_ADAM, v == 1), assembly=ELISHA_ASSEMBLY_HOST)
+      else
+         call own%setup(mesh=ell%mesh, comm=ell%comm, stat=stat, level_operator=ELISHA_OPERATOR_CSR,           &
+                        vcycle=merge(ELISHA_VCYCLE_SYMMETRIC, ELISHA_VCYCLE_ADAM, v == 1), assembly=ELISHA_ASSEMBLY_HOST)
+      endif
+      ok = stat == ELISHA_OK
+      phi_o = SENTINEL
+      call own%solve_packed(mesh=ell%mesh, buf=buf, factor=FACTOR, phi=phi_o, stat=stat)
+      ok = ok .and. stat == ELISHA_OK
+      diff = 0._R8P
+      if (size(phi_e) > 0) diff = maxval(abs(phi_e - phi_o))
+      call MPI_ALLREDUCE(MPI_IN_PLACE, diff, 1, MPI_REAL8, MPI_MAX, MPI_COMM_WORLD, ierr)
+      call MPI_ALLREDUCE(MPI_IN_PLACE, ok, 1, MPI_LOGICAL, MPI_LAND, MPI_COMM_WORLD, ierr)
+      if (v == 1) then
+         ok = ok .and. diff == 0._R8P
+         if (mpih%myrank == 0) print '(A)', '   D9, AMR 3-D: the adapter vs ELISHA with the pinned options (symmetric, '// &
+            'CSR, host): |diff| '//trim(str(diff, .true.))//' (must be 0)'//merge('  PASS', '  FAIL', ok)
+      else
+         ok = ok .and. diff > 0._R8P
+         if (mpih%myrank == 0) print '(A)', '   D9, AMR 3-D: the adapter vs FLAIL''s V-cycle (ELISHA_VCYCLE_ADAM): '// &
+            '|diff| '//trim(str(diff, .true.))//' (must be > 0)'//merge('  PASS', '  FAIL', ok)
+      endif
+      test_passed = test_passed .and. ok
+      call own%destroy
+   enddo
    call ell%destroy
    ! D11: one FCG iteration at most: ELISHA_ERR_NOT_CONVERGED, a warning, phi delivered
    phi_e = SENTINEL

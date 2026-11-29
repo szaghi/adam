@@ -390,9 +390,11 @@ Use `-fbounds-check -fcheck=all` (GNU) or `-check all -traceback` (Intel) during
 
 ADAM tracks ELISHA's head (no lock), and ELISHA's defaults have changed once already (v0.1.2: the symmetric V-cycle,
 the device assembly). So the elliptic adapter (`adam_elliptic_object`) passes **every option that changes results**
-explicitly: `vcycle=ELISHA_VCYCLE_ADAM`, `assembly=ELISHA_ASSEMBLY_HOST`, `level_operator=ELISHA_OPERATOR_CSR` (on
-OpenACC too: ELISHA's stencil default there is not bitwise FLAIL FNL's on AMR, medooza jobs 1370720/1370721). Changing one of them is a results change with a golden refresh (#136 S9, S10), never a side effect
-of `fobis fetch --update`; `test_elliptic_adapter` fails if ELISHA's names or defaults move under it.
+explicitly: `vcycle=ELISHA_VCYCLE_SYMMETRIC` (since #136 S9; FLAIL's `ELISHA_VCYCLE_ADAM` before, whose preconditioner
+was not symmetric on AMR), `assembly=ELISHA_ASSEMBLY_HOST`, `level_operator=ELISHA_OPERATOR_CSR` (on OpenACC too:
+ELISHA's stencil default there is not bitwise FLAIL FNL's on AMR, medooza jobs 1370720/1370721, szaghi/ELISHA#3).
+Changing one of them is a results change with a golden refresh (#136 S9, S10), never a side effect of
+`fobis fetch --update`; `test_elliptic_adapter` fails if ELISHA's names or the meaning of an option move under it.
 
 ### Build System
 - **FoBiS** (Fortran Building System): Manages complex multi-backend builds
