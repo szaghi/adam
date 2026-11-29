@@ -797,8 +797,8 @@ contains
    if (allocated(self%local_map_bc_crown)) deallocate(self%local_map_bc_crown)
    if (allocated(self%local_map_bc_face).or.allocated(self%local_map_bc_edge).or.allocated(self%local_map_bc_corner)) then
       ! issue #146: no row for a ghost cell beyond a null axis (`[grid] null_x/y/z`): no flux crosses that axis and no
-      ! kernel reads those ghosts, and on a 2-D block they were 21x the boundary rows of the other faces, refilled at
-      ! every stage; the cells keep whatever they held
+      ! result depends on those ghosts (a few kernels read them with weight 0), and on a 2-D block they were 21x the
+      ! boundary rows of the other faces, refilled at every stage; the cells keep whatever (finite) values they held
       nijk = [grid%ni, grid%nj, grid%nk]
       c = 0
       if (allocated(self%local_map_bc_face  )) c = c + bc_cells_number(local_map_bc=self%local_map_bc_face,   &

@@ -1096,6 +1096,10 @@ them; `compute_conservation` every step is `[diagnostics] conservation_history_s
   3-D step's. On a null axis each block's two z faces are domain faces, so the `ngc` z ghost layers of every block (8/9
   of a stored 2-D block at `ngc` 4) are boundary rows, refilled at every stage: the null-axis ghosts cost the 2-D step
   time as well as memory (issue draft `issue-step-memory-ceiling.md`, which carries both).
+  **Fixed for the time ([#146](https://github.com/szaghi/adam/issues/146) step 01, 2026-11-29):** no boundary row for a
+  ghost cell beyond a null axis. 1a on 4 A30 (restart at step 34672, 3 interleaved pairs, job 1370844): 0.2158 ->
+  0.0815 s per step, g 209 -> 79 ns per cell-step: a 2-D cell now costs 0.63 3-D cells. The null-axis ghosts are
+  still stored.
 - **H3** (leg 2, FNL: T(R)/T(F) - 1 is dominated by the regrid host round trip; on the CPU it stays a few percent).
   **Confirmed, with a correction of what the round trip is.** On 4 A30, T(2b)/T(2c) - 1 = 38 %, and all of it is
   outside the steps (2b's steps 42.03 s, 2c's 41.94 s per 110 steps): the regrid, which runs on the host (the state
@@ -1424,6 +1428,27 @@ copy per rank count of 2a); the step's dumps are 0.5-6.6 GB.
 The ceiling is then ~1.6 M cells per A30 today (realm C full; at 1.03 M it is 63 % full), ~3.6 M with a split
 proportional to the cells, ~30 M with both fixed. (The ~34 GB of the plan's memory note for 1a was the WENO-9, ngc 5
 estimate; at WENO-7 1a's blocks take ~23 GB over the 4 A30.)
+
+**Since [#146](https://github.com/szaghi/adam/issues/146) (2026-11-29)**, cause 2 is fixed, and so is the budget's
+count of the face fluxes:
+- The forest gives each realm a share in proportion to the cells a block stores: A 0.058, B 0.198, C 0.744.
+- FLUME counts the face fluxes at their own size: 64 -> 51 fields per block on the step.
+
+**The step at m 32 (16.5 M cells) runs on one node of 4 A30** (job 1370860): capacity per rank A 82, B 82, C 80
+blocks (64 used), 0.266 s per step, g 64 ns per cell-step (one run). Before, C got 29 blocks per rank and the run
+stopped at start-up. Cause 1, the null-axis ghosts, is still stored (the #146 plan).
+
+The pool now fills the 0.85, which shows a cost of the FNL layout. The device arrays are `(b, i, j, k, v)`, so the
+capacity is the leading dimension, and the step cost grows with the unused capacity. On 1a (job 1370870, 3 pairs),
+per 100 steps:
+
+| Capacity per rank (A, B, C) | Seconds per 100 steps |
+|---|---|
+| 1154, 385, 108 | 8.167 |
+| 295, 295, 295 (#146's default) | 8.380 |
+| 108, 108, 108 (`ADAM_MEMORY_FRACTION=0.31`) | 8.018 |
+
+A run that needs no headroom gains ~2-4 % by lowering `[amr] memory_fraction`.
 
 ### 9.3 Grind time and the efficiencies (`analyze.py`)
 
