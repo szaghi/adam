@@ -546,23 +546,28 @@ contains
    enddo
    endsubroutine compute_flux_difference_ib_dev
 
-   subroutine poison_ghosts_dev(ni, nj, nk, ngc, nv, blocks_number, q_gpu)
-   !< Set every ghost cell to a quiet NaN (verification instrument, `[diagnostics] ghost_poison`, issue #65).
+   subroutine poison_ghosts_dev(ni, nj, nk, ngc, nv, blocks_number, is_null, q_gpu)
+   !< Set every ghost cell a fill is responsible for to a quiet NaN (verification instrument, `[diagnostics]
+   !< ghost_poison`, issue #65): not those beyond a null axis, which no fill writes and no result depends on (#146).
    integer(I4P), intent(in)    :: ni, nj, nk, ngc                   !< Grid dimensions.
    integer(I4P), intent(in)    :: nv                                !< Variables number.
    integer(I4P), intent(in)    :: blocks_number                     !< Actual blocks number.
+   logical,      intent(in)    :: is_null(3)                        !< Null directions.
    real(R8P),    intent(inout) :: q_gpu(1:,1-ngc:,1-ngc:,1-ngc:,1:) !< Conservative variables.
    real(R8P)                   :: nan                               !< Quiet NaN.
+   logical                     :: nx, ny, nz                        !< Null directions, scalars for the kernel.
    integer(I4P)                :: b, i, j, k, v                     !< Counters.
 
    nan = transfer(int(z'7FF8000000000000', I8P), nan)
-   !$acc parallel loop independent gang vector collapse(4) DEVICEVAR(q_gpu) firstprivate(ni,nj,nk,ngc,nv,nan)
-   !$omp OMPLOOP collapse(4) DEVICEPTR(q_gpu) firstprivate(ni,nj,nk,ngc,nv,nan)
+   nx = is_null(1) ; ny = is_null(2) ; nz = is_null(3)
+   !$acc parallel loop independent gang vector collapse(4) DEVICEVAR(q_gpu) firstprivate(ni,nj,nk,ngc,nv,nan,nx,ny,nz)
+   !$omp OMPLOOP collapse(4) DEVICEPTR(q_gpu) firstprivate(ni,nj,nk,ngc,nv,nan,nx,ny,nz)
    do k=1-ngc, nk+ngc
    do j=1-ngc, nj+ngc
    do i=1-ngc, ni+ngc
    do b=1, blocks_number
-      if (i < 1 .or. i > ni .or. j < 1 .or. j > nj .or. k < 1 .or. k > nk) then
+      if ((i < 1 .or. i > ni .or. j < 1 .or. j > nj .or. k < 1 .or. k > nk) .and.                                    &
+          .not.((nx .and. (i < 1 .or. i > ni)) .or. (ny .and. (j < 1 .or. j > nj)) .or. (nz .and. (k < 1 .or. k > nk)))) then
          !$acc loop seq
          do v=1, nv
             q_gpu(b,i,j,k,v) = nan

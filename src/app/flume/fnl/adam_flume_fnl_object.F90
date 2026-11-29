@@ -2588,7 +2588,7 @@ contains
       ! ghost_poison every ghost is NaN before the fill, so one the fill misses or reads too early shows (issue #65)
       if (self%diagnostics%ghost_poison) call poison_ghosts_dev(ni=self%ni, nj=self%nj, nk=self%nk, ngc=self%ngc,     &
                                                                nv=self%nv, blocks_number=self%blocks_number,          &
-                                                               q_gpu=self%q_gpu)
+                                                               is_null=self%adam%grid%null_xyz, q_gpu=self%q_gpu)
       if (present(realm)) call seam_fill_all(self=self, realm=realm)
       call self%update_ghost(q_gpu=self%q_gpu)
       call self%copy_gpu_cpu

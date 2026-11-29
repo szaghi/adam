@@ -255,6 +255,7 @@ type, extends(realm_object) :: flume_common_object
       procedure, pass(self), private :: initialize_riemann_scheme !< Check and set up the weno-riemann scheme.
       procedure, pass(self), private :: compute_mhd_derived !< Compute the MHD derived output fields of one block.
       procedure, pass(self), private :: compute_q_aux_host !< Compute the auxiliary variables of the host q.
+      procedure, pass(self), private :: fill_null_ghosts_host !< Fill the host q's ghosts beyond a null axis (output).
       procedure, pass(self), private :: io_initialize    !< Build the variables names.
 endtype flume_common_object
 
@@ -2062,6 +2063,7 @@ contains
    ijk(:,3) = [1-ngc, nk+ngc]
    nijk = [ijk(2,1)-ijk(1,1)+1, ijk(2,2)-ijk(1,2)+1, ijk(2,3)-ijk(1,3)+1]
    endassociate
+   if (with_ghost_) call self%fill_null_ghosts_host
    if (self%save_auxiliary_fields) call self%compute_q_aux_host
    with_derived = self%save_auxiliary_fields .and. .not.is_hydrodynamic(self%physics%model)
    if (with_derived) then
@@ -3278,6 +3280,40 @@ contains
       enddo
    enddo
    endsubroutine compute_mhd_derived
+
+   subroutine fill_null_ghosts_host(self)
+   !< Fill the ghost cells of the host `q` beyond a null axis with the cell at the face along that axis, for the HDF5
+   !< output written with its ghosts (issue #146). No boundary condition fills them since #146: no result depends on
+   !< them, and they would show stale values. This is what the extrapolation condition, every null face's, wrote there.
+   !< The axes are filled in order, so a ghost beyond two of them takes its in-plane ghost's value; a null axis' ghost
+   !< between two blocks takes the face cell, equal to the neighbour's along an axis no flux crosses.
+   class(flume_common_object), intent(inout) :: self !< The equation.
+   integer(I4P)                              :: b, g !< Counters.
+
+   if (.not.any(self%adam%grid%null_xyz)) return
+   associate(ngc=>self%ngc, ni=>self%ni, nj=>self%nj, nk=>self%nk, null=>self%adam%grid%null_xyz)
+   do b=1, self%blocks_number
+      do g=1, ngc
+         if (null(1)) then
+            self%q(:,1-g, :,:,b) = self%q(:,1, :,:,b)
+            self%q(:,ni+g,:,:,b) = self%q(:,ni,:,:,b)
+         endif
+      enddo
+      do g=1, ngc
+         if (null(2)) then
+            self%q(:,:,1-g, :,b) = self%q(:,:,1, :,b)
+            self%q(:,:,nj+g,:,b) = self%q(:,:,nj,:,b)
+         endif
+      enddo
+      do g=1, ngc
+         if (null(3)) then
+            self%q(:,:,:,1-g, b) = self%q(:,:,:,1, b)
+            self%q(:,:,:,nk+g,b) = self%q(:,:,:,nk,b)
+         endif
+      enddo
+   enddo
+   endassociate
+   endsubroutine fill_null_ghosts_host
 
    subroutine compute_q_aux_host(self)
    !< Compute the auxiliary variables of the host `q` on every cell, ghost cells included (output and AMR marking only:

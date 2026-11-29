@@ -2022,7 +2022,8 @@ contains
       ! saved ghosts (edges and corners included) are those the residual stencils read; with [diagnostics]
       ! ghost_poison every ghost is NaN before the fill, so one the fill misses or reads too early shows (issue #65)
       if (self%diagnostics%ghost_poison) call poison_ghosts(ni=self%ni, nj=self%nj, nk=self%nk, ngc=self%ngc,         &
-                                                           blocks_number=self%blocks_number, q=self%q)
+                                                           blocks_number=self%blocks_number,                    &
+                                                           is_null=self%adam%grid%null_xyz, q=self%q)
       if (present(realm)) call seam_fill_all(self=self, realm=realm)
       call self%update_ghost(q=self%q)
       if (self%time%is_to_save(cadence=self%io%it_save)) call self%save_xh5f(with_ghost=.true.)
@@ -3458,10 +3459,12 @@ contains
    !$omp end parallel do
    endsubroutine compute_gravity_correction_faces
 
-   subroutine poison_ghosts(ni, nj, nk, ngc, blocks_number, q)
-   !< Set every ghost cell to a quiet NaN (verification instrument, `[diagnostics] ghost_poison`, issue #65).
+   subroutine poison_ghosts(ni, nj, nk, ngc, blocks_number, is_null, q)
+   !< Set every ghost cell a fill is responsible for to a quiet NaN (verification instrument, `[diagnostics]
+   !< ghost_poison`, issue #65): not those beyond a null axis, which no fill writes and no result depends on (#146).
    integer(I4P), intent(in)    :: ni, nj, nk, ngc                 !< Grid dimensions.
    integer(I4P), intent(in)    :: blocks_number                   !< Actual blocks number.
+   logical,      intent(in)    :: is_null(3)                      !< Null directions.
    real(R8P),    intent(inout) :: q(1:,1-ngc:,1-ngc:,1-ngc:,1:)   !< Conservative variables.
    real(R8P)                   :: nan                             !< Quiet NaN.
    integer(I4P)                :: b, i, j, k                      !< Counters.
@@ -3471,6 +3474,8 @@ contains
       do k=1-ngc, nk+ngc
          do j=1-ngc, nj+ngc
             do i=1-ngc, ni+ngc
+               if ((is_null(1) .and. (i < 1 .or. i > ni)) .or. (is_null(2) .and. (j < 1 .or. j > nj)) .or. &
+                   (is_null(3) .and. (k < 1 .or. k > nk))) cycle
                if (i < 1 .or. i > ni .or. j < 1 .or. j > nj .or. k < 1 .or. k > nk) q(:,i,j,k,b) = nan
             enddo
          enddo
