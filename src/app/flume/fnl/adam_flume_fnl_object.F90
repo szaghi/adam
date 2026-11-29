@@ -1642,33 +1642,17 @@ contains
                                nv=self%nv, a=self%dq, a_gpu=self%dq_gpu, to_device=.false.)
    endsubroutine copy_gpu_cpu
 
-   subroutine copy_phi_gpu(self, bounded)
+   subroutine copy_phi_gpu(self)
    !< Copy the immersed solids distance function (computed on the host, the solids are static) to the device, transposed
-   !< from `(s, i, j, k, b)` to `(b, i, j, k, s)`; the staging buffer has the extent of the device array (issue #31).
-   !< `bounded` (the runtime regrid, issue #75) copies the blocks in use only.
-   class(flume_fnl_object), intent(inout)        :: self           !< The equation.
-   logical,                 intent(in), optional :: bounded        !< Copy the blocks in use only.
-   real(R8P), allocatable                        :: buf(:,:,:,:,:) !< Transposed staging buffer.
-   integer(I4P)                                  :: db(2,5)        !< Device bounds.
-   integer(I4P)                                  :: hb(2,5)        !< Host bounds.
+   !< from `(s, i, j, k, b)` to `(b, i, j, k, s)`: the blocks in use only (issue #118: the copy of the whole capacity `nb`
+   !< staged it through a host buffer of the capacity's size, touched every page of it, and read `phi` past the blocks in
+   !< use, which the host no longer initializes); no loop reads `phi_gpu` past `blocks_number`. The runtime regrid
+   !< (issue #75) used to be the only bounded copy.
+   class(flume_fnl_object), intent(inout) :: self !< The equation.
 
    if (self%ib%solids_number == 0_I4P) return
-   if (present(bounded)) then
-      if (bounded) then
-         call copy_blocks_transposed(blocks_number=self%blocks_number, ni=self%ni, nj=self%nj, nk=self%nk,      &
-                                     ngc=self%ngc, nv=self%ib%solids_number+1, a=self%ib%phi,                  &
-                                     a_gpu=self%ib_fnl%phi_gpu, to_device=.true.)
-         return
-      endif
-   endif
-   associate(ns=>self%ib%solids_number+1, nb=>self%nb, ngc=>self%ngc, ni=>self%ni, nj=>self%nj, nk=>self%nk)
-   db(1,:) = [1 , 1-ngc , 1-ngc , 1-ngc , 1 ]
-   db(2,:) = [nb, ni+ngc, nj+ngc, nk+ngc, ns]
-   hb(1,:) = [1 , 1-ngc , 1-ngc , 1-ngc , 1 ]
-   hb(2,:) = [ns, ni+ngc, nj+ngc, nk+ngc, nb]
-   allocate(buf(1:nb,1-ngc:ni+ngc,1-ngc:nj+ngc,1-ngc:nk+ngc,1:ns))
-   call dev_memcpy_to_device(bb=db, ij=[1,5], tb=hb, dst=self%ib_fnl%phi_gpu, src=self%ib%phi, buf=buf)
-   endassociate
+   call copy_blocks_transposed(blocks_number=self%blocks_number, ni=self%ni, nj=self%nj, nk=self%nk, ngc=self%ngc, &
+                               nv=self%ib%solids_number+1, a=self%ib%phi, a_gpu=self%ib_fnl%phi_gpu, to_device=.true.)
    endsubroutine copy_phi_gpu
 
    subroutine refresh_potential(self)
@@ -3731,7 +3715,7 @@ contains
                                  int(size(self%adam%tree%node_to_derefine, dim=1), I4P) / self%adam%tree%ratio
    call self%compute_phi
    call self%copy_cpu_gpu(bounded=.true.)
-   call self%copy_phi_gpu(bounded=.true.)
+   call self%copy_phi_gpu
    call self%refresh_potential ! the potential of the new grid (issue #81)
    call self%compute_sink_accelerations ! the gravity of the new grid at the sinks (issue #94)
    endsubroutine regrid_apply_forest

@@ -27,7 +27,7 @@ use :: adam_tree_node_object,         only : tree_node_object
 use :: adam_grid_object,              only : grid_object
 use :: adam_stepper_object,           only : stepper_stored_fields
 ! ADAM singleton objects
-use :: adam_ini_library, only : ini_check, ini_get
+use :: adam_ini_library, only : ini_check, ini_count_sections, ini_get
 use :: adam_mpih_global,              only : mpih
 ! FLUME modules
 use :: adam_flume_bc_object,          only : BC_WALL_ISOTHERMAL, BC_WALL_NOSLIP, flume_bc_object
@@ -1275,7 +1275,8 @@ contains
    !< `q_aux` (nv_aux), the three face fluxes (3 nv, counted as full block fields) and the Runge-Kutta stages
    !< (the SELAH stepper's registers, `stepper_stored_fields` nv, its residual register included, #132), plus the positivity limiter's cell factors (nv, q-shaped for the ghost exchange),
    !< the fourth-order gravity energy correction (1, every run, issue #73 M7-G2a), the equilibrium residual of the
-   !< well-balanced mode (nv, M7-G2b), the gravitational potential (1, issue #81) and the eddy viscosity (1, issue #119).
+   !< well-balanced mode (nv, M7-G2b), the gravitational potential (1, issue #81), the eddy viscosity (1, issue #119) and
+   !< the immersed solids' distance function (solids + 1, issue #118).
    !< Requires `physics`, `numerics` and `turbulence` initialized; parses `[runge_kutta]` into `ts` (its library parser).
    class(flume_common_object), intent(inout) :: self            !< The equation.
    type(file_ini),             intent(in)    :: file_parameters !< Simulation parameters ini file handler.
@@ -1283,6 +1284,7 @@ contains
    integer(I4P)                              :: stages_number   !< Runge-Kutta stage fields.
    integer(I4P)                              :: error           !< Error status.
    logical                                   :: ev, has_ev      !< A face's wall-model eddy viscosity, any face's.
+   integer(I4P)                              :: solids_number   !< Immersed solids (issue #118).
    integer(I4P)                              :: f               !< Face counter.
    character(len=8), parameter               :: BC_SECTIONS(6)=['bc_x_min', 'bc_x_max', 'bc_y_min', 'bc_y_max', 'bc_z_min', 'bc_z_max'] !< Face sections.
 
@@ -1304,6 +1306,11 @@ contains
    enddo
    if (self%turbulence%is_active .or. has_ev) fields_number = fields_number + 1_I4P
    if (self%numerics%is_hybrid) fields_number = fields_number + self%physics%nv ! the sensor, q-shaped for the ghost exchange (#119, T2)
+   ! the immersed solids' distance function `ib%phi` (solids + 1 fields, `ib_fnl%phi_gpu` on the device), read as
+   ! ib_object%load_from_file reads it (the IB is initialized after the budget): out of the budget, a large node's
+   ! capacity overcommitted the host by these fields (issue #118)
+   call ini_get(file_parameters, 'solids', 'number', solids_number, default=ini_count_sections(file_parameters, 'solid_'))
+   if (solids_number > 0_I4P) fields_number = fields_number + solids_number + 1_I4P
    endsubroutine compute_fields_number
 
    subroutine destroy_common(self)

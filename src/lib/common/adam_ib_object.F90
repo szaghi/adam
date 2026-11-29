@@ -178,7 +178,10 @@ contains
       ! the phi array is allocated with solids_number + 1 elements: in the last element there is the all-solids-summary, namely it
       ! contains the information if the cell is outside all IB solids or inside of at least one solid
       allocate(self%phi(1:solids_number+1, 1-ngc:ni+ngc, 1-ngc:nj+ngc, 1-ngc:nk+ngc, 1:nb))
-      self%phi = -1._R8P
+      ! the blocks in use only (issue #118): `nb` is the capacity of the blocks budget, which grows with the node's memory,
+      ! and assigning all of it touched every page; compute_phi fills every cell of the blocks in use (initialization,
+      ! restart, every regrid), and no loop reads past `blocks_number`
+      self%phi(:,:,:,:,1:field%blocks_number) = -1._R8P
    endif
    endassociate
 
