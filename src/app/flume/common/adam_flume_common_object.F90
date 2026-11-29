@@ -1272,7 +1272,9 @@ contains
    !< Compute the block-sized fields FLUME allocates per block, the `fields_number` of the blocks budget.
    !<
    !< Both backends allocate the same nb-sized arrays, on the host (CPU) or on the device (FNL): `q`, `dq` (2 nv),
-   !< `q_aux` (nv_aux), the three face fluxes (3 nv, counted as full block fields) and the Runge-Kutta stages
+   !< `q_aux` (nv_aux), the three face fluxes (nv each, at their own size: `(ni+1) nj nk` cells for x, no ghosts, so the
+   !< three count as `ceiling(nv x face cells / stored cells)` fields, #146; a 2-D block's are a tenth of one, counted as
+   !< three whole fields before) and the Runge-Kutta stages
    !< (the SELAH stepper's registers, `stepper_stored_fields` nv, its residual register included, #132), plus the positivity limiter's cell factors (nv, q-shaped for the ghost exchange),
    !< the fourth-order gravity energy correction (1, every run, issue #73 M7-G2a), the equilibrium residual of the
    !< well-balanced mode (nv, M7-G2b), the gravitational potential (1, issue #81), the eddy viscosity (1, issue #119) and
@@ -1286,6 +1288,9 @@ contains
    logical                                   :: ev, has_ev      !< A face's wall-model eddy viscosity, any face's.
    integer(I4P)                              :: solids_number   !< Immersed solids (issue #118).
    integer(I4P)                              :: f               !< Face counter.
+   integer(I4P)                              :: n(4)            !< [grid] ni, nj, nk, ngc.
+   real(R8P)                                 :: face_cells      !< Cells of the three face fluxes of a block.
+   real(R8P)                                 :: stored_cells    !< Cells a block-sized field stores, ghosts included.
    character(len=8), parameter               :: BC_SECTIONS(6)=['bc_x_min', 'bc_x_max', 'bc_y_min', 'bc_y_max', 'bc_z_min', 'bc_z_max'] !< Face sections.
 
    ! [runge_kutta] through the library parser, before ts%initialize (#80 P3: no app peek of a library section)
@@ -1293,7 +1298,16 @@ contains
    stages_number = stepper_stored_fields(scheme=self%ts%scheme)
    if (stages_number < 0_I4P) &
       call mpih%error_stop(msg=': unknown Runge-Kutta scheme "'//self%ts%scheme//'" in [runge_kutta].(scheme)')
-   fields_number = self%physics%nv * (2_I4P + 3_I4P + stages_number) + self%physics%nv_aux
+   ! the face fluxes at their own size (#146): the block sizes from [grid], read raw (the grid reads and checks them)
+   n = [16_I4P, 16_I4P, 16_I4P, 2_I4P]
+   call file_parameters%get(section_name='grid', option_name='ni',  val=n(1), error=error)
+   call file_parameters%get(section_name='grid', option_name='nj',  val=n(2), error=error)
+   call file_parameters%get(section_name='grid', option_name='nk',  val=n(3), error=error)
+   call file_parameters%get(section_name='grid', option_name='ngc', val=n(4), error=error)
+   face_cells = real(n(1) + 1, R8P) * n(2) * n(3) + real(n(1), R8P) * (n(2) + 1) * n(3) + real(n(1), R8P) * n(2) * (n(3) + 1)
+   stored_cells = real(n(1) + 2 * n(4), R8P) * (n(2) + 2 * n(4)) * (n(3) + 2 * n(4))
+   fields_number = self%physics%nv * (2_I4P + stages_number) + self%physics%nv_aux + &
+                   min(3_I4P * self%physics%nv, ceiling(self%physics%nv * face_cells / stored_cells, I4P))
    if (self%numerics%positivity_limiter == POSITIVITY_LIMITER_CELL) fields_number = fields_number + self%physics%nv
    fields_number = fields_number + 1_I4P
    if (self%physics%gravity%is_balanced) fields_number = fields_number + self%physics%nv
