@@ -732,6 +732,7 @@ contains
    integer(I4P)                             :: fec_bc_type            !< BC type.
    integer(I4P), allocatable                :: c_crown(:), c          !< Counter.
    integer(I4P)                             :: crown                  !< Crown layer counter.
+   integer(I4P)                             :: nijk(3)                !< Cells of a block along each axis.
 
    verbose_ = .false. ; if (present(verbose)) verbose_ = verbose
    if (verbose_) call mpih%print_message('maps_object%make_local_maps_bc start')
@@ -795,36 +796,51 @@ contains
    ! put faces/edges/corners arrays into crowns one
    if (allocated(self%local_map_bc_crown)) deallocate(self%local_map_bc_crown)
    if (allocated(self%local_map_bc_face).or.allocated(self%local_map_bc_edge).or.allocated(self%local_map_bc_corner)) then
+      ! issue #146: no row for a ghost cell beyond a null axis (`[grid] null_x/y/z`): no flux crosses that axis and no
+      ! kernel reads those ghosts, and on a 2-D block they were 21x the boundary rows of the other faces, refilled at
+      ! every stage; the cells keep whatever they held
+      nijk = [grid%ni, grid%nj, grid%nk]
       c = 0
-      if (allocated(self%local_map_bc_face  )) c = c + bc_cells_number(local_map_bc=self%local_map_bc_face  )
-      if (allocated(self%local_map_bc_edge  )) c = c + bc_cells_number(local_map_bc=self%local_map_bc_edge  )
-      if (allocated(self%local_map_bc_corner)) c = c + bc_cells_number(local_map_bc=self%local_map_bc_corner)
-      allocate(self%local_map_bc_crown(1:c,1:9,1:grid%ngc))
-      allocate(c_crown(1:grid%ngc))
-      self%local_map_bc_crown = -1
-      c_crown = 1
-      if (allocated(self%local_map_bc_face  )) call populate_local_map_bc_crown(local_map_bc=self%local_map_bc_face,        &
-                                                                                local_map_bc_crown=self%local_map_bc_crown, &
-                                                                                c_crown=c_crown)
-      if (allocated(self%local_map_bc_edge  )) call populate_local_map_bc_crown(local_map_bc=self%local_map_bc_edge,        &
-                                                                                local_map_bc_crown=self%local_map_bc_crown, &
-                                                                                c_crown=c_crown)
-      if (allocated(self%local_map_bc_corner)) call populate_local_map_bc_crown(local_map_bc=self%local_map_bc_corner,      &
-                                                                                local_map_bc_crown=self%local_map_bc_crown, &
-                                                                                c_crown=c_crown)
-      deallocate(c_crown)
-      ! issue #110: the face rows of an inter-realm seam face keep BC_SEAM through every rebuild (a runtime regrid
-      ! rebuilds the crown before the forest rebuilds the seams), so no boundary condition overwrites the seam ghosts in
-      ! between; `seam_face` is set by the forest, and is all false when the crown is first built, at initialisation
-      if (any(self%seam_face)) then
-         do crown=1, grid%ngc
-            do c=1, size(self%local_map_bc_crown, dim=1)
-               if (self%local_map_bc_crown(c,1,crown) <= 0_I8P) cycle
-               fec = int(self%local_map_bc_crown(c,9,crown), I4P)
-               if (fec < 1 .or. fec > 6) cycle
-               if (self%seam_face(fec)) self%local_map_bc_crown(c,8,crown) = int(BC_SEAM, I8P)
+      if (allocated(self%local_map_bc_face  )) c = c + bc_cells_number(local_map_bc=self%local_map_bc_face,   &
+                                                                       null=grid%null_xyz, nijk=nijk)
+      if (allocated(self%local_map_bc_edge  )) c = c + bc_cells_number(local_map_bc=self%local_map_bc_edge,   &
+                                                                       null=grid%null_xyz, nijk=nijk)
+      if (allocated(self%local_map_bc_corner)) c = c + bc_cells_number(local_map_bc=self%local_map_bc_corner, &
+                                                                       null=grid%null_xyz, nijk=nijk)
+      ! no row left (every boundary cell beyond a null axis, e.g. periodic x and y of a 2-D block): the crown stays
+      ! unallocated, the "no rows" of every consumer, as on an all-periodic domain (a zero-row crown made the FNL
+      ! device copy fail, `dev_assign_to_device`)
+      if (c > 0) then
+         allocate(self%local_map_bc_crown(1:c,1:9,1:grid%ngc))
+         allocate(c_crown(1:grid%ngc))
+         self%local_map_bc_crown = -1
+         c_crown = 1
+         if (allocated(self%local_map_bc_face  )) call populate_local_map_bc_crown(local_map_bc=self%local_map_bc_face,        &
+                                                                                   local_map_bc_crown=self%local_map_bc_crown, &
+                                                                                   c_crown=c_crown, null=grid%null_xyz,       &
+                                                                                   nijk=nijk)
+         if (allocated(self%local_map_bc_edge  )) call populate_local_map_bc_crown(local_map_bc=self%local_map_bc_edge,        &
+                                                                                   local_map_bc_crown=self%local_map_bc_crown, &
+                                                                                   c_crown=c_crown, null=grid%null_xyz,       &
+                                                                                   nijk=nijk)
+         if (allocated(self%local_map_bc_corner)) call populate_local_map_bc_crown(local_map_bc=self%local_map_bc_corner,      &
+                                                                                   local_map_bc_crown=self%local_map_bc_crown, &
+                                                                                   c_crown=c_crown, null=grid%null_xyz,       &
+                                                                                   nijk=nijk)
+         deallocate(c_crown)
+         ! issue #110: the face rows of an inter-realm seam face keep BC_SEAM through every rebuild (a runtime regrid
+         ! rebuilds the crown before the forest rebuilds the seams), so no boundary condition overwrites the seam ghosts in
+         ! between; `seam_face` is set by the forest, and is all false when the crown is first built, at initialisation
+         if (any(self%seam_face)) then
+            do crown=1, grid%ngc
+               do c=1, size(self%local_map_bc_crown, dim=1)
+                  if (self%local_map_bc_crown(c,1,crown) <= 0_I8P) cycle
+                  fec = int(self%local_map_bc_crown(c,9,crown), I4P)
+                  if (fec < 1 .or. fec > 6) cycle
+                  if (self%seam_face(fec)) self%local_map_bc_crown(c,8,crown) = int(BC_SEAM, I8P)
+               enddo
             enddo
-         enddo
+         endif
       endif
    endif
    if (verbose_) call mpih%print_message('tree_object%make_local_maps_bc finish')
@@ -1813,9 +1829,11 @@ contains
    endsubroutine populate_comm_local_maps_ghost
 
    ! non TBP
-   function bc_cells_number(local_map_bc) result(cells_number)
-   !< Return BC cells number.
+   function bc_cells_number(local_map_bc, null, nijk) result(cells_number)
+   !< Return BC cells number, without the cells beyond a null axis (issue #146).
    integer(I8P), intent(in) :: local_map_bc(:,:) !< Local map for BC ghost cells.
+   logical,      intent(in) :: null(3)           !< Null axes of the grid.
+   integer(I4P), intent(in) :: nijk(3)           !< Cells of a block along each axis.
    integer(I8P)             :: f, i, j, k        !< Counter.
    integer(I8P)             :: imin              !< Lower limit of ijk indexes.
    integer(I8P)             :: jmin              !< Lower limit of ijk indexes.
@@ -1836,6 +1854,7 @@ contains
       do k=kmin, kmax, sign(1_I8P, kmax-kmin)
          do j=jmin, jmax, sign(1_I8P, jmax-jmin)
             do i=imin, imax, sign(1_I8P, imax-imin)
+               if (beyond_null_axis(ijk=[i, j, k], null=null, nijk=nijk)) cycle
                cells_number = cells_number + 1
             enddo
          enddo
@@ -1843,11 +1862,13 @@ contains
    enddo
    endfunction bc_cells_number
 
-   subroutine populate_local_map_bc_crown(local_map_bc, local_map_bc_crown, c_crown)
-   !< Populate map of BC cells in crown order.
+   subroutine populate_local_map_bc_crown(local_map_bc, local_map_bc_crown, c_crown, null, nijk)
+   !< Populate map of BC cells in crown order, without the cells beyond a null axis (issue #146).
    integer(I8P), intent(in)    :: local_map_bc(1:,1:)          !< Local map for BC ghost cells.
    integer(I8P), intent(inout) :: local_map_bc_crown(1:,1:,1:) !< Local map for face BC ghost cells, crown order.
    integer(I4P), intent(inout) :: c_crown(1:)                  !< Counter.
+   logical,      intent(in)    :: null(3)                      !< Null axes of the grid.
+   integer(I4P), intent(in)    :: nijk(3)                      !< Cells of a block along each axis.
    integer(I8P)                :: f, i, j, k, b                !< Counter.
    integer(I8P)                :: imin                         !< Lower limit of ijk indexes.
    integer(I8P)                :: jmin                         !< Lower limit of ijk indexes.
@@ -1878,6 +1899,7 @@ contains
       do k=kmin, kmax, sign(1_I8P, kmax-kmin)
          do j=jmin, jmax, sign(1_I8P, jmax-jmin)
             do i=imin, imax, sign(1_I8P, imax-imin)
+               if (beyond_null_axis(ijk=[i, j, k], null=null, nijk=nijk)) cycle
                crown = maxval([abs(i-imin), abs(j-jmin), abs(k-kmin)], mask=[imin/=1, jmin/=1, kmin/=1]) + 1
                local_map_bc_crown(c_crown(crown), 1, crown) = b
                local_map_bc_crown(c_crown(crown), 2, crown) = i
@@ -1894,6 +1916,16 @@ contains
       enddo
    enddo
    endsubroutine populate_local_map_bc_crown
+
+   pure function beyond_null_axis(ijk, null, nijk) result(beyond)
+   !< Return true if the cell `ijk` is a ghost cell beyond a null axis of the grid (issue #146).
+   integer(I8P), intent(in) :: ijk(3)  !< Cell indexes.
+   logical,      intent(in) :: null(3) !< Null axes of the grid.
+   integer(I4P), intent(in) :: nijk(3) !< Cells of a block along each axis.
+   logical                  :: beyond  !< True if the cell is beyond a null axis.
+
+   beyond = any(null .and. (ijk < 1_I8P .or. ijk > int(nijk, I8P)))
+   endfunction beyond_null_axis
 
    subroutine set_local_map_bc(fec, block_index, neighbor_bc_fec, ijk_min_max_delta, fec_bc_type, local_map_bc)
    !< Set data into faces/edges/corners local map BC.

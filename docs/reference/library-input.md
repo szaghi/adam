@@ -124,7 +124,7 @@ they are unread keys). `divergence_history_save`, `save_gradient_fields` and `sa
 | `ngc` | int | yes | each application checks it against its stencils: `>= [weno] S`, `>= fdv_order/2`, and more (see their pages) | both | Ghost cells per side. |
 | `emin_x`, `emin_y`, `emin_z` | real | yes | no check | both | Domain minimum corner. Divided by `L0` in a PRISM non-dimensional model. |
 | `emax_x`, `emax_y`, `emax_z` | real | yes | no check (`emax > emin` is not validated) | both | Domain maximum corner. |
-| `null_x`, `null_y`, `null_z` | logical | no (default `.false.`) | logical | both | Null (inactive) direction: excluded from the fluxes and the time step. |
+| `null_x`, `null_y`, `null_z` | logical | no (default `.false.`) | logical | both | Null (inactive) direction: excluded from the fluxes and the time step. No boundary condition is applied to the ghost cells beyond a null axis: no result depends on them (a few kernels read them with weight 0; [#146](https://github.com/szaghi/adam/issues/146); on a 2-D block they were 21 times the boundary rows of the other faces, refilled at every stage). The blocks still store them. |
 
 ---
 
