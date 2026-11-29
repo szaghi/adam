@@ -1820,13 +1820,14 @@ contains
    !< device data, dispatch.
    class(flume_fnl_object), intent(inout), target :: self               !< The equation.
    character(*),            intent(in)            :: filename           !< Input file name.
-   integer(I4P),            intent(in), optional  :: realms_number      !< Realm count; divides the device budget.
+   integer(I4P),            intent(in), optional  :: realms_number      !< Realm count (the budget: self%memory_share).
    integer(I4P)                                   :: realms_number_     !< Realm count, local variable.
    real(R8P)                                      :: memory_avail_      !< Per-realm device budget (GB).
 
    realms_number_ = 1_I4P ; if (present(realms_number)) realms_number_ = max(1_I4P, realms_number)
-   ! Split among the realms and among the ranks bound to the same device (#96).
-   memory_avail_ = real(dev_memory_total, R8P) / 1e9_R8P / real(realms_number_ * mpih%device%sharers, R8P)
+   ! Split among the realms (the forest's share, in proportion to a block's stored cells, #146) and among the ranks bound
+   ! to the same device (#96).
+   memory_avail_ = real(dev_memory_total, R8P) / 1e9_R8P * self%memory_share / real(mpih%device%sharers, R8P)
    ! the time integrator is SELAH's (stepper_object, #132), on the (b, i, j, k, v) device fields
    self%selah_layout = LAYOUT_V_LAST
    call self%flume_common_object%initialize(filename=filename, memory_avail=memory_avail_, verbose=.true.)

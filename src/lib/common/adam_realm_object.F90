@@ -118,6 +118,8 @@ type :: realm_object
    !< to thread `is` through every dispatch.
    integer(I4P) :: realm_index = 0_I4P
    integer(I4P) :: realms_number = 1_I4P !< Realms in the forest (set by initialize_forest, #80 P3).
+   real(R8P)    :: memory_share = 1._R8P !< This realm's share of the process memory budget (set by initialize_forest:
+                                         !< 1 alone, by the forest in proportion to the stored cells of a block, #146).
    !< Inter-realm seam coupling — currently-published stage buffer key.
    !<
    !< Integrator-agnostic: the forest sees an opaque `k = 1..K` clock, where
@@ -409,7 +411,7 @@ contains
    endsubroutine load_fdv_from_file
 
    ! forest orchestrator contract methods
-   subroutine initialize_forest(self, filename, realms_number)
+   subroutine initialize_forest(self, filename, realms_number, memory_share)
    !< Initialize this realm, the library template (issue #80 P3): the sequence every application shares, its steps
    !< delegated to the `*_forest` hooks below.
    !<
@@ -437,9 +439,14 @@ contains
    class(realm_object), intent(inout)           :: self          !< The realm.
    character(*),        intent(in)              :: filename      !< Input parameters file name.
    integer(I4P),        intent(in),    optional :: realms_number !< Realm count in the forest.
+   real(R8P),           intent(in),    optional :: memory_share  !< Share of the memory budget (default 1/realms).
    integer(I4P)                                 :: i             !< Counter.
 
    self%realms_number = 1_I4P ; if (present(realms_number)) self%realms_number = max(1_I4P, realms_number)
+   self%memory_share = 1._R8P / real(self%realms_number, R8P) ; if (present(memory_share)) self%memory_share = memory_share
+   if (.not.(self%memory_share > 0._R8P .and. self%memory_share <= 1._R8P)) &
+      call mpih%error_stop(msg='realm_object%initialize_forest: memory_share must be in (0, 1], got '// &
+                               trim(str(self%memory_share)))
    call self%initialize_app_forest(filename=filename, realms_number=realms_number)
    if (self%io%restart) then
       call self%restart_state_forest
@@ -458,7 +465,8 @@ contains
 
    subroutine initialize_app_forest(self, filename, realms_number)
    !< Template hook: everything before the initial state (parse the input, build the library and app objects, set up
-   !< the backend); `realms_number` divides the memory budget in a forest. Default error-stops.
+   !< the backend); `self%memory_share` (set before the call) is the realm's share of the memory budget in a forest.
+   !< Default error-stops.
    class(realm_object), intent(inout)        :: self          !< The realm.
    character(*),        intent(in)           :: filename      !< Input parameters file name.
    integer(I4P),        intent(in), optional :: realms_number !< Realm count in the forest.

@@ -48,8 +48,9 @@ use :: adam_seam_interpolation_library, only : SEAM_SUB_COINCIDENT, seam_meta_pa
                                                seam_quintic_centered_pos, SEAM_FILL_QUINTIC, &
                                                seam_compatible_centered_pos, SEAM_RESTRICT_MEAN, &
                                                seam_restriction_code, seam_restriction_meta_pack
-use :: adam_ini_library,          only : ini_report_defaults, ini_warn_unused
+use :: adam_ini_library,          only : ini_load, ini_report_defaults, ini_warn_unused
 use :: adam_globals,              only : mpih
+use :: finer,                     only : file_ini
 use :: mpi
 use :: penf
 
@@ -169,10 +170,13 @@ contains
    type(realm_pointer),      intent(inout) :: realm(:) !< The realms to initialize.
    type(forest_manifest_t),  intent(in)    :: manifest !< Parsed manifest (per-realm INI paths + topology).
    integer(I4P)                            :: is       !< Realm index.
+   real(R8P), allocatable                  :: shares(:) !< Each realm's share of the memory budget.
 
    if (size(realm) /= manifest%realms_number) &
       call mpih%error_stop(msg='forest_object%initialize_from_manifest: size(realm) /= manifest%realms_number')
    self%n = int(size(realm), I4P)
+   allocate(shares(self%n))
+   call compute_memory_shares(manifest=manifest, shares=shares)
    call realm(1)%ptr%initialize_process_context(verbose=.true.) ! MPI (+ device) once per process, before any realm (#80 P3)
    do is = 1, self%n
       ! Set the realm's self-aware forest position BEFORE invoking the per-
@@ -180,7 +184,8 @@ contains
       ! diagnostic prefixes) read self%realm_index instead of having `is`
       ! plumbed through every dispatch.
       realm(is)%ptr%realm_index = is
-      call realm(is)%ptr%initialize_forest(filename=trim(manifest%realm_ini(is)), realms_number=self%n)
+      call realm(is)%ptr%initialize_forest(filename=trim(manifest%realm_ini(is)), realms_number=self%n, &
+                                           memory_share=shares(is))
       call ini_report_defaults(label='realm '//trim(str(is, .true.))) ! ADAM_REPORT_DEFAULTS (#80)
       call ini_warn_unused(realm(is)%ptr%io%file_parameters, label='realm '//trim(str(is, .true.)), &
                            as_error=realm(is)%ptr%io%unused_keys_error)
@@ -3086,4 +3091,34 @@ contains
       call realm(is)%ptr%flux_register_copy%reset
    enddo
    endsubroutine share_flux_register
+
+   subroutine compute_memory_shares(manifest, shares)
+   !< Each realm's share of the process memory budget (issue #146): in proportion to the cells a block of the realm stores,
+   !< `(ni + 2 ngc)(nj + 2 ngc)(nk + 2 ngc)` from its `[grid]`, so every realm gets the same block capacity when the
+   !< realms allocate the same fields per block. An equal share per realm let the realm of the largest blocks bind first:
+   !< the Mach 3 step's realm C (192x64 blocks) holds 76 % of the cells and got a third of the memory. A realm whose
+   !< `[grid]` misses a size weighs 1 here; its own initialization stops on the missing key.
+   type(forest_manifest_t), intent(in)  :: manifest  !< Parsed manifest (per-realm INI paths).
+   real(R8P),               intent(out) :: shares(:) !< Share of each realm, summing to 1.
+   character(len=3), parameter          :: KEYS(4)=['ni ', 'nj ', 'nk ', 'ngc'] !< The block sizes in [grid].
+   type(file_ini)                       :: ini       !< A realm's input.
+   real(R8P)                            :: w(size(shares)) !< Cells stored per block, each realm.
+   integer(I4P)                         :: n(4)      !< ni, nj, nk, ngc.
+   integer(I4P)                         :: error     !< Error status.
+   integer(I4P)                         :: is, d     !< Counters.
+
+   do is=1, size(shares)
+      call ini_load(filename=trim(manifest%realm_ini(is)), ini=ini)
+      w(is) = 1._R8P
+      n = 0_I4P
+      do d=1, 4
+         call ini%get(section_name='grid', option_name=trim(KEYS(d)), val=n(d), error=error)
+         if (error /= 0) exit
+      enddo
+      if (error == 0) w(is) = real(n(1) + 2 * n(4), R8P) * real(n(2) + 2 * n(4), R8P) * real(n(3) + 2 * n(4), R8P)
+      call ini%free
+   enddo
+   shares = w / sum(w)
+   call mpih%print_message('forest: memory shares of the realms (stored cells per block): '//trim(str(shares)))
+   endsubroutine compute_memory_shares
 endmodule adam_forest_object

@@ -1294,7 +1294,7 @@ contains
    integer(I4P)                                  :: realms_number_ !< Realm count, local variable.
 
    realms_number_ = 1_I4P ; if (present(realms_number)) realms_number_ = max(1_I4P, realms_number)
-   call self%flume_common_object%initialize(filename=filename, memory_avail=host_memory_avail()/realms_number_, &
+   call self%flume_common_object%initialize(filename=filename, memory_avail=host_memory_avail()*self%memory_share, &
                                             verbose=.true.)
    if (self%numerics%is_hybrid) then
       allocate(self%psi(1:self%physics%nv,1-self%ngc:self%ni+self%ngc,1-self%ngc:self%nj+self%ngc,1-self%ngc:self%nk+self%ngc,1:self%nb))
