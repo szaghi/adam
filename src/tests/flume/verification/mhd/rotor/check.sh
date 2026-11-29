@@ -10,7 +10,8 @@
 #   - positivity with zero floored cells: the floors are disabled, so a non-positive density or pressure stops the run.
 # No conservation check: the outflow boundaries do not conserve. About 10 min on the CPU.
 #
-# Usage: ./check.sh [--np N] [--numerics SOLVER[:RECON[:CORRECTION[:SENSOR]]]] [--legs LIST]   LIST: mv13 or all
+# Usage: ./check.sh [--np N] [--numerics SOLVER[:RECON[:CORRECTION[:SENSOR]]]] [--cfl C] [--legs LIST]   LIST: mv13 or all
+#   --cfl moves the round-off seed (default 0.4) to test whether a sensor decision is a lottery on it (issue #154).
 #
 # --numerics runs the legs on `scheme_space = weno-riemann` (mhd/numerics.sh, issue #47 M3-P3c). The final defect
 # grows from round-off and orders by the dissipation of the solver and by the backend's round-off (at M3-P3c, October:
@@ -45,6 +46,7 @@ VERIF_DIR="$(cd "$CASE_DIR/../.." && pwd)"
 REPO_ROOT="$(cd "$CASE_DIR/../../../../../.." && pwd)"
 EXE="${FLUME_EXE:-$REPO_ROOT/exe/adam_flume_cpu}"
 NP=2
+CFL="0.4"
 source "$CASE_DIR/../numerics.sh"
 SYM_TOL="1.0e-8"
 EARLY_SYM_TOL="1.0e-8"
@@ -56,8 +58,9 @@ while [[ $# -gt 0 ]]; do
    case "$1" in
       --np) NP="$2" ; shift 2 ;;
       --numerics) NUMERICS="$2" ; shift 2 ;;
+      --cfl) CFL="$2" ; shift 2 ;;
       --legs) legs_select "$2" ; shift 2 ;;
-      *)    echo "check.sh: unknown argument '$1' (accepted: --np N, --numerics SPEC, --legs LIST)" >&2 ; exit 2 ;;
+      *)    echo "check.sh: unknown argument '$1' (accepted: --np N, --numerics SPEC, --cfl C, --legs LIST)" >&2 ; exit 2 ;;
    esac
 done
 legs_resolve check.sh
@@ -79,13 +82,14 @@ fi
 MAKE_OPTS=()
 [[ -n $NUMERICS ]] && MAKE_OPTS=(--it-save 100)
 TAG="$(basename "$EXE")-np$NP$(numerics_tag)"
+[[ $CFL != 0.4 ]] && TAG="$TAG-cfl$CFL"
 
 STATUS=0
 if has_leg mv13; then
    echo ">> MV-13 rotor 256^2 ($(basename "$EXE"), np $NP)"
    w="$CASE_DIR/work-$TAG"
    rm -rf "$w" ; mkdir -p "$w"
-   "$VENV_PY" "$CASE_DIR/make_rotor.py" "$VERIF_DIR/vortex/vortex-n064.ini" "$w/rotor.ini" --cells 256 "${MAKE_OPTS[@]}"
+   "$VENV_PY" "$CASE_DIR/make_rotor.py" "$VERIF_DIR/vortex/vortex-n064.ini" "$w/rotor.ini" --cells 256 --cfl "$CFL" "${MAKE_OPTS[@]}"
    numerics_apply "$w/rotor.ini"
    if ! (cd "$w" && mpirun -np "$NP" "$EXE" rotor.ini > log.txt 2>&1); then
       echo "check.sh: rotor run failed (a floor stop is a positivity failure), see $w/log.txt" >&2

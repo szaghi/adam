@@ -112,9 +112,20 @@ explains the two-point symmetry check; [multi-realm runs](../euler/multi-realm) 
   CPU and FNL give the same value because they now sum in the same order and meet the same face. The end bound of
   this spec is therefore the rule's $7\cdot10^{-4}$, which admits a flip; the step-100 check, before the seed reaches
   $\tau$, is the one that catches a defect of the scheme. The other specs with the sensor flipped no face in the runs
-  measured, and could on another seed. A sensor without a jump (a ramp of the correction weight around $\tau$) would
-  remove the lottery; it changes every case with the sensor and is not done here (medooza CPU, gfortran 16.2,
-  2026-11-23, jobs 1369623, 1369628).
+  measured, and could on another seed (medooza CPU, gfortran 16.2, 2026-11-23, jobs 1369623, 1369628; reproduced on
+  2026-11-29: $6.08\cdot10^{-5}$ at CFL 0.4, $2.48\cdot10^{-4}$ at $0.4\,(1+10^{-8})$, job 1370809, with
+  `check.sh --cfl`).
+- **A ramp of the sensor does not remove the lottery: it makes the symmetry worse**
+  ([#154](https://github.com/szaghi/adam/issues/154), tried and not kept). With the correction weight
+  $s = \min(1, \max(0, (\min_k w_k/d_k - \tau + r)/(2r)))$ instead of the step, $r = 0.05$ gives an end defect of
+  $1.5\cdot10^{-2}$ ($1.7\cdot10^{-2}$ with the CFL moved by $10^{-8}$) and $1.1\cdot10^{-5}$ ($6.0\cdot10^{-6}$) already
+  at step 100 (256$^2$, job 1370809). At 64$^2$ and step 100 the defect
+  grows with $r$: $4.4\cdot10^{-12}$ for the step and for $r = 10^{-9}$ (bitwise the same run), $3.7\cdot10^{-12}$ to
+  $6.0\cdot10^{-11}$ for $r = 0.01$ to $0.1$ (job 1370814). So $\min_k w_k/d_k$ is not itself mirror-symmetric to
+  round-off: a continuous function of it carries its asymmetry into the flux at every face of the ramp, the step only at
+  a face that crosses $\tau$. The likely source (not measured face by face) is the WENO weights' evaluation order,
+  which is not mirrored for a face and its image, and their sensitivity where the smoothness indicators are small; a
+  remedy would make that evaluation mirror-symmetric (SETH's kernels).
 - The end defects moved since M3-P3c (the SSP(5,4) tableau fix #104 and SELAH #132 changed the round-off seed): HLLD
   characteristic $1.1\cdot10^{-7} \to 7.4\cdot10^{-10}$, splitting $1.8\cdot10^{-9} \to 6.5\cdot10^{-10}$, HLLD primitive
   without the sensor $7.4\cdot10^{-8} \to 3.4\cdot10^{-7}$ (CPU).
