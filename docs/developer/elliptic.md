@@ -25,15 +25,18 @@ The boundary kinds are ELISHA's (`ELISHA_BC_PERIODIC`, `_DIRICHLET`, `_NEUMANN`,
 ## The options it fixes (D9)
 
 ADAM tracks ELISHA's head with no lock, and ELISHA's defaults moved once (v0.1.2: the symmetric V-cycle, the device
-assembly). `setup` therefore always passes the V-cycle, the assembly (`ELISHA_ASSEMBLY_HOST`) and the level operators
-(`ELISHA_OPERATOR_CSR`, on OpenACC too).
+assembly). `setup` therefore always passes the V-cycle, the assembly and the level operators (`ELISHA_OPERATOR_CSR`, on
+OpenACC too).
 
 - **V-cycle: `ELISHA_VCYCLE_SYMMETRIC` since #136 S9.** Until then the adapter passed FLAIL's, `ELISHA_VCYCLE_ADAM`,
   bitwise FLAIL: it never applies the adjoint of the 2:1 seam coupling on the way down, so on AMR its preconditioner
   is not symmetric and FCG can stall (ELISHA's E1c case: 200 iterations at residual 0.12, 15 with the symmetric one).
   Uniform grids have no seam and are unchanged; the AMR self-gravity goldens were refreshed with S9.
-- **Assembly: the host's.** ELISHA's OpenACC default assembles the right-hand side and the fill of phi on the device,
-  a round-off change (#136 S10).
+- **Assembly: the device's on the OpenACC hierarchical backend since #136 S10** (`ELISHA_ASSEMBLY_DEVICE`, ELISHA's
+  default there): the right-hand side, the stop's maxima, the ghost values and the energy are computed on the device
+  instead of staged through the host, a round-off change (the device's summation order). The host solver has only the
+  host assembly (`ELISHA_ASSEMBLY_HOST`); the option concerns the hierarchical solver only, so the spectral solves
+  (PRISM's t0 ones included) are unaffected.
 - **Level operators: CSR.** ELISHA's OpenACC default, the stencil form (10-15 % faster per its notes), differs from
   FLAIL FNL at round-off on AMR (1e-16 to 2e-15 in phi; CSR bitwise, medooza jobs 1370720, 1370721;
   [ELISHA#3](https://github.com/szaghi/ELISHA/issues/3)).
@@ -113,6 +116,21 @@ A30, 3 runs each, mean in s): fewer FCG iterations on AMR make the multigrid run
 | | A30 | 2 | 21.7 | 19.3 |
 
 The short CPU runs of `selfgravity-amr-stage` and `baro-jeans-box` (4 to 13 s) differ within their run-to-run spread.
+
+**The device assembly (#136 S10).** S9's executables against S10's on the A30 (job 1370807, 3 runs each, mean in s):
+
+| Case | np | S9 (host assembly) | S10 (device assembly) |
+|---|---|---|---|
+| FLUME `selfgravity-star-amr`, x10 | 1 | 36.6 | 36.0 |
+| | 2 | 35.6 | 35.5 |
+| FLUME `selfgravity-amr-stage`, x10 | 1 | 13.9 | 14.0 |
+| | 2 | 19.4 | 19.4 |
+| FLUME `baro-jeans-box`, x10 | 1 | 13.7 | 13.8 |
+| | 2 | 19.1 | 19.2 |
+
+Within 2 % either way: FLUME still hands the solver a host copy of the density and gets phi back on the host
+(`solve_potential_gpu`), so the assembly moves only the right-hand side's and the energy's arithmetic to the device;
+ELISHA's larger gain of the device assembly is for device-resident (`on_device`) solves.
 
 The solvers' own timings and scaling (strong to 16 ranks, weak at 8, CPU and A30) are ELISHA's:
 [performance](https://szaghi.github.io/ELISHA/guide/performance).

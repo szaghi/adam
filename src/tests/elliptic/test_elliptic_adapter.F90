@@ -12,8 +12,9 @@ program test_elliptic_adapter
 !<   homogeneous values, isolated), equal to the hierarchical tolerance;
 !< - a regrid: the adapter set up again on the refined grid equals a fresh adapter, bit for bit.
 !< D9: the adapter equals ELISHA set up with the options it pins (the symmetric V-cycle since #136 S9, CSR level
-!< operators, host assembly), bit for bit, and differs from FLAIL's V-cycle on AMR: if ELISHA's names or the meaning of
-!< an option change, this test fails before a golden does. D11: a solve capped at one FCG iteration warns and returns phi.
+!< operators, the device assembly on the OpenACC backend since S10 and the host one elsewhere), bit for bit, and
+!< differs from FLAIL's V-cycle on AMR: if ELISHA's names or the meaning of an option change, this test fails before a
+!< golden does. D11: a solve capped at one FCG iteration warns and returns phi.
 !< D3 (a refused setup stops with ELISHA's code) is test_elliptic_adapter_xfail. The FNL build runs the same checks on
 !< the device backends (cuFFT, OpenACC).
 use :: adam_common_library,     only : realm_object
@@ -22,7 +23,8 @@ use :: adam_elliptic_object,    only : elliptic_object, ELISHA_BC_DIRICHLET, ELI
 use :: adam_mpih_global,        only : mpih
 use :: adam_parameters,         only : BC_PERIODIC, TO_BE_REFINED
 use :: adam_tree_node_object,   only : tree_node_object
-use :: elisha,                  only : elisha_diagnostics_object, elisha_solver_object, ELISHA_ASSEMBLY_HOST, ELISHA_OK, &
+use :: elisha,                  only : elisha_diagnostics_object, elisha_solver_object, ELISHA_ASSEMBLY_DEVICE,           &
+                                       ELISHA_ASSEMBLY_HOST, ELISHA_OK,                                                  &
                                        ELISHA_OPERATOR_CSR, ELISHA_VCYCLE_ADAM, ELISHA_VCYCLE_SYMMETRIC
 #ifdef _FNL
 use :: adam_fnl_device,         only : bind_device
@@ -245,7 +247,7 @@ contains
    endsubroutine check_regrid
 
    subroutine check_d9_d11
-   !< D9: the adapter equals ELISHA with the pinned options (symmetric V-cycle, CSR, host assembly) bit for bit, and
+   !< D9: the adapter equals ELISHA with the pinned options (symmetric V-cycle, CSR, the backend's assembly) bit for bit, and
    !< differs from FLAIL's V-cycle on AMR. D11: a solve capped at one FCG iteration warns and returns phi.
    type(realm_object)            :: realm  !< Realm.
    type(elliptic_object)         :: ell    !< The adapter.
@@ -273,7 +275,8 @@ contains
       if (allocated(ell%hierarchical_mold)) then ! the device backend: the same molds as the adapter's
          call own%setup(mesh=ell%mesh, comm=ell%comm, stat=stat, spectral_mold=ell%spectral_mold,               &
                         hierarchical_mold=ell%hierarchical_mold, level_operator=ELISHA_OPERATOR_CSR,             &
-                        vcycle=merge(ELISHA_VCYCLE_SYMMETRIC, ELISHA_VCYCLE_ADAM, v == 1), assembly=ELISHA_ASSEMBLY_HOST)
+                        vcycle=merge(ELISHA_VCYCLE_SYMMETRIC, ELISHA_VCYCLE_ADAM, v == 1),                       &
+                        assembly=ELISHA_ASSEMBLY_DEVICE) ! #136 S10: the device assembly on the OpenACC backend
       else
          call own%setup(mesh=ell%mesh, comm=ell%comm, stat=stat, level_operator=ELISHA_OPERATOR_CSR,           &
                         vcycle=merge(ELISHA_VCYCLE_SYMMETRIC, ELISHA_VCYCLE_ADAM, v == 1), assembly=ELISHA_ASSEMBLY_HOST)
@@ -289,7 +292,8 @@ contains
       if (v == 1) then
          ok = ok .and. diff == 0._R8P
          if (mpih%myrank == 0) print '(A)', '   D9, AMR 3-D: the adapter vs ELISHA with the pinned options (symmetric, '// &
-            'CSR, host): |diff| '//trim(str(diff, .true.))//' (must be 0)'//merge('  PASS', '  FAIL', ok)
+            'CSR, '//trim(merge('device', 'host  ', allocated(ell%hierarchical_mold)))//' assembly): |diff| '//          &
+            trim(str(diff, .true.))//' (must be 0)'//merge('  PASS', '  FAIL', ok)
       else
          ok = ok .and. diff > 0._R8P
          if (mpih%myrank == 0) print '(A)', '   D9, AMR 3-D: the adapter vs FLAIL''s V-cycle (ELISHA_VCYCLE_ADAM): '// &

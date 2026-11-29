@@ -17,9 +17,11 @@ module adam_elliptic_object
 !< already (v0.1.2: the symmetric V-cycle, the device assembly). `setup` always passes the V-cycle
 !< (`ELISHA_VCYCLE_SYMMETRIC` since #136 S9: FLAIL's, `ELISHA_VCYCLE_ADAM`, never applied the adjoint of the 2:1 seam
 !< coupling on the way down, so its preconditioner was not symmetric on AMR and FCG could stall), the assembly
-!< (`ELISHA_ASSEMBLY_HOST`) and the level operators (`ELISHA_OPERATOR_CSR`, on the OpenACC backend too, whose default
-!< is the stencil: not bitwise FLAIL FNL's on AMR, medooza jobs 1370720/1370721, szaghi/ELISHA#3). Changing one of them
-!< is a results change, with a golden refresh (#136 S9, S10). `test_elliptic_adapter` holds them.
+!< (`ELISHA_ASSEMBLY_DEVICE` on the OpenACC hierarchical backend since #136 S10: the right-hand side, the stop's maxima,
+!< the ghost values and the energy on the device; `ELISHA_ASSEMBLY_HOST`, the host solver's only one, elsewhere) and
+!< the level operators (`ELISHA_OPERATOR_CSR`, on the OpenACC backend too, whose default is the stencil: not bitwise
+!< FLAIL FNL's on AMR, medooza jobs 1370720/1370721, szaghi/ELISHA#3). Changing one of them is a results change, with
+!< a golden refresh when the goldens move (#136 S9, S10). `test_elliptic_adapter` holds them.
 !<
 !< **Errors (D3).** A refused setup or solve stops every rank: `mpih%error_stop(msg=<context>: ELISHA_ERR_<NAME>: <text>)`,
 !< the context being the client's input key and its value when given (`[gravity].(poisson_solver) = fft`), the
@@ -39,8 +41,8 @@ use :: adam_mpih_global,  only : mpih
 ! external libraries
 use :: elisha, only : elisha_comm_object, elisha_diagnostics_object, elisha_hierarchical_solver_object,     &
                       elisha_mesh_object, elisha_solver_object, elisha_spectral_solver_object,             &
-                      ELISHA_ASSEMBLY_HOST, ELISHA_ERR_NOT_CONVERGED, ELISHA_OK, ELISHA_OPERATOR_CSR,      &
-                      ELISHA_PATH_AUTO, ELISHA_PATH_HIERARCHICAL, ELISHA_PATH_SPECTRAL, &
+                      ELISHA_ASSEMBLY_DEVICE, ELISHA_ASSEMBLY_HOST, ELISHA_ERR_NOT_CONVERGED, ELISHA_OK,   &
+                      ELISHA_OPERATOR_CSR, ELISHA_PATH_AUTO, ELISHA_PATH_HIERARCHICAL, ELISHA_PATH_SPECTRAL, &
                       ELISHA_VCYCLE_SYMMETRIC, MG_SEAM_GHOST_SCALE,                                        &
                       ELISHA_BC_DIRICHLET, ELISHA_BC_DIRICHLET_GHOST, ELISHA_BC_FREE_GHOSTS, ELISHA_BC_NEUMANN, &
                       ELISHA_BC_PERIODIC, ELISHA_BC_ZERO_GHOSTS
@@ -188,7 +190,7 @@ contains
                              bc=bc, dg_order=dg_order, tolerance=tolerance, max_iterations=max_iterations,             &
                              root_cells=root_cells, spectral_mold=self%spectral_mold,                                  &
                              hierarchical_mold=self%hierarchical_mold, level_operator=ELISHA_OPERATOR_CSR,                  &
-                             vcycle=ELISHA_VCYCLE_SYMMETRIC, assembly=ELISHA_ASSEMBLY_HOST)
+                             vcycle=ELISHA_VCYCLE_SYMMETRIC, assembly=ELISHA_ASSEMBLY_DEVICE)
    elseif (allocated(self%spectral_mold)) then
       call self%solver%setup(mesh=self%mesh, comm=self%comm, stat=stat, errmsg=errmsg, path=path, isolated=isolated,   &
                              bc=bc, dg_order=dg_order, tolerance=tolerance, max_iterations=max_iterations,             &
