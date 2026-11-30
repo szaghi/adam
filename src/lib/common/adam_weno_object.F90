@@ -73,6 +73,7 @@ type :: weno_object
    character(:), allocatable :: weights                   !< Nonlinear weights, WENO_WEIGHTS_JS or WENO_WEIGHTS_SI.
    real(R8P)                 :: sigma=0._R8P              !< Descaler switch of the weights: 0 Jiang-Shu, 1 scale-invariant.
    real(R8P)                 :: eps=SETH_WENO_JS_EPS      !< Regulariser of the smoothness indicators of SETH's kernels.
+   logical                   :: mirror=.false.            !< SETH's mirror-symmetric `_sym` kernels (`[weno] mirror`, #138).
    contains
       ! public methods
       procedure, pass(self) :: description    !< Return pretty-printed object description.
@@ -94,7 +95,9 @@ contains
    desc = desc//mpih%myrankstr//'  eps:                            '//trim(str(self%eps                ))//NL
    if (allocated(self%weights)) &
    desc = desc//mpih%myrankstr//'  weights:                        '//trim(    self%weights             )//NL
-   desc = desc//mpih%myrankstr//'  kernels:                        SETH (seth_weno'//trim(str(2*self%S-1, .true.))//'_js*)'
+   desc = desc//mpih%myrankstr//'  mirror:                         '//trim(str(self%mirror             ))//NL
+   desc = desc//mpih%myrankstr//'  kernels:                        SETH (seth_weno'//trim(str(2*self%S-1, .true.))//'_js*'// &
+                                 trim(merge('_sym)', ')    ', self%mirror))
    endfunction description
 
    subroutine initialize(self, file_parameters, scheme)
@@ -143,6 +146,11 @@ contains
       call mpih%error_stop(msg=': ['//INI_SECTION_NAME//'].(weights)="'//self%weights//'" unknown: accepted "'// &
                                WENO_WEIGHTS_JS//'" (Jiang-Shu, default) and "'//WENO_WEIGHTS_SI//'" (scale-invariant)')
    endselect
+   ! the mirror-symmetric kernels (SETH#8) give a face and its mirror image the same weights; the scale-invariant
+   ! descaler is the application's (FLUME's model adapters), not summed in a mirror-invariant order: refused together
+   if (self%mirror .and. self%weights == WENO_WEIGHTS_SI) &
+      call mpih%error_stop(msg=': ['//INI_SECTION_NAME//'].(mirror) = .true. needs (weights) = "'//WENO_WEIGHTS_JS// &
+                               '": the scale-invariant descaler is not mirror-invariant (issue #138)')
    print '(A)', self%description()
    call mpih%print_message('weno_object%initialize finish')
    endsubroutine initialize
@@ -163,6 +171,10 @@ contains
    buff_c = WENO_WEIGHTS_JS
    call file_parameters%get(section_name=sname, option_name='weights', val=buff_c, error=error)
    self%weights = trim(adjustl(buff_c))
+   ! optional: SETH's mirror-symmetric `_sym` kernels (SETH#8, issue #138), a face and its mirror image get the same
+   ! weights bit for bit; the default keeps SETH's plain kernels (ADAM's order, the goldens)
+   self%mirror = .false.
+   call file_parameters%get(section_name=sname, option_name='mirror', val=self%mirror, error=error)
    ! The order reduction (ROR) and the IB order reduction keys are no longer read (issue #80; their state left with
    ! ADAM's WENO kernels, #139 S6): an input that sets them reports them unread.
    call ini_check()

@@ -273,6 +273,7 @@ scheme the section is not read, so its keys are unread keys.
 |-----|------|------|---------|--------------------|------|---------|
 | `scheme` | string | yes | — | see the table below; an unknown name is fatal | both | WENO order (stencil half-width `S`). `ngc >= S` is checked by FLUME always, by PRISM with `scheme_space = weno`. |
 | `weights` | string | no | `js` | `js` (Jiang–Shu, absolute ε), `si` (scale-invariant); an unknown value is fatal | both | Nonlinear weights (PRISM uses them with `scheme_space = weno`). |
+| `mirror` | logical | no | `.false.` | `.true.` needs `weights = js` (the scale-invariant descaler is not mirror-invariant) and FLUME (PRISM and RIPPLE refuse it) | FLUME | SETH's mirror-symmetric WENO-JS kernels ([SETH#8](https://github.com/szaghi/SETH/issues/8), [#138](https://github.com/szaghi/adam/issues/138)): a face and its mirror image get the same weights and states bit for bit, which the default kernels round differently (a weights ratio by up to $10^{-9}$). Every face kernel of both schemes, `weno` and `weno-riemann`, on CPU and FNL. Off, the results are those of the plain kernels, bitwise. |
 
 The order-reduction keys (`ror_number`, `ror_scheme_N`, `ror_threshold`, `ror_vars_number`, `ror_ivar_N`,
 `enable_ror_stats`) and the immersed-boundary order reduction (`ib_reduction_extent`, `ib_reduced_order`) are no longer

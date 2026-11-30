@@ -3865,7 +3865,7 @@ contains
    is_char = self%numerics%reconstruction_variables == RECON_CHARACTERISTIC
    associate(ni=>self%ni, nj=>self%nj, nk=>self%nk, ngc=>self%ngc, nb=>self%blocks_number,                             &
              gamma=>self%physics%eos_arg, ch=>self%physics%mhd%glm_ch, g=>self%physics%gravity%g_uniform,              &
-             weno_s=>self%weno%S, zeps=>self%weno%eps, sigma=>self%weno%sigma)
+             weno_s=>self%weno%S, zeps=>self%weno%eps, sigma=>self%weno%sigma, mirror=>self%weno%mirror)
    call compute_gravity_correction_faces_dev(ni=ni, nj=nj, nk=nk, ngc=ngc, blocks_number=nb, g=g,                    &
                                              flx_f_gpu=self%flx_f_gpu, fly_f_gpu=self%fly_f_gpu,                     &
                                              flz_f_gpu=self%flz_f_gpu, gc_gpu=self%gcor_gpu)
@@ -3945,7 +3945,7 @@ contains
       do d=1, 3
          if (g(d) /= 0._R8P) call edge_riemann(d=d, di=ids(1,d), dj=ids(2,d), dk=ids(3,d), ni=ni, nj=nj, nk=nk,        &
                                                ngc=ngc, blocks_number=nb, S=weno_s, gamma=gamma, ch=ch,                &
-                                               is_characteristic=is_char, weno_zeps=zeps, weno_sigma=sigma, cc=cc,     &
+                                               is_characteristic=is_char, weno_zeps=zeps, weno_sigma=sigma, weno_mirror=mirror, cc=cc,     &
                                                tau=tau, ir=IQ_R, gd=g(d), q_gpu=q_gpu, q_aux_gpu=self%q_aux_gpu,       &
                                                gc_gpu=self%gcor_gpu)
       enddo
@@ -3967,7 +3967,7 @@ contains
       do d=1, 3
          if (g(d) /= 0._R8P) call edge_split(d=d, di=ids(1,d), dj=ids(2,d), dk=ids(3,d), ni=ni, nj=nj, nk=nk, ngc=ngc, &
                                              blocks_number=nb, S=weno_s, gamma=gamma, ch=ch,                           &
-                                             is_characteristic=is_char, weno_zeps=zeps, weno_sigma=sigma, ir=IQ_R,     &
+                                             is_characteristic=is_char, weno_zeps=zeps, weno_sigma=sigma, weno_mirror=mirror, ir=IQ_R,     &
                                              gd=g(d), q_gpu=q_gpu, q_aux_gpu=self%q_aux_gpu, gc_gpu=self%gcor_gpu)
       enddo
    endif
@@ -4016,233 +4016,233 @@ contains
    is_char = self%numerics%reconstruction_variables == RECON_CHARACTERISTIC
    associate(ni=>self%ni, nj=>self%nj, nk=>self%nk, ngc=>self%ngc, nb=>self%blocks_number,                             &
              gamma=>self%physics%eos_arg, is_null=>self%adam%grid%null_xyz, weno_s=>self%weno%S, zeps=>self%weno%eps,  &
-             sigma=>self%weno%sigma)
+             sigma=>self%weno%sigma, mirror=>self%weno%mirror)
    select case(self%physics%model)
    case(MODEL_EULER_ISO) ! issue #100
       if (.not.is_null(1)) call compute_face_fluxes_euler_iso_dev(d=1_I4P, di=1_I4P, dj=0_I4P, dk=0_I4P, ni=ni, nj=nj, &
                                                               nk=nk, ngc=ngc, blocks_number=nb, S=weno_s, gamma=gamma, &
                                                               ch=self%physics%mhd%glm_ch, is_characteristic=is_char,   &
-                                                              weno_zeps=zeps, weno_sigma=sigma, q_gpu=q_gpu,           &
+                                                              weno_zeps=zeps, weno_sigma=sigma, weno_mirror=mirror, q_gpu=q_gpu,           &
                                                               q_aux_gpu=self%q_aux_gpu, fl_gpu=self%flx_f_gpu)
       if (.not.is_null(2)) call compute_face_fluxes_euler_iso_dev(d=2_I4P, di=0_I4P, dj=1_I4P, dk=0_I4P, ni=ni, nj=nj, &
                                                               nk=nk, ngc=ngc, blocks_number=nb, S=weno_s, gamma=gamma, &
                                                               ch=self%physics%mhd%glm_ch, is_characteristic=is_char,   &
-                                                              weno_zeps=zeps, weno_sigma=sigma, q_gpu=q_gpu,           &
+                                                              weno_zeps=zeps, weno_sigma=sigma, weno_mirror=mirror, q_gpu=q_gpu,           &
                                                               q_aux_gpu=self%q_aux_gpu, fl_gpu=self%fly_f_gpu)
       if (.not.is_null(3)) call compute_face_fluxes_euler_iso_dev(d=3_I4P, di=0_I4P, dj=0_I4P, dk=1_I4P, ni=ni, nj=nj, &
                                                               nk=nk, ngc=ngc, blocks_number=nb, S=weno_s, gamma=gamma, &
                                                               ch=self%physics%mhd%glm_ch, is_characteristic=is_char,   &
-                                                              weno_zeps=zeps, weno_sigma=sigma, q_gpu=q_gpu,           &
+                                                              weno_zeps=zeps, weno_sigma=sigma, weno_mirror=mirror, q_gpu=q_gpu,           &
                                                               q_aux_gpu=self%q_aux_gpu, fl_gpu=self%flz_f_gpu)
    case(MODEL_EULER_BARO) ! issue #100, P3
       if (.not.is_null(1)) call compute_face_fluxes_euler_baro_dev(d=1_I4P, di=1_I4P, dj=0_I4P, dk=0_I4P, ni=ni,       &
                                                               nj=nj, nk=nk, ngc=ngc, blocks_number=nb, S=weno_s,       &
                                                               gamma=gamma, ch=self%physics%mhd%glm_ch,                 &
                                                               is_characteristic=is_char, weno_zeps=zeps,               &
-                                                              weno_sigma=sigma, q_gpu=q_gpu, q_aux_gpu=self%q_aux_gpu, &
+                                                              weno_sigma=sigma, weno_mirror=mirror, q_gpu=q_gpu, q_aux_gpu=self%q_aux_gpu, &
                                                               fl_gpu=self%flx_f_gpu)
       if (.not.is_null(2)) call compute_face_fluxes_euler_baro_dev(d=2_I4P, di=0_I4P, dj=1_I4P, dk=0_I4P, ni=ni,       &
                                                               nj=nj, nk=nk, ngc=ngc, blocks_number=nb, S=weno_s,       &
                                                               gamma=gamma, ch=self%physics%mhd%glm_ch,                 &
                                                               is_characteristic=is_char, weno_zeps=zeps,               &
-                                                              weno_sigma=sigma, q_gpu=q_gpu, q_aux_gpu=self%q_aux_gpu, &
+                                                              weno_sigma=sigma, weno_mirror=mirror, q_gpu=q_gpu, q_aux_gpu=self%q_aux_gpu, &
                                                               fl_gpu=self%fly_f_gpu)
       if (.not.is_null(3)) call compute_face_fluxes_euler_baro_dev(d=3_I4P, di=0_I4P, dj=0_I4P, dk=1_I4P, ni=ni,       &
                                                               nj=nj, nk=nk, ngc=ngc, blocks_number=nb, S=weno_s,       &
                                                               gamma=gamma, ch=self%physics%mhd%glm_ch,                 &
                                                               is_characteristic=is_char, weno_zeps=zeps,               &
-                                                              weno_sigma=sigma, q_gpu=q_gpu, q_aux_gpu=self%q_aux_gpu, &
+                                                              weno_sigma=sigma, weno_mirror=mirror, q_gpu=q_gpu, q_aux_gpu=self%q_aux_gpu, &
                                                               fl_gpu=self%flz_f_gpu)
    case(MODEL_EULER)
       if (.not.is_null(1)) call compute_face_fluxes_euler_dev(d=1_I4P, di=1_I4P, dj=0_I4P, dk=0_I4P, ni=ni, nj=nj,     &
                                                               nk=nk, ngc=ngc, blocks_number=nb, S=weno_s, gamma=gamma, &
                                                               ch=self%physics%mhd%glm_ch, is_characteristic=is_char,   &
-                                                              weno_zeps=zeps, weno_sigma=sigma, q_gpu=q_gpu,           &
+                                                              weno_zeps=zeps, weno_sigma=sigma, weno_mirror=mirror, q_gpu=q_gpu,           &
                                                               q_aux_gpu=self%q_aux_gpu, fl_gpu=self%flx_f_gpu)
       if (.not.is_null(2)) call compute_face_fluxes_euler_dev(d=2_I4P, di=0_I4P, dj=1_I4P, dk=0_I4P, ni=ni, nj=nj,     &
                                                               nk=nk, ngc=ngc, blocks_number=nb, S=weno_s, gamma=gamma, &
                                                               ch=self%physics%mhd%glm_ch, is_characteristic=is_char,   &
-                                                              weno_zeps=zeps, weno_sigma=sigma, q_gpu=q_gpu,           &
+                                                              weno_zeps=zeps, weno_sigma=sigma, weno_mirror=mirror, q_gpu=q_gpu,           &
                                                               q_aux_gpu=self%q_aux_gpu, fl_gpu=self%fly_f_gpu)
       if (.not.is_null(3)) call compute_face_fluxes_euler_dev(d=3_I4P, di=0_I4P, dj=0_I4P, dk=1_I4P, ni=ni, nj=nj,     &
                                                               nk=nk, ngc=ngc, blocks_number=nb, S=weno_s, gamma=gamma, &
                                                               ch=self%physics%mhd%glm_ch, is_characteristic=is_char,   &
-                                                              weno_zeps=zeps, weno_sigma=sigma, q_gpu=q_gpu,           &
+                                                              weno_zeps=zeps, weno_sigma=sigma, weno_mirror=mirror, q_gpu=q_gpu,           &
                                                               q_aux_gpu=self%q_aux_gpu, fl_gpu=self%flz_f_gpu)
    case(MODEL_EULER_PS)
       if (.not.is_null(1)) call compute_face_fluxes_euler_ps_dev(d=1_I4P, di=1_I4P, dj=0_I4P, dk=0_I4P, ni=ni, nj=nj,  &
                                                               nk=nk, ngc=ngc, blocks_number=nb, S=weno_s, gamma=gamma, &
                                                               ch=self%physics%mhd%glm_ch, is_characteristic=is_char,   &
-                                                              weno_zeps=zeps, weno_sigma=sigma, q_gpu=q_gpu,           &
+                                                              weno_zeps=zeps, weno_sigma=sigma, weno_mirror=mirror, q_gpu=q_gpu,           &
                                                               q_aux_gpu=self%q_aux_gpu, fl_gpu=self%flx_f_gpu)
       if (.not.is_null(2)) call compute_face_fluxes_euler_ps_dev(d=2_I4P, di=0_I4P, dj=1_I4P, dk=0_I4P, ni=ni, nj=nj,  &
                                                               nk=nk, ngc=ngc, blocks_number=nb, S=weno_s, gamma=gamma, &
                                                               ch=self%physics%mhd%glm_ch, is_characteristic=is_char,   &
-                                                              weno_zeps=zeps, weno_sigma=sigma, q_gpu=q_gpu,           &
+                                                              weno_zeps=zeps, weno_sigma=sigma, weno_mirror=mirror, q_gpu=q_gpu,           &
                                                               q_aux_gpu=self%q_aux_gpu, fl_gpu=self%fly_f_gpu)
       if (.not.is_null(3)) call compute_face_fluxes_euler_ps_dev(d=3_I4P, di=0_I4P, dj=0_I4P, dk=1_I4P, ni=ni, nj=nj,  &
                                                               nk=nk, ngc=ngc, blocks_number=nb, S=weno_s, gamma=gamma, &
                                                               ch=self%physics%mhd%glm_ch, is_characteristic=is_char,   &
-                                                              weno_zeps=zeps, weno_sigma=sigma, q_gpu=q_gpu,           &
+                                                              weno_zeps=zeps, weno_sigma=sigma, weno_mirror=mirror, q_gpu=q_gpu,           &
                                                               q_aux_gpu=self%q_aux_gpu, fl_gpu=self%flz_f_gpu)
    case(MODEL_EULER_DE_PS)
       if (.not.is_null(1)) call compute_face_fluxes_euler_de_ps_dev(d=1_I4P, di=1_I4P, dj=0_I4P, dk=0_I4P, ni=ni,      &
                                                               nj=nj, nk=nk, ngc=ngc, blocks_number=nb, S=weno_s,       &
                                                               gamma=gamma, ch=self%physics%mhd%glm_ch,                 &
                                                               is_characteristic=is_char, weno_zeps=zeps,               &
-                                                              weno_sigma=sigma, q_gpu=q_gpu, q_aux_gpu=self%q_aux_gpu, &
+                                                              weno_sigma=sigma, weno_mirror=mirror, q_gpu=q_gpu, q_aux_gpu=self%q_aux_gpu, &
                                                               fl_gpu=self%flx_f_gpu)
       if (.not.is_null(2)) call compute_face_fluxes_euler_de_ps_dev(d=2_I4P, di=0_I4P, dj=1_I4P, dk=0_I4P, ni=ni,      &
                                                               nj=nj, nk=nk, ngc=ngc, blocks_number=nb, S=weno_s,       &
                                                               gamma=gamma, ch=self%physics%mhd%glm_ch,                 &
                                                               is_characteristic=is_char, weno_zeps=zeps,               &
-                                                              weno_sigma=sigma, q_gpu=q_gpu, q_aux_gpu=self%q_aux_gpu, &
+                                                              weno_sigma=sigma, weno_mirror=mirror, q_gpu=q_gpu, q_aux_gpu=self%q_aux_gpu, &
                                                               fl_gpu=self%fly_f_gpu)
       if (.not.is_null(3)) call compute_face_fluxes_euler_de_ps_dev(d=3_I4P, di=0_I4P, dj=0_I4P, dk=1_I4P, ni=ni,      &
                                                               nj=nj, nk=nk, ngc=ngc, blocks_number=nb, S=weno_s,       &
                                                               gamma=gamma, ch=self%physics%mhd%glm_ch,                 &
                                                               is_characteristic=is_char, weno_zeps=zeps,               &
-                                                              weno_sigma=sigma, q_gpu=q_gpu, q_aux_gpu=self%q_aux_gpu, &
+                                                              weno_sigma=sigma, weno_mirror=mirror, q_gpu=q_gpu, q_aux_gpu=self%q_aux_gpu, &
                                                               fl_gpu=self%flz_f_gpu)
    case(MODEL_EULER_DE)
       if (.not.is_null(1)) call compute_face_fluxes_euler_de_dev(d=1_I4P, di=1_I4P, dj=0_I4P, dk=0_I4P, ni=ni, nj=nj,  &
                                                               nk=nk, ngc=ngc, blocks_number=nb, S=weno_s, gamma=gamma, &
                                                               ch=self%physics%mhd%glm_ch, is_characteristic=is_char,   &
-                                                              weno_zeps=zeps, weno_sigma=sigma, q_gpu=q_gpu,           &
+                                                              weno_zeps=zeps, weno_sigma=sigma, weno_mirror=mirror, q_gpu=q_gpu,           &
                                                               q_aux_gpu=self%q_aux_gpu, fl_gpu=self%flx_f_gpu)
       if (.not.is_null(2)) call compute_face_fluxes_euler_de_dev(d=2_I4P, di=0_I4P, dj=1_I4P, dk=0_I4P, ni=ni, nj=nj,  &
                                                               nk=nk, ngc=ngc, blocks_number=nb, S=weno_s, gamma=gamma, &
                                                               ch=self%physics%mhd%glm_ch, is_characteristic=is_char,   &
-                                                              weno_zeps=zeps, weno_sigma=sigma, q_gpu=q_gpu,           &
+                                                              weno_zeps=zeps, weno_sigma=sigma, weno_mirror=mirror, q_gpu=q_gpu,           &
                                                               q_aux_gpu=self%q_aux_gpu, fl_gpu=self%fly_f_gpu)
       if (.not.is_null(3)) call compute_face_fluxes_euler_de_dev(d=3_I4P, di=0_I4P, dj=0_I4P, dk=1_I4P, ni=ni, nj=nj,  &
                                                               nk=nk, ngc=ngc, blocks_number=nb, S=weno_s, gamma=gamma, &
                                                               ch=self%physics%mhd%glm_ch, is_characteristic=is_char,   &
-                                                              weno_zeps=zeps, weno_sigma=sigma, q_gpu=q_gpu,           &
+                                                              weno_zeps=zeps, weno_sigma=sigma, weno_mirror=mirror, q_gpu=q_gpu,           &
                                                               q_aux_gpu=self%q_aux_gpu, fl_gpu=self%flz_f_gpu)
    case(MODEL_MHD)
       if (.not.is_null(1)) call compute_face_fluxes_mhd_dev(d=1_I4P, di=1_I4P, dj=0_I4P, dk=0_I4P, ni=ni, nj=nj,       &
                                                             nk=nk, ngc=ngc, blocks_number=nb, S=weno_s, gamma=gamma,   &
                                                             ch=self%physics%mhd%glm_ch, is_characteristic=is_char,     &
-                                                            weno_zeps=zeps, weno_sigma=sigma, q_gpu=q_gpu,             &
+                                                            weno_zeps=zeps, weno_sigma=sigma, weno_mirror=mirror, q_gpu=q_gpu,             &
                                                             q_aux_gpu=self%q_aux_gpu, fl_gpu=self%flx_f_gpu)
       if (.not.is_null(2)) call compute_face_fluxes_mhd_dev(d=2_I4P, di=0_I4P, dj=1_I4P, dk=0_I4P, ni=ni, nj=nj,       &
                                                             nk=nk, ngc=ngc, blocks_number=nb, S=weno_s, gamma=gamma,   &
                                                             ch=self%physics%mhd%glm_ch, is_characteristic=is_char,     &
-                                                            weno_zeps=zeps, weno_sigma=sigma, q_gpu=q_gpu,             &
+                                                            weno_zeps=zeps, weno_sigma=sigma, weno_mirror=mirror, q_gpu=q_gpu,             &
                                                             q_aux_gpu=self%q_aux_gpu, fl_gpu=self%fly_f_gpu)
       if (.not.is_null(3)) call compute_face_fluxes_mhd_dev(d=3_I4P, di=0_I4P, dj=0_I4P, dk=1_I4P, ni=ni, nj=nj,       &
                                                             nk=nk, ngc=ngc, blocks_number=nb, S=weno_s, gamma=gamma,   &
                                                             ch=self%physics%mhd%glm_ch, is_characteristic=is_char,     &
-                                                            weno_zeps=zeps, weno_sigma=sigma, q_gpu=q_gpu,             &
+                                                            weno_zeps=zeps, weno_sigma=sigma, weno_mirror=mirror, q_gpu=q_gpu,             &
                                                             q_aux_gpu=self%q_aux_gpu, fl_gpu=self%flz_f_gpu)
    case(MODEL_MHD_ISO) ! issue #100, P5
       if (.not.is_null(1)) call compute_face_fluxes_mhd_iso_dev(d=1_I4P, di=1_I4P, dj=0_I4P, dk=0_I4P, ni=ni, nj=nj,   &
                                                             nk=nk, ngc=ngc, blocks_number=nb, S=weno_s, gamma=gamma,   &
                                                             ch=self%physics%mhd%glm_ch, is_characteristic=is_char,     &
-                                                            weno_zeps=zeps, weno_sigma=sigma, q_gpu=q_gpu,             &
+                                                            weno_zeps=zeps, weno_sigma=sigma, weno_mirror=mirror, q_gpu=q_gpu,             &
                                                             q_aux_gpu=self%q_aux_gpu, fl_gpu=self%flx_f_gpu)
       if (.not.is_null(2)) call compute_face_fluxes_mhd_iso_dev(d=2_I4P, di=0_I4P, dj=1_I4P, dk=0_I4P, ni=ni, nj=nj,   &
                                                             nk=nk, ngc=ngc, blocks_number=nb, S=weno_s, gamma=gamma,   &
                                                             ch=self%physics%mhd%glm_ch, is_characteristic=is_char,     &
-                                                            weno_zeps=zeps, weno_sigma=sigma, q_gpu=q_gpu,             &
+                                                            weno_zeps=zeps, weno_sigma=sigma, weno_mirror=mirror, q_gpu=q_gpu,             &
                                                             q_aux_gpu=self%q_aux_gpu, fl_gpu=self%fly_f_gpu)
       if (.not.is_null(3)) call compute_face_fluxes_mhd_iso_dev(d=3_I4P, di=0_I4P, dj=0_I4P, dk=1_I4P, ni=ni, nj=nj,   &
                                                             nk=nk, ngc=ngc, blocks_number=nb, S=weno_s, gamma=gamma,   &
                                                             ch=self%physics%mhd%glm_ch, is_characteristic=is_char,     &
-                                                            weno_zeps=zeps, weno_sigma=sigma, q_gpu=q_gpu,             &
+                                                            weno_zeps=zeps, weno_sigma=sigma, weno_mirror=mirror, q_gpu=q_gpu,             &
                                                             q_aux_gpu=self%q_aux_gpu, fl_gpu=self%flz_f_gpu)
    case(MODEL_MHD_BARO) ! issue #100, P5
       if (.not.is_null(1)) call compute_face_fluxes_mhd_baro_dev(d=1_I4P, di=1_I4P, dj=0_I4P, dk=0_I4P, ni=ni, nj=nj,  &
                                                             nk=nk, ngc=ngc, blocks_number=nb, S=weno_s, gamma=gamma,   &
                                                             ch=self%physics%mhd%glm_ch, is_characteristic=is_char,     &
-                                                            weno_zeps=zeps, weno_sigma=sigma, q_gpu=q_gpu,             &
+                                                            weno_zeps=zeps, weno_sigma=sigma, weno_mirror=mirror, q_gpu=q_gpu,             &
                                                             q_aux_gpu=self%q_aux_gpu, fl_gpu=self%flx_f_gpu)
       if (.not.is_null(2)) call compute_face_fluxes_mhd_baro_dev(d=2_I4P, di=0_I4P, dj=1_I4P, dk=0_I4P, ni=ni, nj=nj,  &
                                                             nk=nk, ngc=ngc, blocks_number=nb, S=weno_s, gamma=gamma,   &
                                                             ch=self%physics%mhd%glm_ch, is_characteristic=is_char,     &
-                                                            weno_zeps=zeps, weno_sigma=sigma, q_gpu=q_gpu,             &
+                                                            weno_zeps=zeps, weno_sigma=sigma, weno_mirror=mirror, q_gpu=q_gpu,             &
                                                             q_aux_gpu=self%q_aux_gpu, fl_gpu=self%fly_f_gpu)
       if (.not.is_null(3)) call compute_face_fluxes_mhd_baro_dev(d=3_I4P, di=0_I4P, dj=0_I4P, dk=1_I4P, ni=ni, nj=nj,  &
                                                             nk=nk, ngc=ngc, blocks_number=nb, S=weno_s, gamma=gamma,   &
                                                             ch=self%physics%mhd%glm_ch, is_characteristic=is_char,     &
-                                                            weno_zeps=zeps, weno_sigma=sigma, q_gpu=q_gpu,             &
+                                                            weno_zeps=zeps, weno_sigma=sigma, weno_mirror=mirror, q_gpu=q_gpu,             &
                                                             q_aux_gpu=self%q_aux_gpu, fl_gpu=self%flz_f_gpu)
    case(MODEL_MHD_GLM)
       if (.not.is_null(1)) call compute_face_fluxes_mhd_glm_dev(d=1_I4P, di=1_I4P, dj=0_I4P, dk=0_I4P, ni=ni, nj=nj,   &
                                                                 nk=nk, ngc=ngc, blocks_number=nb, S=weno_s,            &
                                                                 gamma=gamma, ch=self%physics%mhd%glm_ch,               &
                                                                 is_characteristic=is_char, weno_zeps=zeps,             &
-                                                                weno_sigma=sigma, q_gpu=q_gpu,                         &
+                                                                weno_sigma=sigma, weno_mirror=mirror, q_gpu=q_gpu,                         &
                                                                 q_aux_gpu=self%q_aux_gpu, fl_gpu=self%flx_f_gpu)
       if (.not.is_null(2)) call compute_face_fluxes_mhd_glm_dev(d=2_I4P, di=0_I4P, dj=1_I4P, dk=0_I4P, ni=ni, nj=nj,   &
                                                                 nk=nk, ngc=ngc, blocks_number=nb, S=weno_s,            &
                                                                 gamma=gamma, ch=self%physics%mhd%glm_ch,               &
                                                                 is_characteristic=is_char, weno_zeps=zeps,             &
-                                                                weno_sigma=sigma, q_gpu=q_gpu,                         &
+                                                                weno_sigma=sigma, weno_mirror=mirror, q_gpu=q_gpu,                         &
                                                                 q_aux_gpu=self%q_aux_gpu, fl_gpu=self%fly_f_gpu)
       if (.not.is_null(3)) call compute_face_fluxes_mhd_glm_dev(d=3_I4P, di=0_I4P, dj=0_I4P, dk=1_I4P, ni=ni, nj=nj,   &
                                                                 nk=nk, ngc=ngc, blocks_number=nb, S=weno_s,            &
                                                                 gamma=gamma, ch=self%physics%mhd%glm_ch,               &
                                                                 is_characteristic=is_char, weno_zeps=zeps,             &
-                                                                weno_sigma=sigma, q_gpu=q_gpu,                         &
+                                                                weno_sigma=sigma, weno_mirror=mirror, q_gpu=q_gpu,                         &
                                                                 q_aux_gpu=self%q_aux_gpu, fl_gpu=self%flz_f_gpu)
    case(MODEL_MHD_GLM_ISO) ! issue #100, P5
       if (.not.is_null(1)) call compute_face_fluxes_mhd_glm_iso_dev(d=1_I4P, di=1_I4P, dj=0_I4P, dk=0_I4P, ni=ni,      &
                                                                 nj=nj, nk=nk, ngc=ngc, blocks_number=nb, S=weno_s,     &
                                                                 gamma=gamma, ch=self%physics%mhd%glm_ch,               &
                                                                 is_characteristic=is_char, weno_zeps=zeps,             &
-                                                                weno_sigma=sigma, q_gpu=q_gpu,                         &
+                                                                weno_sigma=sigma, weno_mirror=mirror, q_gpu=q_gpu,                         &
                                                                 q_aux_gpu=self%q_aux_gpu, fl_gpu=self%flx_f_gpu)
       if (.not.is_null(2)) call compute_face_fluxes_mhd_glm_iso_dev(d=2_I4P, di=0_I4P, dj=1_I4P, dk=0_I4P, ni=ni,      &
                                                                 nj=nj, nk=nk, ngc=ngc, blocks_number=nb, S=weno_s,     &
                                                                 gamma=gamma, ch=self%physics%mhd%glm_ch,               &
                                                                 is_characteristic=is_char, weno_zeps=zeps,             &
-                                                                weno_sigma=sigma, q_gpu=q_gpu,                         &
+                                                                weno_sigma=sigma, weno_mirror=mirror, q_gpu=q_gpu,                         &
                                                                 q_aux_gpu=self%q_aux_gpu, fl_gpu=self%fly_f_gpu)
       if (.not.is_null(3)) call compute_face_fluxes_mhd_glm_iso_dev(d=3_I4P, di=0_I4P, dj=0_I4P, dk=1_I4P, ni=ni,      &
                                                                 nj=nj, nk=nk, ngc=ngc, blocks_number=nb, S=weno_s,     &
                                                                 gamma=gamma, ch=self%physics%mhd%glm_ch,               &
                                                                 is_characteristic=is_char, weno_zeps=zeps,             &
-                                                                weno_sigma=sigma, q_gpu=q_gpu,                         &
+                                                                weno_sigma=sigma, weno_mirror=mirror, q_gpu=q_gpu,                         &
                                                                 q_aux_gpu=self%q_aux_gpu, fl_gpu=self%flz_f_gpu)
    case(MODEL_MHD_GLM_BARO) ! issue #100, P5
       if (.not.is_null(1)) call compute_face_fluxes_mhd_glm_baro_dev(d=1_I4P, di=1_I4P, dj=0_I4P, dk=0_I4P, ni=ni,     &
                                                                 nj=nj, nk=nk, ngc=ngc, blocks_number=nb, S=weno_s,     &
                                                                 gamma=gamma, ch=self%physics%mhd%glm_ch,               &
                                                                 is_characteristic=is_char, weno_zeps=zeps,             &
-                                                                weno_sigma=sigma, q_gpu=q_gpu,                         &
+                                                                weno_sigma=sigma, weno_mirror=mirror, q_gpu=q_gpu,                         &
                                                                 q_aux_gpu=self%q_aux_gpu, fl_gpu=self%flx_f_gpu)
       if (.not.is_null(2)) call compute_face_fluxes_mhd_glm_baro_dev(d=2_I4P, di=0_I4P, dj=1_I4P, dk=0_I4P, ni=ni,     &
                                                                 nj=nj, nk=nk, ngc=ngc, blocks_number=nb, S=weno_s,     &
                                                                 gamma=gamma, ch=self%physics%mhd%glm_ch,               &
                                                                 is_characteristic=is_char, weno_zeps=zeps,             &
-                                                                weno_sigma=sigma, q_gpu=q_gpu,                         &
+                                                                weno_sigma=sigma, weno_mirror=mirror, q_gpu=q_gpu,                         &
                                                                 q_aux_gpu=self%q_aux_gpu, fl_gpu=self%fly_f_gpu)
       if (.not.is_null(3)) call compute_face_fluxes_mhd_glm_baro_dev(d=3_I4P, di=0_I4P, dj=0_I4P, dk=1_I4P, ni=ni,     &
                                                                 nj=nj, nk=nk, ngc=ngc, blocks_number=nb, S=weno_s,     &
                                                                 gamma=gamma, ch=self%physics%mhd%glm_ch,               &
                                                                 is_characteristic=is_char, weno_zeps=zeps,             &
-                                                                weno_sigma=sigma, q_gpu=q_gpu,                         &
+                                                                weno_sigma=sigma, weno_mirror=mirror, q_gpu=q_gpu,                         &
                                                                 q_aux_gpu=self%q_aux_gpu, fl_gpu=self%flz_f_gpu)
    case(MODEL_MHD_EGLM)
       if (.not.is_null(1)) call compute_face_fluxes_mhd_eglm_dev(d=1_I4P, di=1_I4P, dj=0_I4P, dk=0_I4P, ni=ni, nj=nj,  &
                                                                 nk=nk, ngc=ngc, blocks_number=nb, S=weno_s,            &
                                                                 gamma=gamma, ch=self%physics%mhd%glm_ch,               &
                                                                 is_characteristic=is_char, weno_zeps=zeps,             &
-                                                                weno_sigma=sigma, q_gpu=q_gpu,                         &
+                                                                weno_sigma=sigma, weno_mirror=mirror, q_gpu=q_gpu,                         &
                                                                 q_aux_gpu=self%q_aux_gpu, fl_gpu=self%flx_f_gpu)
       if (.not.is_null(2)) call compute_face_fluxes_mhd_eglm_dev(d=2_I4P, di=0_I4P, dj=1_I4P, dk=0_I4P, ni=ni, nj=nj,  &
                                                                 nk=nk, ngc=ngc, blocks_number=nb, S=weno_s,            &
                                                                 gamma=gamma, ch=self%physics%mhd%glm_ch,               &
                                                                 is_characteristic=is_char, weno_zeps=zeps,             &
-                                                                weno_sigma=sigma, q_gpu=q_gpu,                         &
+                                                                weno_sigma=sigma, weno_mirror=mirror, q_gpu=q_gpu,                         &
                                                                 q_aux_gpu=self%q_aux_gpu, fl_gpu=self%fly_f_gpu)
       if (.not.is_null(3)) call compute_face_fluxes_mhd_eglm_dev(d=3_I4P, di=0_I4P, dj=0_I4P, dk=1_I4P, ni=ni, nj=nj,  &
                                                                 nk=nk, ngc=ngc, blocks_number=nb, S=weno_s,            &
                                                                 gamma=gamma, ch=self%physics%mhd%glm_ch,               &
                                                                 is_characteristic=is_char, weno_zeps=zeps,             &
-                                                                weno_sigma=sigma, q_gpu=q_gpu,                         &
+                                                                weno_sigma=sigma, weno_mirror=mirror, q_gpu=q_gpu,                         &
                                                                 q_aux_gpu=self%q_aux_gpu, fl_gpu=self%flz_f_gpu)
    case default
       call mpih%error_stop(msg=': no FNL kernels for physical model "'//self%physics%physical_model//'"')
@@ -4356,7 +4356,7 @@ contains
    tau = self%numerics%correction_threshold()
    associate(ni=>self%ni, nj=>self%nj, nk=>self%nk, ngc=>self%ngc, nb=>self%blocks_number,                             &
              gamma=>self%physics%eos_arg, ch=>self%physics%mhd%glm_ch, is_null=>self%adam%grid%null_xyz,               &
-             weno_s=>self%weno%S, zeps=>self%weno%eps, sigma=>self%weno%sigma)
+             weno_s=>self%weno%S, zeps=>self%weno%eps, sigma=>self%weno%sigma, mirror=>self%weno%mirror)
    face_fluxes => null()
    if (self%physics%model == MODEL_EULER) then
       select case(self%numerics%riemann_solver)
@@ -4484,15 +4484,15 @@ contains
    fallbacks = 0_I4P
    if (.not.is_null(1)) call face_fluxes(d=1_I4P, di=1_I4P, dj=0_I4P, dk=0_I4P, ni=ni, nj=nj, nk=nk, ngc=ngc,          &
                                          blocks_number=nb, S=weno_s, gamma=gamma, ch=ch, is_characteristic=is_char,    &
-                                         weno_zeps=zeps, weno_sigma=sigma, cc=cc, tau=tau, q_gpu=q_gpu,                &
+                                         weno_zeps=zeps, weno_sigma=sigma, weno_mirror=mirror, cc=cc, tau=tau, q_gpu=q_gpu,                &
                                          q_aux_gpu=self%q_aux_gpu, fl_gpu=self%flx_f_gpu, fallbacks=fallbacks(1))
    if (.not.is_null(2)) call face_fluxes(d=2_I4P, di=0_I4P, dj=1_I4P, dk=0_I4P, ni=ni, nj=nj, nk=nk, ngc=ngc,          &
                                          blocks_number=nb, S=weno_s, gamma=gamma, ch=ch, is_characteristic=is_char,    &
-                                         weno_zeps=zeps, weno_sigma=sigma, cc=cc, tau=tau, q_gpu=q_gpu,                &
+                                         weno_zeps=zeps, weno_sigma=sigma, weno_mirror=mirror, cc=cc, tau=tau, q_gpu=q_gpu,                &
                                          q_aux_gpu=self%q_aux_gpu, fl_gpu=self%fly_f_gpu, fallbacks=fallbacks(2))
    if (.not.is_null(3)) call face_fluxes(d=3_I4P, di=0_I4P, dj=0_I4P, dk=1_I4P, ni=ni, nj=nj, nk=nk, ngc=ngc,          &
                                          blocks_number=nb, S=weno_s, gamma=gamma, ch=ch, is_characteristic=is_char,    &
-                                         weno_zeps=zeps, weno_sigma=sigma, cc=cc, tau=tau, q_gpu=q_gpu,                &
+                                         weno_zeps=zeps, weno_sigma=sigma, weno_mirror=mirror, cc=cc, tau=tau, q_gpu=q_gpu,                &
                                          q_aux_gpu=self%q_aux_gpu, fl_gpu=self%flz_f_gpu, fallbacks=fallbacks(3))
    if (self%numerics%riemann_solver == RIEMANN_SOLVER_HLLD) then
       call MPI_ALLREDUCE(MPI_IN_PLACE, fallbacks, 3, MPI_INTEGER, MPI_SUM, MPI_COMM_WORLD, mpih%error)
