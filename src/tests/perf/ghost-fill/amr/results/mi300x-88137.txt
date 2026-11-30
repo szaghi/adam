@@ -1,0 +1,365 @@
+# host TheraC16 2026-11-25T10:50:50-06:00; AMD AFAR drop #23.2.0 04/18/26 flang version 23.0.0git (https://github.com/ROCm/llvm-project.git 35849413f758a222a8094acf1ec81eb80f601335+PATCHED:440716f8b87be9d8e20ed910e10e5b6d14d57cf6); mode test-amr-ghost-bench-fnl-omp-amd, varset thera_amd gfx942
+GPU[0]		: mclk clock level: 0: (900Mhz)
+GPU[0]		: sclk clock level: S: (132Mhz)
+GPU[1]		: mclk clock level: 0: (900Mhz)
+GPU[1]		: sclk clock level: S: (131Mhz)
+## 24 2 0.75 tricubic mean 30 16.0
+# b  24 base level  2 box 0.750 fill tricubic restriction mean
+# blocks     253 cells     3.497 M, levels   2-  3
+# descriptors     5310 (copy, restriction, prolongation:     4162     331     817)
+# rows    2870802 (copy, restriction, prolongation:    2527794     65799    277209)
+# cells the descriptors cover (copy, restriction, prolongation)    2527794     65799    277209 (minus the rows: the duplicates the dedupe removed)
+# shape classes    154 (copy, restriction, prolongation:     26    37    91)
+V0  ADAM rows, one launch       median     12.977 ms
+V0p ADAM rows, guard per variable median     25.174 ms  bitwise vs V0 T
+V0png ADAM rows, b8641a59 guard off median      1.176 ms
+V0k ADAM rows by kind          median     12.022 ms  bitwise vs V0 T  (guard off: V0kng      0.938 ms)
+V0s ADAM rows, one launch/kind   median     12.580 ms  (copy, restr, prol      0.688     0.135    11.729)  bitwise T
+D2  shape classes, one launch/kind median     30.288 ms  (copy, restr, prol      1.384     0.865    28.034)  bitwise T
+D1  descriptors, one launch/kind   median     36.424 ms  (copy, restr, prol      1.597     0.922    33.943)  bitwise T
+V0ng ADAM rows, guard off         median      1.103 ms  (prolongation rows      0.252)
+D3  prolongation per anchor (tricubic, guard off) median     15.732 ms  bitwise vs V0ng prolongation T
+
+## 24 2 0.75 tricubic lagrange6 30 16.0
+# b  24 base level  2 box 0.750 fill tricubic restriction lagrange6
+# blocks     253 cells     3.497 M, levels   2-  3
+# descriptors     5310 (copy, restriction, prolongation:     4162     331     817)
+# rows    2870802 (copy, restriction, prolongation:    2527794     65799    277209)
+# cells the descriptors cover (copy, restriction, prolongation)    2527794     65799    277209 (minus the rows: the duplicates the dedupe removed)
+# shape classes    154 (copy, restriction, prolongation:     26    37    91)
+V0  ADAM rows, one launch       median     14.383 ms
+V0p ADAM rows, guard per variable median     28.426 ms  bitwise vs V0 T
+V0png ADAM rows, b8641a59 guard off median      1.793 ms
+V0k ADAM rows by kind          median     13.707 ms  bitwise vs V0 T  (guard off: V0kng      1.259 ms)
+V0s ADAM rows, one launch/kind   median     14.079 ms  (copy, restr, prol      0.687     0.451    12.938)  bitwise T
+D2  shape classes, one launch/kind median     33.452 ms  (copy, restr, prol      1.381     1.215    30.906)  bitwise T
+D1  descriptors, one launch/kind   median     41.050 ms  (copy, restr, prol      1.607     1.253    38.176)  bitwise T
+V0ng ADAM rows, guard off         median      1.696 ms  (prolongation rows      0.254)
+D3  prolongation per anchor (tricubic, guard off) median     16.548 ms  bitwise vs V0ng prolongation T
+
+## 24 2 0.75 tricubic weno6 30 16.0
+# b  24 base level  2 box 0.750 fill tricubic restriction weno6
+# blocks     253 cells     3.497 M, levels   2-  3
+# descriptors     5310 (copy, restriction, prolongation:     4162     331     817)
+# rows    2870802 (copy, restriction, prolongation:    2527794     65799    277209)
+# cells the descriptors cover (copy, restriction, prolongation)    2527794     65799    277209 (minus the rows: the duplicates the dedupe removed)
+# shape classes    154 (copy, restriction, prolongation:     26    37    91)
+V0  ADAM rows, one launch       median     13.883 ms
+V0p ADAM rows, guard per variable median     27.369 ms  bitwise vs V0 T
+V0png ADAM rows, b8641a59 guard off median      4.372 ms
+V0k ADAM rows by kind          median     12.464 ms  bitwise vs V0 T  (guard off: V0kng      2.038 ms)
+V0s ADAM rows, one launch/kind   median     13.671 ms  (copy, restr, prol      0.689     1.271    11.669)  bitwise T
+D2  shape classes, one launch/kind median     32.053 ms  (copy, restr, prol      1.381     2.802    27.865)  bitwise T
+D1  descriptors, one launch/kind   median     38.394 ms  (copy, restr, prol      1.597     2.957    33.852)  bitwise T
+V0ng ADAM rows, guard off         median      3.012 ms  (prolongation rows      0.255)
+D3  prolongation per anchor (tricubic, guard off) median     15.593 ms  bitwise vs V0ng prolongation T
+
+## 24 2 0.75 quintic mean 30 16.0
+# b  24 base level  2 box 0.750 fill quintic restriction mean
+# blocks     253 cells     3.497 M, levels   2-  3
+# descriptors     5310 (copy, restriction, prolongation:     4162     331     817)
+# rows    2870802 (copy, restriction, prolongation:    2527794     65799    277209)
+# cells the descriptors cover (copy, restriction, prolongation)    2527794     65799    277209 (minus the rows: the duplicates the dedupe removed)
+# shape classes    154 (copy, restriction, prolongation:     26    37    91)
+V0  ADAM rows, one launch       median     14.822 ms
+V0p ADAM rows, guard per variable median     29.475 ms  bitwise vs V0 T
+V0png ADAM rows, b8641a59 guard off median      2.933 ms
+V0k ADAM rows by kind          median     13.984 ms  bitwise vs V0 T  (guard off: V0kng      2.146 ms)
+V0s ADAM rows, one launch/kind   median     14.348 ms  (copy, restr, prol      0.688     0.133    13.489)  bitwise T
+D2  shape classes, one launch/kind median     34.271 ms  (copy, restr, prol      1.381     0.890    32.034)  bitwise T
+D1  descriptors, one launch/kind   median     41.828 ms  (copy, restr, prol      1.597     0.946    39.301)  bitwise T
+V0ng ADAM rows, guard off         median      3.173 ms  (prolongation rows      1.472)
+
+## 24 2 0.75 quintic lagrange6 30 16.0
+# b  24 base level  2 box 0.750 fill quintic restriction lagrange6
+# blocks     253 cells     3.497 M, levels   2-  3
+# descriptors     5310 (copy, restriction, prolongation:     4162     331     817)
+# rows    2870802 (copy, restriction, prolongation:    2527794     65799    277209)
+# cells the descriptors cover (copy, restriction, prolongation)    2527794     65799    277209 (minus the rows: the duplicates the dedupe removed)
+# shape classes    154 (copy, restriction, prolongation:     26    37    91)
+V0  ADAM rows, one launch       median     14.703 ms
+V0p ADAM rows, guard per variable median     28.920 ms  bitwise vs V0 T
+V0png ADAM rows, b8641a59 guard off median      3.504 ms
+V0k ADAM rows by kind          median     13.738 ms  bitwise vs V0 T  (guard off: V0kng      2.415 ms)
+V0s ADAM rows, one launch/kind   median     14.389 ms  (copy, restr, prol      0.688     0.450    13.213)  bitwise T
+D2  shape classes, one launch/kind median     33.838 ms  (copy, restr, prol      1.382     1.196    31.220)  bitwise T
+D1  descriptors, one launch/kind   median     41.251 ms  (copy, restr, prol      1.599     1.302    38.404)  bitwise T
+V0ng ADAM rows, guard off         median      3.752 ms  (prolongation rows      1.473)
+
+## 24 2 0.75 quintic weno6 30 16.0
+# b  24 base level  2 box 0.750 fill quintic restriction weno6
+# blocks     253 cells     3.497 M, levels   2-  3
+# descriptors     5310 (copy, restriction, prolongation:     4162     331     817)
+# rows    2870802 (copy, restriction, prolongation:    2527794     65799    277209)
+# cells the descriptors cover (copy, restriction, prolongation)    2527794     65799    277209 (minus the rows: the duplicates the dedupe removed)
+# shape classes    154 (copy, restriction, prolongation:     26    37    91)
+V0  ADAM rows, one launch       median     15.394 ms
+V0p ADAM rows, guard per variable median     30.883 ms  bitwise vs V0 T
+V0png ADAM rows, b8641a59 guard off median      6.122 ms
+V0k ADAM rows by kind          median     14.489 ms  bitwise vs V0 T  (guard off: V0kng      3.232 ms)
+V0s ADAM rows, one launch/kind   median     15.566 ms  (copy, restr, prol      0.685     1.271    13.594)  bitwise T
+D2  shape classes, one launch/kind median     36.082 ms  (copy, restr, prol      1.380     2.808    31.988)  bitwise T
+D1  descriptors, one launch/kind   median     43.761 ms  (copy, restr, prol      1.599     2.966    39.203)  bitwise T
+V0ng ADAM rows, guard off         median      5.084 ms  (prolongation rows      1.470)
+
+## 24 2 0.75 weno6 mean 30 16.0
+# b  24 base level  2 box 0.750 fill weno6 restriction mean
+# blocks     253 cells     3.497 M, levels   2-  3
+# descriptors     5310 (copy, restriction, prolongation:     4162     331     817)
+# rows    2870802 (copy, restriction, prolongation:    2527794     65799    277209)
+# cells the descriptors cover (copy, restriction, prolongation)    2527794     65799    277209 (minus the rows: the duplicates the dedupe removed)
+# shape classes    154 (copy, restriction, prolongation:     26    37    91)
+V0  ADAM rows, one launch       median     19.268 ms
+V0p ADAM rows, guard per variable median     29.673 ms  bitwise vs V0 T
+V0png ADAM rows, b8641a59 guard off median      6.626 ms
+V0k ADAM rows by kind          median     16.660 ms  bitwise vs V0 T  (guard off: V0kng      7.331 ms)
+V0s ADAM rows, one launch/kind   median     16.667 ms  (copy, restr, prol      0.686     0.134    15.839)  bitwise T
+D2  shape classes, one launch/kind median     33.012 ms  (copy, restr, prol      1.399     0.882    30.720)  bitwise T
+D1  descriptors, one launch/kind   median     39.861 ms  (copy, restr, prol      1.593     0.956    37.159)  bitwise T
+V0ng ADAM rows, guard off         median      9.561 ms  (prolongation rows      6.491)
+
+## 24 2 0.75 weno6 lagrange6 30 16.0
+# b  24 base level  2 box 0.750 fill weno6 restriction lagrange6
+# blocks     253 cells     3.497 M, levels   2-  3
+# descriptors     5310 (copy, restriction, prolongation:     4162     331     817)
+# rows    2870802 (copy, restriction, prolongation:    2527794     65799    277209)
+# cells the descriptors cover (copy, restriction, prolongation)    2527794     65799    277209 (minus the rows: the duplicates the dedupe removed)
+# shape classes    154 (copy, restriction, prolongation:     26    37    91)
+V0  ADAM rows, one launch       median     20.219 ms
+V0p ADAM rows, guard per variable median     31.829 ms  bitwise vs V0 T
+V0png ADAM rows, b8641a59 guard off median      7.085 ms
+V0k ADAM rows by kind          median     17.644 ms  bitwise vs V0 T  (guard off: V0kng      7.678 ms)
+V0s ADAM rows, one launch/kind   median     17.987 ms  (copy, restr, prol      0.687     0.452    16.765)  bitwise T
+D2  shape classes, one launch/kind median     36.318 ms  (copy, restr, prol      1.384     1.217    33.645)  bitwise T
+D1  descriptors, one launch/kind   median     45.026 ms  (copy, restr, prol      1.600     1.291    42.171)  bitwise T
+V0ng ADAM rows, guard off         median     10.023 ms  (prolongation rows      6.481)
+
+## 24 2 0.75 weno6 weno6 30 16.0
+# b  24 base level  2 box 0.750 fill weno6 restriction weno6
+# blocks     253 cells     3.497 M, levels   2-  3
+# descriptors     5310 (copy, restriction, prolongation:     4162     331     817)
+# rows    2870802 (copy, restriction, prolongation:    2527794     65799    277209)
+# cells the descriptors cover (copy, restriction, prolongation)    2527794     65799    277209 (minus the rows: the duplicates the dedupe removed)
+# shape classes    154 (copy, restriction, prolongation:     26    37    91)
+V0  ADAM rows, one launch       median     20.352 ms
+V0p ADAM rows, guard per variable median     32.092 ms  bitwise vs V0 T
+V0png ADAM rows, b8641a59 guard off median      9.495 ms
+V0k ADAM rows by kind          median     17.573 ms  bitwise vs V0 T  (guard off: V0kng      8.365 ms)
+V0s ADAM rows, one launch/kind   median     17.957 ms  (copy, restr, prol      0.692     1.268    15.955)  bitwise T
+D2  shape classes, one launch/kind median     34.252 ms  (copy, restr, prol      1.383     2.804    30.032)  bitwise T
+D1  descriptors, one launch/kind   median     41.659 ms  (copy, restr, prol      1.603     3.003    37.399)  bitwise T
+V0ng ADAM rows, guard off         median     11.085 ms  (prolongation rows      6.477)
+
+## 24 2 0.75 quintic-mp mean 30 16.0
+# b  24 base level  2 box 0.750 fill quintic-mp restriction mean
+# blocks     253 cells     3.497 M, levels   2-  3
+# descriptors     5310 (copy, restriction, prolongation:     4162     331     817)
+# rows    2870802 (copy, restriction, prolongation:    2527794     65799    277209)
+# cells the descriptors cover (copy, restriction, prolongation)    2527794     65799    277209 (minus the rows: the duplicates the dedupe removed)
+# shape classes    154 (copy, restriction, prolongation:     26    37    91)
+V0  ADAM rows, one launch       median     15.888 ms
+V0p ADAM rows, guard per variable median     30.837 ms  bitwise vs V0 T
+V0png ADAM rows, b8641a59 guard off median      4.718 ms
+V0k ADAM rows by kind          median     14.811 ms  bitwise vs V0 T  (guard off: V0kng      3.893 ms)
+V0s ADAM rows, one launch/kind   median     15.235 ms  (copy, restr, prol      0.685     0.135    14.392)  bitwise T
+D2  shape classes, one launch/kind median     36.186 ms  (copy, restr, prol      1.382     0.896    33.868)  bitwise T
+D1  descriptors, one launch/kind   median     44.302 ms  (copy, restr, prol      1.594     0.955    41.702)  bitwise T
+V0ng ADAM rows, guard off         median      5.525 ms  (prolongation rows      2.943)
+
+## 24 2 0.75 quintic-mp lagrange6 30 16.0
+# b  24 base level  2 box 0.750 fill quintic-mp restriction lagrange6
+# blocks     253 cells     3.497 M, levels   2-  3
+# descriptors     5310 (copy, restriction, prolongation:     4162     331     817)
+# rows    2870802 (copy, restriction, prolongation:    2527794     65799    277209)
+# cells the descriptors cover (copy, restriction, prolongation)    2527794     65799    277209 (minus the rows: the duplicates the dedupe removed)
+# shape classes    154 (copy, restriction, prolongation:     26    37    91)
+V0  ADAM rows, one launch       median     15.766 ms
+V0p ADAM rows, guard per variable median     29.609 ms  bitwise vs V0 T
+V0png ADAM rows, b8641a59 guard off median      5.234 ms
+V0k ADAM rows by kind          median     14.341 ms  bitwise vs V0 T  (guard off: V0kng      4.159 ms)
+V0s ADAM rows, one launch/kind   median     14.961 ms  (copy, restr, prol      0.688     0.451    13.835)  bitwise T
+D2  shape classes, one launch/kind median     35.036 ms  (copy, restr, prol      1.382     1.216    32.400)  bitwise T
+D1  descriptors, one launch/kind   median     41.992 ms  (copy, restr, prol      1.597     1.287    39.081)  bitwise T
+V0ng ADAM rows, guard off         median      6.021 ms  (prolongation rows      2.942)
+
+## 24 2 0.75 quintic-mp weno6 30 16.0
+# b  24 base level  2 box 0.750 fill quintic-mp restriction weno6
+# blocks     253 cells     3.497 M, levels   2-  3
+# descriptors     5310 (copy, restriction, prolongation:     4162     331     817)
+# rows    2870802 (copy, restriction, prolongation:    2527794     65799    277209)
+# cells the descriptors cover (copy, restriction, prolongation)    2527794     65799    277209 (minus the rows: the duplicates the dedupe removed)
+# shape classes    154 (copy, restriction, prolongation:     26    37    91)
+V0  ADAM rows, one launch       median     16.419 ms
+V0p ADAM rows, guard per variable median     32.030 ms  bitwise vs V0 T
+V0png ADAM rows, b8641a59 guard off median      7.769 ms
+V0k ADAM rows by kind          median     15.423 ms  bitwise vs V0 T  (guard off: V0kng      4.930 ms)
+V0s ADAM rows, one launch/kind   median     16.408 ms  (copy, restr, prol      0.684     1.269    14.373)  bitwise T
+D2  shape classes, one launch/kind median     38.067 ms  (copy, restr, prol      1.381     2.850    33.868)  bitwise T
+D1  descriptors, one launch/kind   median     45.995 ms  (copy, restr, prol      1.604     2.961    41.617)  bitwise T
+V0ng ADAM rows, guard off         median      7.316 ms  (prolongation rows      2.939)
+
+## 24 2 0.25 tricubic mean 30 16.0
+# b  24 base level  2 box 0.250 fill tricubic restriction mean
+# blocks      71 cells     0.982 M, levels   2-  3
+# descriptors     1058 (copy, restriction, prolongation:      978      19      61)
+# rows     665550 (copy, restriction, prolongation:     631962      5859     27729)
+# cells the descriptors cover (copy, restriction, prolongation)     631962      5859     27729 (minus the rows: the duplicates the dedupe removed)
+# shape classes    106 (copy, restriction, prolongation:     26    19    61)
+V0  ADAM rows, one launch       median      1.626 ms
+V0p ADAM rows, guard per variable median      2.645 ms  bitwise vs V0 T
+V0png ADAM rows, b8641a59 guard off median      0.239 ms
+V0k ADAM rows by kind          median      1.490 ms  bitwise vs V0 T  (guard off: V0kng      0.246 ms)
+V0s ADAM rows, one launch/kind   median      1.659 ms  (copy, restr, prol      0.228     0.065     1.367)  bitwise T
+D2  shape classes, one launch/kind median      4.724 ms  (copy, restr, prol      0.689     0.620     3.529)  bitwise T
+D1  descriptors, one launch/kind   median      4.797 ms  (copy, restr, prol      0.737     0.630     3.551)  bitwise T
+V0ng ADAM rows, guard off         median      0.254 ms  (prolongation rows      0.090)
+D3  prolongation per anchor (tricubic, guard off) median      2.057 ms  bitwise vs V0ng prolongation T
+
+## 24 2 0.25 weno6 weno6 30 16.0
+# b  24 base level  2 box 0.250 fill weno6 restriction weno6
+# blocks      71 cells     0.982 M, levels   2-  3
+# descriptors     1058 (copy, restriction, prolongation:      978      19      61)
+# rows     665550 (copy, restriction, prolongation:     631962      5859     27729)
+# cells the descriptors cover (copy, restriction, prolongation)     631962      5859     27729 (minus the rows: the duplicates the dedupe removed)
+# shape classes    106 (copy, restriction, prolongation:     26    19    61)
+V0  ADAM rows, one launch       median      2.849 ms
+V0p ADAM rows, guard per variable median      3.496 ms  bitwise vs V0 T
+V0png ADAM rows, b8641a59 guard off median      1.563 ms
+V0k ADAM rows by kind          median      2.467 ms  bitwise vs V0 T  (guard off: V0kng      1.122 ms)
+V0s ADAM rows, one launch/kind   median      2.804 ms  (copy, restr, prol      0.226     0.297     2.267)  bitwise T
+D2  shape classes, one launch/kind median      5.452 ms  (copy, restr, prol      0.690     0.871     3.900)  bitwise T
+D1  descriptors, one launch/kind   median      5.538 ms  (copy, restr, prol      0.731     0.916     3.900)  bitwise T
+V0ng ADAM rows, guard off         median      1.439 ms  (prolongation rows      0.835)
+
+## 24 2 0.5 tricubic mean 30 16.0
+# b  24 base level  2 box 0.500 fill tricubic restriction mean
+# blocks     120 cells     1.659 M, levels   2-  3
+# descriptors     2152 (copy, restriction, prolongation:     1694     127     331)
+# rows    1239084 (copy, restriction, prolongation:    1091286     27729    120069)
+# cells the descriptors cover (copy, restriction, prolongation)    1091286     27729    120069 (minus the rows: the duplicates the dedupe removed)
+# shape classes    154 (copy, restriction, prolongation:     26    37    91)
+V0  ADAM rows, one launch       median      7.203 ms
+V0p ADAM rows, guard per variable median     18.378 ms  bitwise vs V0 T
+V0png ADAM rows, b8641a59 guard off median      0.454 ms
+V0k ADAM rows by kind          median      7.029 ms  bitwise vs V0 T  (guard off: V0kng      0.421 ms)
+V0s ADAM rows, one launch/kind   median      7.127 ms  (copy, restr, prol      0.350     0.090     6.663)  bitwise T
+D2  shape classes, one launch/kind median     23.119 ms  (copy, restr, prol      0.859     0.650    21.579)  bitwise T
+D1  descriptors, one launch/kind   median     25.537 ms  (copy, restr, prol      0.942     0.687    23.929)  bitwise T
+V0ng ADAM rows, guard off         median      0.457 ms  (prolongation rows      0.151)
+D3  prolongation per anchor (tricubic, guard off) median      7.409 ms  bitwise vs V0ng prolongation T
+
+## 24 2 0.5 weno6 weno6 30 16.0
+# b  24 base level  2 box 0.500 fill weno6 restriction weno6
+# blocks     120 cells     1.659 M, levels   2-  3
+# descriptors     2152 (copy, restriction, prolongation:     1694     127     331)
+# rows    1239084 (copy, restriction, prolongation:    1091286     27729    120069)
+# cells the descriptors cover (copy, restriction, prolongation)    1091286     27729    120069 (minus the rows: the duplicates the dedupe removed)
+# shape classes    154 (copy, restriction, prolongation:     26    37    91)
+V0  ADAM rows, one launch       median     10.379 ms
+V0p ADAM rows, guard per variable median     19.918 ms  bitwise vs V0 T
+V0png ADAM rows, b8641a59 guard off median      4.403 ms
+V0k ADAM rows by kind          median      8.887 ms  bitwise vs V0 T  (guard off: V0kng      3.967 ms)
+V0s ADAM rows, one launch/kind   median      9.015 ms  (copy, restr, prol      0.351     0.553     8.134)  bitwise T
+D2  shape classes, one launch/kind median     23.858 ms  (copy, restr, prol      0.844     1.436    21.485)  bitwise T
+D1  descriptors, one launch/kind   median     26.592 ms  (copy, restr, prol      0.955     1.473    24.096)  bitwise T
+V0ng ADAM rows, guard off         median      5.330 ms  (prolongation rows      3.018)
+
+## 16 2 0.5 tricubic mean 30 16.0
+# b  16 base level  2 box 0.500 fill tricubic restriction mean
+# blocks     120 cells     0.492 M, levels   2-  3
+# descriptors     2152 (copy, restriction, prolongation:     1694     127     331)
+# rows     605052 (copy, restriction, prolongation:     528246     14049     62757)
+# cells the descriptors cover (copy, restriction, prolongation)     528246     14049     62757 (minus the rows: the duplicates the dedupe removed)
+# shape classes    154 (copy, restriction, prolongation:     26    37    91)
+V0  ADAM rows, one launch       median      4.103 ms
+V0p ADAM rows, guard per variable median     10.239 ms  bitwise vs V0 T
+V0png ADAM rows, b8641a59 guard off median      0.271 ms
+V0k ADAM rows by kind          median      3.995 ms  bitwise vs V0 T  (guard off: V0kng      0.239 ms)
+V0s ADAM rows, one launch/kind   median      4.083 ms  (copy, restr, prol      0.194     0.075     3.813)  bitwise T
+D2  shape classes, one launch/kind median     12.637 ms  (copy, restr, prol      0.661     0.564    11.466)  bitwise T
+D1  descriptors, one launch/kind   median     13.502 ms  (copy, restr, prol      0.701     0.610    12.188)  bitwise T
+V0ng ADAM rows, guard off         median      0.261 ms  (prolongation rows      0.117)
+D3  prolongation per anchor (tricubic, guard off) median      4.105 ms  bitwise vs V0ng prolongation T
+
+## 16 2 0.5 quintic lagrange6 30 16.0
+# b  16 base level  2 box 0.500 fill quintic restriction lagrange6
+# blocks     120 cells     0.492 M, levels   2-  3
+# descriptors     2152 (copy, restriction, prolongation:     1694     127     331)
+# rows     605052 (copy, restriction, prolongation:     528246     14049     62757)
+# cells the descriptors cover (copy, restriction, prolongation)     528246     14049     62757 (minus the rows: the duplicates the dedupe removed)
+# shape classes    154 (copy, restriction, prolongation:     26    37    91)
+V0  ADAM rows, one launch       median      4.592 ms
+V0p ADAM rows, guard per variable median     11.327 ms  bitwise vs V0 T
+V0png ADAM rows, b8641a59 guard off median      0.966 ms
+V0k ADAM rows by kind          median      4.446 ms  bitwise vs V0 T  (guard off: V0kng      0.620 ms)
+V0s ADAM rows, one launch/kind   median      4.535 ms  (copy, restr, prol      0.193     0.145     4.195)  bitwise T
+D2  shape classes, one launch/kind median     13.490 ms  (copy, restr, prol      0.659     0.635    12.200)  bitwise T
+D1  descriptors, one launch/kind   median     14.436 ms  (copy, restr, prol      0.697     0.663    13.026)  bitwise T
+V0ng ADAM rows, guard off         median      1.030 ms  (prolongation rows      0.401)
+
+## 32 2 0.5 tricubic mean 30 16.0
+# b  32 base level  2 box 0.500 fill tricubic restriction mean
+# blocks     120 cells     3.932 M, levels   2-  3
+# descriptors     2152 (copy, restriction, prolongation:     1694     127     331)
+# rows    2098908 (copy, restriction, prolongation:    1857078     46017    195813)
+# cells the descriptors cover (copy, restriction, prolongation)    1857078     46017    195813 (minus the rows: the duplicates the dedupe removed)
+# shape classes    154 (copy, restriction, prolongation:     26    37    91)
+V0  ADAM rows, one launch       median     10.125 ms
+V0p ADAM rows, guard per variable median     26.500 ms  bitwise vs V0 T
+V0png ADAM rows, b8641a59 guard off median      0.854 ms
+V0k ADAM rows by kind          median      9.862 ms  bitwise vs V0 T  (guard off: V0kng      0.733 ms)
+V0s ADAM rows, one launch/kind   median     10.155 ms  (copy, restr, prol      0.597     0.116     9.466)  bitwise T
+D2  shape classes, one launch/kind median     33.382 ms  (copy, restr, prol      1.112     0.876    31.595)  bitwise T
+D1  descriptors, one launch/kind   median     35.067 ms  (copy, restr, prol      1.274     0.762    33.022)  bitwise T
+V0ng ADAM rows, guard off         median      0.804 ms  (prolongation rows      0.205)
+D3  prolongation per anchor (tricubic, guard off) median     10.921 ms  bitwise vs V0ng prolongation T
+
+## 32 2 0.5 quintic lagrange6 30 16.0
+# b  32 base level  2 box 0.500 fill quintic restriction lagrange6
+# blocks     120 cells     3.932 M, levels   2-  3
+# descriptors     2152 (copy, restriction, prolongation:     1694     127     331)
+# rows    2098908 (copy, restriction, prolongation:    1857078     46017    195813)
+# cells the descriptors cover (copy, restriction, prolongation)    1857078     46017    195813 (minus the rows: the duplicates the dedupe removed)
+# shape classes    154 (copy, restriction, prolongation:     26    37    91)
+V0  ADAM rows, one launch       median     11.774 ms
+V0p ADAM rows, guard per variable median     30.425 ms  bitwise vs V0 T
+V0png ADAM rows, b8641a59 guard off median      2.544 ms
+V0k ADAM rows by kind          median     11.285 ms  bitwise vs V0 T  (guard off: V0kng      2.005 ms)
+V0s ADAM rows, one launch/kind   median     11.706 ms  (copy, restr, prol      0.598     0.310    10.795)  bitwise T
+D2  shape classes, one launch/kind median     37.269 ms  (copy, restr, prol      1.106     1.006    35.148)  bitwise T
+D1  descriptors, one launch/kind   median     39.349 ms  (copy, restr, prol      1.273     1.018    37.030)  bitwise T
+V0ng ADAM rows, guard off         median      2.723 ms  (prolongation rows      1.079)
+
+## 24 3 0.5 tricubic mean 20 16.0 40
+# b  24 base level  3 box 0.500 fill tricubic restriction mean
+# blocks     960 cells    13.271 M, levels   3-  4
+# descriptors    20824 (copy, restriction, prolongation:    18674     631    1519)
+# rows   11252304 (copy, restriction, prolongation:   10633086    120069    499149)
+# cells the descriptors cover (copy, restriction, prolongation)   10633086    120069    499149 (minus the rows: the duplicates the dedupe removed)
+# shape classes    154 (copy, restriction, prolongation:     26    37    91)
+V0  ADAM rows, one launch       median     29.474 ms
+V0p ADAM rows, guard per variable median     76.629 ms  bitwise vs V0 T
+V0png ADAM rows, b8641a59 guard off median      4.437 ms
+V0k ADAM rows by kind          median     28.478 ms  bitwise vs V0 T  (guard off: V0kng      3.516 ms)
+V0s ADAM rows, one launch/kind   median     29.896 ms  (copy, restr, prol      2.970     0.215    26.703)  bitwise T
+D2  shape classes, one launch/kind median     70.128 ms  (copy, restr, prol      4.524     1.189    64.291)  bitwise T
+D1  descriptors, one launch/kind   median    104.257 ms  (copy, restr, prol      6.361     1.283    96.342)  bitwise T
+V0ng ADAM rows, guard off         median      3.909 ms  (prolongation rows      0.433)
+D3  prolongation per anchor (tricubic, guard off) median     28.434 ms  bitwise vs V0ng prolongation T
+
+## 24 3 0.5 weno6 weno6 20 16.0 40
+# b  24 base level  3 box 0.500 fill weno6 restriction weno6
+# blocks     960 cells    13.271 M, levels   3-  4
+# descriptors    20824 (copy, restriction, prolongation:    18674     631    1519)
+# rows   11252304 (copy, restriction, prolongation:   10633086    120069    499149)
+# cells the descriptors cover (copy, restriction, prolongation)   10633086    120069    499149 (minus the rows: the duplicates the dedupe removed)
+# shape classes    154 (copy, restriction, prolongation:     26    37    91)
+V0  ADAM rows, one launch       median     44.845 ms
+V0p ADAM rows, guard per variable median     94.207 ms  bitwise vs V0 T
+V0png ADAM rows, b8641a59 guard off median     20.600 ms
+V0k ADAM rows by kind          median     40.144 ms  bitwise vs V0 T  (guard off: V0kng     17.845 ms)
+V0s ADAM rows, one launch/kind   median     41.262 ms  (copy, restr, prol      2.959     2.118    35.598)  bitwise T
+D2  shape classes, one launch/kind median     86.938 ms  (copy, restr, prol      4.519     4.550    77.791)  bitwise T
+D1  descriptors, one launch/kind   median    126.264 ms  (copy, restr, prol      6.395     4.786   114.809)  bitwise T
+V0ng ADAM rows, guard off         median     22.580 ms  (prolongation rows     11.813)
+

@@ -1,0 +1,102 @@
+# host TheraC16 2026-11-25T11:43:55-06:00; AMD AFAR drop #23.2.0 04/18/26 flang version 23.0.0git (https://github.com/ROCm/llvm-project.git 35849413f758a222a8094acf1ec81eb80f601335+PATCHED:440716f8b87be9d8e20ed910e10e5b6d14d57cf6); mode test-amr-ghost-bench-fnl-omp-amd, varset thera_amd gfx942; seam_mp_bound without the array constructor
+## 24 2 0.75 tricubic mean 30 16.0
+# rows    2870802 (copy, restriction, prolongation:    2527794     65799    277209)
+V0  ADAM rows, one launch       median      1.993 ms
+V0p ADAM rows, guard per variable median      3.092 ms  bitwise vs V0 T
+V0png ADAM rows, b8641a59 guard off median      1.156 ms
+V0k ADAM rows by kind          median      1.637 ms  bitwise vs V0 T  (guard off: V0kng      0.932 ms)
+V0s ADAM rows, one launch/kind   median      1.788 ms  (copy, restr, prol      0.690     0.134     0.950)  bitwise T
+D2  shape classes, one launch/kind median     11.207 ms  (copy, restr, prol      1.312     0.896     9.002)  bitwise T
+D1  descriptors, one launch/kind   median     11.828 ms  (copy, restr, prol      1.585     0.928     9.278)  bitwise T
+V0ng ADAM rows, guard off         median      1.097 ms  (prolongation rows      0.252)
+D3  prolongation per anchor (tricubic, guard off) median     17.092 ms  bitwise vs V0ng prolongation T
+V0d prolongation, no footprint (tricubic, guard off) median      0.284 ms  (V0ng prolongation rows      0.253)  bitwise T
+V0gs direct guard (bracket from the field) median      1.555 ms  (prolongation rows      0.691)  bitwise vs V0 T
+V0gn direct guard without the MP bound (diagnostic, not bitwise) prolongation rows      0.393 ms
+V0gm direct guard and MP bound (no footprint buffer) median      1.393 ms  (prolongation rows      0.560)  bitwise vs V0 T
+V0gm MP-bound path taken by    5.6 % of the fine ghosts (density) and   11.0 % of their momentum components
+V0gm level 1 (diagnostic, not bitwise) prolongation rows      0.462 ms  [1 bracket only; 2 + second differences; 4 MP bound in the density pass only; 5 in the momentum pass only]
+V0gm level 2 (diagnostic, not bitwise) prolongation rows      0.530 ms  [1 bracket only; 2 + second differences; 4 MP bound in the density pass only; 5 in the momentum pass only]
+V0gm level 4 (diagnostic, not bitwise) prolongation rows      0.461 ms  [1 bracket only; 2 + second differences; 4 MP bound in the density pass only; 5 in the momentum pass only]
+V0gm level 5 (diagnostic, not bitwise) prolongation rows      0.541 ms  [1 bracket only; 2 + second differences; 4 MP bound in the density pass only; 5 in the momentum pass only]
+
+## 24 2 0.75 weno6 weno6 30 16.0
+# rows    2870802 (copy, restriction, prolongation:    2527794     65799    277209)
+V0  ADAM rows, one launch       median     11.882 ms
+V0p ADAM rows, guard per variable median     15.239 ms  bitwise vs V0 T
+V0png ADAM rows, b8641a59 guard off median      9.334 ms
+V0k ADAM rows by kind          median      8.802 ms  bitwise vs V0 T  (guard off: V0kng      8.352 ms)
+V0s ADAM rows, one launch/kind   median      9.081 ms  (copy, restr, prol      0.688     1.264     7.081)  bitwise T
+D2  shape classes, one launch/kind median     19.167 ms  (copy, restr, prol      1.313     2.853    14.959)  bitwise T
+D1  descriptors, one launch/kind   median     21.041 ms  (copy, restr, prol      1.582     2.971    16.531)  bitwise T
+V0ng ADAM rows, guard off         median     11.051 ms  (prolongation rows      6.471)
+V0gs direct guard (bracket from the field) median      7.779 ms  (prolongation rows      5.764)  bitwise vs V0 T
+V0gn direct guard without the MP bound (diagnostic, not bitwise) prolongation rows      5.556 ms
+V0gm direct guard and MP bound (no footprint buffer) median      7.649 ms  (prolongation rows      5.675)  bitwise vs V0 T
+V0gm MP-bound path taken by    5.6 % of the fine ghosts (density) and   11.0 % of their momentum components
+V0gm level 1 (diagnostic, not bitwise) prolongation rows      5.599 ms  [1 bracket only; 2 + second differences; 4 MP bound in the density pass only; 5 in the momentum pass only]
+V0gm level 2 (diagnostic, not bitwise) prolongation rows      5.667 ms  [1 bracket only; 2 + second differences; 4 MP bound in the density pass only; 5 in the momentum pass only]
+V0gm level 4 (diagnostic, not bitwise) prolongation rows      5.611 ms  [1 bracket only; 2 + second differences; 4 MP bound in the density pass only; 5 in the momentum pass only]
+V0gm level 5 (diagnostic, not bitwise) prolongation rows      5.672 ms  [1 bracket only; 2 + second differences; 4 MP bound in the density pass only; 5 in the momentum pass only]
+
+## 24 2 0.75 quintic lagrange6 30 16.0
+# rows    2870802 (copy, restriction, prolongation:    2527794     65799    277209)
+V0  ADAM rows, one launch       median      4.485 ms
+V0p ADAM rows, guard per variable median      6.839 ms  bitwise vs V0 T
+V0png ADAM rows, b8641a59 guard off median      3.503 ms
+V0k ADAM rows by kind          median      3.143 ms  bitwise vs V0 T  (guard off: V0kng      2.418 ms)
+V0s ADAM rows, one launch/kind   median      3.303 ms  (copy, restr, prol      0.686     0.450     2.119)  bitwise T
+D2  shape classes, one launch/kind median     11.884 ms  (copy, restr, prol      1.323     1.186     9.357)  bitwise T
+D1  descriptors, one launch/kind   median     12.534 ms  (copy, restr, prol      1.583     1.272     9.655)  bitwise T
+V0ng ADAM rows, guard off         median      3.759 ms  (prolongation rows      1.472)
+V0gs direct guard (bracket from the field) median      2.711 ms  (prolongation rows      1.524)  bitwise vs V0 T
+V0gn direct guard without the MP bound (diagnostic, not bitwise) prolongation rows      1.239 ms
+V0gm direct guard and MP bound (no footprint buffer) median      2.558 ms  (prolongation rows      1.390)  bitwise vs V0 T
+V0gm MP-bound path taken by    5.6 % of the fine ghosts (density) and   11.0 % of their momentum components
+V0gm level 1 (diagnostic, not bitwise) prolongation rows      1.301 ms  [1 bracket only; 2 + second differences; 4 MP bound in the density pass only; 5 in the momentum pass only]
+V0gm level 2 (diagnostic, not bitwise) prolongation rows      1.368 ms  [1 bracket only; 2 + second differences; 4 MP bound in the density pass only; 5 in the momentum pass only]
+V0gm level 4 (diagnostic, not bitwise) prolongation rows      1.299 ms  [1 bracket only; 2 + second differences; 4 MP bound in the density pass only; 5 in the momentum pass only]
+V0gm level 5 (diagnostic, not bitwise) prolongation rows      1.373 ms  [1 bracket only; 2 + second differences; 4 MP bound in the density pass only; 5 in the momentum pass only]
+
+## 24 3 0.5 tricubic mean 20 16.0 40
+# rows   11252304 (copy, restriction, prolongation:   10633086    120069    499149)
+V0  ADAM rows, one launch       median      5.516 ms
+V0p ADAM rows, guard per variable median      8.515 ms  bitwise vs V0 T
+V0png ADAM rows, b8641a59 guard off median      4.367 ms
+V0k ADAM rows by kind          median      4.926 ms  bitwise vs V0 T  (guard off: V0kng      3.498 ms)
+V0s ADAM rows, one launch/kind   median      4.927 ms  (copy, restr, prol      2.955     0.215     1.596)  bitwise T
+D2  shape classes, one launch/kind median     21.874 ms  (copy, restr, prol      4.270     1.271    16.332)  bitwise T
+D1  descriptors, one launch/kind   median     24.726 ms  (copy, restr, prol      6.052     1.358    17.146)  bitwise T
+V0ng ADAM rows, guard off         median      3.884 ms  (prolongation rows      0.433)
+D3  prolongation per anchor (tricubic, guard off) median     31.323 ms  bitwise vs V0ng prolongation T
+V0d prolongation, no footprint (tricubic, guard off) median      0.506 ms  (V0ng prolongation rows      0.434)  bitwise T
+V0gs direct guard (bracket from the field) median      4.584 ms  (prolongation rows      1.176)  bitwise vs V0 T
+V0gn direct guard without the MP bound (diagnostic, not bitwise) prolongation rows      0.579 ms
+V0gm direct guard and MP bound (no footprint buffer) median      4.276 ms  (prolongation rows      0.856)  bitwise vs V0 T
+V0gm MP-bound path taken by   33.3 % of the fine ghosts (density) and   14.5 % of their momentum components
+V0gm level 1 (diagnostic, not bitwise) prolongation rows      0.671 ms  [1 bracket only; 2 + second differences; 4 MP bound in the density pass only; 5 in the momentum pass only]
+V0gm level 2 (diagnostic, not bitwise) prolongation rows      0.791 ms  [1 bracket only; 2 + second differences; 4 MP bound in the density pass only; 5 in the momentum pass only]
+V0gm level 4 (diagnostic, not bitwise) prolongation rows      0.671 ms  [1 bracket only; 2 + second differences; 4 MP bound in the density pass only; 5 in the momentum pass only]
+V0gm level 5 (diagnostic, not bitwise) prolongation rows      0.825 ms  [1 bracket only; 2 + second differences; 4 MP bound in the density pass only; 5 in the momentum pass only]
+
+## 16 2 0.5 tricubic mean 30 16.0
+# rows     605052 (copy, restriction, prolongation:     528246     14049     62757)
+V0  ADAM rows, one launch       median      0.599 ms
+V0p ADAM rows, guard per variable median      0.792 ms  bitwise vs V0 T
+V0png ADAM rows, b8641a59 guard off median      0.266 ms
+V0k ADAM rows by kind          median      0.533 ms  bitwise vs V0 T  (guard off: V0kng      0.240 ms)
+V0s ADAM rows, one launch/kind   median      0.666 ms  (copy, restr, prol      0.192     0.077     0.397)  bitwise T
+D2  shape classes, one launch/kind median      3.534 ms  (copy, restr, prol      0.635     0.625     2.279)  bitwise T
+D1  descriptors, one launch/kind   median      3.589 ms  (copy, restr, prol      0.677     0.616     2.292)  bitwise T
+V0ng ADAM rows, guard off         median      0.260 ms  (prolongation rows      0.117)
+D3  prolongation per anchor (tricubic, guard off) median      4.468 ms  bitwise vs V0ng prolongation T
+V0d prolongation, no footprint (tricubic, guard off) median      0.133 ms  (V0ng prolongation rows      0.117)  bitwise T
+V0gs direct guard (bracket from the field) median      0.618 ms  (prolongation rows      0.347)  bitwise vs V0 T
+V0gn direct guard without the MP bound (diagnostic, not bitwise) prolongation rows      0.250 ms
+V0gm direct guard and MP bound (no footprint buffer) median      0.587 ms  (prolongation rows      0.327)  bitwise vs V0 T
+V0gm MP-bound path taken by   33.2 % of the fine ghosts (density) and   13.7 % of their momentum components
+V0gm level 1 (diagnostic, not bitwise) prolongation rows      0.288 ms  [1 bracket only; 2 + second differences; 4 MP bound in the density pass only; 5 in the momentum pass only]
+V0gm level 2 (diagnostic, not bitwise) prolongation rows      0.308 ms  [1 bracket only; 2 + second differences; 4 MP bound in the density pass only; 5 in the momentum pass only]
+V0gm level 4 (diagnostic, not bitwise) prolongation rows      0.292 ms  [1 bracket only; 2 + second differences; 4 MP bound in the density pass only; 5 in the momentum pass only]
+V0gm level 5 (diagnostic, not bitwise) prolongation rows      0.309 ms  [1 bracket only; 2 + second differences; 4 MP bound in the density pass only; 5 in the momentum pass only]
+

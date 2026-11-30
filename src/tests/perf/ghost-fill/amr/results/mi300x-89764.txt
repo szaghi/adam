@@ -1,0 +1,735 @@
+# host TheraC16 2026-11-27T03:42:54-06:00; AMD AFAR drop #23.2.0 04/18/26 flang version 23.0.0git (https://github.com/ROCm/llvm-project.git 35849413f758a222a8094acf1ec81eb80f601335+PATCHED:440716f8b87be9d8e20ed910e10e5b6d14d57cf6); mode test-amr-ghost-bench-fnl-omp-amd, varset thera_amd gfx942; 9b510997 Merge branch 'develop' of github.com:szaghi/adam into develop
+## 24 2 0.75 tricubic mean 30 16.0
+# b  24 base level  2 box 0.750 fill tricubic restriction mean
+# blocks     253 cells     3.497 M, levels   2-  3
+# descriptors     5310 (copy, restriction, prolongation:     4162     331     817)
+# rows    2870802 (copy, restriction, prolongation:    2527794     65799    277209)
+# cells the descriptors cover (copy, restriction, prolongation)    2527794     65799    277209 (minus the rows: the duplicates the dedupe removed)
+# shape classes    154 (copy, restriction, prolongation:     26    37    91)
+V0  ADAM rows, one launch       median      1.182 ms
+Ca  compact rows, ADAM order             median      1.589 ms  bitwise vs V0 T
+Cb  compact rows, receiver block fastest median      3.178 ms  bitwise vs V0 T
+Cc  compact rows, by kind, block fastest median      1.399 ms  bitwise vs V0 T
+Ce  compact rows, heavy first, then copi median      1.435 ms  bitwise vs V0 T
+Cf  heavy rows in ADAM order, then copie median      1.149 ms  bitwise vs V0 T
+Cg  copies, then heavy rows in ADAM orde median      1.130 ms  bitwise vs V0 T
+Ch  heavy rows launch, then copies (Kb)  median      1.136 ms  bitwise vs V0 T
+Ci  ADAM kernel on heavy rows, then Kb   median      1.171 ms  bitwise vs V0 T
+Cj  ADAM kernel on heavy rows, then Kp   median      1.181 ms  bitwise vs V0 T
+K0  copy rows, ADAM kernel (V0s copy)    median      0.749 ms
+Ka  copy rows, compact, ADAM order       median      0.535 ms  bitwise vs K0 T
+Kb  copy rows, compact, receiver fastest median      0.168 ms  bitwise vs K0 T
+Kd  copy rows, compact, donor fastest    median      0.162 ms  bitwise vs K0 T
+Kp  copy rows, packed b+ijk, receiver fa median      0.175 ms  bitwise vs K0 T
+V0p ADAM rows, guard per variable median      3.119 ms  bitwise vs V0 T
+V0png ADAM rows, b8641a59 guard off median      1.160 ms
+V0k ADAM rows by kind          median      1.651 ms  bitwise vs V0 T  (guard off: V0kng      0.934 ms)
+V0s ADAM rows, one launch/kind   median      1.788 ms  (copy, restr, prol      0.686     0.134     0.950)  bitwise T
+D2  shape classes, one launch/kind median      4.242 ms  (copy, restr, prol      1.249     0.533     2.429)  bitwise T
+D1  descriptors, one launch/kind   median      4.533 ms  (copy, restr, prol      1.564     0.551     2.404)  bitwise T
+V0ng ADAM rows, guard off         median      0.489 ms  (prolongation rows      0.254)
+D3  prolongation per anchor (tricubic, guard off) median      1.735 ms  bitwise vs V0ng prolongation T
+P1  ADAM heavy launch on the maps heavy rows median      0.998 ms
+P2  ADAM copy kernel on the maps copy rows   median      0.176 ms
+V0b ADAM fill again (end of run)             median      1.188 ms
+
+## 24 2 0.75 tricubic lagrange6 30 16.0
+# b  24 base level  2 box 0.750 fill tricubic restriction lagrange6
+# blocks     253 cells     3.497 M, levels   2-  3
+# descriptors     5310 (copy, restriction, prolongation:     4162     331     817)
+# rows    2870802 (copy, restriction, prolongation:    2527794     65799    277209)
+# cells the descriptors cover (copy, restriction, prolongation)    2527794     65799    277209 (minus the rows: the duplicates the dedupe removed)
+# shape classes    154 (copy, restriction, prolongation:     26    37    91)
+V0  ADAM rows, one launch       median      1.535 ms
+Ca  compact rows, ADAM order             median      2.023 ms  bitwise vs V0 T
+Cb  compact rows, receiver block fastest median      6.017 ms  bitwise vs V0 T
+Cc  compact rows, by kind, block fastest median      1.689 ms  bitwise vs V0 T
+Ce  compact rows, heavy first, then copi median      1.795 ms  bitwise vs V0 T
+Cf  heavy rows in ADAM order, then copie median      1.454 ms  bitwise vs V0 T
+Cg  copies, then heavy rows in ADAM orde median      1.393 ms  bitwise vs V0 T
+Ch  heavy rows launch, then copies (Kb)  median      1.363 ms  bitwise vs V0 T
+Ci  ADAM kernel on heavy rows, then Kb   median      1.523 ms  bitwise vs V0 T
+Cj  ADAM kernel on heavy rows, then Kp   median      1.535 ms  bitwise vs V0 T
+K0  copy rows, ADAM kernel (V0s copy)    median      0.694 ms
+Ka  copy rows, compact, ADAM order       median      0.540 ms  bitwise vs K0 T
+Kb  copy rows, compact, receiver fastest median      0.168 ms  bitwise vs K0 T
+Kd  copy rows, compact, donor fastest    median      0.161 ms  bitwise vs K0 T
+Kp  copy rows, packed b+ijk, receiver fa median      0.176 ms  bitwise vs K0 T
+V0p ADAM rows, guard per variable median      3.653 ms  bitwise vs V0 T
+V0png ADAM rows, b8641a59 guard off median      1.796 ms
+V0k ADAM rows by kind          median      2.012 ms  bitwise vs V0 T  (guard off: V0kng      1.267 ms)
+V0s ADAM rows, one launch/kind   median      2.133 ms  (copy, restr, prol      0.690     0.449     0.951)  bitwise T
+D2  shape classes, one launch/kind median      4.553 ms  (copy, restr, prol      1.249     0.850     2.415)  bitwise T
+D1  descriptors, one launch/kind   median      4.837 ms  (copy, restr, prol      1.567     0.874     2.402)  bitwise T
+V0ng ADAM rows, guard off         median      0.846 ms  (prolongation rows      0.254)
+D3  prolongation per anchor (tricubic, guard off) median      1.731 ms  bitwise vs V0ng prolongation T
+P1  ADAM heavy launch on the maps heavy rows median      1.346 ms
+P2  ADAM copy kernel on the maps copy rows   median      0.177 ms
+V0b ADAM fill again (end of run)             median      1.543 ms
+
+## 24 2 0.75 tricubic weno6 30 16.0
+# b  24 base level  2 box 0.750 fill tricubic restriction weno6
+# blocks     253 cells     3.497 M, levels   2-  3
+# descriptors     5310 (copy, restriction, prolongation:     4162     331     817)
+# rows    2870802 (copy, restriction, prolongation:    2527794     65799    277209)
+# cells the descriptors cover (copy, restriction, prolongation)    2527794     65799    277209 (minus the rows: the duplicates the dedupe removed)
+# shape classes    154 (copy, restriction, prolongation:     26    37    91)
+V0  ADAM rows, one launch       median      2.411 ms
+Ca  compact rows, ADAM order             median      4.174 ms  bitwise vs V0 T
+Cb  compact rows, receiver block fastest median     18.564 ms  bitwise vs V0 T
+Cc  compact rows, by kind, block fastest median      3.007 ms  bitwise vs V0 T
+Ce  compact rows, heavy first, then copi median      3.146 ms  bitwise vs V0 T
+Cf  heavy rows in ADAM order, then copie median      3.186 ms  bitwise vs V0 T
+Cg  copies, then heavy rows in ADAM orde median      3.173 ms  bitwise vs V0 T
+Ch  heavy rows launch, then copies (Kb)  median      3.047 ms  bitwise vs V0 T
+Ci  ADAM kernel on heavy rows, then Kb   median      2.400 ms  bitwise vs V0 T
+Cj  ADAM kernel on heavy rows, then Kp   median      2.414 ms  bitwise vs V0 T
+K0  copy rows, ADAM kernel (V0s copy)    median      0.688 ms
+Ka  copy rows, compact, ADAM order       median      0.537 ms  bitwise vs K0 T
+Kb  copy rows, compact, receiver fastest median      0.169 ms  bitwise vs K0 T
+Kd  copy rows, compact, donor fastest    median      0.163 ms  bitwise vs K0 T
+Kp  copy rows, packed b+ijk, receiver fa median      0.176 ms  bitwise vs K0 T
+V0p ADAM rows, guard per variable median      6.209 ms  bitwise vs V0 T
+V0png ADAM rows, b8641a59 guard off median      4.355 ms
+V0k ADAM rows by kind          median      2.802 ms  bitwise vs V0 T  (guard off: V0kng      2.042 ms)
+V0s ADAM rows, one launch/kind   median      2.955 ms  (copy, restr, prol      0.688     1.263     0.950)  bitwise T
+D2  shape classes, one launch/kind median      6.081 ms  (copy, restr, prol      1.248     2.381     2.422)  bitwise T
+D1  descriptors, one launch/kind   median      6.458 ms  (copy, restr, prol      1.560     2.479     2.406)  bitwise T
+V0ng ADAM rows, guard off         median      1.812 ms  (prolongation rows      0.253)
+D3  prolongation per anchor (tricubic, guard off) median      1.736 ms  bitwise vs V0ng prolongation T
+P1  ADAM heavy launch on the maps heavy rows median      2.211 ms
+P2  ADAM copy kernel on the maps copy rows   median      0.175 ms
+V0b ADAM fill again (end of run)             median      2.403 ms
+
+## 24 2 0.75 quintic mean 30 16.0
+# b  24 base level  2 box 0.750 fill quintic restriction mean
+# blocks     253 cells     3.497 M, levels   2-  3
+# descriptors     5310 (copy, restriction, prolongation:     4162     331     817)
+# rows    2870802 (copy, restriction, prolongation:    2527794     65799    277209)
+# cells the descriptors cover (copy, restriction, prolongation)    2527794     65799    277209 (minus the rows: the duplicates the dedupe removed)
+# shape classes    154 (copy, restriction, prolongation:     26    37    91)
+V0  ADAM rows, one launch       median      2.493 ms
+Ca  compact rows, ADAM order             median      3.020 ms  bitwise vs V0 T
+Cb  compact rows, receiver block fastest median      7.718 ms  bitwise vs V0 T
+Cc  compact rows, by kind, block fastest median      2.251 ms  bitwise vs V0 T
+Ce  compact rows, heavy first, then copi median      2.276 ms  bitwise vs V0 T
+Cf  heavy rows in ADAM order, then copie median      2.122 ms  bitwise vs V0 T
+Cg  copies, then heavy rows in ADAM orde median      2.058 ms  bitwise vs V0 T
+Ch  heavy rows launch, then copies (Kb)  median      2.017 ms  bitwise vs V0 T
+Ci  ADAM kernel on heavy rows, then Kb   median      2.489 ms  bitwise vs V0 T
+Cj  ADAM kernel on heavy rows, then Kp   median      2.502 ms  bitwise vs V0 T
+K0  copy rows, ADAM kernel (V0s copy)    median      0.709 ms
+Ka  copy rows, compact, ADAM order       median      0.539 ms  bitwise vs K0 T
+Kb  copy rows, compact, receiver fastest median      0.168 ms  bitwise vs K0 T
+Kd  copy rows, compact, donor fastest    median      0.164 ms  bitwise vs K0 T
+Kp  copy rows, packed b+ijk, receiver fa median      0.176 ms  bitwise vs K0 T
+V0p ADAM rows, guard per variable median      6.394 ms  bitwise vs V0 T
+V0png ADAM rows, b8641a59 guard off median      2.944 ms
+V0k ADAM rows by kind          median      2.900 ms  bitwise vs V0 T  (guard off: V0kng      2.158 ms)
+V0s ADAM rows, one launch/kind   median      2.981 ms  (copy, restr, prol      0.693     0.134     2.120)  bitwise T
+D2  shape classes, one launch/kind median      7.188 ms  (copy, restr, prol      1.250     0.532     5.404)  bitwise T
+D1  descriptors, one launch/kind   median      7.399 ms  (copy, restr, prol      1.554     0.552     5.315)  bitwise T
+V0ng ADAM rows, guard off         median      1.944 ms  (prolongation rows      1.475)
+P1  ADAM heavy launch on the maps heavy rows median      2.301 ms
+P2  ADAM copy kernel on the maps copy rows   median      0.175 ms
+V0b ADAM fill again (end of run)             median      2.497 ms
+
+## 24 2 0.75 quintic lagrange6 30 16.0
+# b  24 base level  2 box 0.750 fill quintic restriction lagrange6
+# blocks     253 cells     3.497 M, levels   2-  3
+# descriptors     5310 (copy, restriction, prolongation:     4162     331     817)
+# rows    2870802 (copy, restriction, prolongation:    2527794     65799    277209)
+# cells the descriptors cover (copy, restriction, prolongation)    2527794     65799    277209 (minus the rows: the duplicates the dedupe removed)
+# shape classes    154 (copy, restriction, prolongation:     26    37    91)
+V0  ADAM rows, one launch       median      2.780 ms
+Ca  compact rows, ADAM order             median      3.305 ms  bitwise vs V0 T
+Cb  compact rows, receiver block fastest median     10.263 ms  bitwise vs V0 T
+Cc  compact rows, by kind, block fastest median      2.502 ms  bitwise vs V0 T
+Ce  compact rows, heavy first, then copi median      2.620 ms  bitwise vs V0 T
+Cf  heavy rows in ADAM order, then copie median      2.248 ms  bitwise vs V0 T
+Cg  copies, then heavy rows in ADAM orde median      2.195 ms  bitwise vs V0 T
+Ch  heavy rows launch, then copies (Kb)  median      2.136 ms  bitwise vs V0 T
+Ci  ADAM kernel on heavy rows, then Kb   median      2.781 ms  bitwise vs V0 T
+Cj  ADAM kernel on heavy rows, then Kp   median      2.793 ms  bitwise vs V0 T
+K0  copy rows, ADAM kernel (V0s copy)    median      0.695 ms
+Ka  copy rows, compact, ADAM order       median      0.535 ms  bitwise vs K0 T
+Kb  copy rows, compact, receiver fastest median      0.167 ms  bitwise vs K0 T
+Kd  copy rows, compact, donor fastest    median      0.160 ms  bitwise vs K0 T
+Kp  copy rows, packed b+ijk, receiver fa median      0.174 ms  bitwise vs K0 T
+V0p ADAM rows, guard per variable median      6.819 ms  bitwise vs V0 T
+V0png ADAM rows, b8641a59 guard off median      3.492 ms
+V0k ADAM rows by kind          median      3.179 ms  bitwise vs V0 T  (guard off: V0kng      2.428 ms)
+V0s ADAM rows, one launch/kind   median      3.293 ms  (copy, restr, prol      0.689     0.449     2.121)  bitwise T
+D2  shape classes, one launch/kind median      7.480 ms  (copy, restr, prol      1.240     0.841     5.347)  bitwise T
+D1  descriptors, one launch/kind   median      7.695 ms  (copy, restr, prol      1.564     0.864     5.261)  bitwise T
+V0ng ADAM rows, guard off         median      2.242 ms  (prolongation rows      1.471)
+P1  ADAM heavy launch on the maps heavy rows median      2.588 ms
+P2  ADAM copy kernel on the maps copy rows   median      0.173 ms
+V0b ADAM fill again (end of run)             median      2.780 ms
+
+## 24 2 0.75 quintic weno6 30 16.0
+# b  24 base level  2 box 0.750 fill quintic restriction weno6
+# blocks     253 cells     3.497 M, levels   2-  3
+# descriptors     5310 (copy, restriction, prolongation:     4162     331     817)
+# rows    2870802 (copy, restriction, prolongation:    2527794     65799    277209)
+# cells the descriptors cover (copy, restriction, prolongation)    2527794     65799    277209 (minus the rows: the duplicates the dedupe removed)
+# shape classes    154 (copy, restriction, prolongation:     26    37    91)
+V0  ADAM rows, one launch       median      3.712 ms
+Ca  compact rows, ADAM order             median      5.520 ms  bitwise vs V0 T
+Cb  compact rows, receiver block fastest median     22.646 ms  bitwise vs V0 T
+Cc  compact rows, by kind, block fastest median      3.928 ms  bitwise vs V0 T
+Ce  compact rows, heavy first, then copi median      4.249 ms  bitwise vs V0 T
+Cf  heavy rows in ADAM order, then copie median      4.071 ms  bitwise vs V0 T
+Cg  copies, then heavy rows in ADAM orde median      3.940 ms  bitwise vs V0 T
+Ch  heavy rows launch, then copies (Kb)  median      3.794 ms  bitwise vs V0 T
+Ci  ADAM kernel on heavy rows, then Kb   median      3.704 ms  bitwise vs V0 T
+Cj  ADAM kernel on heavy rows, then Kp   median      3.722 ms  bitwise vs V0 T
+K0  copy rows, ADAM kernel (V0s copy)    median      0.736 ms
+Ka  copy rows, compact, ADAM order       median      0.535 ms  bitwise vs K0 T
+Kb  copy rows, compact, receiver fastest median      0.168 ms  bitwise vs K0 T
+Kd  copy rows, compact, donor fastest    median      0.161 ms  bitwise vs K0 T
+Kp  copy rows, packed b+ijk, receiver fa median      0.175 ms  bitwise vs K0 T
+V0p ADAM rows, guard per variable median      9.335 ms  bitwise vs V0 T
+V0png ADAM rows, b8641a59 guard off median      6.145 ms
+V0k ADAM rows by kind          median      3.962 ms  bitwise vs V0 T  (guard off: V0kng      3.264 ms)
+V0s ADAM rows, one launch/kind   median      4.115 ms  (copy, restr, prol      0.684     1.263     2.118)  bitwise T
+D2  shape classes, one launch/kind median      9.017 ms  (copy, restr, prol      1.238     2.367     5.367)  bitwise T
+D1  descriptors, one launch/kind   median      9.310 ms  (copy, restr, prol      1.544     2.469     5.294)  bitwise T
+V0ng ADAM rows, guard off         median      3.109 ms  (prolongation rows      1.471)
+P1  ADAM heavy launch on the maps heavy rows median      3.508 ms
+P2  ADAM copy kernel on the maps copy rows   median      0.176 ms
+V0b ADAM fill again (end of run)             median      3.707 ms
+
+## 24 2 0.75 weno6 mean 30 16.0
+# b  24 base level  2 box 0.750 fill weno6 restriction mean
+# blocks     253 cells     3.497 M, levels   2-  3
+# descriptors     5310 (copy, restriction, prolongation:     4162     331     817)
+# rows    2870802 (copy, restriction, prolongation:    2527794     65799    277209)
+# cells the descriptors cover (copy, restriction, prolongation)    2527794     65799    277209 (minus the rows: the duplicates the dedupe removed)
+# shape classes    154 (copy, restriction, prolongation:     26    37    91)
+V0  ADAM rows, one launch       median      7.556 ms
+Ca  compact rows, ADAM order             median      8.818 ms  bitwise vs V0 T
+Cb  compact rows, receiver block fastest median     21.393 ms  bitwise vs V0 T
+Cc  compact rows, by kind, block fastest median      7.264 ms  bitwise vs V0 T
+Ce  compact rows, heavy first, then copi median      7.327 ms  bitwise vs V0 T
+Cf  heavy rows in ADAM order, then copie median      7.001 ms  bitwise vs V0 T
+Cg  copies, then heavy rows in ADAM orde median      7.137 ms  bitwise vs V0 T
+Ch  heavy rows launch, then copies (Kb)  median      6.486 ms  bitwise vs V0 T
+Ci  ADAM kernel on heavy rows, then Kb   median      7.533 ms  bitwise vs V0 T
+Cj  ADAM kernel on heavy rows, then Kp   median      7.552 ms  bitwise vs V0 T
+K0  copy rows, ADAM kernel (V0s copy)    median      0.691 ms
+Ka  copy rows, compact, ADAM order       median      0.538 ms  bitwise vs K0 T
+Kb  copy rows, compact, receiver fastest median      0.170 ms  bitwise vs K0 T
+Kd  copy rows, compact, donor fastest    median      0.164 ms  bitwise vs K0 T
+Kp  copy rows, packed b+ijk, receiver fa median      0.175 ms  bitwise vs K0 T
+V0p ADAM rows, guard per variable median     13.226 ms  bitwise vs V0 T
+V0png ADAM rows, b8641a59 guard off median      6.435 ms
+V0k ADAM rows by kind          median      7.834 ms  bitwise vs V0 T  (guard off: V0kng      7.384 ms)
+V0s ADAM rows, one launch/kind   median      7.983 ms  (copy, restr, prol      0.687     0.135     7.071)  bitwise T
+D2  shape classes, one launch/kind median     13.341 ms  (copy, restr, prol      1.249     0.531    11.460)  bitwise T
+D1  descriptors, one launch/kind   median     14.568 ms  (copy, restr, prol      1.557     0.550    12.460)  bitwise T
+V0ng ADAM rows, guard off         median      7.174 ms  (prolongation rows      6.448)
+P1  ADAM heavy launch on the maps heavy rows median      7.317 ms
+P2  ADAM copy kernel on the maps copy rows   median      0.176 ms
+V0b ADAM fill again (end of run)             median      7.525 ms
+
+## 24 2 0.75 weno6 lagrange6 30 16.0
+# b  24 base level  2 box 0.750 fill weno6 restriction lagrange6
+# blocks     253 cells     3.497 M, levels   2-  3
+# descriptors     5310 (copy, restriction, prolongation:     4162     331     817)
+# rows    2870802 (copy, restriction, prolongation:    2527794     65799    277209)
+# cells the descriptors cover (copy, restriction, prolongation)    2527794     65799    277209 (minus the rows: the duplicates the dedupe removed)
+# shape classes    154 (copy, restriction, prolongation:     26    37    91)
+V0  ADAM rows, one launch       median      7.834 ms
+Ca  compact rows, ADAM order             median      8.958 ms  bitwise vs V0 T
+Cb  compact rows, receiver block fastest median     23.820 ms  bitwise vs V0 T
+Cc  compact rows, by kind, block fastest median      7.503 ms  bitwise vs V0 T
+Ce  compact rows, heavy first, then copi median      7.674 ms  bitwise vs V0 T
+Cf  heavy rows in ADAM order, then copie median      7.223 ms  bitwise vs V0 T
+Cg  copies, then heavy rows in ADAM orde median      7.094 ms  bitwise vs V0 T
+Ch  heavy rows launch, then copies (Kb)  median      6.692 ms  bitwise vs V0 T
+Ci  ADAM kernel on heavy rows, then Kb   median      7.816 ms  bitwise vs V0 T
+Cj  ADAM kernel on heavy rows, then Kp   median      7.832 ms  bitwise vs V0 T
+K0  copy rows, ADAM kernel (V0s copy)    median      0.694 ms
+Ka  copy rows, compact, ADAM order       median      0.542 ms  bitwise vs K0 T
+Kb  copy rows, compact, receiver fastest median      0.171 ms  bitwise vs K0 T
+Kd  copy rows, compact, donor fastest    median      0.164 ms  bitwise vs K0 T
+Kp  copy rows, packed b+ijk, receiver fa median      0.176 ms  bitwise vs K0 T
+V0p ADAM rows, guard per variable median     13.654 ms  bitwise vs V0 T
+V0png ADAM rows, b8641a59 guard off median      6.911 ms
+V0k ADAM rows by kind          median      8.194 ms  bitwise vs V0 T  (guard off: V0kng      7.674 ms)
+V0s ADAM rows, one launch/kind   median      8.273 ms  (copy, restr, prol      0.688     0.449     7.082)  bitwise T
+D2  shape classes, one launch/kind median     13.654 ms  (copy, restr, prol      1.247     0.851    11.619)  bitwise T
+D1  descriptors, one launch/kind   median     14.897 ms  (copy, restr, prol      1.558     0.873    12.456)  bitwise T
+V0ng ADAM rows, guard off         median      7.593 ms  (prolongation rows      6.453)
+P1  ADAM heavy launch on the maps heavy rows median      7.671 ms
+P2  ADAM copy kernel on the maps copy rows   median      0.175 ms
+V0b ADAM fill again (end of run)             median      7.882 ms
+
+## 24 2 0.75 weno6 weno6 30 16.0
+# b  24 base level  2 box 0.750 fill weno6 restriction weno6
+# blocks     253 cells     3.497 M, levels   2-  3
+# descriptors     5310 (copy, restriction, prolongation:     4162     331     817)
+# rows    2870802 (copy, restriction, prolongation:    2527794     65799    277209)
+# cells the descriptors cover (copy, restriction, prolongation)    2527794     65799    277209 (minus the rows: the duplicates the dedupe removed)
+# shape classes    154 (copy, restriction, prolongation:     26    37    91)
+V0  ADAM rows, one launch       median      8.677 ms
+Ca  compact rows, ADAM order             median     10.437 ms  bitwise vs V0 T
+Cb  compact rows, receiver block fastest median     33.972 ms  bitwise vs V0 T
+Cc  compact rows, by kind, block fastest median      8.729 ms  bitwise vs V0 T
+Ce  compact rows, heavy first, then copi median      9.262 ms  bitwise vs V0 T
+Cf  heavy rows in ADAM order, then copie median      8.191 ms  bitwise vs V0 T
+Cg  copies, then heavy rows in ADAM orde median      7.860 ms  bitwise vs V0 T
+Ch  heavy rows launch, then copies (Kb)  median      7.845 ms  bitwise vs V0 T
+Ci  ADAM kernel on heavy rows, then Kb   median      8.655 ms  bitwise vs V0 T
+Cj  ADAM kernel on heavy rows, then Kp   median      8.692 ms  bitwise vs V0 T
+K0  copy rows, ADAM kernel (V0s copy)    median      0.693 ms
+Ka  copy rows, compact, ADAM order       median      0.535 ms  bitwise vs K0 T
+Kb  copy rows, compact, receiver fastest median      0.168 ms  bitwise vs K0 T
+Kd  copy rows, compact, donor fastest    median      0.162 ms  bitwise vs K0 T
+Kp  copy rows, packed b+ijk, receiver fa median      0.176 ms  bitwise vs K0 T
+V0p ADAM rows, guard per variable median     15.257 ms  bitwise vs V0 T
+V0png ADAM rows, b8641a59 guard off median      9.349 ms
+V0k ADAM rows by kind          median      8.828 ms  bitwise vs V0 T  (guard off: V0kng      8.353 ms)
+V0s ADAM rows, one launch/kind   median      9.107 ms  (copy, restr, prol      0.691     1.264     7.075)  bitwise T
+D2  shape classes, one launch/kind median     15.147 ms  (copy, restr, prol      1.244     2.369    11.481)  bitwise T
+D1  descriptors, one launch/kind   median     16.496 ms  (copy, restr, prol      1.553     2.468    12.453)  bitwise T
+V0ng ADAM rows, guard off         median      8.305 ms  (prolongation rows      6.445)
+P1  ADAM heavy launch on the maps heavy rows median      8.427 ms
+P2  ADAM copy kernel on the maps copy rows   median      0.176 ms
+V0b ADAM fill again (end of run)             median      8.625 ms
+
+## 24 2 0.75 quintic-mp mean 30 16.0
+# b  24 base level  2 box 0.750 fill quintic-mp restriction mean
+# blocks     253 cells     3.497 M, levels   2-  3
+# descriptors     5310 (copy, restriction, prolongation:     4162     331     817)
+# rows    2870802 (copy, restriction, prolongation:    2527794     65799    277209)
+# cells the descriptors cover (copy, restriction, prolongation)    2527794     65799    277209 (minus the rows: the duplicates the dedupe removed)
+# shape classes    154 (copy, restriction, prolongation:     26    37    91)
+V0  ADAM rows, one launch       median      4.129 ms
+Ca  compact rows, ADAM order             median      5.132 ms  bitwise vs V0 T
+Cb  compact rows, receiver block fastest median     12.417 ms  bitwise vs V0 T
+Cc  compact rows, by kind, block fastest median      4.218 ms  bitwise vs V0 T
+Ce  compact rows, heavy first, then copi median      4.273 ms  bitwise vs V0 T
+Cf  heavy rows in ADAM order, then copie median      3.812 ms  bitwise vs V0 T
+Cg  copies, then heavy rows in ADAM orde median      3.614 ms  bitwise vs V0 T
+Ch  heavy rows launch, then copies (Kb)  median      3.548 ms  bitwise vs V0 T
+Ci  ADAM kernel on heavy rows, then Kb   median      4.116 ms  bitwise vs V0 T
+Cj  ADAM kernel on heavy rows, then Kp   median      4.130 ms  bitwise vs V0 T
+K0  copy rows, ADAM kernel (V0s copy)    median      0.695 ms
+Ka  copy rows, compact, ADAM order       median      0.537 ms  bitwise vs K0 T
+Kb  copy rows, compact, receiver fastest median      0.167 ms  bitwise vs K0 T
+Kd  copy rows, compact, donor fastest    median      0.162 ms  bitwise vs K0 T
+Kp  copy rows, packed b+ijk, receiver fa median      0.177 ms  bitwise vs K0 T
+V0p ADAM rows, guard per variable median      9.389 ms  bitwise vs V0 T
+V0png ADAM rows, b8641a59 guard off median      4.706 ms
+V0k ADAM rows by kind          median      4.469 ms  bitwise vs V0 T  (guard off: V0kng      3.918 ms)
+V0s ADAM rows, one launch/kind   median      4.472 ms  (copy, restr, prol      0.692     0.135     3.599)  bitwise T
+D2  shape classes, one launch/kind median      9.898 ms  (copy, restr, prol      1.245     0.529     8.036)  bitwise T
+D1  descriptors, one launch/kind   median     10.236 ms  (copy, restr, prol      1.556     0.548     8.119)  bitwise T
+V0ng ADAM rows, guard off         median      3.633 ms  (prolongation rows      2.944)
+P1  ADAM heavy launch on the maps heavy rows median      3.933 ms
+P2  ADAM copy kernel on the maps copy rows   median      0.175 ms
+V0b ADAM fill again (end of run)             median      4.131 ms
+
+## 24 2 0.75 quintic-mp lagrange6 30 16.0
+# b  24 base level  2 box 0.750 fill quintic-mp restriction lagrange6
+# blocks     253 cells     3.497 M, levels   2-  3
+# descriptors     5310 (copy, restriction, prolongation:     4162     331     817)
+# rows    2870802 (copy, restriction, prolongation:    2527794     65799    277209)
+# cells the descriptors cover (copy, restriction, prolongation)    2527794     65799    277209 (minus the rows: the duplicates the dedupe removed)
+# shape classes    154 (copy, restriction, prolongation:     26    37    91)
+V0  ADAM rows, one launch       median      4.398 ms
+Ca  compact rows, ADAM order             median      5.512 ms  bitwise vs V0 T
+Cb  compact rows, receiver block fastest median     14.532 ms  bitwise vs V0 T
+Cc  compact rows, by kind, block fastest median      4.465 ms  bitwise vs V0 T
+Ce  compact rows, heavy first, then copi median      4.665 ms  bitwise vs V0 T
+Cf  heavy rows in ADAM order, then copie median      3.976 ms  bitwise vs V0 T
+Cg  copies, then heavy rows in ADAM orde median      3.805 ms  bitwise vs V0 T
+Ch  heavy rows launch, then copies (Kb)  median      3.701 ms  bitwise vs V0 T
+Ci  ADAM kernel on heavy rows, then Kb   median      4.382 ms  bitwise vs V0 T
+Cj  ADAM kernel on heavy rows, then Kp   median      4.402 ms  bitwise vs V0 T
+K0  copy rows, ADAM kernel (V0s copy)    median      0.712 ms
+Ka  copy rows, compact, ADAM order       median      0.535 ms  bitwise vs K0 T
+Kb  copy rows, compact, receiver fastest median      0.169 ms  bitwise vs K0 T
+Kd  copy rows, compact, donor fastest    median      0.164 ms  bitwise vs K0 T
+Kp  copy rows, packed b+ijk, receiver fa median      0.177 ms  bitwise vs K0 T
+V0p ADAM rows, guard per variable median      9.854 ms  bitwise vs V0 T
+V0png ADAM rows, b8641a59 guard off median      5.231 ms
+V0k ADAM rows by kind          median      4.781 ms  bitwise vs V0 T  (guard off: V0kng      4.203 ms)
+V0s ADAM rows, one launch/kind   median      4.797 ms  (copy, restr, prol      0.695     0.450     3.605)  bitwise T
+D2  shape classes, one launch/kind median     10.199 ms  (copy, restr, prol      1.245     0.847     8.035)  bitwise T
+D1  descriptors, one launch/kind   median     10.548 ms  (copy, restr, prol      1.549     0.869     8.109)  bitwise T
+V0ng ADAM rows, guard off         median      3.826 ms  (prolongation rows      2.938)
+P1  ADAM heavy launch on the maps heavy rows median      4.182 ms
+P2  ADAM copy kernel on the maps copy rows   median      0.175 ms
+V0b ADAM fill again (end of run)             median      4.388 ms
+
+## 24 2 0.75 quintic-mp weno6 30 16.0
+# b  24 base level  2 box 0.750 fill quintic-mp restriction weno6
+# blocks     253 cells     3.497 M, levels   2-  3
+# descriptors     5310 (copy, restriction, prolongation:     4162     331     817)
+# rows    2870802 (copy, restriction, prolongation:    2527794     65799    277209)
+# cells the descriptors cover (copy, restriction, prolongation)    2527794     65799    277209 (minus the rows: the duplicates the dedupe removed)
+# shape classes    154 (copy, restriction, prolongation:     26    37    91)
+V0  ADAM rows, one launch       median      5.261 ms
+Ca  compact rows, ADAM order             median      7.573 ms  bitwise vs V0 T
+Cb  compact rows, receiver block fastest median     25.976 ms  bitwise vs V0 T
+Cc  compact rows, by kind, block fastest median      5.732 ms  bitwise vs V0 T
+Ce  compact rows, heavy first, then copi median      6.236 ms  bitwise vs V0 T
+Cf  heavy rows in ADAM order, then copie median      5.734 ms  bitwise vs V0 T
+Cg  copies, then heavy rows in ADAM orde median      5.484 ms  bitwise vs V0 T
+Ch  heavy rows launch, then copies (Kb)  median      5.160 ms  bitwise vs V0 T
+Ci  ADAM kernel on heavy rows, then Kb   median      5.245 ms  bitwise vs V0 T
+Cj  ADAM kernel on heavy rows, then Kp   median      5.257 ms  bitwise vs V0 T
+K0  copy rows, ADAM kernel (V0s copy)    median      0.695 ms
+Ka  copy rows, compact, ADAM order       median      0.544 ms  bitwise vs K0 T
+Kb  copy rows, compact, receiver fastest median      0.171 ms  bitwise vs K0 T
+Kd  copy rows, compact, donor fastest    median      0.165 ms  bitwise vs K0 T
+Kp  copy rows, packed b+ijk, receiver fa median      0.177 ms  bitwise vs K0 T
+V0p ADAM rows, guard per variable median     12.347 ms  bitwise vs V0 T
+V0png ADAM rows, b8641a59 guard off median      7.756 ms
+V0k ADAM rows by kind          median      5.521 ms  bitwise vs V0 T  (guard off: V0kng      4.943 ms)
+V0s ADAM rows, one launch/kind   median      5.613 ms  (copy, restr, prol      0.691     1.261     3.602)  bitwise T
+D2  shape classes, one launch/kind median     11.731 ms  (copy, restr, prol      1.246     2.375     8.062)  bitwise T
+D1  descriptors, one launch/kind   median     12.135 ms  (copy, restr, prol      1.554     2.466     8.119)  bitwise T
+V0ng ADAM rows, guard off         median      4.702 ms  (prolongation rows      2.941)
+P1  ADAM heavy launch on the maps heavy rows median      5.041 ms
+P2  ADAM copy kernel on the maps copy rows   median      0.176 ms
+V0b ADAM fill again (end of run)             median      5.253 ms
+
+## 24 2 0.25 tricubic mean 30 16.0
+# b  24 base level  2 box 0.250 fill tricubic restriction mean
+# blocks      71 cells     0.982 M, levels   2-  3
+# descriptors     1058 (copy, restriction, prolongation:      978      19      61)
+# rows     665550 (copy, restriction, prolongation:     631962      5859     27729)
+# cells the descriptors cover (copy, restriction, prolongation)     631962      5859     27729 (minus the rows: the duplicates the dedupe removed)
+# shape classes    106 (copy, restriction, prolongation:     26    19    61)
+V0  ADAM rows, one launch       median      0.397 ms
+Ca  compact rows, ADAM order             median      0.504 ms  bitwise vs V0 T
+Cb  compact rows, receiver block fastest median      0.830 ms  bitwise vs V0 T
+Cc  compact rows, by kind, block fastest median      0.416 ms  bitwise vs V0 T
+Ce  compact rows, heavy first, then copi median      0.408 ms  bitwise vs V0 T
+Cf  heavy rows in ADAM order, then copie median      0.405 ms  bitwise vs V0 T
+Cg  copies, then heavy rows in ADAM orde median      0.411 ms  bitwise vs V0 T
+Ch  heavy rows launch, then copies (Kb)  median      0.486 ms  bitwise vs V0 T
+Ci  ADAM kernel on heavy rows, then Kb   median      0.404 ms  bitwise vs V0 T
+Cj  ADAM kernel on heavy rows, then Kp   median      0.397 ms  bitwise vs V0 T
+K0  copy rows, ADAM kernel (V0s copy)    median      0.230 ms
+Ka  copy rows, compact, ADAM order       median      0.172 ms  bitwise vs K0 T
+Kb  copy rows, compact, receiver fastest median      0.101 ms  bitwise vs K0 T
+Kd  copy rows, compact, donor fastest    median      0.099 ms  bitwise vs K0 T
+Kp  copy rows, packed b+ijk, receiver fa median      0.094 ms  bitwise vs K0 T
+V0p ADAM rows, guard per variable median      0.420 ms  bitwise vs V0 T
+V0png ADAM rows, b8641a59 guard off median      0.239 ms
+V0k ADAM rows by kind          median      0.419 ms  bitwise vs V0 T  (guard off: V0kng      0.246 ms)
+V0s ADAM rows, one launch/kind   median      0.591 ms  (copy, restr, prol      0.226     0.066     0.299)  bitwise T
+D2  shape classes, one launch/kind median      1.788 ms  (copy, restr, prol      0.648     0.471     0.671)  bitwise T
+D1  descriptors, one launch/kind   median      1.867 ms  (copy, restr, prol      0.727     0.472     0.670)  bitwise T
+V0ng ADAM rows, guard off         median      0.188 ms  (prolongation rows      0.090)
+D3  prolongation per anchor (tricubic, guard off) median      0.763 ms  bitwise vs V0ng prolongation T
+P1  ADAM heavy launch on the maps heavy rows median      0.302 ms
+P2  ADAM copy kernel on the maps copy rows   median      0.094 ms
+V0b ADAM fill again (end of run)             median      0.395 ms
+
+## 24 2 0.25 weno6 weno6 30 16.0
+# b  24 base level  2 box 0.250 fill weno6 restriction weno6
+# blocks      71 cells     0.982 M, levels   2-  3
+# descriptors     1058 (copy, restriction, prolongation:      978      19      61)
+# rows     665550 (copy, restriction, prolongation:     631962      5859     27729)
+# cells the descriptors cover (copy, restriction, prolongation)     631962      5859     27729 (minus the rows: the duplicates the dedupe removed)
+# shape classes    106 (copy, restriction, prolongation:     26    19    61)
+V0  ADAM rows, one launch       median      1.475 ms
+Ca  compact rows, ADAM order             median      2.071 ms  bitwise vs V0 T
+Cb  compact rows, receiver block fastest median      8.382 ms  bitwise vs V0 T
+Cc  compact rows, by kind, block fastest median      1.356 ms  bitwise vs V0 T
+Ce  compact rows, heavy first, then copi median      1.590 ms  bitwise vs V0 T
+Cf  heavy rows in ADAM order, then copie median      1.352 ms  bitwise vs V0 T
+Cg  copies, then heavy rows in ADAM orde median      1.334 ms  bitwise vs V0 T
+Ch  heavy rows launch, then copies (Kb)  median      1.554 ms  bitwise vs V0 T
+Ci  ADAM kernel on heavy rows, then Kb   median      1.487 ms  bitwise vs V0 T
+Cj  ADAM kernel on heavy rows, then Kp   median      1.476 ms  bitwise vs V0 T
+K0  copy rows, ADAM kernel (V0s copy)    median      0.248 ms
+Ka  copy rows, compact, ADAM order       median      0.170 ms  bitwise vs K0 T
+Kb  copy rows, compact, receiver fastest median      0.101 ms  bitwise vs K0 T
+Kd  copy rows, compact, donor fastest    median      0.099 ms  bitwise vs K0 T
+Kp  copy rows, packed b+ijk, receiver fa median      0.093 ms  bitwise vs K0 T
+V0p ADAM rows, guard per variable median      1.953 ms  bitwise vs V0 T
+V0png ADAM rows, b8641a59 guard off median      1.545 ms
+V0k ADAM rows by kind          median      1.500 ms  bitwise vs V0 T  (guard off: V0kng      1.120 ms)
+V0s ADAM rows, one launch/kind   median      1.882 ms  (copy, restr, prol      0.226     0.299     1.356)  bitwise T
+D2  shape classes, one launch/kind median      3.257 ms  (copy, restr, prol      0.648     0.837     1.767)  bitwise T
+D1  descriptors, one launch/kind   median      3.314 ms  (copy, restr, prol      0.732     0.842     1.750)  bitwise T
+V0ng ADAM rows, guard off         median      1.105 ms  (prolongation rows      0.835)
+P1  ADAM heavy launch on the maps heavy rows median      1.389 ms
+P2  ADAM copy kernel on the maps copy rows   median      0.093 ms
+V0b ADAM fill again (end of run)             median      1.487 ms
+
+## 24 2 0.5 tricubic mean 30 16.0
+# b  24 base level  2 box 0.500 fill tricubic restriction mean
+# blocks     120 cells     1.659 M, levels   2-  3
+# descriptors     2152 (copy, restriction, prolongation:     1694     127     331)
+# rows    1239084 (copy, restriction, prolongation:    1091286     27729    120069)
+# cells the descriptors cover (copy, restriction, prolongation)    1091286     27729    120069 (minus the rows: the duplicates the dedupe removed)
+# shape classes    154 (copy, restriction, prolongation:     26    37    91)
+V0  ADAM rows, one launch       median      0.682 ms
+Ca  compact rows, ADAM order             median      0.904 ms  bitwise vs V0 T
+Cb  compact rows, receiver block fastest median      1.509 ms  bitwise vs V0 T
+Cc  compact rows, by kind, block fastest median      0.701 ms  bitwise vs V0 T
+Ce  compact rows, heavy first, then copi median      0.736 ms  bitwise vs V0 T
+Cf  heavy rows in ADAM order, then copie median      0.625 ms  bitwise vs V0 T
+Cg  copies, then heavy rows in ADAM orde median      0.647 ms  bitwise vs V0 T
+Ch  heavy rows launch, then copies (Kb)  median      0.707 ms  bitwise vs V0 T
+Ci  ADAM kernel on heavy rows, then Kb   median      0.686 ms  bitwise vs V0 T
+Cj  ADAM kernel on heavy rows, then Kp   median      0.680 ms  bitwise vs V0 T
+K0  copy rows, ADAM kernel (V0s copy)    median      0.385 ms
+Ka  copy rows, compact, ADAM order       median      0.246 ms  bitwise vs K0 T
+Kb  copy rows, compact, receiver fastest median      0.115 ms  bitwise vs K0 T
+Kd  copy rows, compact, donor fastest    median      0.112 ms  bitwise vs K0 T
+Kp  copy rows, packed b+ijk, receiver fa median      0.111 ms  bitwise vs K0 T
+V0p ADAM rows, guard per variable median      1.352 ms  bitwise vs V0 T
+V0png ADAM rows, b8641a59 guard off median      0.445 ms
+V0k ADAM rows by kind          median      0.850 ms  bitwise vs V0 T  (guard off: V0kng      0.425 ms)
+V0s ADAM rows, one launch/kind   median      0.973 ms  (copy, restr, prol      0.345     0.090     0.531)  bitwise T
+D2  shape classes, one launch/kind median      2.594 ms  (copy, restr, prol      0.775     0.492     1.325)  bitwise T
+D1  descriptors, one launch/kind   median      2.784 ms  (copy, restr, prol      0.902     0.498     1.380)  bitwise T
+V0ng ADAM rows, guard off         median      0.279 ms  (prolongation rows      0.152)
+D3  prolongation per anchor (tricubic, guard off) median      0.988 ms  bitwise vs V0ng prolongation T
+P1  ADAM heavy launch on the maps heavy rows median      0.569 ms
+P2  ADAM copy kernel on the maps copy rows   median      0.111 ms
+V0b ADAM fill again (end of run)             median      0.683 ms
+
+## 24 2 0.5 weno6 weno6 30 16.0
+# b  24 base level  2 box 0.500 fill weno6 restriction weno6
+# blocks     120 cells     1.659 M, levels   2-  3
+# descriptors     2152 (copy, restriction, prolongation:     1694     127     331)
+# rows    1239084 (copy, restriction, prolongation:    1091286     27729    120069)
+# cells the descriptors cover (copy, restriction, prolongation)    1091286     27729    120069 (minus the rows: the duplicates the dedupe removed)
+# shape classes    154 (copy, restriction, prolongation:     26    37    91)
+V0  ADAM rows, one launch       median      4.062 ms
+Ca  compact rows, ADAM order             median      5.367 ms  bitwise vs V0 T
+Cb  compact rows, receiver block fastest median     16.550 ms  bitwise vs V0 T
+Cc  compact rows, by kind, block fastest median      3.987 ms  bitwise vs V0 T
+Ce  compact rows, heavy first, then copi median      4.490 ms  bitwise vs V0 T
+Cf  heavy rows in ADAM order, then copie median      4.023 ms  bitwise vs V0 T
+Cg  copies, then heavy rows in ADAM orde median      3.862 ms  bitwise vs V0 T
+Ch  heavy rows launch, then copies (Kb)  median      3.840 ms  bitwise vs V0 T
+Ci  ADAM kernel on heavy rows, then Kb   median      4.061 ms  bitwise vs V0 T
+Cj  ADAM kernel on heavy rows, then Kp   median      4.051 ms  bitwise vs V0 T
+K0  copy rows, ADAM kernel (V0s copy)    median      0.385 ms
+Ka  copy rows, compact, ADAM order       median      0.247 ms  bitwise vs K0 T
+Kb  copy rows, compact, receiver fastest median      0.116 ms  bitwise vs K0 T
+Kd  copy rows, compact, donor fastest    median      0.112 ms  bitwise vs K0 T
+Kp  copy rows, packed b+ijk, receiver fa median      0.112 ms  bitwise vs K0 T
+V0p ADAM rows, guard per variable median      7.484 ms  bitwise vs V0 T
+V0png ADAM rows, b8641a59 guard off median      4.320 ms
+V0k ADAM rows by kind          median      4.291 ms  bitwise vs V0 T  (guard off: V0kng      3.947 ms)
+V0s ADAM rows, one launch/kind   median      4.359 ms  (copy, restr, prol      0.350     0.551     3.414)  bitwise T
+D2  shape classes, one launch/kind median      7.204 ms  (copy, restr, prol      0.778     1.274     5.152)  bitwise T
+D1  descriptors, one launch/kind   median      7.830 ms  (copy, restr, prol      0.914     1.303     5.613)  bitwise T
+V0ng ADAM rows, guard off         median      3.615 ms  (prolongation rows      2.986)
+P1  ADAM heavy launch on the maps heavy rows median      3.970 ms
+P2  ADAM copy kernel on the maps copy rows   median      0.111 ms
+V0b ADAM fill again (end of run)             median      4.102 ms
+
+## 16 2 0.5 tricubic mean 30 16.0
+# b  16 base level  2 box 0.500 fill tricubic restriction mean
+# blocks     120 cells     0.492 M, levels   2-  3
+# descriptors     2152 (copy, restriction, prolongation:     1694     127     331)
+# rows     605052 (copy, restriction, prolongation:     528246     14049     62757)
+# cells the descriptors cover (copy, restriction, prolongation)     528246     14049     62757 (minus the rows: the duplicates the dedupe removed)
+# shape classes    154 (copy, restriction, prolongation:     26    37    91)
+V0  ADAM rows, one launch       median      0.503 ms
+Ca  compact rows, ADAM order             median      0.596 ms  bitwise vs V0 T
+Cb  compact rows, receiver block fastest median      0.876 ms  bitwise vs V0 T
+Cc  compact rows, by kind, block fastest median      0.595 ms  bitwise vs V0 T
+Ce  compact rows, heavy first, then copi median      0.605 ms  bitwise vs V0 T
+Cf  heavy rows in ADAM order, then copie median      0.557 ms  bitwise vs V0 T
+Cg  copies, then heavy rows in ADAM orde median      0.560 ms  bitwise vs V0 T
+Ch  heavy rows launch, then copies (Kb)  median      0.556 ms  bitwise vs V0 T
+Ci  ADAM kernel on heavy rows, then Kb   median      0.508 ms  bitwise vs V0 T
+Cj  ADAM kernel on heavy rows, then Kp   median      0.498 ms  bitwise vs V0 T
+K0  copy rows, ADAM kernel (V0s copy)    median      0.206 ms
+Ka  copy rows, compact, ADAM order       median      0.145 ms  bitwise vs K0 T
+Kb  copy rows, compact, receiver fastest median      0.094 ms  bitwise vs K0 T
+Kd  copy rows, compact, donor fastest    median      0.093 ms  bitwise vs K0 T
+Kp  copy rows, packed b+ijk, receiver fa median      0.083 ms  bitwise vs K0 T
+V0p ADAM rows, guard per variable median      0.796 ms  bitwise vs V0 T
+V0png ADAM rows, b8641a59 guard off median      0.267 ms
+V0k ADAM rows by kind          median      0.528 ms  bitwise vs V0 T  (guard off: V0kng      0.242 ms)
+V0s ADAM rows, one launch/kind   median      0.665 ms  (copy, restr, prol      0.193     0.076     0.397)  bitwise T
+D2  shape classes, one launch/kind median      2.042 ms  (copy, restr, prol      0.622     0.478     0.947)  bitwise T
+D1  descriptors, one launch/kind   median      2.120 ms  (copy, restr, prol      0.668     0.495     0.976)  bitwise T
+V0ng ADAM rows, guard off         median      0.204 ms  (prolongation rows      0.117)
+D3  prolongation per anchor (tricubic, guard off) median      0.796 ms  bitwise vs V0ng prolongation T
+P1  ADAM heavy launch on the maps heavy rows median      0.411 ms
+P2  ADAM copy kernel on the maps copy rows   median      0.082 ms
+V0b ADAM fill again (end of run)             median      0.495 ms
+
+## 16 2 0.5 quintic lagrange6 30 16.0
+# b  16 base level  2 box 0.500 fill quintic restriction lagrange6
+# blocks     120 cells     0.492 M, levels   2-  3
+# descriptors     2152 (copy, restriction, prolongation:     1694     127     331)
+# rows     605052 (copy, restriction, prolongation:     528246     14049     62757)
+# cells the descriptors cover (copy, restriction, prolongation)     528246     14049     62757 (minus the rows: the duplicates the dedupe removed)
+# shape classes    154 (copy, restriction, prolongation:     26    37    91)
+V0  ADAM rows, one launch       median      0.882 ms
+Ca  compact rows, ADAM order             median      1.058 ms  bitwise vs V0 T
+Cb  compact rows, receiver block fastest median      2.532 ms  bitwise vs V0 T
+Cc  compact rows, by kind, block fastest median      1.009 ms  bitwise vs V0 T
+Ce  compact rows, heavy first, then copi median      0.983 ms  bitwise vs V0 T
+Cf  heavy rows in ADAM order, then copie median      0.946 ms  bitwise vs V0 T
+Cg  copies, then heavy rows in ADAM orde median      0.966 ms  bitwise vs V0 T
+Ch  heavy rows launch, then copies (Kb)  median      0.833 ms  bitwise vs V0 T
+Ci  ADAM kernel on heavy rows, then Kb   median      0.895 ms  bitwise vs V0 T
+Cj  ADAM kernel on heavy rows, then Kp   median      0.885 ms  bitwise vs V0 T
+K0  copy rows, ADAM kernel (V0s copy)    median      0.198 ms
+Ka  copy rows, compact, ADAM order       median      0.145 ms  bitwise vs K0 T
+Kb  copy rows, compact, receiver fastest median      0.094 ms  bitwise vs K0 T
+Kd  copy rows, compact, donor fastest    median      0.093 ms  bitwise vs K0 T
+Kp  copy rows, packed b+ijk, receiver fa median      0.083 ms  bitwise vs K0 T
+V0p ADAM rows, guard per variable median      1.840 ms  bitwise vs V0 T
+V0png ADAM rows, b8641a59 guard off median      0.970 ms
+V0k ADAM rows by kind          median      0.916 ms  bitwise vs V0 T  (guard off: V0kng      0.617 ms)
+V0s ADAM rows, one launch/kind   median      1.018 ms  (copy, restr, prol      0.192     0.145     0.682)  bitwise T
+D2  shape classes, one launch/kind median      2.651 ms  (copy, restr, prol      0.621     0.547     1.506)  bitwise T
+D1  descriptors, one launch/kind   median      2.789 ms  (copy, restr, prol      0.669     0.547     1.572)  bitwise T
+V0ng ADAM rows, guard off         median      0.563 ms  (prolongation rows      0.399)
+P1  ADAM heavy launch on the maps heavy rows median      0.794 ms
+P2  ADAM copy kernel on the maps copy rows   median      0.083 ms
+V0b ADAM fill again (end of run)             median      0.882 ms
+
+## 32 2 0.5 tricubic mean 30 16.0
+# b  32 base level  2 box 0.500 fill tricubic restriction mean
+# blocks     120 cells     3.932 M, levels   2-  3
+# descriptors     2152 (copy, restriction, prolongation:     1694     127     331)
+# rows    2098908 (copy, restriction, prolongation:    1857078     46017    195813)
+# cells the descriptors cover (copy, restriction, prolongation)    1857078     46017    195813 (minus the rows: the duplicates the dedupe removed)
+# shape classes    154 (copy, restriction, prolongation:     26    37    91)
+V0  ADAM rows, one launch       median      0.995 ms
+Ca  compact rows, ADAM order             median      1.375 ms  bitwise vs V0 T
+Cb  compact rows, receiver block fastest median      2.266 ms  bitwise vs V0 T
+Cc  compact rows, by kind, block fastest median      0.983 ms  bitwise vs V0 T
+Ce  compact rows, heavy first, then copi median      0.943 ms  bitwise vs V0 T
+Cf  heavy rows in ADAM order, then copie median      0.956 ms  bitwise vs V0 T
+Cg  copies, then heavy rows in ADAM orde median      0.934 ms  bitwise vs V0 T
+Ch  heavy rows launch, then copies (Kb)  median      0.964 ms  bitwise vs V0 T
+Ci  ADAM kernel on heavy rows, then Kb   median      0.991 ms  bitwise vs V0 T
+Cj  ADAM kernel on heavy rows, then Kp   median      0.998 ms  bitwise vs V0 T
+K0  copy rows, ADAM kernel (V0s copy)    median      0.631 ms
+Ka  copy rows, compact, ADAM order       median      0.419 ms  bitwise vs K0 T
+Kb  copy rows, compact, receiver fastest median      0.148 ms  bitwise vs K0 T
+Kd  copy rows, compact, donor fastest    median      0.141 ms  bitwise vs K0 T
+Kp  copy rows, packed b+ijk, receiver fa median      0.150 ms  bitwise vs K0 T
+V0p ADAM rows, guard per variable median      2.427 ms  bitwise vs V0 T
+V0png ADAM rows, b8641a59 guard off median      0.836 ms
+V0k ADAM rows by kind          median      1.341 ms  bitwise vs V0 T  (guard off: V0kng      0.737 ms)
+V0s ADAM rows, one launch/kind   median      1.472 ms  (copy, restr, prol      0.599     0.117     0.759)  bitwise T
+D2  shape classes, one launch/kind median      3.259 ms  (copy, restr, prol      0.993     0.513     1.742)  bitwise T
+D1  descriptors, one launch/kind   median      3.708 ms  (copy, restr, prol      1.268     0.538     1.916)  bitwise T
+V0ng ADAM rows, guard off         median      0.389 ms  (prolongation rows      0.205)
+D3  prolongation per anchor (tricubic, guard off) median      1.312 ms  bitwise vs V0ng prolongation T
+P1  ADAM heavy launch on the maps heavy rows median      0.838 ms
+P2  ADAM copy kernel on the maps copy rows   median      0.151 ms
+V0b ADAM fill again (end of run)             median      1.000 ms
+
+## 32 2 0.5 quintic lagrange6 30 16.0
+# b  32 base level  2 box 0.500 fill quintic restriction lagrange6
+# blocks     120 cells     3.932 M, levels   2-  3
+# descriptors     2152 (copy, restriction, prolongation:     1694     127     331)
+# rows    2098908 (copy, restriction, prolongation:    1857078     46017    195813)
+# cells the descriptors cover (copy, restriction, prolongation)    1857078     46017    195813 (minus the rows: the duplicates the dedupe removed)
+# shape classes    154 (copy, restriction, prolongation:     26    37    91)
+V0  ADAM rows, one launch       median      2.159 ms
+Ca  compact rows, ADAM order             median      2.497 ms  bitwise vs V0 T
+Cb  compact rows, receiver block fastest median      7.702 ms  bitwise vs V0 T
+Cc  compact rows, by kind, block fastest median      1.835 ms  bitwise vs V0 T
+Ce  compact rows, heavy first, then copi median      1.785 ms  bitwise vs V0 T
+Cf  heavy rows in ADAM order, then copie median      1.888 ms  bitwise vs V0 T
+Cg  copies, then heavy rows in ADAM orde median      1.816 ms  bitwise vs V0 T
+Ch  heavy rows launch, then copies (Kb)  median      1.757 ms  bitwise vs V0 T
+Ci  ADAM kernel on heavy rows, then Kb   median      2.156 ms  bitwise vs V0 T
+Cj  ADAM kernel on heavy rows, then Kp   median      2.158 ms  bitwise vs V0 T
+K0  copy rows, ADAM kernel (V0s copy)    median      0.642 ms
+Ka  copy rows, compact, ADAM order       median      0.423 ms  bitwise vs K0 T
+Kb  copy rows, compact, receiver fastest median      0.148 ms  bitwise vs K0 T
+Kd  copy rows, compact, donor fastest    median      0.141 ms  bitwise vs K0 T
+Kp  copy rows, packed b+ijk, receiver fa median      0.150 ms  bitwise vs K0 T
+V0p ADAM rows, guard per variable median      5.254 ms  bitwise vs V0 T
+V0png ADAM rows, b8641a59 guard off median      2.555 ms
+V0k ADAM rows by kind          median      2.605 ms  bitwise vs V0 T  (guard off: V0kng      2.006 ms)
+V0s ADAM rows, one launch/kind   median      2.615 ms  (copy, restr, prol      0.599     0.309     1.701)  bitwise T
+D2  shape classes, one launch/kind median      5.183 ms  (copy, restr, prol      0.996     0.723     3.441)  bitwise T
+D1  descriptors, one launch/kind   median      5.850 ms  (copy, restr, prol      1.273     0.721     3.846)  bitwise T
+V0ng ADAM rows, guard off         median      1.543 ms  (prolongation rows      1.077)
+P1  ADAM heavy launch on the maps heavy rows median      2.001 ms
+P2  ADAM copy kernel on the maps copy rows   median      0.152 ms
+V0b ADAM fill again (end of run)             median      2.169 ms
+
+## 24 3 0.5 tricubic mean 20 16.0 40
+# b  24 base level  3 box 0.500 fill tricubic restriction mean
+# blocks     960 cells    13.271 M, levels   3-  4
+# descriptors    20824 (copy, restriction, prolongation:    18674     631    1519)
+# rows   11252304 (copy, restriction, prolongation:   10633086    120069    499149)
+# cells the descriptors cover (copy, restriction, prolongation)   10633086    120069    499149 (minus the rows: the duplicates the dedupe removed)
+# shape classes    154 (copy, restriction, prolongation:     26    37    91)
+V0  ADAM rows, one launch       median      2.370 ms
+Ca  compact rows, ADAM order             median      4.332 ms  bitwise vs V0 T
+Cb  compact rows, receiver block fastest median      6.167 ms  bitwise vs V0 T
+Cc  compact rows, by kind, block fastest median      3.023 ms  bitwise vs V0 T
+Ce  compact rows, heavy first, then copi median      2.774 ms  bitwise vs V0 T
+Cf  heavy rows in ADAM order, then copie median      2.547 ms  bitwise vs V0 T
+Cg  copies, then heavy rows in ADAM orde median      2.513 ms  bitwise vs V0 T
+Ch  heavy rows launch, then copies (Kb)  median      2.134 ms  bitwise vs V0 T
+Ci  ADAM kernel on heavy rows, then Kb   median      2.210 ms  bitwise vs V0 T
+Cj  ADAM kernel on heavy rows, then Kp   median      2.381 ms  bitwise vs V0 T
+K0  copy rows, ADAM kernel (V0s copy)    median      3.125 ms
+Ka  copy rows, compact, ADAM order       median      2.214 ms  bitwise vs K0 T
+Kb  copy rows, compact, receiver fastest median      0.475 ms  bitwise vs K0 T
+Kd  copy rows, compact, donor fastest    median      0.569 ms  bitwise vs K0 T
+Kp  copy rows, packed b+ijk, receiver fa median      0.648 ms  bitwise vs K0 T
+V0p ADAM rows, guard per variable median      8.920 ms  bitwise vs V0 T
+V0png ADAM rows, b8641a59 guard off median      4.474 ms
+V0k ADAM rows by kind          median      5.099 ms  bitwise vs V0 T  (guard off: V0kng      3.572 ms)
+V0s ADAM rows, one launch/kind   median      5.097 ms  (copy, restr, prol      3.031     0.216     1.600)  bitwise T
+D2  shape classes, one launch/kind median      8.315 ms  (copy, restr, prol      3.983     0.593     3.710)  bitwise T
+D1  descriptors, one launch/kind   median     10.720 ms  (copy, restr, prol      5.910     0.601     4.469)  bitwise T
+V0ng ADAM rows, guard off         median      1.311 ms  (prolongation rows      0.440)
+D3  prolongation per anchor (tricubic, guard off) median      2.691 ms  bitwise vs V0ng prolongation T
+P1  ADAM heavy launch on the maps heavy rows median      1.716 ms
+P2  ADAM copy kernel on the maps copy rows   median      0.647 ms
+V0b ADAM fill again (end of run)             median      2.372 ms
+
+## 24 3 0.5 weno6 weno6 20 16.0 40
+# b  24 base level  3 box 0.500 fill weno6 restriction weno6
+# blocks     960 cells    13.271 M, levels   3-  4
+# descriptors    20824 (copy, restriction, prolongation:    18674     631    1519)
+# rows   11252304 (copy, restriction, prolongation:   10633086    120069    499149)
+# cells the descriptors cover (copy, restriction, prolongation)   10633086    120069    499149 (minus the rows: the duplicates the dedupe removed)
+# shape classes    154 (copy, restriction, prolongation:     26    37    91)
+V0  ADAM rows, one launch       median     14.968 ms
+Ca  compact rows, ADAM order             median     21.818 ms  bitwise vs V0 T
+Cb  compact rows, receiver block fastest median     53.489 ms  bitwise vs V0 T
+Cc  compact rows, by kind, block fastest median     15.520 ms  bitwise vs V0 T
+Ce  compact rows, heavy first, then copi median     15.368 ms  bitwise vs V0 T
+Cf  heavy rows in ADAM order, then copie median     14.126 ms  bitwise vs V0 T
+Cg  copies, then heavy rows in ADAM orde median     14.009 ms  bitwise vs V0 T
+Ch  heavy rows launch, then copies (Kb)  median     14.265 ms  bitwise vs V0 T
+Ci  ADAM kernel on heavy rows, then Kb   median     14.796 ms  bitwise vs V0 T
+Cj  ADAM kernel on heavy rows, then Kp   median     14.993 ms  bitwise vs V0 T
+K0  copy rows, ADAM kernel (V0s copy)    median      3.129 ms
+Ka  copy rows, compact, ADAM order       median      2.223 ms  bitwise vs K0 T
+Kb  copy rows, compact, receiver fastest median      0.467 ms  bitwise vs K0 T
+Kd  copy rows, compact, donor fastest    median      0.558 ms  bitwise vs K0 T
+Kp  copy rows, packed b+ijk, receiver fa median      0.640 ms  bitwise vs K0 T
+V0p ADAM rows, guard per variable median     31.420 ms  bitwise vs V0 T
+V0png ADAM rows, b8641a59 guard off median     20.347 ms
+V0k ADAM rows by kind          median     18.549 ms  bitwise vs V0 T  (guard off: V0kng     17.855 ms)
+V0s ADAM rows, one launch/kind   median     18.588 ms  (copy, restr, prol      3.021     2.128    12.919)  bitwise T
+D2  shape classes, one launch/kind median     27.317 ms  (copy, restr, prol      3.981     3.902    19.370)  bitwise T
+D1  descriptors, one launch/kind   median     32.010 ms  (copy, restr, prol      5.819     3.982    22.081)  bitwise T
+V0ng ADAM rows, guard off         median     14.081 ms  (prolongation rows     11.817)
+P1  ADAM heavy launch on the maps heavy rows median     14.167 ms
+P2  ADAM copy kernel on the maps copy rows   median      0.637 ms
+V0b ADAM fill again (end of run)             median     14.956 ms
+
