@@ -81,20 +81,59 @@ because the `si` descaler varies from face to face (RJ2a: GLM equals the run wit
 The default `js` is the first formula, bitwise unchanged: the kernel receives $1/\mu$, which is exactly 1 for `js`, so
 the choice costs no branch in the kernels.
 
-**Round-off sensitivity of `js` on low-β MHD.** On the flux-splitting scheme at low β (the Balsara–Spicer blast,
-$\beta = 2.5\cdot10^{-4}$, characteristic variables) the `js` weights amplify a round-off difference in the data by
-about $3\cdot10^{4}$ within one step at the blast front; the `si` weights do not. Measured on two states that are equal
-in exact arithmetic, the identical $z$ layers of an octree run with a null $z$ axis
-([quadtree AMR](./verification/mhd/quadtree-amr), MV-15): with `js` they differ by $10^{-8}$ after 16 steps and by
-$1.9\cdot10^{-3}$ ($\psi$) at $t = 0.006$, with `si` by $3\cdot10^{-12}$ and $5\cdot10^{-8}$; on `weno-riemann` HLLD
-by $10^{-13}$ with `js`. The weights set this seed only: the splitting scheme's low-β grid-scale instability grows it
-by an e-fold about every 10 steps with either (the
-[MHD blast symmetry study](./verification/runtime-amr/mhd-blast-symmetry): `si` delays the loss of point symmetry by
-about 120 steps, 0.08 at $t = 0.01$ against 0.18, and does not prevent it).
-`js` stays the default: switching would change every MHD golden, and the accuracy cost of `si` on MHD is not measured
-([#138](https://github.com/szaghi/adam/issues/138) tracks it).
-Where the agreement of runs that are equal in exact arithmetic matters (backends, decompositions, symmetric setups),
-`[weno] weights = si` keeps it longer; `weno-riemann` with `riemann_solver = hlld` keeps it.
+**Round-off sensitivity of `js` on low-β MHD, and its cause.** On the flux-splitting scheme at low β (the
+Balsara–Spicer blast, $\beta = 2.5\cdot10^{-4}$, characteristic variables) a round-off difference in the data is
+amplified at the blast front, by about $10^{6}$ at the worst face of an early stage. Measured on two states equal in exact arithmetic, the
+identical $z$ layers of an octree run with a null $z$ axis ([quadtree AMR](./verification/mhd/quadtree-amr), MV-15),
+they differ by $1.9\cdot10^{-3}$ ($\psi$) at $t = 0.006$. The amplifier is the evaluation of the smoothness
+indicators ([#138](https://github.com/szaghi/adam/issues/138), night 2026-11-29):
+- SETH computes them as a quadratic form of the raw values, $\beta_k = \sum_{l,m} d^k_{lm} v_l v_m$. On data of size
+  $|v|$ the result carries an absolute round-off of about $|v|^2\cdot10^{-16}\sum|d|$, whatever its true value.
+- At the worst face (a characteristic field of size 564), $\beta_0$ (true $1.0\cdot10^{-10}$) comes out
+  $2.9\cdot10^{-10}$, $5.8\cdot10^{-11}$ and $-8.7\cdot10^{-10}$ in four identical layers. $\beta_1$ sits at
+  $8.4\cdot10^{-7}$, next to the absolute $\varepsilon = 10^{-6}$ of `js`, where the weights respond, and carries
+  $2\cdot10^{-4}$ relative noise.
+- The same indicators in the Jiang–Shu difference form, $\tfrac{13}{12}(v_0 - 2v_1 + v_2)^2 + \dots$, equal in exact
+  arithmetic (a scratch build of SETH), bring the layers to $4.2\cdot10^{-8}$ with `js`.
+- `si` multiplies $\varepsilon$ by the field's magnitude squared ($\mu^2 \approx 3\cdot10^{5}$ there), which puts
+  the noise far below it: $4.7$ to $7.8\cdot10^{-8}$.
+
+The remedy is therefore SETH's (indicators in difference form, proposed there), not a change of weights. The
+splitting scheme's low-β instability then grows whatever seed is left by an e-fold about every 10 steps (the
+[MHD blast symmetry study](./verification/runtime-amr/mhd-blast-symmetry)).
+
+**`si` against `js` on the MHD verification** (CPU, gfortran 16.2, medooza, 2026-11-29, each leg's own oracle; FNL not
+measured): the scale-invariant weights cost nothing measurable in accuracy, and keep the symmetric setups symmetric
+longer. Two legs fail their bounds, which are calibrated on `js` within 2 % and 0.06 %.
+
+| Leg | `js` | `si` |
+|---|---|---|
+| MV-5 linear waves, order of every family | 4.97 to 5.02 | the same, errors equal to 3 digits |
+| MV-6 circularly polarised wave, order / error at 128 | 4.99 / $1.089\cdot10^{-6}$ | 5.01 / $1.075\cdot10^{-6}$ |
+| MV-4 RJ2a, $L_1$ summed over the variables, $N = 256$ | $3.842\cdot10^{-2}$ | $3.716\cdot10^{-2}$ |
+| MV-8 rotated shock tube, mean errors | $4.02$, $5.33$, $2.549\cdot10^{-2}$ | $4.04$, $5.31$, $2.548\cdot10^{-2}$; `dB_par` $6.1496\cdot10^{-3}$ over its bound $6.146\cdot10^{-3}$ |
+| MV-9 field loop, $\langle|B_z|\rangle/A_0$ / $E_B(T)/E_B(0)$ | $1.020\cdot10^{-3}$ / 0.872 | $1.095\cdot10^{-3}$ (over its bound $1.040\cdot10^{-3}$) / 0.884 |
+| MV-12 Orszag–Tang, symmetry defect | $2.7\cdot10^{-9}$ | $1.6\cdot10^{-10}$ |
+| MV-13 rotor (splitting), symmetry defect | $6.5\cdot10^{-10}$ | $1.1\cdot10^{-10}$ |
+| MV-15 blast, octree $z$ spread ($\psi$) | $1.9\cdot10^{-3}$ | $4.7$ to $7.8\cdot10^{-8}$ |
+
+`js` stays the default: `si` changes every MHD golden, and the indicators' fix in SETH would keep the `js` weights
+with the same benefit. MV-15's blast leg runs on `si` (#138 option 2). Where runs equal in exact arithmetic must
+agree (backends, decompositions, symmetric setups), `[weno] weights = si` keeps them closer.
+
+**Mirror symmetry: `[weno] mirror`.** SETH's plain WENO-JS kernels also round a face and its mirror image differently:
+their weights ratios differ by up to $10^{-9}$, so a sensor on them can decide differently at the two
+([#154](https://github.com/szaghi/adam/issues/154)). `[weno] mirror = .true.` selects SETH's `_sym` kernels
+([SETH#8](https://github.com/szaghi/SETH/issues/8)), equal bit for bit at a face and its image, on every face kernel
+of both schemes, CPU and FNL; it needs `weights = js`.
+- On the rotor (`weno-riemann` HLLD primitive with the sensor) the CPU's end defect falls from $6.08\cdot10^{-5}$
+  (one flipped face) to $1.27\cdot10^{-8}$ ([rotor](./verification/mhd/rotor)).
+- On the A30 the default build contracts the kernel's two rows into FMAs differently and the face still flips; built
+  without FMA contraction it matches the CPU.
+- Off (the default), the results are those of the plain kernels, bitwise.
+- The twin kernels make the FNL build 43 % longer.
+
+The cancellation of the indicators above is a different defect: the difference form does not remove the rotor's flip.
 
 The WENO kernel takes its coefficient tables as arguments, so one kernel serves two purposes:
 
