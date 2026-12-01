@@ -11,7 +11,7 @@ use :: penf
 use :: mpi
 use :: gideon, only : FD_D1, FV_FACE, GIDEON_S_MAX, gideon_fd_curl_c, gideon_fd_d1_c, gideon_fd_divergence_c, &
                       gideon_fd_face_c, gideon_fd_gradient_c, gideon_fv_face_c
-use :: selah, only : box, box_interior
+use :: selah, only : box, box_interior, OPERATOR_FLOW
 use :: seth,  only : seth_weno_descaling
 
 implicit none
@@ -73,6 +73,7 @@ type, extends(prism_common_object) :: prism_cpu_object !commentate procedure AMR
       procedure, pass(self) :: save_simulation_data !< Save all simulation data.
       ! IC/BC/sources
       procedure, pass(self) :: apply_fWL_correction       !< Apply fWLayer correction (if present)
+      procedure, pass(self) :: apply_fwl_flows            !< The post-step flows (the fWLayer relaxation, #134 D9).
       procedure, pass(self) :: compute_coils_current      !< Compute current coils sources.
       procedure, pass(self) :: set_boundary_conditions    !< Set boundary conditions of equation.
       procedure, pass(self) :: set_initial_conditions     !< Set initial conditions (and coils) of equation.
@@ -585,14 +586,16 @@ contains
    endassociate
    endsubroutine compute_coils_current
 
-   subroutine apply_fWL_correction(self, q)
-   !< Apply correction if a fWL is present
+   subroutine apply_fWL_correction(self, q, r)
+   !< Apply correction if a fWL is present: the returning combination times f**r (r = h/tau over a flow sub-step h; 1 for
+   !< the t0 projection of the initial data).
    class(prism_cpu_object), intent(inout) :: self            !< The equation.
    real(R8P),               intent(inout) :: q(1:,         &
                                                1-self%ngc:,&
                                                1-self%ngc:,&
                                                1-self%ngc:,&
                                                1:)           !< Conservative variables.
+   real(R8P),               intent(in)    :: r               !< Exponent of the factor (fWLayer%flow_exponent).
    integer(I4P)                           :: face            !< Counter
 
    associate(ngc=>self%ngc, blocks_number=>self%blocks_number, dxyz=>self%adam%field%dxyz, layer=>self%fWLayer%layer, &
@@ -627,11 +630,28 @@ contains
                                                         dxyz          = dxyz,                &
                                                         db_coupling   = self%fWLayer%db_coupling, &
                                                         bd_coupling   = self%fWLayer%bd_coupling, &
+                                                        r             = r,                   &
                                                         q             = q)
       enddo
    endif
    endassociate
    endsubroutine apply_fWL_correction
+
+   subroutine apply_fwl_flows(self)
+   !< The post-step flows composed with the field step by SELAH (lie, the field first: one flow of the whole dt): the
+   !< fWLayer relaxation, the returning combination times f**(h/tau) over the flow sub-step h (#134 D9).
+   class(prism_cpu_object), intent(inout) :: self !< The equation.
+   real(R8P)                              :: h    !< Step of a flow.
+   integer(I4P)                           :: m    !< Substep.
+
+   if (.not. self%fWLayer%is_active()) return
+   call self%fWLayer%check_tau(dt=self%time%dt)
+   do m=1, self%flows%substeps()
+      if (self%flows%substep_operator(m) /= OPERATOR_FLOW) cycle
+      h = self%flows%substep_fraction(m) * self%time%dt
+      call self%apply_fWL_correction(q=self%q, r=self%fWLayer%flow_exponent(h))
+   enddo
+   endsubroutine apply_fwl_flows
 
    subroutine set_boundary_conditions(self, q, s)
    !< Set boundary conditions of equation.
@@ -1272,7 +1292,7 @@ contains
          call self%set_boundary_conditions(q=self%q)
       endif
 
-      call self%apply_fWL_correction(q=self%q)
+      call self%apply_fWL_correction(q=self%q, r=1._R8P) ! the t0 projection of the initial data, factor f (not a flow)
       call self%weight_pic_fields_time_zero()
    endif
 
@@ -1610,7 +1630,7 @@ contains
       call self%save_residuals
    endif
    call pml_finish_step(self)
-   call self%apply_fWL_correction(q=self%q)
+   call self%apply_fwl_flows
    call self%compute_coils_current(q=self%q)
    self%time%time = self%time%time + self%time%dt
    call self%time%print_progress(nodes_number=self%adam%tree%nodes_number)
@@ -4231,7 +4251,7 @@ contains
       call ts_end_stage(self, s=s)
    enddo
    call ts_finish_step(self, with_dq=.false.)
-   call self%apply_fWL_correction(q=self%q)
+   call self%apply_fwl_flows
    call self%compute_coils_current(q=self%q)
    endsubroutine integrate_rk_ls
 
@@ -4261,7 +4281,7 @@ contains
       call self%save_residuals
    endif
    call pml_finish_step(self)
-   call self%apply_fWL_correction(q=self%q)
+   call self%apply_fwl_flows
    call self%compute_coils_current(q=self%q)
    endsubroutine integrate_rk_ssp
 
@@ -4327,7 +4347,7 @@ contains
    call pic_finish_step(self)
    call pml_finish_step(self)
    !Aggiorno i termini sorgente di Maxwell al tempo in cui andrò a plottare i risultati
-   call self%apply_fWL_correction(q=self%q)
+   call self%apply_fwl_flows
    call self%pic%particle_cartesian_grid_index(field=self%adam%field, grid=self%adam%grid, q_pic=self%q_pic)
    call self%pic%current_weighting(field=self%adam%field, grid=self%adam%grid, q=self%q, q_pic=self%q_pic, nv=self%nv)
    call self%fold_deposited_ghosts(q=self%q, v_first=self%physics%var_Jx, v_last=self%physics%var_Jz)
@@ -4480,7 +4500,7 @@ contains
    call ts_finish_step(self, with_dq=.false.)
    call pic_finish_step(self)
    call pml_finish_step(self)
-   call self%apply_fWL_correction(q=self%q)
+   call self%apply_fwl_flows
    call self%pic%particle_cartesian_grid_index(field=self%adam%field, grid=self%adam%grid, q_pic=self%q_pic)
    if (self%pic%matched_current()) then
       call deposit_pic_modified_charge(self=self, q=self%q)
@@ -6159,7 +6179,7 @@ contains
       call self%ts%end_stage(k=s, field=self%adam%field, dt=self%time%dt, q=self%q)
    enddo
    call self%ts%finish_step(field=self%adam%field, dt=self%time%dt, q=self%q)
-   call self%apply_fWL_correction(q=self%q)
+   call self%apply_fwl_flows
    call self%compute_coils_current(q=self%q)
    endsubroutine integrate_rk_yoshida
 

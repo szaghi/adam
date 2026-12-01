@@ -27,7 +27,7 @@ use :: adam_elliptic_object, only : ELISHA_BC_DIRICHLET, ELISHA_BC_FREE_GHOSTS, 
                                    ELISHA_BC_ZERO_GHOSTS, ELISHA_PATH_SPECTRAL
 use :: elisha, only : elisha_diagnostics_object
 use :: gideon, only : gideon_fd_curl_c, gideon_fd_d1_c, gideon_fv_curl_c
-use :: selah,               only : stepper
+use :: selah,               only : additive_splitting, stepper, OPERATOR_FIELD, SCHEME_LIE
 use :: adam_prism_time_object
 ! third party modules
 use :: finer, only : file_ini
@@ -109,6 +109,8 @@ type, extends(realm_object) :: prism_common_object
    type(prism_coil_object)               :: coil               !< Coil source term.
    type(prism_external_fields_object)    :: external_fields    !< External fields.
    type(prism_fWLayer_object)            :: fWLayer            !< Far-field weighted layer.
+   type(additive_splitting)              :: flows              !< The field step and the post-step flows (the fWLayer
+      !< relaxation): lie, the field first, one flow of the whole dt (#134 D9, as FLUME's cooling).
    type(prism_grms_object)               :: grms               !< Grms diagnostic.
    type(prism_ic_object)                 :: ic                 !< Initial conditions.
    type(prism_io_object)                 :: io_prism           !< The [IO] options only PRISM reads.
@@ -597,8 +599,24 @@ contains
    call self%initialize_block_face_data
    call io_initialize
    endassociate
+   call initialize_flows
    if (verbose_) call mpih%print_message('prism_common_object%initialize finish')
    contains
+      subroutine initialize_flows
+      !< The post-step flows follow the forest's field step (lie, the field first): SELAH owns the composition, the forest
+      !< takes exactly one field step of the whole dt per step, which the composition must match (#134 D9, as FLUME's).
+      integer(I4P) :: m, nfield !< Substep, field substeps.
+
+      call self%flows%initialize(SCHEME_LIE, first=OPERATOR_FIELD)
+      nfield = 0_I4P
+      do m=1, self%flows%substeps()
+         if (self%flows%substep_operator(m) == OPERATOR_FIELD) nfield = nfield + 1_I4P
+      enddo
+      if (nfield /= 1_I4P .or. self%flows%substep_operator(1) /= OPERATOR_FIELD .or. &
+          self%flows%substep_fraction(1) /= 1._R8P) &
+         call mpih%error_stop(msg=': the post-step flows need a composition with one field step of the whole dt, first')
+      endsubroutine initialize_flows
+
       subroutine check_ngc_number
       !< Check if the number of ghost cells is consistent with the numerical schemes used, if not an error is echoed and
       !< the simulation is stop.

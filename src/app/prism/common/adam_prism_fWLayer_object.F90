@@ -5,6 +5,14 @@ module adam_prism_fWLayer_object
     ! boundary faces; the corresponding cell count is derived block by block
     ! from field%dxyz so the same setup remains meaningful across non-uniform
     ! grids and AMR levels.
+    !
+    ! Time (#134 D9): of the two characteristics of the tangential D, B the layer keeps the one that travels toward its
+    ! face and relaxes the returning one (it travels away from the face) with the relaxation time tau ([fWLayer] tau,
+    ! required with an active layer). Over a flow sub-step h its exact flow multiplies the returning combination by
+    ! f(x)**(h/tau), f the profile below: damping per unit time independent of the time step. SELAH composes the flow
+    ! with the field step (additive_splitting, lie, the field first: one flow of the whole dt after each step). tau = dt
+    ! is the former per-step filter (factor f once per step), bit for bit: an exponent within a few ulp of 1 is taken as
+    ! 1, where f**r and f differ by less than the rounding of f itself.
 
 ! ADAM singleton objects
 use :: adam_ini_library, only : ini_check, ini_get
@@ -32,6 +40,8 @@ type :: prism_fWLayer_object
    !< PRISM fWLayer class definition.
    logical                   :: layer(6) = .false.                       !< Layer flags for each side (-x, +x, -y, +y, -z, +z).
    real(R8P)                 :: width    = 0._R8P                        !< Requested physical layer width.
+   real(R8P)                 :: tau      = 0._R8P                        !< Relaxation time of the returning characteristic
+      !< (#134 D9); 0 = not given (refused with an active layer, check_tau).
    real(R8P)                 :: db_coupling = EPS0_SQ/MU0_SQ
    real(R8P)                 :: bd_coupling = MU0_SQ/EPS0_SQ
    integer(I4P), allocatable :: C(:,:)                                   !< Derived layer width in cells for each block/face [nb,6].
@@ -45,13 +55,47 @@ type :: prism_fWLayer_object
    integer(I4P)              :: alfa_B(6), beta_B(6)                     !< Corrected var index of B (Barbas' notation).
 contains
   ! public methods
+  procedure, pass(self) :: check_tau      !< Stop when an active layer has no relaxation time.
   procedure, pass(self) :: description    !< Return pretty-printed object description.
+  procedure, pass(self) :: flow_exponent  !< The exponent h/tau of the flow over the sub-step h.
   procedure, pass(self) :: initialize     !< Initialize physics.
+  procedure, pass(self) :: is_active      !< The layer is active (a width and a face).
   procedure, pass(self) :: load_from_file !< Load config from file.
 endtype prism_fWLayer_object
 
 contains
    ! public methods
+   subroutine check_tau(self, dt)
+   !< Stop when the layer is active and [fWLayer] tau was not given (#134 D9), naming the tau that reproduces the former
+   !< per-step filter: this run's time step.
+   class(prism_fWLayer_object), intent(in) :: self !< fWLayer.
+   real(R8P),                   intent(in) :: dt   !< The run's time step (in the model's time unit).
+
+   if (self%is_active() .and. self%tau <= 0._R8P) &
+      call mpih%error_stop(msg=': ['//INI_SECTION_NAME//'].(tau), the relaxation time of the returning characteristic, '// &
+                               'is required with an active layer (#134 D9): tau = '//trim(str(dt))//' (this run''s '// &
+                               'time step) reproduces the former per-step filter')
+   endsubroutine check_tau
+
+   pure function flow_exponent(self, h) result(r)
+   !< Return the exponent h/tau of the layer's flow over the sub-step h; within 8 ulp of 1 it is 1 (tau = dt: the former
+   !< filter bit for bit; f**r and f differ there by less than the rounding of f).
+   class(prism_fWLayer_object), intent(in) :: self !< fWLayer.
+   real(R8P),                   intent(in) :: h    !< Flow sub-step.
+   real(R8P)                               :: r    !< Exponent.
+
+   r = 1._R8P
+   if (self%tau > 0._R8P) r = h / self%tau
+   if (abs(r - 1._R8P) <= 8._R8P * epsilon(1._R8P)) r = 1._R8P
+   endfunction flow_exponent
+
+   pure logical function is_active(self)
+   !< Return true when the layer is active: a positive width and at least one face.
+   class(prism_fWLayer_object), intent(in) :: self !< fWLayer.
+
+   is_active = self%width > 0._R8P .and. any(self%layer)
+   endfunction is_active
+
    function description(self) result(desc)
    !< Return a pretty-formatted object description.
    class(prism_fWLayer_object), intent(in) :: self             !< Physics.
@@ -63,6 +107,7 @@ contains
    else
       desc = mpih%myrankstr//'   fWLayer datas:'
       desc = desc//NL//mpih%myrankstr//'      Layer physical width: '//trim(str(self%width))
+      desc = desc//NL//mpih%myrankstr//'      Relaxation time tau: '//trim(str(self%tau))
       desc = desc//NL//mpih%myrankstr//'      Layer on -x side: '//trim(str(self%layer(1)))
       desc = desc//NL//mpih%myrankstr//'      Layer on +x side: '//trim(str(self%layer(2)))
       desc = desc//NL//mpih%myrankstr//'      Layer on -y side: '//trim(str(self%layer(3)))
@@ -96,6 +141,7 @@ contains
    self%bd_coupling = MU0_SQ/EPS0_SQ
    if (is_adim_model(physics%physical_model)) then
       self%width = self%width/physics%L0
+      self%tau = self%tau/physics%T0
       self%db_coupling = 1._R8P
       self%bd_coupling = 1._R8P
    endif
@@ -189,6 +235,8 @@ contains
    call ini_get(file_parameters, INI_SECTION_NAME, 'width', self%width)
    call ini_check()
    if (self%width < 0._R8P) call mpih%error_stop(msg=': invalid ['//INI_SECTION_NAME//'].(width), must be >= 0')
+   call ini_get(file_parameters, INI_SECTION_NAME, 'tau', self%tau, default=0._R8P)
+   if (self%tau < 0._R8P) call mpih%error_stop(msg=': invalid ['//INI_SECTION_NAME//'].(tau), must be > 0')
    call ini_get(file_parameters, INI_SECTION_NAME, 'x_minus_layer', buff)
    call ini_check()
    select case(trim(adjustl(buff)))
@@ -285,8 +333,8 @@ contains
 
    subroutine apply_fWL_correction_fun(blocks_number, ngc, ni, nj, nk, face, profile_extent, profile_cells, ni_fWL, nj_fWL, &
                                        nk_fWL, n, s2, alfa_D, beta_D, alfa_B, beta_B, domain_emin, domain_emax, emin, emax, & 
-                                       dxyz, db_coupling, bd_coupling, q)
-   !< Applay FWL correction, direction agnostic.
+                                       dxyz, db_coupling, bd_coupling, r, q)
+   !< Applay FWL correction, direction agnostic: the returning combination times f**r (r = h/tau, 1 at t0).
    integer(I4P), intent(in)    :: blocks_number                     !< Blocks number.
    integer(I4P), intent(in)    :: ngc                               !< Number of ghost cells.
    integer(I4P), intent(in)    :: ni                                !< Cells number in i direction.
@@ -306,6 +354,7 @@ contains
    real(R8P),    intent(in)    :: emax(1:,1:)                       !< Block maximum coordinates [3,nb].
    real(R8P),    intent(in)    :: dxyz(1:,1:)                       !< Block mesh spacing [3,nb].
    real(R8P),    intent(in)    :: db_coupling, bd_coupling
+   real(R8P),    intent(in)    :: r                                 !< Exponent of the flow, h/tau (flow_exponent).
    real(R8P),    intent(inout) :: q(1:,1-ngc:,1-ngc:,1-ngc:,1:)     !< Field variables.
    real(R8P)                   :: f_value                           !< Local fWLayer factor.
    real(R8P)                   :: fm1, fp1                          !< fWLayer function values in -+ cell.
@@ -335,6 +384,7 @@ contains
                endselect
                f_value = compute_fwl_factor(center_distance=center_distance, profile_extent=profile_extent, &
                                             profile_cells=profile_cells)
+               if (r /= 1._R8P) f_value = f_value**r
                fm1 = f_value - 1._R8P
                fp1 = f_value + 1._R8P
                D_alfa = q(alfa_D,i,j,k,b)

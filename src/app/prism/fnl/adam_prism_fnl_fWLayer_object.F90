@@ -18,9 +18,10 @@ public :: apply_fwl_correction_dev_kernel
 contains
    subroutine apply_fwl_correction_dev_kernel(block_idx, ngc, ni, nj, nk, ni1, ni2, nj1, nj2, nk1, nk2, face, n, s2,  &
                                               alfa_D, beta_D, alfa_B, beta_B, domain_emin_n, domain_emax_n,           &
-                                              profile_extent, profile_cells, db_coupling, bd_coupling, &
+                                              profile_extent, profile_cells, db_coupling, bd_coupling, r, &
                                               x_cell_gpu, y_cell_gpu, z_cell_gpu, dxyz_gpu, q_gpu)
-   !< Applay FWL correction, direction agnostic, device kernel.
+   !< Applay FWL correction, direction agnostic, device kernel: the returning combination times f**r (r = h/tau, 1 at t0;
+   !< #134 D9).
    integer(I4P), intent(in)    :: block_idx                         !< Block index.
    integer(I4P), intent(in)    :: ngc                               !< Number of ghost cells.
    integer(I4P), intent(in)    :: ni, nj, nk                        !< Cells number in i, j and k directions.
@@ -35,6 +36,7 @@ contains
    real(R8P),    intent(in)    :: profile_extent                    !< Discrete face-wise profile extent.
    integer(I4P), intent(in)    :: profile_cells                     !< Effective face-wise layer thickness in cells.
    real(R8P),    intent(in)    :: db_coupling, bd_coupling
+   real(R8P),    intent(in)    :: r                                 !< Exponent of the flow, h/tau.
    real(R8P),    intent(in)    :: x_cell_gpu(1:,1-ngc:)             !< Cells x coordinates on GPU.
    real(R8P),    intent(in)    :: y_cell_gpu(1:,1-ngc:)             !< Cells y coordinates on GPU.
    real(R8P),    intent(in)    :: z_cell_gpu(1:,1-ngc:)             !< Cells z coordinates on GPU.
@@ -52,13 +54,13 @@ contains
    !$acc& private(center_distance,f_value,fm1,fp1,D_alfa,D_beta,B_alfa,B_beta) &
    !$acc& firstprivate(block_idx,ni,nj,nk,ni1,ni2,nj1,nj2,nk1,nk2,face,n,s2,alfa_D,&
    !$acc&              beta_D,alfa_B,beta_B,domain_emin_n,domain_emax_n,profile_extent,profile_cells, &
-   !$acc&              db_coupling,bd_coupling)
+   !$acc&              db_coupling,bd_coupling,r)
    !$omp OMPLOOP collapse(3) &
    !$omp& DEVICEPTR(x_cell_gpu,y_cell_gpu,z_cell_gpu,dxyz_gpu,q_gpu) &
    !$omp& private(center_distance,f_value,fm1,fp1,D_alfa,D_beta,B_alfa,B_beta) &
    !$omp& firstprivate(block_idx,ni,nj,nk,ni1,ni2,nj1,nj2,nk1,nk2,face,n,s2,alfa_D,&
    !$omp& beta_D,alfa_B,beta_B,domain_emin_n,domain_emax_n,profile_extent,profile_cells, &
-   !$omp& db_coupling,bd_coupling)
+   !$omp& db_coupling,bd_coupling,r)
    do k=nk1, nk2
    do j=nj1, nj2
    do i=ni1, ni2
@@ -77,6 +79,7 @@ contains
          center_distance = (domain_emax_n - 0.5_R8P * dxyz_gpu(block_idx,3)) - z_cell_gpu(block_idx,k)
       endselect
       f_value = compute_fwl_factor(center_distance=center_distance, profile_extent=profile_extent, profile_cells=profile_cells)
+      if (r /= 1._R8P) f_value = f_value**r
       fm1 = f_value - 1._R8P
       fp1 = f_value + 1._R8P
       D_alfa = q_gpu(block_idx,i,j,k,alfa_D)

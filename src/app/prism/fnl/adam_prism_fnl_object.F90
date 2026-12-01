@@ -22,7 +22,7 @@ use :: fundal, save_memory_status_gpu=>save_memory_status
 use :: gideon, only : FD_D1, GIDEON_S_MAX, gideon_fd_curl_c, gideon_fd_d1_c, gideon_fd_divergence_c, gideon_fd_face_c, &
                       gideon_fd_gradient_c, gideon_fv_face_c
 use :: penf,   save_memory_status_cpu=>save_memory_status
-use :: selah,  only : box, box_interior
+use :: selah,  only : box, box_interior, OPERATOR_FLOW
 ! sdk modules
 use :: mpi
 
@@ -128,6 +128,7 @@ type, extends(prism_common_object) :: prism_fnl_object
       procedure, pass(self) :: save_simulation_data !< Save all simulation data.
       ! IC/BC/sources
       procedure, pass(self) :: apply_fwl_correction    !< Apply fWLayer correction (if present)
+      procedure, pass(self) :: apply_fwl_flows         !< The post-step flows (the fWLayer relaxation, #134 D9).
       procedure, pass(self) :: compute_coils_current   !< Compute current coils sources.
       procedure, pass(self) :: register_pic_deposition_on_coils_dev !< Keep the plasma current a deposit put on coil cells.
       procedure, pass(self) :: mark_by_j_vec_total_variation !< Override: device TV marker (common default error_stops).
@@ -1086,14 +1087,16 @@ contains
    endsubroutine save_simulation_data
 
    ! IC/BC/sources
-   subroutine apply_fwl_correction(self, q_gpu)
-   !< Apply correction if a fWL is present.
+   subroutine apply_fwl_correction(self, q_gpu, r)
+   !< Apply correction if a fWL is present: the returning combination times f**r (r = h/tau over a flow sub-step h; 1 for
+   !< the t0 projection of the initial data).
    class(prism_fnl_object), intent(inout) :: self                                !< The equation.
    real(R8P),               intent(inout) :: q_gpu(1:,         &
                                                    1-self%ngc:,&
                                                    1-self%ngc:,&
                                                    1-self%ngc:,&
                                                    1:)                           !< Conservative variables.
+   real(R8P),               intent(in)    :: r                                   !< Exponent (fWLayer%flow_exponent).
    integer(I4P)                           :: face, b                           !< Counter.
 
    associate(layer=>self%fWLayer%layer, C=>self%fWLayer%C, ni_fWL=>self%fWLayer%ni_fWL, &
@@ -1118,7 +1121,7 @@ contains
                                                  domain_emax_n=self%adam%grid%domain_emax(n(face)),                  &
                                                  profile_extent=profile_extent(face), profile_cells=profile_cells(face), &
                                                  db_coupling=self%fWLayer%db_coupling, &
-                                                 bd_coupling=self%fWLayer%bd_coupling, &
+                                                 bd_coupling=self%fWLayer%bd_coupling, r=r, &
                                                  x_cell_gpu=x_cell_gpu, y_cell_gpu=y_cell_gpu, z_cell_gpu=z_cell_gpu, &
                                                  dxyz_gpu=dxyz_gpu, q_gpu=q_gpu)
          enddo
@@ -1126,6 +1129,22 @@ contains
    endif
    endassociate
    endsubroutine apply_fwl_correction
+
+   subroutine apply_fwl_flows(self)
+   !< The post-step flows composed with the field step by SELAH (lie, the field first: one flow of the whole dt): the
+   !< fWLayer relaxation, the returning combination times f**(h/tau) over the flow sub-step h (#134 D9).
+   class(prism_fnl_object), intent(inout) :: self !< The equation.
+   real(R8P)                              :: h    !< Step of a flow.
+   integer(I4P)                           :: m    !< Substep.
+
+   if (.not. self%fWLayer%is_active()) return
+   call self%fWLayer%check_tau(dt=self%time%dt)
+   do m=1, self%flows%substeps()
+      if (self%flows%substep_operator(m) /= OPERATOR_FLOW) cycle
+      h = self%flows%substep_fraction(m) * self%time%dt
+      call self%apply_fwl_correction(q_gpu=self%q_gpu, r=self%fWLayer%flow_exponent(h))
+   enddo
+   endsubroutine apply_fwl_flows
 
    subroutine compute_coils_current(self, q_gpu, gamm)
    !< Compute current coils sources.
@@ -2163,7 +2182,7 @@ contains
    endif
 
    if (.not.is_restart) then
-      call self%apply_fWL_correction(q_gpu=self%q_gpu)
+      call self%apply_fWL_correction(q_gpu=self%q_gpu, r=1._R8P) ! the t0 projection of the initial data, factor f
       if (is_pic_model(self%physics%physical_model)) then
          call dev_memcpy_from_device(bb=self%db5,ij=[1,5],tb=self%hb5,dst=self%q,src=self%q_gpu,buf=self%buf_5D_R8P)
          if (self%pic%matched_gather()) then
@@ -5284,7 +5303,7 @@ contains
    call pic_finish_step(self)
    call pml_finish_step(self)
 
-   call self%apply_fwl_correction(q_gpu=self%q_gpu)
+   call self%apply_fwl_flows
    call self%pic_fnl%particle_cartesian_grid_index_dev(field_fnl=self%field_fnl, field=self%adam%field, &
                                                        grid=self%adam%grid, q_pic_gpu=self%pic_fnl%q_pic_gpu)
    call self%pic_fnl%current_weighting_dev(field_fnl=self%field_fnl, field=self%adam%field, grid=self%adam%grid, &
@@ -5469,7 +5488,7 @@ contains
    call ts_finish_step(self)
    call pic_finish_step(self)
    call pml_finish_step(self)
-   call self%apply_fwl_correction(q_gpu=self%q_gpu)
+   call self%apply_fwl_flows
 
    ! end-of-step charge and current
    call self%pic_fnl%particle_cartesian_grid_index_dev(field_fnl=self%field_fnl, field=self%adam%field, &
@@ -5713,7 +5732,7 @@ contains
       call ts_end_stage(self, s=s)
    enddo
    call ts_finish_step(self)
-   call self%apply_fwl_correction(q_gpu=self%q_gpu)
+   call self%apply_fwl_flows
    call self%compute_coils_current(q_gpu=self%q_gpu)
 
    endsubroutine integrate_rk_ls_dev
@@ -5742,7 +5761,7 @@ contains
    call ts_finish_step(self)
    if (self%ib%solids_number<=0) call self%save_residuals
    call pml_finish_step(self)
-   call self%apply_fwl_correction(q_gpu=self%q_gpu)
+   call self%apply_fwl_flows
    call self%compute_coils_current(q_gpu=self%q_gpu)
 
    endsubroutine integrate_rk_ssp_dev
@@ -6360,7 +6379,7 @@ contains
    call ts_finish_step(self)
    if (self%ib%solids_number<=0) call self%save_residuals
    call pml_finish_step(self)
-   call self%apply_fwl_correction(q_gpu=self%q_gpu)
+   call self%apply_fwl_flows
    call self%compute_coils_current(q_gpu=self%q_gpu)
 
    self%time%time = self%time%time + self%time%dt

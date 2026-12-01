@@ -1,8 +1,8 @@
 # Absorbing layers
 
 Two layers absorb the waves that reach the domain faces: the **perfectly matched layer** (`[PML]`), an auxiliary-equation
-PML of four formulations, and the **far-wave layer** (`[fWLayer]`), a damping of the outgoing wave applied after every
-step. Each is set face by face and works on top of the face's [boundary condition](./boundary-conditions). The keys are
+PML of four formulations, and the **far-wave layer** (`[fWLayer]`), a relaxation, with the time $\tau$, of the
+wave that returns from the face, composed with the field step by SELAH. Each is set face by face and works on top of the face's [boundary condition](./boundary-conditions). The keys are
 in the [input reference](./input#pml).
 
 ## Perfectly matched layer
@@ -67,10 +67,11 @@ backend is in the [hazards](./hazards#pml-constraints).
 
 ## Far-wave layer
 
-The far-wave layer damps the outgoing part of the wave in a band of cells along the chosen faces. `[fWLayer] width` is
-physical: the cells per face are $C = \min(n, \lceil W/\Delta s\rceil)$. After every step (and once at t0) each pair of
-tangential components $(\alpha_D, \beta_B)$, $(\beta_D, \alpha_B)$ of a layer cell is corrected towards the outgoing
-characteristic,
+The far-wave layer damps, in a band of cells along the chosen faces, the part of the wave that travels away from the
+face (what the face sends back); the wave that travels toward the face is left unchanged. `[fWLayer] width` is
+physical: the cells per face are $C = \min(n, \lceil W/\Delta s\rceil)$. Each pair of tangential components
+$(\alpha_D, \beta_B)$, $(\beta_D, \alpha_B)$ of a layer cell keeps the characteristic that
+travels toward the face and has the returning one multiplied by $f$,
 
 $$D'_{\alpha} = \frac{1}{2\sqrt{\mu_0}}\Big[s_2(f-1)\,B_{\beta}\sqrt{\varepsilon_0} + (f+1)\,D_{\alpha}\sqrt{\mu_0}\Big],$$
 
@@ -82,3 +83,14 @@ f_i = \begin{cases}\frac{1}{150}(-7C^2 + 255C + 250) & C < 40\\ 25 & C \ge 40\en
 
 so $f = 0$ at the boundary and $f = 1$ (no correction) at the inner edge. $W = 0$ disables the layer. One function
 (`compute_fwl_factor`) serves both backends. The removed key `C` (a cell count) is rejected by the removed-keys lint.
+
+**Time: a relaxation flow** ([#134](https://github.com/szaghi/adam/issues/134) D9). The layer relaxes the returning
+combination with the time $\tau$ (`[fWLayer] tau`, required with an active layer): its exact flow over a sub-step $h$
+multiplies it by $f^{h/\tau}$, so the absorption per unit time is $\ln f/\tau$, independent of $\Delta t$. SELAH composes
+the flow with the field step (`additive_splitting`, Lie, the field first: one flow of the whole $\Delta t$ after each
+step), so the layer converges at first order in $\Delta t$ at fixed $\tau$
+([verification](./verification/absorbing-layers-amr#time-step-dependence-of-the-far-wave-layer)). Until #134 the layer
+applied the factor $f$ once per step: an absorption per unit time $\ln f/\Delta t$, with no limit as $\Delta t \to 0$
+($f^N \to 0$ in every cell with $f < 1$). $\tau = \Delta t$ is that filter, bit
+for bit (an exponent within 8 ulp of 1 is taken as 1). The one application at t0 is a projection of the initial data
+with the factor $f$, not a flow; the PML, an auxiliary-equation layer integrated with the field, has no such dependence.

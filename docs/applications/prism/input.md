@@ -203,6 +203,7 @@ A far-wave damping layer along chosen domain faces.
 | Key | Type | Req. | Accepted / invalid | Meaning |
 |-----|------|------|--------------------|---------|
 | `width` | real | yes (even when no layer is used) | `>= 0`, otherwise fatal | Physical layer width; the cells per face are `min(ni, ceiling(width/ds))`. `0` disables the layer. |
+| `tau` | real | yes with an active layer (`width > 0` and a face); ignored otherwise | `> 0` [s]; negative is fatal; absent with an active layer stops the run at its first step, naming this run's time step | Relaxation time of the returning characteristic ([#134](https://github.com/szaghi/adam/issues/134) D9): over a flow sub-step $h$ the returning combination is multiplied by $f^{h/\tau}$. `tau` equal to the time step reproduces the former per-step filter bit for bit. |
 | `x_minus_layer`, `x_plus_layer`, `y_minus_layer`, `y_plus_layer`, `z_minus_layer`, `z_plus_layer` | string | yes | `yes`, `no` (case variants); other values are fatal | Faces carrying the layer. |
 
 The removed key `C` (cells per face) is rejected by the removed-keys lint.
