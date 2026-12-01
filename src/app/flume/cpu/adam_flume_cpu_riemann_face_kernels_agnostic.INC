@@ -43,35 +43,19 @@
    real(R8P),         intent(inout) :: fl(1:,1-di:,1-dj:,1-dk:,1:)       !< Face fluxes of direction `d`.
    integer(I4P),      intent(out)   :: fallbacks                         !< Faces whose Riemann solver fell back.
 
-   if (weno%mirror) then
-      select case(weno%S)
-      case(1) ; call compute_riemann_face_fluxes_s1_sym(d, di, dj, dk, ni, nj, nk, ngc, blocks_number, gamma, ch, &
-                                                    is_characteristic, weno, cc, tau, q, q_aux, fl, fallbacks)
-      case(2) ; call compute_riemann_face_fluxes_s2_sym(d, di, dj, dk, ni, nj, nk, ngc, blocks_number, gamma, ch, &
-                                                    is_characteristic, weno, cc, tau, q, q_aux, fl, fallbacks)
-      case(3) ; call compute_riemann_face_fluxes_s3_sym(d, di, dj, dk, ni, nj, nk, ngc, blocks_number, gamma, ch, &
-                                                    is_characteristic, weno, cc, tau, q, q_aux, fl, fallbacks)
-      case(4) ; call compute_riemann_face_fluxes_s4_sym(d, di, dj, dk, ni, nj, nk, ngc, blocks_number, gamma, ch, &
-                                                    is_characteristic, weno, cc, tau, q, q_aux, fl, fallbacks)
-      case(5) ; call compute_riemann_face_fluxes_s5_sym(d, di, dj, dk, ni, nj, nk, ngc, blocks_number, gamma, ch, &
-                                                    is_characteristic, weno, cc, tau, q, q_aux, fl, fallbacks)
-      case default ; error stop 'compute_riemann_face_fluxes: the WENO half-width S must be 1 to 5'
-      endselect
-   else
-      select case(weno%S)
-      case(1) ; call compute_riemann_face_fluxes_s1(d, di, dj, dk, ni, nj, nk, ngc, blocks_number, gamma, ch, &
-                                                    is_characteristic, weno, cc, tau, q, q_aux, fl, fallbacks)
-      case(2) ; call compute_riemann_face_fluxes_s2(d, di, dj, dk, ni, nj, nk, ngc, blocks_number, gamma, ch, &
-                                                    is_characteristic, weno, cc, tau, q, q_aux, fl, fallbacks)
-      case(3) ; call compute_riemann_face_fluxes_s3(d, di, dj, dk, ni, nj, nk, ngc, blocks_number, gamma, ch, &
-                                                    is_characteristic, weno, cc, tau, q, q_aux, fl, fallbacks)
-      case(4) ; call compute_riemann_face_fluxes_s4(d, di, dj, dk, ni, nj, nk, ngc, blocks_number, gamma, ch, &
-                                                    is_characteristic, weno, cc, tau, q, q_aux, fl, fallbacks)
-      case(5) ; call compute_riemann_face_fluxes_s5(d, di, dj, dk, ni, nj, nk, ngc, blocks_number, gamma, ch, &
-                                                    is_characteristic, weno, cc, tau, q, q_aux, fl, fallbacks)
-      case default ; error stop 'compute_riemann_face_fluxes: the WENO half-width S must be 1 to 5'
-      endselect
-   endif
+   select case(weno%S)
+   case(1) ; call compute_riemann_face_fluxes_s1(d, di, dj, dk, ni, nj, nk, ngc, blocks_number, gamma, ch, &
+                                                 is_characteristic, weno, cc, tau, q, q_aux, fl, fallbacks)
+   case(2) ; call compute_riemann_face_fluxes_s2(d, di, dj, dk, ni, nj, nk, ngc, blocks_number, gamma, ch, &
+                                                 is_characteristic, weno, cc, tau, q, q_aux, fl, fallbacks)
+   case(3) ; call compute_riemann_face_fluxes_s3(d, di, dj, dk, ni, nj, nk, ngc, blocks_number, gamma, ch, &
+                                                 is_characteristic, weno, cc, tau, q, q_aux, fl, fallbacks)
+   case(4) ; call compute_riemann_face_fluxes_s4(d, di, dj, dk, ni, nj, nk, ngc, blocks_number, gamma, ch, &
+                                                 is_characteristic, weno, cc, tau, q, q_aux, fl, fallbacks)
+   case(5) ; call compute_riemann_face_fluxes_s5(d, di, dj, dk, ni, nj, nk, ngc, blocks_number, gamma, ch, &
+                                                 is_characteristic, weno, cc, tau, q, q_aux, fl, fallbacks)
+   case default ; error stop 'compute_riemann_face_fluxes: the WENO half-width S must be 1 to 5'
+   endselect
    endsubroutine compute_riemann_face_fluxes
 
    subroutine compute_riemann_face_fluxes_s1(d, di, dj, dk, ni, nj, nk, ngc, blocks_number, gamma, ch, is_characteristic, &
@@ -82,14 +66,6 @@
 #include "adam_flume_cpu_riemann_face_fluxes_body.INC"
    endsubroutine compute_riemann_face_fluxes_s1
 
-   subroutine compute_riemann_face_fluxes_s1_sym(d, di, dj, dk, ni, nj, nk, ngc, blocks_number, gamma, ch, is_characteristic, &
-                                             weno, cc, tau, q, q_aux, fl, fallbacks)
-   !< `compute_riemann_face_fluxes` for WENO-1 with SETH's mirror-symmetric `_sym` kernel ([weno] mirror): the stencil half-width S = 1 is a compile-time constant.
-   use :: seth, only : weno_width => seth_weno1_js_interp_wr_sym
-   integer(I4P), parameter :: S = 1_I4P !< WENO stencil half-width.
-#include "adam_flume_cpu_riemann_face_fluxes_body.INC"
-   endsubroutine compute_riemann_face_fluxes_s1_sym
-
    subroutine compute_riemann_face_fluxes_s2(d, di, dj, dk, ni, nj, nk, ngc, blocks_number, gamma, ch, is_characteristic, &
                                              weno, cc, tau, q, q_aux, fl, fallbacks)
    !< `compute_riemann_face_fluxes` for WENO-3: the stencil half-width S = 2 is a compile-time constant.
@@ -97,14 +73,6 @@
    integer(I4P), parameter :: S = 2_I4P !< WENO stencil half-width.
 #include "adam_flume_cpu_riemann_face_fluxes_body.INC"
    endsubroutine compute_riemann_face_fluxes_s2
-
-   subroutine compute_riemann_face_fluxes_s2_sym(d, di, dj, dk, ni, nj, nk, ngc, blocks_number, gamma, ch, is_characteristic, &
-                                             weno, cc, tau, q, q_aux, fl, fallbacks)
-   !< `compute_riemann_face_fluxes` for WENO-3 with SETH's mirror-symmetric `_sym` kernel ([weno] mirror): the stencil half-width S = 2 is a compile-time constant.
-   use :: seth, only : weno_width => seth_weno3_js_interp_wr_sym
-   integer(I4P), parameter :: S = 2_I4P !< WENO stencil half-width.
-#include "adam_flume_cpu_riemann_face_fluxes_body.INC"
-   endsubroutine compute_riemann_face_fluxes_s2_sym
 
    subroutine compute_riemann_face_fluxes_s3(d, di, dj, dk, ni, nj, nk, ngc, blocks_number, gamma, ch, is_characteristic, &
                                              weno, cc, tau, q, q_aux, fl, fallbacks)
@@ -114,14 +82,6 @@
 #include "adam_flume_cpu_riemann_face_fluxes_body.INC"
    endsubroutine compute_riemann_face_fluxes_s3
 
-   subroutine compute_riemann_face_fluxes_s3_sym(d, di, dj, dk, ni, nj, nk, ngc, blocks_number, gamma, ch, is_characteristic, &
-                                             weno, cc, tau, q, q_aux, fl, fallbacks)
-   !< `compute_riemann_face_fluxes` for WENO-5 with SETH's mirror-symmetric `_sym` kernel ([weno] mirror): the stencil half-width S = 3 is a compile-time constant.
-   use :: seth, only : weno_width => seth_weno5_js_interp_wr_sym
-   integer(I4P), parameter :: S = 3_I4P !< WENO stencil half-width.
-#include "adam_flume_cpu_riemann_face_fluxes_body.INC"
-   endsubroutine compute_riemann_face_fluxes_s3_sym
-
    subroutine compute_riemann_face_fluxes_s4(d, di, dj, dk, ni, nj, nk, ngc, blocks_number, gamma, ch, is_characteristic, &
                                              weno, cc, tau, q, q_aux, fl, fallbacks)
    !< `compute_riemann_face_fluxes` for WENO-7: the stencil half-width S = 4 is a compile-time constant.
@@ -130,14 +90,6 @@
 #include "adam_flume_cpu_riemann_face_fluxes_body.INC"
    endsubroutine compute_riemann_face_fluxes_s4
 
-   subroutine compute_riemann_face_fluxes_s4_sym(d, di, dj, dk, ni, nj, nk, ngc, blocks_number, gamma, ch, is_characteristic, &
-                                             weno, cc, tau, q, q_aux, fl, fallbacks)
-   !< `compute_riemann_face_fluxes` for WENO-7 with SETH's mirror-symmetric `_sym` kernel ([weno] mirror): the stencil half-width S = 4 is a compile-time constant.
-   use :: seth, only : weno_width => seth_weno7_js_interp_wr_sym
-   integer(I4P), parameter :: S = 4_I4P !< WENO stencil half-width.
-#include "adam_flume_cpu_riemann_face_fluxes_body.INC"
-   endsubroutine compute_riemann_face_fluxes_s4_sym
-
    subroutine compute_riemann_face_fluxes_s5(d, di, dj, dk, ni, nj, nk, ngc, blocks_number, gamma, ch, is_characteristic, &
                                              weno, cc, tau, q, q_aux, fl, fallbacks)
    !< `compute_riemann_face_fluxes` for WENO-9: the stencil half-width S = 5 is a compile-time constant.
@@ -145,14 +97,6 @@
    integer(I4P), parameter :: S = 5_I4P !< WENO stencil half-width.
 #include "adam_flume_cpu_riemann_face_fluxes_body.INC"
    endsubroutine compute_riemann_face_fluxes_s5
-
-   subroutine compute_riemann_face_fluxes_s5_sym(d, di, dj, dk, ni, nj, nk, ngc, blocks_number, gamma, ch, is_characteristic, &
-                                             weno, cc, tau, q, q_aux, fl, fallbacks)
-   !< `compute_riemann_face_fluxes` for WENO-9 with SETH's mirror-symmetric `_sym` kernel ([weno] mirror): the stencil half-width S = 5 is a compile-time constant.
-   use :: seth, only : weno_width => seth_weno9_js_interp_wr_sym
-   integer(I4P), parameter :: S = 5_I4P !< WENO stencil half-width.
-#include "adam_flume_cpu_riemann_face_fluxes_body.INC"
-   endsubroutine compute_riemann_face_fluxes_s5_sym
 
    subroutine add_gravity_edge_correction(d, di, dj, dk, ni, nj, nk, ngc, blocks_number, gamma, ch, is_characteristic, &
                                           weno, cc, tau, ir, gd, q, q_aux, gc)
@@ -177,35 +121,19 @@
    real(R8P),         intent(in)    :: q_aux(1:,1-ngc:,1-ngc:,1-ngc:,1:) !< Auxiliary variables.
    real(R8P),         intent(inout) :: gc(1:,1-ngc:,1-ngc:,1-ngc:,1:)    !< Gravity energy correction [1, ...].
 
-   if (weno%mirror) then
-      select case(weno%S)
-      case(1) ; call add_gravity_edge_correction_s1_sym(d, di, dj, dk, ni, nj, nk, ngc, blocks_number, gamma, ch, &
-                                                    is_characteristic, weno, cc, tau, ir, gd, q, q_aux, gc)
-      case(2) ; call add_gravity_edge_correction_s2_sym(d, di, dj, dk, ni, nj, nk, ngc, blocks_number, gamma, ch, &
-                                                    is_characteristic, weno, cc, tau, ir, gd, q, q_aux, gc)
-      case(3) ; call add_gravity_edge_correction_s3_sym(d, di, dj, dk, ni, nj, nk, ngc, blocks_number, gamma, ch, &
-                                                    is_characteristic, weno, cc, tau, ir, gd, q, q_aux, gc)
-      case(4) ; call add_gravity_edge_correction_s4_sym(d, di, dj, dk, ni, nj, nk, ngc, blocks_number, gamma, ch, &
-                                                    is_characteristic, weno, cc, tau, ir, gd, q, q_aux, gc)
-      case(5) ; call add_gravity_edge_correction_s5_sym(d, di, dj, dk, ni, nj, nk, ngc, blocks_number, gamma, ch, &
-                                                    is_characteristic, weno, cc, tau, ir, gd, q, q_aux, gc)
-      case default ; error stop 'add_gravity_edge_correction: the WENO half-width S must be 1 to 5'
-      endselect
-   else
-      select case(weno%S)
-      case(1) ; call add_gravity_edge_correction_s1(d, di, dj, dk, ni, nj, nk, ngc, blocks_number, gamma, ch, &
-                                                    is_characteristic, weno, cc, tau, ir, gd, q, q_aux, gc)
-      case(2) ; call add_gravity_edge_correction_s2(d, di, dj, dk, ni, nj, nk, ngc, blocks_number, gamma, ch, &
-                                                    is_characteristic, weno, cc, tau, ir, gd, q, q_aux, gc)
-      case(3) ; call add_gravity_edge_correction_s3(d, di, dj, dk, ni, nj, nk, ngc, blocks_number, gamma, ch, &
-                                                    is_characteristic, weno, cc, tau, ir, gd, q, q_aux, gc)
-      case(4) ; call add_gravity_edge_correction_s4(d, di, dj, dk, ni, nj, nk, ngc, blocks_number, gamma, ch, &
-                                                    is_characteristic, weno, cc, tau, ir, gd, q, q_aux, gc)
-      case(5) ; call add_gravity_edge_correction_s5(d, di, dj, dk, ni, nj, nk, ngc, blocks_number, gamma, ch, &
-                                                    is_characteristic, weno, cc, tau, ir, gd, q, q_aux, gc)
-      case default ; error stop 'add_gravity_edge_correction: the WENO half-width S must be 1 to 5'
-      endselect
-   endif
+   select case(weno%S)
+   case(1) ; call add_gravity_edge_correction_s1(d, di, dj, dk, ni, nj, nk, ngc, blocks_number, gamma, ch, &
+                                                 is_characteristic, weno, cc, tau, ir, gd, q, q_aux, gc)
+   case(2) ; call add_gravity_edge_correction_s2(d, di, dj, dk, ni, nj, nk, ngc, blocks_number, gamma, ch, &
+                                                 is_characteristic, weno, cc, tau, ir, gd, q, q_aux, gc)
+   case(3) ; call add_gravity_edge_correction_s3(d, di, dj, dk, ni, nj, nk, ngc, blocks_number, gamma, ch, &
+                                                 is_characteristic, weno, cc, tau, ir, gd, q, q_aux, gc)
+   case(4) ; call add_gravity_edge_correction_s4(d, di, dj, dk, ni, nj, nk, ngc, blocks_number, gamma, ch, &
+                                                 is_characteristic, weno, cc, tau, ir, gd, q, q_aux, gc)
+   case(5) ; call add_gravity_edge_correction_s5(d, di, dj, dk, ni, nj, nk, ngc, blocks_number, gamma, ch, &
+                                                 is_characteristic, weno, cc, tau, ir, gd, q, q_aux, gc)
+   case default ; error stop 'add_gravity_edge_correction: the WENO half-width S must be 1 to 5'
+   endselect
    endsubroutine add_gravity_edge_correction
 
    subroutine add_gravity_edge_correction_s1(d, di, dj, dk, ni, nj, nk, ngc, blocks_number, gamma, ch, is_characteristic, &
@@ -216,14 +144,6 @@
 #include "adam_flume_cpu_riemann_gravity_edge_body.INC"
    endsubroutine add_gravity_edge_correction_s1
 
-   subroutine add_gravity_edge_correction_s1_sym(d, di, dj, dk, ni, nj, nk, ngc, blocks_number, gamma, ch, is_characteristic, &
-                                             weno, cc, tau, ir, gd, q, q_aux, gc)
-   !< `add_gravity_edge_correction` for WENO-1 with SETH's mirror-symmetric `_sym` kernel ([weno] mirror): the stencil half-width S = 1 is a compile-time constant.
-   use :: seth, only : weno_width => seth_weno1_js_interp_wr_sym
-   integer(I4P), parameter :: S = 1_I4P !< WENO stencil half-width.
-#include "adam_flume_cpu_riemann_gravity_edge_body.INC"
-   endsubroutine add_gravity_edge_correction_s1_sym
-
    subroutine add_gravity_edge_correction_s2(d, di, dj, dk, ni, nj, nk, ngc, blocks_number, gamma, ch, is_characteristic, &
                                              weno, cc, tau, ir, gd, q, q_aux, gc)
    !< `add_gravity_edge_correction` for WENO-3: the stencil half-width S = 2 is a compile-time constant.
@@ -231,14 +151,6 @@
    integer(I4P), parameter :: S = 2_I4P !< WENO stencil half-width.
 #include "adam_flume_cpu_riemann_gravity_edge_body.INC"
    endsubroutine add_gravity_edge_correction_s2
-
-   subroutine add_gravity_edge_correction_s2_sym(d, di, dj, dk, ni, nj, nk, ngc, blocks_number, gamma, ch, is_characteristic, &
-                                             weno, cc, tau, ir, gd, q, q_aux, gc)
-   !< `add_gravity_edge_correction` for WENO-3 with SETH's mirror-symmetric `_sym` kernel ([weno] mirror): the stencil half-width S = 2 is a compile-time constant.
-   use :: seth, only : weno_width => seth_weno3_js_interp_wr_sym
-   integer(I4P), parameter :: S = 2_I4P !< WENO stencil half-width.
-#include "adam_flume_cpu_riemann_gravity_edge_body.INC"
-   endsubroutine add_gravity_edge_correction_s2_sym
 
    subroutine add_gravity_edge_correction_s3(d, di, dj, dk, ni, nj, nk, ngc, blocks_number, gamma, ch, is_characteristic, &
                                              weno, cc, tau, ir, gd, q, q_aux, gc)
@@ -248,14 +160,6 @@
 #include "adam_flume_cpu_riemann_gravity_edge_body.INC"
    endsubroutine add_gravity_edge_correction_s3
 
-   subroutine add_gravity_edge_correction_s3_sym(d, di, dj, dk, ni, nj, nk, ngc, blocks_number, gamma, ch, is_characteristic, &
-                                             weno, cc, tau, ir, gd, q, q_aux, gc)
-   !< `add_gravity_edge_correction` for WENO-5 with SETH's mirror-symmetric `_sym` kernel ([weno] mirror): the stencil half-width S = 3 is a compile-time constant.
-   use :: seth, only : weno_width => seth_weno5_js_interp_wr_sym
-   integer(I4P), parameter :: S = 3_I4P !< WENO stencil half-width.
-#include "adam_flume_cpu_riemann_gravity_edge_body.INC"
-   endsubroutine add_gravity_edge_correction_s3_sym
-
    subroutine add_gravity_edge_correction_s4(d, di, dj, dk, ni, nj, nk, ngc, blocks_number, gamma, ch, is_characteristic, &
                                              weno, cc, tau, ir, gd, q, q_aux, gc)
    !< `add_gravity_edge_correction` for WENO-7: the stencil half-width S = 4 is a compile-time constant.
@@ -264,14 +168,6 @@
 #include "adam_flume_cpu_riemann_gravity_edge_body.INC"
    endsubroutine add_gravity_edge_correction_s4
 
-   subroutine add_gravity_edge_correction_s4_sym(d, di, dj, dk, ni, nj, nk, ngc, blocks_number, gamma, ch, is_characteristic, &
-                                             weno, cc, tau, ir, gd, q, q_aux, gc)
-   !< `add_gravity_edge_correction` for WENO-7 with SETH's mirror-symmetric `_sym` kernel ([weno] mirror): the stencil half-width S = 4 is a compile-time constant.
-   use :: seth, only : weno_width => seth_weno7_js_interp_wr_sym
-   integer(I4P), parameter :: S = 4_I4P !< WENO stencil half-width.
-#include "adam_flume_cpu_riemann_gravity_edge_body.INC"
-   endsubroutine add_gravity_edge_correction_s4_sym
-
    subroutine add_gravity_edge_correction_s5(d, di, dj, dk, ni, nj, nk, ngc, blocks_number, gamma, ch, is_characteristic, &
                                              weno, cc, tau, ir, gd, q, q_aux, gc)
    !< `add_gravity_edge_correction` for WENO-9: the stencil half-width S = 5 is a compile-time constant.
@@ -279,11 +175,3 @@
    integer(I4P), parameter :: S = 5_I4P !< WENO stencil half-width.
 #include "adam_flume_cpu_riemann_gravity_edge_body.INC"
    endsubroutine add_gravity_edge_correction_s5
-
-   subroutine add_gravity_edge_correction_s5_sym(d, di, dj, dk, ni, nj, nk, ngc, blocks_number, gamma, ch, is_characteristic, &
-                                             weno, cc, tau, ir, gd, q, q_aux, gc)
-   !< `add_gravity_edge_correction` for WENO-9 with SETH's mirror-symmetric `_sym` kernel ([weno] mirror): the stencil half-width S = 5 is a compile-time constant.
-   use :: seth, only : weno_width => seth_weno9_js_interp_wr_sym
-   integer(I4P), parameter :: S = 5_I4P !< WENO stencil half-width.
-#include "adam_flume_cpu_riemann_gravity_edge_body.INC"
-   endsubroutine add_gravity_edge_correction_s5_sym

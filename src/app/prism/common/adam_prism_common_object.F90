@@ -603,8 +603,6 @@ contains
       !< Check if the number of ghost cells is consistent with the numerical schemes used, if not an error is echoed and
       !< the simulation is stop.
 
-      if (self%weno%mirror) call mpih%error_stop(msg=': [weno].(mirror) = .true. is FLUME only: PRISM calls SETH''s '// &
-                                                   'plain WENO kernels (issue #138)')
       if (self%numerics%scheme_space==NUM_SCHEME_SPACE_WENO) then
          if (self%weno%S > self%adam%grid%ngc) &
             call mpih%error_stop(msg=': ghost cells number (ngc) must be >= of weno stencil number (weno%S):'//&

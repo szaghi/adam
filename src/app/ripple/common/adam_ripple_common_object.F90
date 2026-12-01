@@ -120,7 +120,6 @@ contains
       call mpih%error_stop(msg=': [runge_kutta].(scheme) must be an SSP scheme (runge-kutta-ssp-11/22/33/54): the '// &
                                'step is the Butcher form of an SSP tableau')
    if (self%weno%weights /= WENO_WEIGHTS_JS) call mpih%error_stop(msg=': [weno].(weights) must be js')
-   if (self%weno%mirror) call mpih%error_stop(msg=': [weno].(mirror) = .true. is FLUME only (issue #138)')
    if (self%weno%S > self%ngc) call mpih%error_stop(msg=': [grid].(ngc)='//trim(str(self%ngc, .true.))// &
                                                     ' is smaller than the WENO stencil half-width '//trim(str(self%weno%S, .true.)))
    if (self%amr%frequency > 0_I4P) call mpih%error_stop(msg=': [amr].(frequency) must be 0: RIPPLE refines at '// &
