@@ -3,6 +3,7 @@
 | Cases | Issues | Type | Backends | Figure | Regression |
 |---|---|---|---|---|---|
 | `pml-reflection` sweep (16 runs) | [#145](https://github.com/szaghi/adam/issues/145) (item 3), [#106](https://github.com/szaghi/adam/issues/106) (open: oblique incidence) | P | CPU, FNL (one point) | yes | no (measurement, not a leg) |
+| `pml-exact-decay` (exact decay of ψ, [#134](https://github.com/szaghi/adam/issues/134) 2.4a) | [#134](https://github.com/szaghi/adam/issues/134) | P | CPU, FNL | no (table) | `pml-exact-decay` (digest + residuals, `check.sh`) |
 
 ## Case and scope
 
@@ -106,6 +107,32 @@ NVIDIA A30 (gnode23), 2026-11-23 (`pml-reflection/sweep.sh`, jobs 1369621 CPU, 1
 *Reflected amplitude against the thickness at $\gamma_{\max} = 7.8\cdot10^{10}$ s$^{-1}$ and at a fixed design
 $R = 9.4\cdot10^{-7}$ (left), and against $\gamma_{\max}$ at $N = 20$ (right), with the design reflection (line:
 continuum; crosses: the sampled profile); the grid-scale wave of Silver–Müller and Neumann and the noise floor as horizontal lines.*
+
+## Exact decay in the layer
+
+`[PML] exact_decay = .true.` ([PML](../pml), [#134](https://github.com/szaghi/adam/issues/134) D5) integrates the decay
+of the split variables exactly (exponential Euler on the Runge–Kutta-averaged source) instead of in the explicit
+Runge–Kutta step. The regression case `pml-exact-decay` (2.4a) is the `pml-restart` pulse into a 20-cell classic layer on
+$x^+$ ($\gamma_{\max} = 7.8\cdot10^{10}$ s$^{-1}$, $n = 2$, PEC behind), with the key on, run until the pulse reflected by
+the wall is back in the interior ($t = 7.67\cdot10^{-10}$ s, the pulse centre near $x = -0.03$ m). Its `check.sh` runs
+the same input with the explicit decay and measures, on both, the energy in $x < 0.06$ m over the initial energy
+(`pml_legs.py reflection`). Pass: the exact-decay energy within 10 % of the explicit one, and both amplitudes
+$(E_r/E_0)^{1/2}$ below $1.1\,R_s = 3.124\cdot10^{-2}$.
+
+| Run | $(E_r/E_0)^{1/2}$, CPU | $(E_r/E_0)^{1/2}$, FNL |
+|---|---|---|
+| explicit decay | $3.004042\cdot10^{-2}$ | $3.004042\cdot10^{-2}$ |
+| exact decay | $3.004121\cdot10^{-2}$ | $3.004121\cdot10^{-2}$ |
+| energy ratio, exact / explicit | 1.000052 | 1.000052 |
+
+*Measured: ADAM `4b056c04` + the night-2026-12-01 tree, SELAH `ed451f4`, CPU gfortran 16.2.0 + Open MPI 5.0.11
+(`iac_gnu`, medooza gnode22, job 1371129), FNL nvfortran 26.9 (`iac_nvf`, A30, job 1371160), np 2. FNL reproduces the CPU values to every printed digit.*
+
+At $\gamma_{\max}\Delta t \approx 0.03$ in the layer the explicit step of the decay is already accurate, so the two
+agree to $5\cdot10^{-5}$ in energy: the leg checks that the exact-decay path absorbs as the explicit one and stays
+within the layer's design reflection, not an accuracy gain. The amplitude is 6 % above the sweep's $2.846\cdot10^{-2}$
+for the same layer; the geometry and the measure differ (here the layer sits inside a $[-0.1, 0.1]$ m domain and the
+energy is taken over $x < 0.06$ m at one time), and the difference was not investigated.
 
 ## Findings
 

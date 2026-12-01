@@ -45,3 +45,4 @@ docs/api/
 !src/tests/**/golden/**/*.dat
 ci-artifacts/
 !src/tests/prism/verification/**/*.sh
+!src/tests/prism/regression/**/*.sh
