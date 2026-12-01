@@ -76,7 +76,9 @@ PIC runs, the PML, the charge-conserving current and the staged path (2:1 faces,
 any `runge-kutta-ssp-*`; PIC itself runs on the fused path only, see [PIC](./pic#where-pic-runs)). At every stage the coils' current is evaluated at the stage time $t + c_s\Delta t$ (the stepper's
 `stage_time(s)`, the tableau's abscissa).
 
-The integrator is [SELAH](https://github.com/szaghi/SELAH)'s, on both backends, through the library adapter
+The integrator is [SELAH](https://github.com/szaghi/SELAH)'s (every update rule, coefficient and stage time; ADAM has no
+integrator of its own since [#134](https://github.com/szaghi/adam/issues/134); the schemes: [SELAH documentation](https://szaghi.github.io/SELAH/)), on both backends,
+through the library adapter
 `adam_stepper_object` ([#132](https://github.com/szaghi/adam/issues/132) phase 4): the SSP schemes in the Butcher form
 (every stage on the stepper's own state register), the low-storage ones in the two-register form (every stage on `q`),
 Yoshida as SELAH's `yoshida-4` splitting of the partitions B (advanced first) and D, seven sub-flows, a residual each,

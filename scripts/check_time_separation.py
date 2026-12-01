@@ -29,7 +29,12 @@ Two tables can keep a matching statement from being a finding, and they mean dif
 `--self-test` plants each kind in a scratch file and checks that the rule catches it, that a plain dt product (a
 CFL, a flux) does not, that an exemption hides only what it matches and fails when stale, and that a waiver fails.
 
-Usage: python3 scripts/check_time_separation.py [--root DIR] [--self-test]     (exit status 1 on a finding)
+`--docs` checks the documentation instead (#134 2.3): a line of docs/**/*.md (docs/api/ and node_modules/ apart) that
+names one of ADAM's deleted integrators (DELETED) is a finding unless that line or the next one says the name is gone
+(GONE: "deleted", "former", "removed", "moved to SELAH", ...), so no page describes a deleted integrator as present.
+With --self-test it plants a stale line (caught) and a historical one (passed).
+
+Usage: python3 scripts/check_time_separation.py [--root DIR] [--docs] [--self-test]     (exit status 1 on a finding)
 """
 
 from __future__ import annotations
@@ -123,6 +128,45 @@ def waivers(table: dict) -> list[str]:
 
 ARCHIVED = ('nasto', 'chase', 'ascot')  # archived apps, not maintained
 
+# ADAM's deleted integrators and their storage (#132 phase 6, #134 1.1): a page may name them only as gone
+DELETED = re.compile(r'\b(?:adam_rk_object|adam_fnl_rk_object|rk%q_rk|q_rk|integrate_rk_\w*_dev|adam_leapfrog_object|'
+                     r'adam_blanes_moan_object|adam_cfm_object|rk_pic_object|rk_pml_object|masked_copy)\b')
+GONE = re.compile(r'delet|former|removed|moved to SELAH|no longer|was ADAM|were ADAM|retired', re.IGNORECASE)
+
+
+def doc_findings(path: Path) -> list[str]:
+    """Lines of one page that name a deleted integrator without saying, on that line or the next, that it is gone."""
+    lines = path.read_text(errors='replace').splitlines()
+    out = []
+    for n, line in enumerate(lines):
+        if DELETED.search(line) and not GONE.search(line + ' ' + (lines[n + 1] if n + 1 < len(lines) else '')):
+            out.append(f'{path}:{n + 1}: deleted integrator named as present: {line.strip()[:110]}')
+    return out
+
+
+def doc_pages(root: Path) -> list[Path]:
+    return sorted(p for p in (root / 'docs').rglob('*.md')
+                  if not {'api', 'node_modules', '.vitepress'} & set(p.relative_to(root / 'docs').parts))
+
+
+def docs_self_test() -> int:
+    """A stale line is caught; a historical line (same line or the next says it is gone) and a plain line pass."""
+    cases = {
+        'stale.md': ('The seam fill reads `rk%q_rk(:,...,k)` of the active stage.\n', 1),
+        'gone.md': ('ADAM\'s `adam_rk_object` was deleted in phase 6 of #132.\n', 0),
+        'next.md': ('ADAM\'s own integrators (`adam_leapfrog_object`, `adam_cfm_object`)\nwere deleted (#134).\n', 0),
+        'plain.md': ('The stage state is SELAH\'s `stage_state()`; `q_rk_gpu` is not a deleted name.\n', 0),
+    }
+    bad = 0
+    with tempfile.TemporaryDirectory() as d:
+        for name, (text, expect) in cases.items():
+            p = Path(d) / name
+            p.write_text(text)
+            got = len(doc_findings(p))
+            bad += got != expect
+            print(f'docs self-test {name:10s} {got} (expected {expect}): {"ok" if got == expect else "FAIL"}')
+    return 1 if bad else 0
+
 
 def sources(root: Path) -> list[Path]:
     return sorted(p for d in ('src/app', 'src/lib') for p in (root / d).rglob('*')
@@ -179,10 +223,18 @@ def main() -> int:
     ap = argparse.ArgumentParser(description=__doc__.splitlines()[0])
     ap.add_argument('--root', default=str(Path(__file__).resolve().parent.parent))
     ap.add_argument('--self-test', action='store_true')
+    ap.add_argument('--docs', action='store_true', help='check docs/**/*.md for deleted integrators named as present')
     args = ap.parse_args()
     if args.self_test:
-        return self_test()
+        return docs_self_test() if args.docs else self_test()
     root = Path(args.root)
+    if args.docs:
+        pages = doc_pages(root)
+        found = [f for p in pages for f in doc_findings(p)]
+        for f in found:
+            print(f)
+        print(f'check_time_separation --docs: {len(pages)} pages, {len(found)} finding(s)')
+        return 1 if found else 0
     files = sources(root)
     used: set = set()
     findings = [f for p in files for f in combinations(p, used=used)]

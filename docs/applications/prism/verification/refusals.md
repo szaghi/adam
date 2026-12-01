@@ -55,10 +55,10 @@ Every leg must exit non-zero with the message below in its log.
 |---|---|---|---|---|
 | `hyperbolic-no-ct` | cpu, fnl | `hyperbolic needs` | no $\phi$/$\psi$ slot without constrained transport; `var_J*` were left undefined | #61 |
 | `poisson` | cpu, fnl | `poisson is not implemented` | no backend implements the Poisson projection | #61 |
-| `blanes-moan` | cpu, fnl | `Blanes-Moan time integration` | the integrator object is never initialized; the FNL routines are empty | #55 |
-| `cfm` | cpu, fnl | `Commutator-Free Magnus time integration` | as above | #55 |
-| `leapfrog` | cpu, fnl | `leapfrog time integration` | as above | #55 |
-| `yoshida` | fnl | `Yoshida Runge-Kutta time integration` | `integrate_rk_yoshida_dev` is empty; the CPU integrator works | #55 |
+| `blanes-moan` | cpu, fnl | `Blanes-Moan time integration` | ADAM's integrator, never initialized and not consistent, was deleted; SELAH has the method (`blanes-moan-s6/s10`, SELAH#3), not wired to PRISM | #55, #134 |
+| `cfm` | cpu, fnl | `Commutator-Free Magnus time integration` | ADAM's integrator was deleted (it was a second-order Runge–Kutta, not a Magnus method); a real one is SELAH#6 | #55, #134 |
+| `leapfrog` | cpu, fnl | `leapfrog time integration` | ADAM's integrator was deleted; SELAH has the leapfrog with the Robert–Asselin–Williams filter (SELAH#3), not wired to PRISM | #55, #134 |
+| `yoshida` | fnl | `Yoshida Runge-Kutta time integration` | SELAH's Yoshida-4 splitting runs on the CPU backend only: the FNL backend has no splitting path | #55, #134 |
 | `ic-riemann-problem` | cpu, fnl | `riemann-problem is not implemented` | the initial condition was never applied: the run started from the zero field | #56 |
 | `ic-magnetic-nozzle` | cpu, fnl | `is not implemented as an initial condition` | as above | #56 |
 | `ic-unknown` | cpu, fnl | `unknown [initial_conditions].(type)` | an unknown type | #56 |

@@ -85,7 +85,8 @@ device map is copied (`build_bc_pass_rows`), and an empty pass is not launched
 
 `set_boundary_conditions` leaves seam face rows untouched. The forest fills them through `fill_seam_from_peer_forest`,
 a plain injection copy of the peer's interior cell into this realm's ghost cell, following the seam ghost map rows. The
-buffer read is `q` when `stage_active == 0`, otherwise the active stage of `rk%q_rk`, on each side independently.
+buffer read (and written) is the active stage's SELAH stage state (`ts%stage_state()`) when `stage_active > 0` and that
+state is not `q` itself (`ts%state_is_q(k)`), otherwise `q`, on each side independently.
 
 `update_ghost` does not fill seam ghosts, so any diagnostic that reads them refills them explicitly;
 `compute_divb_history` does. The field write does too: with sibling realms, `save_simulation_data` refills the seams and

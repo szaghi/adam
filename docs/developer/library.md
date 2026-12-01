@@ -254,8 +254,9 @@ application calls them.
 ### `adam_stepper_object`
 
 The time integrator adapter on [SELAH](https://github.com/szaghi/SELAH), the library of time integrators written for
-ADAM ([#132](https://github.com/szaghi/adam/issues/132), SELAH milestone M7). SELAH owns the coefficients, the
-registers and the stage kernels; the adapter is the ADAM side of it:
+ADAM ([#132](https://github.com/szaghi/adam/issues/132), SELAH milestone M7; the schemes and their theory: [SELAH documentation](https://szaghi.github.io/SELAH/)).
+Time integration is SELAH's alone ([#134](https://github.com/szaghi/adam/issues/134)): SELAH owns the coefficients, the
+registers, the stage kernels, the splittings and the companions (particles, PML fields); the adapter is the ADAM side of it:
 
 - **Input.** `[runge_kutta] scheme` (no other key), the names of the table below, defined here.
 - **Mapping** (`stepper_map`). `runge-kutta-1/2/3` are the two-register Shu–Osher forms of Euler, SSP-22 and SSP-33
@@ -454,7 +455,7 @@ A forest couples several realms in one synchronized time loop. The user view (ma
 | `begin_stage_forest(k, K_total, dt, realm)` | Staged path: open stage `k`; sets `self%stage_active = k` | `error_stop` |
 | `end_stage_forest(k, K_total, dt, realm, flux_register)` | Staged path: residuals and stage assignment of stage `k` | `error_stop` |
 | `close_step_forest(dt)` | Staged path: step epilogue (state assembly, BC, cleaning, time advance); sets `self%stage_active = 0` | `error_stop` |
-| `fill_seam_from_peer_forest(peer, p_idx)` | Copy the peer's interior into own seam ghosts; source buffer by `stage_active` (`> 0`: `rk%q_rk(:,…,stage)`, else committed `q`) | `error_stop` |
+| `fill_seam_from_peer_forest(peer, p_idx)` | Copy the peer's interior into own seam ghosts; source buffer by `stage_active` (`> 0`: the stage's SELAH stage state `ts%stage_state()` unless `ts%state_is_q(k)`, else committed `q`) | `error_stop` |
 | `pack_seam_cells_forest(p_idx, buf)`, `unpack_seam_cells_forest(p_idx, buf)` | Pack own cells of the cross-rank send rows; unpack the receive rows into own ghosts | `error_stop` |
 | `after_topology_build_forest()` | Hook after the seam maps are built (FNL refreshes the device maps) | nothing |
 | `apply_reflux_to_stage_forest(stage, dt, flux_register)` | Berger–Colella reflux at the realm's end of step | `error_stop` |
@@ -617,7 +618,7 @@ The keys live on `adam_io_object`. The monitor covers intra-realm 2:1 faces and 
 |-----------|-----|
 | Phase 2 completes on all realms before phase 3 starts on any (β) | Otherwise `fill_seam_from_peer_forest` writes race with `compute_residuals` reads |
 | A div(B) diagnostic refills the inter-realm seam after `update_ghost` | `update_ghost` fills intra-realm ghosts and physical BCs, not the inter-realm seam; omitting the refill reports a spurious seam div(B). The refill is `present(realm)`-guarded |
-| `begin_stage_forest(k)` sets `stage_active = k`; `close_step_forest` clears it | The seam fill picks `q` or `rk%q_rk(:,…,stage_active)` from it; a write to `q` outside this discipline corrupts peer reads |
+| `begin_stage_forest(k)` sets `stage_active = k`; `close_step_forest` clears it | The seam fill picks `q` or the stage's SELAH stage state (`ts%stage_state()`) from it; a write to `q` outside this discipline corrupts peer reads |
 | `apply_reflux_to_stage_forest` and `accumulate_seam_fluxes_fv` act at `stage == rk%nrk` only | The register's stage axis is collapsed to 1; per-stage reflux is not implemented. α and β share this gate |
 | Fast path only for one realm with no register faces | A refining app goes through the staged TBPs |
 | No library singletons besides `mpih` | Every object is a realm component passed as an argument |

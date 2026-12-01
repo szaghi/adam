@@ -6,7 +6,9 @@ conservative flux difference
 
 $$\frac{d\mathbf{q}_i}{dt} = -\sum_{d} \frac{\hat{\mathbf{F}}_{d,i+1/2} - \hat{\mathbf{F}}_{d,i-1/2}}{\Delta x_d} + \mathbf{S}(\mathbf{q}_i),$$
 
-integrated in time by an explicit Runge–Kutta scheme. The numerical flux $\hat{\mathbf{F}}_{i+1/2}$ is built so that the
+integrated in time by an explicit Runge–Kutta scheme, [SELAH](https://github.com/szaghi/SELAH)'s: every update rule,
+coefficient and stage time is SELAH's, ADAM supplies the residuals ([#134](https://github.com/szaghi/adam/issues/134);
+the schemes and their theory: [SELAH documentation](https://szaghi.github.io/SELAH/)). The numerical flux $\hat{\mathbf{F}}_{i+1/2}$ is built so that the
 difference is a high-order approximation of $\partial\mathbf{F}/\partial x$ (Shu & Osher 1989). Three space operators are
 available, selected by `[numerics] scheme_space`:
 

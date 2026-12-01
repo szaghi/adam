@@ -1,6 +1,7 @@
 # 2. The library's numerics
 
-The realm of [chapter 1](./core) advances its state with the library's time integrator (the SELAH stepper); this chapter supplies what
+The realm of [chapter 1](./core) advances its state with the library's time integrator (the SELAH stepper: time integration in ADAM is
+[SELAH](https://github.com/szaghi/SELAH)'s alone, see the [SELAH documentation](https://szaghi.github.io/SELAH/)); this chapter supplies what
 that object needs, the residuals, and builds them from the library's WENO. Then the first oracle measures the order.
 
 ## The scheme
