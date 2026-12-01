@@ -167,7 +167,9 @@ contains
    real(R8P)                 :: qm(NV_MHD_EGLM)                       !< Reference magnitudes of one cell (descaler).
    real(R8P)                 :: amax                                  !< Fast speed bound of the stencil (descaler).
    integer(I4P)              :: pv(NV_MHD_EGLM)                       !< State in the frame order of direction `d`.
-   integer(I4P)              :: k, m, v                               !< Counters.
+   real(R8P)                 :: mu_c(NV_MHD_EGLM)                     !< Descaler contribution of one cell.
+   real(R8P)                 :: mu_p(NV_MHD_EGLM)                     !< Contribution of a mirror pair's first cell.
+   integer(I4P)              :: k, m, v, ip, ih                       !< Counters.
    !$acc routine seq
    !$omp declare target
 
@@ -200,8 +202,14 @@ contains
    do m=1-S, S
       amax = max(amax, abs(qas(IA_U+d-1,m)) + mhd_fast_speed(d=d, qa=qas(:,m)))
    enddo
+   ! the descaler sums the stencil's cells in mirror pairs (ip, 1-ip), ip = 1 ... S, as SETH's descalers do: a face
+   ! and its mirror image (cells m <-> 1-m) give the same mu bit for bit, so the scale-invariant weights keep the
+   ! mirror symmetry of SETH's kernels (issue #138)
    mu = 0._R8P
-   do m=1-S, S
+   do ip=1, S
+   do ih=0, 1
+      m = ip + ih*(1 - 2*ip) ! cell ip, then its mirror image 1-ip
+      mu_c = 0._R8P
       call mhd_eglm_flux(ch=ch, d=d, q=qs(:,m), qa=qas(:,m), f=f)
       call mhd_state_magnitudes(q=qs(1:NV_MHD,m), qa=qas(:,m), qm=qm(1:NV_MHD))
       qm(IQ_PSI) = abs(qs(IQ_PSI,m)) + qm(IQ_BX)
@@ -217,8 +225,14 @@ contains
          fp = 0.5_R8P * (g + alpha(k) * w)
          if (m < S)     fsplit(2,m,k)   = fp
          if (m > 1 - S) fsplit(1,m-1,k) = g - fp
-         mu(k) = mu(k) + 0.5_R8P * a
+         mu_c(k) = 0.5_R8P * a
       enddo
+      if (ih == 0) then
+         mu_p = mu_c
+      else
+         mu = mu + (mu_p + mu_c)
+      endif
+   enddo
    enddo
    mu = max(mu / real(2*S, R8P), tiny(1._R8P))
    endsubroutine mhd_eglm_face_split_fluxes
@@ -360,7 +374,9 @@ contains
    real(R8P)                 :: qm(NV_MHD)                       !< Reference magnitudes of one cell (descaler).
    real(R8P)                 :: amax                             !< Fast speed bound of the stencil (descaler).
    integer(I4P)              :: pv(NV_MHD)                       !< State in the frame order of direction `d`.
-   integer(I4P)              :: k, m, v                          !< Counters.
+   real(R8P)                 :: mu_c(NV_MHD)                     !< Descaler contribution of one cell.
+   real(R8P)                 :: mu_p(NV_MHD)                     !< Contribution of a mirror pair's first cell.
+   integer(I4P)              :: k, m, v, ip, ih                  !< Counters.
    !$acc routine seq
    !$omp declare target
 
@@ -393,8 +409,14 @@ contains
    do m=1-S, S
       amax = max(amax, abs(qas(IA_U+d-1,m)) + mhd_fast_speed(d=d, qa=qas(:,m)))
    enddo
+   ! the descaler sums the stencil's cells in mirror pairs (ip, 1-ip), ip = 1 ... S, as SETH's descalers do: a face
+   ! and its mirror image (cells m <-> 1-m) give the same mu bit for bit, so the scale-invariant weights keep the
+   ! mirror symmetry of SETH's kernels (issue #138)
    mu = 0._R8P
-   do m=1-S, S
+   do ip=1, S
+   do ih=0, 1
+      m = ip + ih*(1 - 2*ip) ! cell ip, then its mirror image 1-ip
+      mu_c = 0._R8P
       call mhd_flux(d=d, q=qs(:,m), qa=qas(:,m), f=f)
       call mhd_state_magnitudes(q=qs(:,m), qa=qas(:,m), qm=qm)
       do k=1, NV_MHD
@@ -409,8 +431,14 @@ contains
          fp = 0.5_R8P * (g + alpha(k) * w)
          if (m < S)     fsplit(2,m,k)   = fp
          if (m > 1 - S) fsplit(1,m-1,k) = g - fp
-         mu(k) = mu(k) + 0.5_R8P * a
+         mu_c(k) = 0.5_R8P * a
       enddo
+      if (ih == 0) then
+         mu_p = mu_c
+      else
+         mu = mu + (mu_p + mu_c)
+      endif
+   enddo
    enddo
    mu = max(mu / real(2*S, R8P), tiny(1._R8P))
    endsubroutine mhd_face_split_fluxes
@@ -563,7 +591,9 @@ contains
    real(R8P)                 :: qm(NV_MHD_GLM)                       !< Reference magnitudes of one cell (descaler).
    real(R8P)                 :: amax                                 !< Fast speed bound of the stencil (descaler).
    integer(I4P)              :: pv(NV_MHD_GLM)                       !< State in the frame order of direction `d`.
-   integer(I4P)              :: k, m, v                              !< Counters.
+   real(R8P)                 :: mu_c(NV_MHD_GLM)                     !< Descaler contribution of one cell.
+   real(R8P)                 :: mu_p(NV_MHD_GLM)                     !< Contribution of a mirror pair's first cell.
+   integer(I4P)              :: k, m, v, ip, ih                      !< Counters.
    !$acc routine seq
    !$omp declare target
 
@@ -596,8 +626,14 @@ contains
    do m=1-S, S
       amax = max(amax, abs(qas(IA_U+d-1,m)) + mhd_fast_speed(d=d, qa=qas(:,m)))
    enddo
+   ! the descaler sums the stencil's cells in mirror pairs (ip, 1-ip), ip = 1 ... S, as SETH's descalers do: a face
+   ! and its mirror image (cells m <-> 1-m) give the same mu bit for bit, so the scale-invariant weights keep the
+   ! mirror symmetry of SETH's kernels (issue #138)
    mu = 0._R8P
-   do m=1-S, S
+   do ip=1, S
+   do ih=0, 1
+      m = ip + ih*(1 - 2*ip) ! cell ip, then its mirror image 1-ip
+      mu_c = 0._R8P
       call mhd_glm_flux(ch=ch, d=d, q=qs(:,m), qa=qas(:,m), f=f)
       call mhd_state_magnitudes(q=qs(1:NV_MHD,m), qa=qas(:,m), qm=qm(1:NV_MHD))
       qm(IQ_PSI) = abs(qs(IQ_PSI,m)) + ch * qm(IQ_BX)
@@ -613,8 +649,14 @@ contains
          fp = 0.5_R8P * (g + alpha(k) * w)
          if (m < S)     fsplit(2,m,k)   = fp
          if (m > 1 - S) fsplit(1,m-1,k) = g - fp
-         mu(k) = mu(k) + 0.5_R8P * a
+         mu_c(k) = 0.5_R8P * a
       enddo
+      if (ih == 0) then
+         mu_p = mu_c
+      else
+         mu = mu + (mu_p + mu_c)
+      endif
+   enddo
    enddo
    mu = max(mu / real(2*S, R8P), tiny(1._R8P))
    endsubroutine mhd_glm_face_split_fluxes
