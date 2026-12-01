@@ -398,6 +398,7 @@ export default withMermaid({
                         { text: '2:1 seam div(B): truncation order', link: '/applications/prism/verification/seam-divergence' },
                         { text: 'Quadtree 2:1 seams', link: '/applications/prism/verification/quadtree' },
                         { text: 'FV reflux on a capped last step', link: '/applications/prism/verification/reflux-capped-step' },
+                        { text: 'Coils at the stage time: the time order', link: '/applications/prism/verification/coils-stage-time' },
                       ],
                     },
                     {
