@@ -98,8 +98,12 @@ indicators ([#138](https://github.com/szaghi/adam/issues/138), night 2026-11-29)
 - `si` multiplies $\varepsilon$ by the field's magnitude squared ($\mu^2 \approx 3\cdot10^{5}$ there), which puts
   the noise far below it: $4.7$ to $7.8\cdot10^{-8}$.
 
-The remedy is therefore SETH's (indicators in difference form, proposed there), not a change of weights. The
-splitting scheme's low-β instability then grows whatever seed is left by an e-fold about every 10 steps (the
+The remedy was SETH's, not a change of weights: since [SETH#11](https://github.com/szaghi/SETH/issues/11) the WENO-JS
+indicators are sums of squares, an exact $LDL^T$ factorisation of the quadratic form (as WENO-Z and TENO already
+were), whose round-off is linear in the data. With the default `js` the layers now differ by $2.8$ to
+$3.1\cdot10^{-8}$ ($\psi$, CPU) and $5.6\cdot10^{-8}$ (FNL) at $t = 0.006$, the level `si` gave, and MV-15's blast leg
+runs on `js` again under its $10^{-6}$ bound (night 2026-11-30). The splitting scheme's low-β instability then grows
+whatever seed is left by an e-fold about every 10 steps (the
 [MHD blast symmetry study](./verification/runtime-amr/mhd-blast-symmetry)).
 
 **`si` against `js` on the MHD verification** (CPU, gfortran 16.2, medooza, 2026-11-29, each leg's own oracle; FNL not
@@ -117,23 +121,30 @@ longer. Two legs fail their bounds, which are calibrated on `js` within 2 % and 
 | MV-13 rotor (splitting), symmetry defect | $6.5\cdot10^{-10}$ | $1.1\cdot10^{-10}$ |
 | MV-15 blast, octree $z$ spread ($\psi$) | $1.9\cdot10^{-3}$ | $4.7$ to $7.8\cdot10^{-8}$ |
 
-`js` stays the default: `si` changes every MHD golden, and the indicators' fix in SETH would keep the `js` weights
-with the same benefit. MV-15's blast leg runs on `si` (#138 option 2). Where runs equal in exact arithmetic must
-agree (backends, decompositions, symmetric setups), `[weno] weights = si` keeps them closer.
+`js` stays the default: the indicators' fix in SETH (SETH#11) gives `js` the same benefit on MV-15, which runs on
+`js` again. The table above predates that fix (the `js` column used the raw quadratic form).
 
-**Mirror symmetry: `[weno] mirror`.** SETH's plain WENO-JS kernels also round a face and its mirror image differently:
-their weights ratios differ by up to $10^{-9}$, so a sensor on them can decide differently at the two
-([#154](https://github.com/szaghi/adam/issues/154)). `[weno] mirror = .true.` selects SETH's `_sym` kernels
-([SETH#8](https://github.com/szaghi/SETH/issues/8)), equal bit for bit at a face and its image, on every face kernel
-of both schemes, CPU and FNL; it needs `weights = js`.
-- On the rotor (`weno-riemann` HLLD primitive with the sensor) the CPU's end defect falls from $6.08\cdot10^{-5}$
-  (one flipped face) to $1.27\cdot10^{-8}$ ([rotor](./verification/mhd/rotor)).
-- On the A30 the default build contracts the kernel's two rows into FMAs differently and the face still flips; built
-  without FMA contraction it matches the CPU.
-- Off (the default), the results are those of the plain kernels, bitwise.
-- The twin kernels make the FNL build 43 % longer.
+**Mirror symmetry.** A face and its mirror image (cells $m \leftrightarrow 1-m$, normal components negated) must get
+results equal bit for bit, or a switch on them (the WENO sensor of the flux correction, $\min_k w_k/d_k \ge \tau$) can
+decide differently at the two ([#154](https://github.com/szaghi/adam/issues/154)): the MV-13 rotor (`weno-riemann`
+HLLD primitive with the sensor) jumped from $10^{-9}$ to $6\cdot10^{-5}$ on one flipped face, a lottery on the
+round-off seed ([#138](https://github.com/szaghi/adam/issues/138)). Three pieces make the evaluation mirror-exact:
+- SETH's WENO-JS kernels evaluate every face in the mirror order ([SETH#8](https://github.com/szaghi/SETH/issues/8)'s
+  fold, the default since SETH 9d04f510c; `[weno] mirror` is deprecated and has no effect);
+- the scale-invariant descaler $\mu$ of the model adapters sums the stencil in mirror pairs $(m, 1-m)$;
+- the HLLD fluxes (adiabatic and isothermal) group the pressure jump and the product of the two $S - u_n$ so that both
+  sides round alike, and at a tie at zero speed ($B_n = 0$ and $S_M = 0$, a fluid at rest; `-0 >= 0` sends the image
+  to the same branch) take the mean of the two candidate fluxes, equal in exact arithmetic.
 
-The cancellation of the indicators above is a different defect: the difference form does not remove the rotor's flip.
+With them the CPU rotor stays symmetric bit for bit: $0$ at step 100 and at the end, at CFL 0.4 and 0.4 $(1 + 10^{-8})$
+(night 2026-11-30); LLF and HLL were already exact. The A30's default build contracts products into FMAs, which round
+a face and its image differently: 1 ulp from the first step, then $1.9\cdot10^{-7}$ or a flipped face
+($2.5\cdot10^{-4}$) depending on the CFL. Built with `-gpu=nofma` the A30 run is exactly symmetric too
+($0$ at step 100 and at the end, at both CFLs). Its cost was measured only on three small regression cases (the rotor,
+`rj2a-hlld`, `blast3d-limiter`; three interleaved runs on one A30, wall time with start-up): $-0.4$ to $+1.2\,\%$, within
+the run-to-run spread; a production timing is not done. The default build keeps FMA. Not covered: the characteristic reconstruction (the eigenvector projection seeds 1 ulp per step;
+HLLD characteristic $2.8\cdot10^{-10}$ at the end) and 3-D states, where `mhd_sum3` (a sorted sum, rotation-invariant
+but not odd under negation) makes the energy flux differ by an ulp when $u\cdot B$ has three nonzero terms.
 
 The WENO kernel takes its coefficient tables as arguments, so one kernel serves two purposes:
 

@@ -72,7 +72,7 @@ rotor/check.sh --numerics hlld:primitive                           # weno-rieman
 | `--numerics`: symmetry at the end, HLL | $5\cdot10^{-10}$ | $4.4\cdot10^{-11}$ | $1.2\cdot10^{-11}$ |
 | `--numerics`: symmetry at the end, HLLD primitive | $7\cdot10^{-4}$ (one sensor flip, see below) | $6.08\cdot10^{-5}$ | $6.08\cdot10^{-5}$ |
 | `--numerics`: symmetry at the end, HLLD primitive without the sensor | $4\cdot10^{-6}$ | $3.4\cdot10^{-7}$ | $1.8\cdot10^{-8}$ |
-| `--numerics` with `--mirror` (`[weno] mirror`, [#138](https://github.com/szaghi/adam/issues/138)): symmetry at the end, HLLD primitive | $7\cdot10^{-4}$ | $1.27\cdot10^{-8}$ ($2.7\cdot10^{-9}$ at CFL $0.4\,(1+10^{-8})$) | $6.08\cdot10^{-5}$, one flip ($3.1\cdot10^{-7}$); without FMA contraction $1.27\cdot10^{-8}$ ($2.7\cdot10^{-9}$) |
+| `--numerics`, since [#138](https://github.com/szaghi/adam/issues/138) (night 2026-11-30): symmetry at step 100 and at the end, HLLD primitive (with and without the sensor), HLL primitive | as above | $0$ at CFL 0.4 and $0.4\,(1+10^{-8})$ (bit for bit); HLL characteristic $7.3\cdot10^{-14}$, HLLD characteristic $2.8\cdot10^{-10}$, splitting $6.3\cdot10^{-13}$ | default build: $1.9\cdot10^{-7}$, $2.5\cdot10^{-4}$ (one flip); `-gpu=nofma`: $0$ at both CFLs (bit for bit) |
 | `--numerics`: symmetry at the end, HLLD characteristic | $8\cdot10^{-9}$ | $7.4\cdot10^{-10}$ | $3.6\cdot10^{-10}$ |
 | `--numerics`: symmetry at the end, any other spec | $10^{-4}$ (gross failures only) | not measured | not measured |
 
@@ -83,8 +83,8 @@ A30, 2026-11-23 (`rotor/check.sh`, `rotor/check.sh --numerics <spec>` for the fo
 FNL): every end value the same to the printed digits, plus the splitting row and the step-100 row. Repeated again on
 ADAM `95ffd728` + the night-2026-11-22 tree (part 3), medooza and A30, 2026-11-23 (`rotor/check.sh --numerics <spec>`
 for the four specs, job 1369637): the same to the printed digits. The positivity row is from M3-P3c (2026-10-01). The
-`--mirror` row: ADAM `21e9c4db` + the #138 night's `[weno] mirror`, SETH `a0dcfdf`, medooza CPU and A30, 2026-11-29
-(jobs 1370916, 1370918; the build without FMA 1370936).*
+row since #138: ADAM develop `45646cc6` + the night 2026-11-30 (SETH `4b1786e`), medooza CPU and A30 (jobs 1371014
+CPU, 1371034 A30 default, 1371043 A30 `-gpu=nofma`; the other CPU specs on WSL, the same toolchain).*
 
 $w$ and $B_z$ stay exactly 0 on the CPU.
 
@@ -129,20 +129,22 @@ explains the two-point symmetry check; [multi-realm runs](../euler/multi-realm) 
   a face that crosses $\tau$. The likely source (not measured face by face) is the WENO weights' evaluation order,
   which is not mirrored for a face and its image, and their sensitivity where the smoothness indicators are small; a
   remedy would make that evaluation mirror-symmetric (SETH's kernels).
-- **SETH's mirror-symmetric kernels remove the lottery on the CPU** ([#138](https://github.com/szaghi/adam/issues/138),
-  [SETH#8](https://github.com/szaghi/SETH/issues/8) G2). With `check.sh --mirror` (`[weno] mirror = .true.`: the
-  `_sym` WENO-JS kernels, which give a face and its mirror image the same weights and states bit for bit) the HLLD
-  primitive end defect is $1.27\cdot10^{-8}$ at CFL 0.4 and $2.7\cdot10^{-9}$ with the CFL moved by $10^{-8}$,
-  against $6.08\cdot10^{-5}$ and $2.48\cdot10^{-4}$ with the plain kernels: below even the run without the sensor
-  ($3.4\cdot10^{-7}$). The step-100 defect stays at round-off ($3.8\cdot10^{-12}$). On the splitting scheme, which has
-  no sensor switch, the gain is small ($5.8\cdot10^{-10}$ against $6.5\cdot10^{-10}$): its projections round
-  asymmetrically too.
-- **On the A30 the mirror symmetry needs the floating-point contraction off.** With the default build (nvfortran 26.9,
-  `-fast`, `-gpu=lto`) the mirror run flips the same face ($6.08\cdot10^{-5}$ at CFL 0.4). Built with
-  `-gpu=nofma -Mnofma` (a test build), the A30 reproduces the CPU's four defects to every printed digit, the mirror
-  ones included. The two rows of a `_sym` kernel are contracted into FMAs differently, so a face and its image round
-  differently again. The bound of this spec stays the rule's $7\cdot10^{-4}$ under `--mirror`, since the FNL default
-  build still flips. The run-time cost of a build without FMA is not measured.
+- **The lottery is gone on the CPU: the run is mirror-symmetric bit for bit** ([#138](https://github.com/szaghi/adam/issues/138),
+  [SETH#8](https://github.com/szaghi/SETH/issues/8) G2, night 2026-11-30). SETH's WENO-JS kernels alone (the mirror
+  order, SETH#8's fold) were not enough: the CPU still flipped at CFL 0.4 ($6.08\cdot10^{-5}$), its state off by 1 ulp
+  from the first step. A step-by-step probe of the symmetry showed LLF and HLL exactly symmetric and HLLD not, and a
+  driver over random state pairs found the three causes in FLUME's HLLD: the contact speed subtracted the two total
+  pressures one at a time, the star pressure multiplied the two $S - u_n$ left to right (the image multiplies in the
+  other order), and at a tie at zero speed ($B_n = 0$, $S_M = 0$: the fluid at rest outside the disc) the branch
+  `ssL >= 0` sent a face and its image (`-0 >= 0`) to the same side. Grouped, and with the tie taking the mean of the
+  two candidate fluxes, the CPU run is $0$ at step 100 and at the end, at both CFLs; HLLD without the sensor and HLL
+  too. With the scale-invariant weights the descaler $\mu$ sums the stencil in mirror pairs for the same reason.
+- **On the A30 FMA contraction breaks it.** With the default build (nvfortran 26.9, `-fast`, `-gpu=lto`) products are
+  contracted into FMAs, which round a face and its image differently: 1 ulp from the first step, then
+  $1.9\cdot10^{-7}$ at CFL 0.4 and a flipped face ($2.5\cdot10^{-4}$) at $0.4\,(1+10^{-8})$. Built with
+  `-gpu=nofma` the A30 run is exactly symmetric step by step and at the end, $0$ at both CFLs (job 1371043); on three small regression cases it costs $-0.4$ to
+  $+1.2\,\%$ of the wall time (job 1371048, not a production timing). The bound of the HLLD primitive spec stays the rule's
+  $7\cdot10^{-4}$, since the FNL default build still flips.
 - **The noise of the smoothness indicators is a different defect.** SETH evaluates them as a quadratic form of the raw
   values, which cancels on large data: the amplifier of the MV-15 blast's layer drift
   ([quadtree AMR](./quadtree-amr)). Evaluated in difference form (a scratch build of SETH) they leave this flip in
