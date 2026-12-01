@@ -1441,7 +1441,8 @@ contains
    subroutine exchange_particles(self, field, grid, departing, arrived, n_arrived)
    !< Hand the departing particles (no longer owned by this rank) to the ranks that own them: every rank receives all the
    !< departing particles (MPI_Allgatherv) and keeps the ones owned by its local blocks, in rank order. Every departing
-   !< particle must be claimed by exactly one rank (checked globally; particles do not leave the domain yet).
+   !< particle must be claimed by exactly one rank (checked globally; one beyond an absorbing face, not yet removed, is
+   !< claimed by the block on that face, its position clamped inside as in the localization).
    class(prism_pic_object), intent(inout) :: self              !< PIC object.
    type(field_object),      intent(in)    :: field             !< The field.
    type(grid_object),       intent(in)    :: grid              !< Grid (sibling realm component, threaded in)
@@ -1452,6 +1453,8 @@ contains
    integer(I4P), allocatable              :: counts(:), displs(:) !< Allgatherv layout (values).
    integer(I4P)                           :: nvar, n_dep, n_all, p, n, b, i_p, j_p, k_p
    integer(I4P)                           :: claimed           !< Particles claimed by all ranks.
+   real(R8P)                              :: x_own(3)          !< Position clamped inside along absorbing faces.
+   integer(I4P)                           :: d                 !< Axis counter.
 
    nvar = size(departing, dim=1)
    n_dep = size(departing, dim=2)
@@ -1472,10 +1475,16 @@ contains
    associate(ni=>grid%ni, nj=>grid%nj, nk=>grid%nk, dx=>field%dxyz(1,:), dy=>field%dxyz(2,:), dz=>field%dxyz(3,:), &
              emin=>field%emin)
    do n=1, n_all
+      ! beyond an absorbing face (not yet removed) a particle belongs to the block on that face, as in the localization
+      x_own = all_departing(1:3,n)
+      do d=1, 3
+         if (self%bc%is_absorbing(2*d-1)) x_own(d) = max(x_own(d), self%bc%domain_emin(d) + 0.5_R8P*field%dxyz(d,1))
+         if (self%bc%is_absorbing(2*d  )) x_own(d) = min(x_own(d), self%bc%domain_emax(d) - 0.5_R8P*field%dxyz(d,1))
+      enddo
       do b=1, field%blocks_number
-         i_p = ceiling((all_departing(1,n) - emin(1,b)) / dx(b))
-         j_p = ceiling((all_departing(2,n) - emin(2,b)) / dy(b))
-         k_p = ceiling((all_departing(3,n) - emin(3,b)) / dz(b))
+         i_p = ceiling((x_own(1) - emin(1,b)) / dx(b))
+         j_p = ceiling((x_own(2) - emin(2,b)) / dy(b))
+         k_p = ceiling((x_own(3) - emin(3,b)) / dz(b))
          if (i_p >= 1_I4P .and. i_p <= ni .and. j_p >= 1_I4P .and. j_p <= nj .and. k_p >= 1_I4P .and. k_p <= nk) then
             n_arrived = n_arrived + 1_I4P
             arrived(:,n_arrived) = all_departing(:,n)
