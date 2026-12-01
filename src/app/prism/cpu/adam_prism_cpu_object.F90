@@ -489,7 +489,8 @@ contains
                                        pic_fields=self%pic_fields, nv=self%nv)
       endif
       call write_single_particle_output(filename='single_particle_output.dat', time=self%time%time, q_pic=self%q_pic, &
-                                        pic_fields=self%pic_fields, particle_number=self%pic%particle_number)
+                                        pic_fields=self%pic_fields, particle_number=self%pic%particle_number, &
+                                         absorbed=self%pic%bc%absorbed_number)
       self%single_particle_output_last_time = self%time%time
       self%single_particle_output_written = .true.
    endif
@@ -4522,6 +4523,11 @@ contains
    call self%compute_coils_current(q=self%q)
    ! the particle terms of the plasma frequencies, while q_pic, pic_fields and the map are aligned (issue #129, R7)
    if (self%plasma_freq%active) call self%compute_plasma_frequencies(cells=.false.)
+   ! absorbing faces: the particles whose shape has left the domain are removed after the end-of-step deposit
+   if (self%pic%bc%any_absorbing()) then
+      call self%pic%remove_absorbed(q_pic=self%q_pic, dxyz=self%adam%field%dxyz(:,1))
+      call self%pic%particle_cartesian_grid_index(field=self%adam%field, grid=self%adam%grid, q_pic=self%q_pic)
+   endif
    ! periodic faces: positions wrapped after the end-of-step deposit (as integrate_rk_ssp_pic, single rank here)
    call self%pic%bc%wrap_periodic_positions(q_pic=self%q_pic, particle_number=self%pic%particle_number)
    ! the map of the wrapped positions (issue #129, R7)
@@ -4549,6 +4555,7 @@ contains
    real(R8P)                              :: a0, a1, da, b0, b1, db, c0, c1, dc, charge_density
    real(R8P)                              :: shift(3), xr(3), xt(3)
    real(R8P), allocatable                 :: wx(:,:), wy(:,:), wz(:,:)
+   integer(I4P)                           :: mw, d, lo(3), hi(3), nn(3), cell(3), slot(3)
    real(R8P), parameter                   :: tau_pu = 1.e-10_R8P !< Max |raw weight sum - 1| before the closure.
    integer(I4P)                           :: order
    logical                                :: gaussian, closed
@@ -4571,11 +4578,14 @@ contains
       if (gaussian .and. (self%pic%sigma <= 0._R8P .or. self%pic%cutoff_sigma <= 0._R8P .or. &
           self%pic%gaussian_support_cells < 0_I4P)) &
          call mpih%error_stop(msg=': invalid Gaussian width, cutoff or support in Esirkepov current')
-      call allocate_variable(var=wx, ulb=reshape([1,self%ni,1,2],[2,2]), &
+      ! absorbing faces: the weights of a shape beyond the face too (its interior part is deposited, the normal flux of
+      ! the part beyond is summed into the boundary slot, the rest dropped)
+      mw = 0_I4P ; if (self%pic%bc%any_absorbing()) mw = self%ngc + 8_I4P
+      call allocate_variable(var=wx, ulb=reshape([1-mw,self%ni+mw,1,2],[2,2]), &
                              msg=mpih%myrankstr//'compute_pic_esirkepov_displacement allocate wx')
-      call allocate_variable(var=wy, ulb=reshape([1,self%nj,1,2],[2,2]), &
+      call allocate_variable(var=wy, ulb=reshape([1-mw,self%nj+mw,1,2],[2,2]), &
                              msg=mpih%myrankstr//'compute_pic_esirkepov_displacement allocate wy')
-      call allocate_variable(var=wz, ulb=reshape([1,self%nk,1,2],[2,2]), &
+      call allocate_variable(var=wz, ulb=reshape([1-mw,self%nk+mw,1,2],[2,2]), &
                              msg=mpih%myrankstr//'compute_pic_esirkepov_displacement allocate wz')
    endif
    h_dir = 0._R8P
@@ -4600,16 +4610,24 @@ contains
       i0 = min(ip,it) - rx ; i1 = max(ip,it) + rx
       j0 = min(jp,jt) - ry ; j1 = max(jp,jt) + ry
       k0 = min(kp,kt) - rz ; k1 = max(kp,kt) + rz
-      if (i0 < 1_I4P .or. i1 > self%ni .or. j0 < 1_I4P .or. j1 > self%nj .or. &
-          k0 < 1_I4P .or. k1 > self%nk) &
-         call mpih%error_stop(msg=': esirkepov particle shape touches a boundary; charge flux BC is unsupported')
-      if (self%pic%matched_current()) then
-         if (min(i0,j0,k0) <= modified_filter_radius(self) .or. &
-             self%ni-i1 <= modified_filter_radius(self) .or. &
-             self%nj-j1 <= modified_filter_radius(self) .or. &
-             self%nk-k1 <= modified_filter_radius(self)) &
-            call mpih%error_stop(msg=': '//self%pic%conserving_solver_name()//' P filter support reaches a boundary')
-      endif
+      lo = [i0, j0, k0] ; hi = [i1, j1, k1] ; nn = [self%ni, self%nj, self%nk]
+      ! a face without particle closure: the shape (and the P filter of a matched current) must stay off it
+      do d=1, 3
+         if (.not.self%pic%bc%is_absorbing(2*d-1)) then
+            if (lo(d) < 1_I4P) &
+               call mpih%error_stop(msg=': esirkepov particle shape touches a boundary; charge flux BC is unsupported')
+            if (self%pic%matched_current() .and. lo(d) <= modified_filter_radius(self)) &
+               call mpih%error_stop(msg=': '//self%pic%conserving_solver_name()//' P filter support reaches a boundary')
+         endif
+         if (.not.self%pic%bc%is_absorbing(2*d)) then
+            if (hi(d) > nn(d)) &
+               call mpih%error_stop(msg=': esirkepov particle shape touches a boundary; charge flux BC is unsupported')
+            if (self%pic%matched_current() .and. nn(d)-hi(d) <= modified_filter_radius(self)) &
+               call mpih%error_stop(msg=': '//self%pic%conserving_solver_name()//' P filter support reaches a boundary')
+         endif
+      enddo
+      if (any(lo < 1_I4P-mw) .or. any(hi > nn+mw)) &
+         call mpih%error_stop(msg=': esirkepov particle shape beyond an absorbing face by more than its weight arrays')
       if (gaussian) then
          call compute_esirkepov_gaussian_shape_1d(self=self, x=xr(1), x_cell=self%adam%field%x_cell(1:self%ni,b), &
                                                    dx=self%adam%field%dxyz(1,b), ip=ip, radius=rx, &
@@ -4632,17 +4650,17 @@ contains
       elseif (closed) then
          wx = 0._R8P ; wy = 0._R8P ; wz = 0._R8P
          call closed_shape_1d(x=xr(1), x_cell=self%adam%field%x_cell(:,b), ic=ip, dx=self%adam%field%dxyz(1,b), &
-                              w=wx(:,1))
+                              lw=1_I4P-mw, w=wx(:,1))
          call closed_shape_1d(x=xt(1),  x_cell=self%adam%field%x_cell(:,b), ic=it, dx=self%adam%field%dxyz(1,b), &
-                              w=wx(:,2))
+                              lw=1_I4P-mw, w=wx(:,2))
          call closed_shape_1d(x=xr(2), x_cell=self%adam%field%y_cell(:,b), ic=jp, dx=self%adam%field%dxyz(2,b), &
-                              w=wy(:,1))
+                              lw=1_I4P-mw, w=wy(:,1))
          call closed_shape_1d(x=xt(2),  x_cell=self%adam%field%y_cell(:,b), ic=jt, dx=self%adam%field%dxyz(2,b), &
-                              w=wy(:,2))
+                              lw=1_I4P-mw, w=wy(:,2))
          call closed_shape_1d(x=xr(3), x_cell=self%adam%field%z_cell(:,b), ic=kp, dx=self%adam%field%dxyz(3,b), &
-                              w=wz(:,1))
+                              lw=1_I4P-mw, w=wz(:,1))
          call closed_shape_1d(x=xt(3),  x_cell=self%adam%field%z_cell(:,b), ic=kt, dx=self%adam%field%dxyz(3,b), &
-                              w=wz(:,2))
+                              lw=1_I4P-mw, w=wz(:,2))
       endif
       charge_density = q_ref(7,p) / product(self%adam%field%dxyz(:,b))
       do k=k0,k1
@@ -4675,24 +4693,53 @@ contains
                                                  dx=self%adam%field%dxyz(1,b), w=a1)
                endif
                da = a1-a0
+               if (i >= 1_I4P .and. i <= self%ni .and. j >= 1_I4P .and. j <= self%nj .and. k >= 1_I4P .and. k <= self%nk) then
                h_dir(1,i,j,k,b) = h_dir(1,i,j,k,b) + charge_density*da*(b0*c0 + 0.5_R8P*(db*c0+b0*dc) + db*dc/3._R8P)
                h_dir(2,i,j,k,b) = h_dir(2,i,j,k,b) + charge_density*db*(a0*c0 + 0.5_R8P*(da*c0+a0*dc) + da*dc/3._R8P)
                h_dir(3,i,j,k,b) = h_dir(3,i,j,k,b) + charge_density*dc*(a0*b0 + 0.5_R8P*(da*b0+a0*db) + da*db/3._R8P)
+               else
+                  ! beyond an absorbing face (truncated shape): only the normal component of a cell beyond one face only
+                  ! is kept, summed into the boundary slot of its line (ghost 0 or n+1, read by modified_current_line as
+                  ! the flux entering the low face / leaving the high face); the rest is the part gone to ground
+                  cell = [i, j, k]
+                  if (count(cell < 1_I4P .or. cell > nn) == 1_I4P) then
+                     d = findloc(cell < 1_I4P .or. cell > nn, .true., dim=1)
+                     slot = cell ; slot(d) = merge(0_I4P, nn(d)+1_I4P, cell(d) < 1_I4P)
+                     select case(d)
+                     case(1)
+                        h_dir(1,slot(1),j,k,b) = h_dir(1,slot(1),j,k,b) + &
+                                                 charge_density*da*(b0*c0 + 0.5_R8P*(db*c0+b0*dc) + db*dc/3._R8P)
+                     case(2)
+                        h_dir(2,i,slot(2),k,b) = h_dir(2,i,slot(2),k,b) + &
+                                                 charge_density*db*(a0*c0 + 0.5_R8P*(da*c0+a0*dc) + da*dc/3._R8P)
+                     case(3)
+                        h_dir(3,i,j,slot(3),b) = h_dir(3,i,j,slot(3),b) + &
+                                                 charge_density*dc*(a0*b0 + 0.5_R8P*(da*b0+a0*db) + da*db/3._R8P)
+                     endselect
+                  endif
+               endif
             enddo
          enddo
       enddo
    enddo
    contains
-      subroutine closed_shape_1d(x, x_cell, ic, dx, w)
-      !< Closed B-spline weights of one endpoint on its deposition stencil (zero elsewhere).
+      subroutine closed_shape_1d(x, x_cell, ic, dx, lw, w)
+      !< Closed B-spline weights of one endpoint on its deposition stencil (zero elsewhere). Beyond the cell-center arrays
+      !< (a shape beyond an absorbing face) the centers are the analytic ones of the uniform block.
       real(R8P),    intent(in)    :: x, x_cell(1-self%ngc:), dx
-      integer(I4P), intent(in)    :: ic
-      real(R8P),    intent(inout) :: w(1:)
+      integer(I4P), intent(in)    :: ic, lw
+      real(R8P),    intent(inout) :: w(lw:)
       real(R8P)                   :: pu_error
       integer(I4P)                :: smin, smax
 
-      call set_bspline_stencil(order=order, x_p=x, x_c=x_cell(ic), i_p=ic, i_min=smin, i_max=smax)
-      call bspline_closed_weights(order=order, x_p=x, x_cell=x_cell(smin:smax), dx=dx, w=w(smin:smax), pu_error=pu_error)
+      call set_bspline_stencil(order=order, x_p=x, x_c=x_cell(1)+real(ic-1_I4P,R8P)*dx, i_p=ic, i_min=smin, i_max=smax)
+      if (smin >= lbound(x_cell,1) .and. smax <= ubound(x_cell,1)) then
+         call set_bspline_stencil(order=order, x_p=x, x_c=x_cell(ic), i_p=ic, i_min=smin, i_max=smax)
+         call bspline_closed_weights(order=order, x_p=x, x_cell=x_cell(smin:smax), dx=dx, w=w(smin:smax), pu_error=pu_error)
+      else
+         call bspline_closed_weights(order=order, x_p=x, x_cell=analytic_centers(x_cell(1), dx, smin, smax), dx=dx, &
+                                     w=w(smin:smax), pu_error=pu_error)
+      endif
       ! NGP is discontinuous: a raw weight of 0 on the owning cell (tie between ceiling and x_cell) is closed to 1, not an error
       if (order > 0_I4P .and. pu_error > tau_pu) &
          call mpih%error_stop(msg=': esirkepov B-spline weights do not sum to one on the deposition stencil')
@@ -5107,13 +5154,52 @@ contains
                         p=p, qw=qw, radius=radius, qfirst=qfirst, nq=nq)
    endsubroutine modified_kernels
 
-   subroutine filter_modified_axis(input, output, axis, p, radius)
-   !< Zero extension is used only outside the block; supported particles stay in the bulk.
+   subroutine filter_modified_axis(input, output, axis, p, radius, odd_lo, odd_hi)
+   !< Zero extension outside the block (supported particles stay in the bulk), odd mirror of the centers across an
+   !< absorbing PEC face (odd_lo/odd_hi: the odd image of the charge, and of the fluxes tangential to the face).
    implicit none
    real(R8P),    intent(in)  :: input(1:,1:,1:), p(-7:7)
    real(R8P),    intent(out) :: output(1:,1:,1:)
    integer(I4P), intent(in)  :: axis, radius
-   integer(I4P)             :: i,j,k,s,ii,jj,kk
+   logical,      intent(in), optional :: odd_lo, odd_hi
+   integer(I4P)             :: i,j,k,s,ii,jj,kk,m,n
+   logical                  :: olo, ohi
+   real(R8P)                :: sgn
+
+   olo = .false. ; if (present(odd_lo)) olo = odd_lo
+   ohi = .false. ; if (present(odd_hi)) ohi = odd_hi
+   n = size(input, axis)
+   if (olo .or. ohi) then
+      output = 0._R8P
+      do k=1,size(input,3)
+         do j=1,size(input,2)
+            do i=1,size(input,1)
+               do s=-radius,radius
+                  ii=i ; jj=j ; kk=k
+                  select case(axis)
+                  case(1) ; m=i+s
+                  case(2) ; m=j+s
+                  case(3) ; m=k+s
+                  endselect
+                  sgn = 1._R8P
+                  if (m < 1 .and. olo) then
+                     m = 1 - m ; sgn = -1._R8P
+                  elseif (m > n .and. ohi) then
+                     m = 2*n + 1 - m ; sgn = -1._R8P
+                  endif
+                  if (m < 1 .or. m > n) cycle
+                  select case(axis)
+                  case(1) ; ii=m
+                  case(2) ; jj=m
+                  case(3) ; kk=m
+                  endselect
+                  output(i,j,k) = output(i,j,k) + sgn*p(s)*input(ii,jj,kk)
+               enddo
+            enddo
+         enddo
+      enddo
+      return
+   endif
 
    output = 0._R8P
    do k=1,size(input,3)
@@ -5471,9 +5557,13 @@ contains
    do part=1,self%pic%particle_number
       b = self%pic%neighbour_list(1,part)
       call particle_weighting_radius(self=self,b=b,rx=rx,ry=ry,rz=rz)
-      if (self%pic%neighbour_list(2,part)-rx <= margin .or. self%ni-self%pic%neighbour_list(2,part)-rx <= margin .or. &
-          self%pic%neighbour_list(3,part)-ry <= margin .or. self%nj-self%pic%neighbour_list(3,part)-ry <= margin .or. &
-          self%pic%neighbour_list(4,part)-rz <= margin .or. self%nk-self%pic%neighbour_list(4,part)-rz <= margin) &
+      ! the faces without particle closure only (an absorbing face takes the odd image below)
+      if ((self%pic%neighbour_list(2,part)-rx <= margin .and. .not.self%pic%bc%is_absorbing(1)) .or. &
+          (self%ni-self%pic%neighbour_list(2,part)-rx <= margin .and. .not.self%pic%bc%is_absorbing(2)) .or. &
+          (self%pic%neighbour_list(3,part)-ry <= margin .and. .not.self%pic%bc%is_absorbing(3)) .or. &
+          (self%nj-self%pic%neighbour_list(3,part)-ry <= margin .and. .not.self%pic%bc%is_absorbing(4)) .or. &
+          (self%pic%neighbour_list(4,part)-rz <= margin .and. .not.self%pic%bc%is_absorbing(5)) .or. &
+          (self%nk-self%pic%neighbour_list(4,part)-rz <= margin .and. .not.self%pic%bc%is_absorbing(6))) &
          call mpih%error_stop(msg=': '//self%pic%conserving_solver_name()//' P filter support reaches a boundary')
    enddo
    old_filter = self%pic%filter_deposition
@@ -5495,10 +5585,15 @@ contains
    self%pic%filter_deposition = old_filter
    allocate(a(self%ni,self%nj,self%nk),z(self%ni,self%nj,self%nk))
    do b=1,self%blocks_number
+      ! the interior part of the base shapes (a shape beyond an absorbing face left its outer part in the ghosts, dropped
+      ! here), filtered with the odd image across the absorbing faces
       a = q(self%nv,1:self%ni,1:self%nj,1:self%nk,b)
-      call filter_modified_axis(input=a,output=z,axis=1_I4P,p=p,radius=radius)
-      call filter_modified_axis(input=z,output=a,axis=2_I4P,p=p,radius=radius)
-      call filter_modified_axis(input=a,output=z,axis=3_I4P,p=p,radius=radius)
+      call filter_modified_axis(input=a,output=z,axis=1_I4P,p=p,radius=radius, &
+                                odd_lo=self%pic%bc%is_absorbing(1),odd_hi=self%pic%bc%is_absorbing(2))
+      call filter_modified_axis(input=z,output=a,axis=2_I4P,p=p,radius=radius, &
+                                odd_lo=self%pic%bc%is_absorbing(3),odd_hi=self%pic%bc%is_absorbing(4))
+      call filter_modified_axis(input=a,output=z,axis=3_I4P,p=p,radius=radius, &
+                                odd_lo=self%pic%bc%is_absorbing(5),odd_hi=self%pic%bc%is_absorbing(6))
       q(self%nv,:,:,:,b) = 0._R8P
       q(self%nv,1:self%ni,1:self%nj,1:self%nk,b) = z
    enddo
@@ -5569,19 +5664,30 @@ contains
    endsubroutine check_conserving_single_block
 
    subroutine modified_current_line(self, source, dir, b, n, qw, qfirst, nq, sol)
-   !< F^E is the face prefix sum of the directional Esirkepov charge change.
+   !< F^E is the face prefix sum of the directional Esirkepov charge change. source(1:n) is the line, source(0) and
+   !< source(n+1) the boundary slots of an absorbing low/high face (compute_pic_esirkepov_displacement: the normal charge
+   !< change of the shape part beyond the face, zero otherwise): the flux entering the low face is -dx source(0)/dt, the
+   !< flux leaving the high face dx source(n+1)/dt (the line sum of the untruncated shape vanishes). Across an absorbing
+   !< face Q reads the even mirror of the face fluxes (f <-> -f, f <-> 2n-f).
    implicit none
    class(prism_cpu_object), intent(inout) :: self
-   real(R8P),               intent(in)    :: source(1:), qw(0:9)
+   real(R8P),               intent(in)    :: source(0:), qw(0:9)
    integer(I4P),            intent(in)    :: dir,b,n,qfirst,nq
    real(R8P),               intent(out)   :: sol(1:)
-   real(R8P)                              :: flux(0:n)
+   real(R8P)                              :: flux(0:n), dxt
    integer(I4P)                           :: i,t,f,last
+   logical                                :: elo, ehi
 
-   call build_esirkepov_face_line(self=self,source=source,dir=dir,b=b,n=n,flux=flux)
-   ! Exact closure: the line sum of the source vanishes analytically (zero-flux closure, supports kept off the boundary),
-   ! so the face flux past the last nonzero source cell is zero. Its roundoff residual (recorded as the current solver
-   ! residual) would otherwise run to the domain boundary as a constant spurious current.
+   dxt = self%adam%field%dxyz(dir,b)/self%time%dt
+   flux(0) = 0._R8P ; if (source(0) /= 0._R8P) flux(0) = -dxt*source(0)
+   do i=1,n
+      flux(i) = flux(i-1) - self%adam%field%dxyz(dir,b)*source(i)/self%time%dt
+   enddo
+   self%current_solver_residual_max = max(self%current_solver_residual_max, abs(flux(n) - dxt*source(n+1)))
+   ! Exact closure: the line sum of the source vanishes analytically, so the face flux past the last nonzero source cell
+   ! is the flux leaving the high face (zero without an absorbing face, or with no shape beyond it). Its roundoff
+   ! residual (recorded as the current solver residual) would otherwise run to the domain boundary as a constant spurious
+   ! current.
    last = 0
    do i=n,1,-1
       if (source(i) /= 0._R8P) then
@@ -5589,11 +5695,14 @@ contains
          exit
       endif
    enddo
-   if (last > 0) flux(last:n) = 0._R8P
+   if (last > 0) flux(last:n) = dxt*source(n+1)
+   elo = self%pic%bc%is_absorbing(2*dir-1) ; ehi = self%pic%bc%is_absorbing(2*dir)
    sol = 0._R8P
    do i=1,n
       do t=0,nq-1
          f = i+qfirst+t
+         if (f < 0 .and. elo) f = -f
+         if (f > n .and. ehi) f = 2*n - f
          if (f<0 .or. f>n) cycle
          sol(i) = sol(i) + qw(t)*flux(f)
       enddo
@@ -5608,17 +5717,21 @@ contains
    real(R8P),               intent(in)    :: hq(1:,1-self%ngc:,1-self%ngc:,1-self%ngc:,1:)
    real(R8P), allocatable                 :: a(:,:,:), z(:,:,:)
    real(R8P)                              :: p(-7:7), qw(0:9)
-   integer(I4P)                           :: radius,qfirst,nq,b,dir,axis,i,j,k
+   integer(I4P)                           :: radius,qfirst,nq,b,dir,axis,i,j,k,lb(3),ub(3)
 
    call modified_kernels(self=self,p=p,qw=qw,radius=radius,qfirst=qfirst,nq=nq)
-   allocate(a(self%ni,self%nj,self%nk),z(self%ni,self%nj,self%nk))
    q(self%physics%var_Jx:self%physics%var_Jz,:,:,:,:) = 0._R8P
    do b=1,self%blocks_number
       do dir=1,3
-         a = hq(dir,1:self%ni,1:self%nj,1:self%nk,b)
+         ! the line cells plus the two boundary slots (ghosts 0 and n+1) of the absorbing faces along dir
+         lb = 1 ; ub = [self%ni, self%nj, self%nk] ; lb(dir) = 0 ; ub(dir) = ub(dir) + 1
+         if (allocated(a)) deallocate(a, z)
+         allocate(a(lb(1):ub(1),lb(2):ub(2),lb(3):ub(3)), z(lb(1):ub(1),lb(2):ub(2),lb(3):ub(3)))
+         a = hq(dir,lb(1):ub(1),lb(2):ub(2),lb(3):ub(3),b)
          do axis=1,3
             if (axis==dir) cycle
-            call filter_modified_axis(input=a,output=z,axis=axis,p=p,radius=radius)
+            call filter_modified_axis(input=a,output=z,axis=axis,p=p,radius=radius, &
+                                      odd_lo=self%pic%bc%is_absorbing(2*axis-1),odd_hi=self%pic%bc%is_absorbing(2*axis))
             a = z
          enddo
          select case(dir)
@@ -5895,7 +6008,24 @@ contains
          return
       endif
    enddo
+   ! beyond an absorbing face (single block): the cell beyond the face, within the ghosts
+   if (self%pic%bc%any_absorbing() .and. self%blocks_number == 1_I4P) then
+      if (axis_ok(i, self%ni, 1_I4P) .and. axis_ok(j, self%nj, 2_I4P) .and. axis_ok(k, self%nk, 3_I4P)) then
+         b = 1_I4P
+         return
+      endif
+   endif
    call mpih%error_stop(msg=': PIC particle outside local grid in Esirkepov current')
+   contains
+      pure function axis_ok(c, n, d) result(ok)
+      !< The cell is interior, or beyond an absorbing face of axis d within the ghosts.
+      integer(I4P), intent(in) :: c, n, d
+      logical                  :: ok
+
+      ok = (c >= 1_I4P .and. c <= n) .or. &
+           (c <  1_I4P .and. c >= 1_I4P-self%ngc .and. self%pic%bc%is_absorbing(2*d-1)) .or. &
+           (c >  n     .and. c <= n+self%ngc     .and. self%pic%bc%is_absorbing(2*d))
+      endfunction axis_ok
    endsubroutine find_pic_position_cell
 
    subroutine particle_weighting_radius(self, b, rx, ry, rz)
@@ -6120,11 +6250,18 @@ contains
 
    subroutine impose_odd_current_ghosts(self, q)
    !< Zero normal face flux: J outside the face is the odd mirror of J inside. Along a periodic axis the ghosts are the
-   !< periodic images instead (single block: the opposite interior of the same block).
+   !< periodic images instead (single block: the opposite interior of the same block). Across an absorbing PEC face the
+   !< normal current is the even mirror (the charge leaving through the face, as the PEC field ghosts see it).
    implicit none
    class(prism_cpu_object), intent(in)    :: self
    real(R8P),               intent(inout) :: q(1:,1-self%ngc:,1-self%ngc:,1-self%ngc:,1:)
    integer(I4P)                           :: g, b, v
+   real(R8P)                              :: slo(3), shi(3) !< Mirror signs of the normal current at the low/high face.
+
+   do v=1, 3
+      slo(v) = merge(1._R8P, -1._R8P, self%pic%bc%is_absorbing(2*v-1))
+      shi(v) = merge(1._R8P, -1._R8P, self%pic%bc%is_absorbing(2*v))
+   enddo
 
    if (self%ngc > min(self%ni,self%nj,self%nk)) &
       call mpih%error_stop(msg=': esirkepov needs at least ngc interior cells per direction')
@@ -6136,8 +6273,8 @@ contains
                q(v,self%ni+g,:,:,b) = q(v,g,:,:,b)
             enddo
          else
-            q(self%physics%var_Jx,1-g,:,:,b) = -q(self%physics%var_Jx,g,:,:,b)
-            q(self%physics%var_Jx,self%ni+g,:,:,b) = -q(self%physics%var_Jx,self%ni+1-g,:,:,b)
+            q(self%physics%var_Jx,1-g,:,:,b) = slo(1)*q(self%physics%var_Jx,g,:,:,b)
+            q(self%physics%var_Jx,self%ni+g,:,:,b) = shi(1)*q(self%physics%var_Jx,self%ni+1-g,:,:,b)
          endif
          if (self%pic%bc%is_periodic(2)) then
             do v=self%physics%var_Jx, self%physics%var_Jz
@@ -6145,8 +6282,8 @@ contains
                q(v,:,self%nj+g,:,b) = q(v,:,g,:,b)
             enddo
          else
-            q(self%physics%var_Jy,:,1-g,:,b) = -q(self%physics%var_Jy,:,g,:,b)
-            q(self%physics%var_Jy,:,self%nj+g,:,b) = -q(self%physics%var_Jy,:,self%nj+1-g,:,b)
+            q(self%physics%var_Jy,:,1-g,:,b) = slo(2)*q(self%physics%var_Jy,:,g,:,b)
+            q(self%physics%var_Jy,:,self%nj+g,:,b) = shi(2)*q(self%physics%var_Jy,:,self%nj+1-g,:,b)
          endif
          if (self%pic%bc%is_periodic(3)) then
             do v=self%physics%var_Jx, self%physics%var_Jz
@@ -6154,8 +6291,8 @@ contains
                q(v,:,:,self%nk+g,b) = q(v,:,:,g,b)
             enddo
          else
-            q(self%physics%var_Jz,:,:,1-g,b) = -q(self%physics%var_Jz,:,:,g,b)
-            q(self%physics%var_Jz,:,:,self%nk+g,b) = -q(self%physics%var_Jz,:,:,self%nk+1-g,b)
+            q(self%physics%var_Jz,:,:,1-g,b) = slo(3)*q(self%physics%var_Jz,:,:,g,b)
+            q(self%physics%var_Jz,:,:,self%nk+g,b) = shi(3)*q(self%physics%var_Jz,:,:,self%nk+1-g,b)
          endif
       enddo
    enddo
