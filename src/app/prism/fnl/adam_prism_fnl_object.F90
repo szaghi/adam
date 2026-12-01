@@ -179,7 +179,7 @@ type, extends(prism_common_object) :: prism_fnl_object
       procedure, pass(self) :: initialize_process_context        !< Process-global MPI init and device binding, once.
       ! inter-realm seam ghost-fill contract (agnostic-dummy redesign)
       procedure, pass(self) :: fill_seam_from_peer_forest !< OpenACC device-direct copy of peer's GPU interior into self's GPU
-      procedure, pass(self) :: seam_ghosts_to_state       !< Copy the end_of_step seam ghosts into the stage state (#132).
+      procedure, pass(self) :: seam_ghosts_to_state_fnl   !< Copy the end_of_step seam ghosts into the stage state (#132).
          !< ghosts.
       procedure, pass(self) :: pack_seam_cells_forest     !< Pack own cells of the cross-rank seam send rows.
       procedure, pass(self) :: unpack_seam_cells_forest   !< Unpack the cross-rank seam receive rows into own ghosts.
@@ -6279,15 +6279,19 @@ contains
    call ts_begin_stage(self, s=k)
    ! the end_of_step seams (#132 rule 1, closes #116): SELAH never writes a ghost cell, so the stage state, when it is
    ! not q_gpu itself, takes the seam ghosts of q_gpu, which hold the peer state of the step's alpha fill (#113)
-   if (.not.self%ts%state_is_q(k)) call self%seam_ghosts_to_state
+   if (.not.self%ts%state_is_q(k)) call self%seam_ghosts_to_state_fnl
    call pml_begin_stage(self, k=k)
    u => self%ts%stage_state()
    call self%compute_coils_current(q_gpu=u, gamm=self%ts%stage_time(k))
    endsubroutine begin_stage_forest
 
-   subroutine seam_ghosts_to_state(self)
+   subroutine seam_ghosts_to_state_fnl(self)
    !< Copy the ghosts of `q_gpu` of the end_of_step seams into the stepper's stage state (#132 rule 1, #116): the stage
    !< reads the peer state of the last exchange (the device twin of `adam_seam_exchange%seam_ghosts_to_state`).
+   !<
+   !< Named `_fnl` because the library's public `seam_ghosts_to_state` arrives here through `use :: adam_common_library`:
+   !< a module procedure of the same name conflicts with it (F2023 14.2.2), which flang and gfortran refuse and only
+   !< nvfortran accepts (#162).
    class(prism_fnl_object), intent(inout) :: self         !< The realm.
    real(R8P), pointer                     :: u(:,:,:,:,:) !< Stage state (device).
    integer(I4P)                           :: p            !< Peer slot.
@@ -6309,7 +6313,7 @@ contains
                                        rows_gpu=maps_fnl%seam_mpi_recv_cell_gpu, q_gpu=self%q_gpu, u_gpu=u)
    enddo
    endassociate
-   endsubroutine seam_ghosts_to_state
+   endsubroutine seam_ghosts_to_state_fnl
 
    subroutine end_stage_forest(self, k, K_total, dt, realm, flux_register)
    !< Close integrator stage `k`: residuals + stage assignment in one sweep (FNL).
