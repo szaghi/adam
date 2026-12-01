@@ -234,8 +234,13 @@ def main() -> int:
         for f in found:
             print(f)
         print(f'check_time_separation --docs: {len(pages)} pages, {len(found)} finding(s)')
-        return 1 if found else 0
+        if not pages:
+            print(f'check_time_separation --docs: no page under {root / "docs"}: nothing was checked')
+        return 1 if found or not pages else 0
     files = sources(root)
+    if not files:
+        print(f'check_time_separation: no source under {root}: nothing was checked')
+        return 1
     used: set = set()
     findings = [f for p in files for f in combinations(p, used=used)]
     errors = findings + stale(EXEMPT, used) + waivers(WAIVERS)
