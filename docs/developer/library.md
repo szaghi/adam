@@ -291,10 +291,20 @@ The `[runge_kutta] scheme` names (`adam_stepper_object` constants). ADAM's own i
 [#132](https://github.com/szaghi/adam/issues/132): every application integrates with SELAH, and
 `scripts/check_time_separation.py` (CI) keeps a Runge–Kutta combination from being written again in `src/app` or
 `src/lib`: a time step times a stage coefficient or a stage-indexed element, a literal fraction or multiple of the
-time step, a direct read of the stepper's tableau, a literal SSP-RK3/RK4 stage. What remains is waived statement by
-statement, each with the issue that removes it ([#134](https://github.com/szaghi/adam/issues/134)): PRISM's PIC particles,
-PML auxiliary fields and charge-conserving current ([SELAH#4](https://github.com/szaghi/SELAH/issues/4)), FLUME's sink
-kick and positivity limiter ([SELAH#5](https://github.com/szaghi/SELAH/issues/5)), PRISM's t0 centring drift (kept).
+time step, a direct read of the stepper's tableau, a literal SSP-RK3/RK4 stage. The check has no waiver since
+[#134](https://github.com/szaghi/adam/issues/134): every update rule is SELAH's (PRISM's PIC particles, PML auxiliary
+fields and charge-conserving current since [SELAH#4](https://github.com/szaghi/SELAH/issues/4), FLUME's sink kick and
+limiter stage since [SELAH#5](https://github.com/szaghi/SELAH/issues/5)), and a non-empty `WAIVERS` table fails it. A
+statement that matches a pattern without being time integration is an **exemption** (`EXEMPT`), by file and pattern,
+with its reason; an exemption that no longer matches a statement of its file is stale and fails the check too. The
+four:
+
+| File | Statement | Why it is not time integration |
+|---|---|---|
+| `adam_prism_cpu_object.F90` | `q_minus/q_plus = x -+ 0.5 dt v` (the particle positions) | the PIC t0 centring drift: builds J(t0) from the initial particles, advances no state |
+| `adam_prism_fnl_pic_conserving_object.F90` | `q_minus/q_plus = x -+ 0.5 dt v` | the same drift on the device |
+| `adam_flume_cpu_positivity_kernels_agnostic.INC` | `g . (rho u + 0.5 dt rho g)` | the limiter's gravity work over the stage's forward-Euler step (`stage_euler_fraction`): the exact work of a constant-g kick, not a split |
+| `adam_flume_fnl_positivity_kernels_agnostic.INC` | the same | the same on the device |
 
 | Constant | Scheme | Stages | Order |
 |----------|--------|--------|-------|
