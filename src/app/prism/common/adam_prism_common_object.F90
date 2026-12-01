@@ -1194,7 +1194,7 @@ contains
    close(iu)
    endsubroutine initialize_single_particle_output
 
-   subroutine write_single_particle_output(filename, time, q_pic, pic_fields, particle_number)
+   subroutine write_single_particle_output(filename, time, q_pic, pic_fields, particle_number, absorbed)
    !< Append the single-particle trajectory/state sample. The particle lives on one rank (the owner of its block): the
    !< sample is reduced over the ranks and rank 0 writes it. Collective.
    implicit none
@@ -1204,6 +1204,7 @@ contains
    real(R8P),        intent(in) :: pic_fields(1:,1:)
    real(R8P),        intent(in) :: time
    integer(I4P),     intent(in) :: particle_number !< Particles owned by this rank.
+   integer(I4P), optional, intent(in) :: absorbed  !< Particles absorbed by the faces (absorbing PEC closure).
    integer(I4P)                 :: iu, ios, l, j
    real(R8P)                    :: force_E(3)
    real(R8P)                    :: force_vxB(3)
@@ -1213,6 +1214,10 @@ contains
    sample = 0._R8P
    if (particle_number > 0_I4P) sample = [q_pic(1:8,1), pic_fields(1:6,1), 1._R8P]
    call MPI_ALLREDUCE(sample, sample_all, 15, MPI_REAL8, MPI_SUM, MPI_COMM_WORLD, mpih%error)
+   ! zero owners after the particle was absorbed by a face (absorbed > 0): no more samples
+   if (nint(sample_all(15)) == 0 .and. present(absorbed)) then
+      if (absorbed > 0_I4P) return
+   endif
    if (nint(sample_all(15)) /= 1) call mpih%error_stop(msg=': single particle owned by '// &
                                                            trim(str(nint(sample_all(15)),.true.))//' ranks')
    if (mpih%myrank /= 0_I4P) return

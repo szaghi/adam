@@ -12,7 +12,7 @@ use :: adam_mpih_global,  only : mpih
 use :: mpi
 ! PRISM modules
 use :: adam_prism_parameters
-use :: adam_prism_pic_bc_object, only : prism_pic_bc_object
+use :: adam_prism_pic_bc_object, only : prism_pic_bc_object, pic_periodic_axes
 use :: adam_prism_physics_object, only : prism_physics_object, is_adim_model
 ! third party modules
 use :: finer, only : file_ini
@@ -23,6 +23,7 @@ private
 public :: INI_SECTION_NAME
 public :: prism_pic_object
 public :: compaction_moves
+public :: analytic_centers
 !public :: particle_weighting_interface
 !public :: current_weighting_interface
 !public :: field_weighting_interface
@@ -197,6 +198,10 @@ contains
    procedure, pass(self) :: distribute_particles          !< Keep the injected particles owned by this rank.
    procedure, pass(self) :: exchange_particles            !< Hand departing particles to their owner ranks.
    procedure, pass(self) :: migrate_particles             !< Migrate particles between ranks (host arrays).
+   procedure, pass(self) :: absorbing_closure_supported   !< The deposit supports the absorbing (PEC) particle closure.
+   procedure, pass(self) :: shape_order                   !< B-spline order of the particle shape (-1 if not a B-spline).
+   procedure, pass(self) :: removal_depth                 !< Depth beyond an absorbing face of an empty base shape.
+   procedure, pass(self) :: remove_absorbed               !< Remove the particles absorbed by the faces (end of a step).
    procedure, pass(self) :: set_gaussian_support_cells    !< Automatic Gaussian support radius on the final grid.
    procedure, pass(self) :: stencil_radius_cells          !< Max cells reached by deposit/gather stencils beyond the particle cell.
    procedure, pass(self) :: CIC_charge_weighting          !< Cloud-in-Cell weighting of particle quantities to the grid.
@@ -624,7 +629,15 @@ contains
    print '(A)', mpih%myrankstr//'prism_pic_object%initialize start'
 
    call self%load_from_file(file_parameters=file_parameters)
-   call self%bc%initialize(grid=grid)
+   ! the absorbing closure of the PEC faces runs on the line solves of the matched current: not with periodic faces, whose
+   ! matched current is built on the trajectory boxes (there the PEC faces keep the legacy closure)
+   call self%bc%initialize(grid=grid, absorb=self%absorbing_closure_supported() .and. &
+                                            .not.any(pic_periodic_axes(grid%bc_type)))
+   if (self%bc%any_absorbing()) then
+      if (self%shape_order() + 2_I4P > 2_I4P*grid%ngc) &
+         call mpih%error_stop(msg=': the absorbing PEC closure locates a particle in the boundary ghosts until its shape '// &
+                                  'has left the domain: ngc >= (shape order)/2 + 1 is needed (ngc '//trim(str(grid%ngc,.true.))//')')
+   endif
    call self%set_particle_number(emin=grid%domain_emin, emax=grid%domain_emax, physics=physics)
    ! the automatic Gaussian support depends on the final cell size: set_gaussian_support_cells, after the uniform refinement
 
@@ -1220,8 +1233,12 @@ contains
    integer(I4P)                                  :: n, b               !< Counters
    integer(I4P)                                  :: i_p, j_p, k_p      !< Particle grid indices
    integer(I4P)                                  :: m                  !< Halo margin in cells.
+   real(R8P)                                     :: x_own(3)           !< Position clamped inside along absorbing faces.
+   logical                                       :: absorbing          !< Some face absorbs.
+   integer(I4P)                                  :: d                  !< Counter.
 
    owned_only_ = .false. ; if (present(owned_only)) owned_only_ = owned_only
+   absorbing = self%bc%any_absorbing()
    associate(blocks_number=>field%blocks_number, ni=>grid%ni, nj=>grid%nj,                                   &
             nk=>grid%nk, ngc=>grid%ngc, dx => field%dxyz(1,:), dy => field%dxyz(2,:), dz => field%dxyz(3,:), &
             np => self%particle_number, emin => field%emin, neighbour_list => self%neighbour_list)
@@ -1241,13 +1258,31 @@ contains
    do n = 1, np
       ! a particle owned by no block must not keep a stale index
       neighbour_list(:,n) = 0_I4P
+      ! beyond an absorbing face (shape partly inside, not yet removed) a particle is owned by the block on that face (the
+      ! position clamped inside) and located at its true cell, in the boundary ghosts: its deposits there are dropped
+      ! (the part gone to ground), its gathers read zero filtered fields there
+      x_own = q_pic(1:3,n)
+      if (absorbing) then
+         do d=1, 3
+            if (self%bc%is_absorbing(2*d-1)) x_own(d) = max(x_own(d), self%bc%domain_emin(d) + 0.5_R8P*field%dxyz(d,1))
+            if (self%bc%is_absorbing(2*d  )) x_own(d) = min(x_own(d), self%bc%domain_emax(d) - 0.5_R8P*field%dxyz(d,1))
+         enddo
+      endif
       do b = 1, blocks_number
-         i_p = ceiling((q_pic(1,n) - emin(1,b)) / dx(b))
-         j_p = ceiling((q_pic(2,n) - emin(2,b)) / dy(b))
-         k_p = ceiling((q_pic(3,n) - emin(3,b)) / dz(b))
+         i_p = ceiling((x_own(1) - emin(1,b)) / dx(b))
+         j_p = ceiling((x_own(2) - emin(2,b)) / dy(b))
+         k_p = ceiling((x_own(3) - emin(3,b)) / dz(b))
          if (i_p >= 1_I4P .and. i_p <= ni .and. &
              j_p >= 1_I4P .and. j_p <= nj .and. &
              k_p >= 1_I4P .and. k_p <= nk) then
+            if (absorbing) then
+               i_p = ceiling((q_pic(1,n) - emin(1,b)) / dx(b))
+               j_p = ceiling((q_pic(2,n) - emin(2,b)) / dy(b))
+               k_p = ceiling((q_pic(3,n) - emin(3,b)) / dz(b))
+               if (min(i_p, j_p, k_p) < 1_I4P-ngc .or. i_p > ni+ngc .or. j_p > nj+ngc .or. k_p > nk+ngc) &
+                  call mpih%error_stop(msg=': PIC particle '//trim(str(n,.true.))//' is beyond an absorbing face by more '// &
+                                           'than the ghost cells before its removal')
+            endif
             neighbour_list(:,n) = [b, i_p, j_p, k_p]
             exit
          endif
@@ -1255,7 +1290,7 @@ contains
       if (neighbour_list(1,n) /= 0_I4P .or. owned_only_) cycle
       if (self%bc%is_outside(q_pic(1:3,n))) &
          call mpih%error_stop(msg=': PIC particle '//trim(str(n,.true.))//' is outside the domain across a face without '// &
-                                  'particle closure (only periodic is implemented)')
+                                  'particle closure (periodic and absorbing PEC are implemented)')
       do b = 1, blocks_number
          i_p = ceiling((q_pic(1,n) - emin(1,b)) / dx(b))
          j_p = ceiling((q_pic(2,n) - emin(2,b)) / dy(b))
@@ -1282,6 +1317,79 @@ contains
 
    m = max(0_I4P, ngc - self%stencil_radius_cells() - 1_I4P)
    endfunction halo_margin_cells
+
+   pure function absorbing_closure_supported(self) result(supported)
+   !< The deposit supports the absorbing PEC closure: a conserving current with a matched solver (totorica,
+   !< esirkepov_Q6/Q8/Q10; not Q5, whose base lives on the dual nodes), a B-spline particle shape, no tail cleanup.
+   class(prism_pic_object), intent(in) :: self      !< PIC object.
+   logical                             :: supported !< Absorbing closure supported.
+
+   supported = trim(self%current_weighting_model) == CONSERVING_CURRENT_WEIGHTING_MODEL .and. self%matched_current() &
+               .and. self%esirkepov_q /= 5_I4P .and. (.not.self%esirkepov_tail_cleanup) .and. self%shape_order() >= 0_I4P
+   endfunction absorbing_closure_supported
+
+   pure function shape_order(self) result(order)
+   !< B-spline order of the particle shape (NGP 0 ... sextic 6), -1 for the other shapes (Gaussian).
+   class(prism_pic_object), intent(in) :: self  !< PIC object.
+   integer(I4P)                        :: order !< B-spline order.
+
+   select case(trim(self%particle_weighting_model))
+   case('NGP')     ; order = 0_I4P
+   case('CIC')     ; order = 1_I4P
+   case('TSC')     ; order = 2_I4P
+   case('cubic')   ; order = 3_I4P
+   case('quartic') ; order = 4_I4P
+   case('quintic') ; order = 5_I4P
+   case('sextic')  ; order = 6_I4P
+   case default    ; order = -1_I4P
+   endselect
+   endfunction shape_order
+
+   pure function removal_depth(self, dxyz) result(depth)
+   !< Depth beyond an absorbing face at which a B-spline base shape of order o leaves no weight on the interior nodes: the
+   !< support half width (o+1)/2 cells minus the half cell from the face to the last interior node, o/2 cells.
+   class(prism_pic_object), intent(in) :: self     !< PIC object.
+   real(R8P),               intent(in) :: dxyz(3)  !< Cell sizes.
+   real(R8P)                           :: depth(3) !< Depth along each axis.
+
+   depth = 0.5_R8P*real(self%shape_order(), R8P)*dxyz
+   endfunction removal_depth
+
+   subroutine remove_absorbed(self, q_pic, dxyz)
+   !< Remove the particles whose base shape is entirely beyond an absorbing face (end of a step, after the end-of-step
+   !< deposit, before the migration): their charge is added to the absorbed charge, the slots compacted as the migration
+   !< does. The caller locates the particles again.
+   class(prism_pic_object), intent(inout) :: self         !< PIC object.
+   real(R8P),               intent(inout) :: q_pic(1:,1:) !< PIC variables.
+   real(R8P),               intent(in)    :: dxyz(3)      !< Cell sizes.
+   integer(I4P), allocatable              :: departed(:)  !< Indexes of the absorbed particles.
+   integer(I4P), allocatable              :: moves(:,:)   !< Compaction moves [from/to, move].
+   real(R8P)                              :: depth(3)     !< Removal depth.
+   integer(I4P)                           :: n, n_abs, n_moves
+
+   if (.not.self%bc%any_absorbing()) return
+   depth = self%removal_depth(dxyz)
+   n_abs = 0_I4P
+   do n=1, self%particle_number
+      if (self%bc%is_absorbed(q_pic(1:3,n), depth)) n_abs = n_abs + 1_I4P
+   enddo
+   if (n_abs == 0_I4P) return
+   allocate(departed(n_abs))
+   n_abs = 0_I4P
+   do n=1, self%particle_number
+      if (.not.self%bc%is_absorbed(q_pic(1:3,n), depth)) cycle
+      n_abs = n_abs + 1_I4P
+      departed(n_abs) = n
+      self%bc%absorbed_charge = self%bc%absorbed_charge + q_pic(7,n)
+   enddo
+   self%bc%absorbed_number = self%bc%absorbed_number + n_abs
+   call compaction_moves(particle_number=self%particle_number, departed=departed, moves=moves, n_moves=n_moves)
+   do n=1, n_moves
+      q_pic(:,moves(2,n)) = q_pic(:,moves(1,n))
+   enddo
+   q_pic(:,self%particle_number-n_abs+1:self%particle_number) = 0._R8P
+   self%particle_number = self%particle_number - n_abs
+   endsubroutine remove_absorbed
 
    subroutine distribute_particles(self, field, grid, q_pic)
    !< Keep only the particles owned by the local blocks: the injection fills the whole set on every rank (same sequence),
@@ -1592,6 +1700,7 @@ contains
    real(R8P)                              :: wx, wy, wz, weight
    integer(I4P)                           :: i_lo, j_lo, k_lo
    real(R8P)                              :: wx_closed(7), wy_closed(7), wz_closed(7)
+   logical                                :: in_bounds !< The stencil is within the cell-center arrays.
    real(R8P)                              :: charge_density
    logical                                :: closed
 
@@ -1626,12 +1735,20 @@ contains
       ! Unfiltered shapes: close each 1D stencil to sum exactly 1 (bspline_closed_weights); the Esirkepov current is built
       ! from the same closed weights, so rho and the current stay consistent.
       closed = .not.self%filter_deposition
-      if (closed) then
-         closed = i_min >= lbound(x_cell,1) .and. i_max <= ubound(x_cell,1) .and. &
+      in_bounds = i_min >= lbound(x_cell,1) .and. i_max <= ubound(x_cell,1) .and. &
                   j_min >= lbound(y_cell,1) .and. j_max <= ubound(y_cell,1) .and. &
                   k_min >= lbound(z_cell,1) .and. k_max <= ubound(z_cell,1)
-      endif
-      if (closed) then
+      if (closed .and. (.not.in_bounds) .and. self%bc%any_absorbing()) then
+         ! a particle beyond an absorbing face: its stencil may pass the ghost cells, whose part is dropped below; the
+         ! closed weights on the analytic centers of the whole stencil, as the Esirkepov current builds them
+         i_lo = i_min ; j_lo = j_min ; k_lo = k_min
+         call bspline_closed_weights(order=order,x_p=q_pic(1,n),x_cell=analytic_centers(x_cell(1,b_p),dx,i_min,i_max), &
+                                     dx=dx,w=wx_closed(1:i_max-i_min+1))
+         call bspline_closed_weights(order=order,x_p=q_pic(2,n),x_cell=analytic_centers(y_cell(1,b_p),dy,j_min,j_max), &
+                                     dx=dy,w=wy_closed(1:j_max-j_min+1))
+         call bspline_closed_weights(order=order,x_p=q_pic(3,n),x_cell=analytic_centers(z_cell(1,b_p),dz,k_min,k_max), &
+                                     dx=dz,w=wz_closed(1:k_max-k_min+1))
+      elseif (closed .and. in_bounds) then
          i_lo = i_min ; j_lo = j_min ; k_lo = k_min
          call bspline_closed_weights(order=order,x_p=q_pic(1,n),x_cell=x_cell(i_min:i_max,b_p),dx=dx, &
                                      w=wx_closed(1:i_max-i_min+1))
@@ -1639,6 +1756,8 @@ contains
                                      w=wy_closed(1:j_max-j_min+1))
          call bspline_closed_weights(order=order,x_p=q_pic(3,n),x_cell=z_cell(k_min:k_max,b_p),dx=dz, &
                                      w=wz_closed(1:k_max-k_min+1))
+      else
+         closed = .false.
       endif
 
       i_min = max(i_min, lbound(q,dim=2)) ; i_max = min(i_max, ubound(q,dim=2))
@@ -2556,8 +2675,9 @@ contains
    !<   totorica, esirkepov_Q<N>: rho = P S rho^P (no binomial filter), gather P^T on the fields, then the unfiltered base
    !<                            shape, on the dual nodes x_c+dx/2 for the odd esirkepov_Q<N> (the particle seen at x-dx/2).
    !< P^T is applied block by block with the zero extension of deposit_pic_modified_charge, circular along a periodic axis
-   !< (whose filtered ghosts are then the periodic images): single block, single rank (the multi-block conserving path is
-   !< FNL only).
+   !< (whose filtered ghosts are then the periodic images), odd mirror across an absorbing PEC face (the transpose of the
+   !< odd closure of the charge deposit there; the filtered ghosts beyond it stay zero: a particle beyond the face gathers
+   !< only with its interior nodes): single block, single rank (the multi-block conserving path is FNL only).
    implicit none
    class(prism_pic_object), intent(inout) :: self
    type(field_object),      intent(inout) :: field
@@ -2593,18 +2713,22 @@ contains
          do axis=1, 3
             do f=1, self%gather_nf
                call transposed_filter_axis(input=a, output=z, axis=axis, p=self%gather_pass(:,f), radius=3_I4P, &
-                                           periodic=self%bc%is_periodic(axis))
+                                           periodic=self%bc%is_periodic(axis), odd_lo=self%bc%is_absorbing(2*axis-1), &
+                                           odd_hi=self%bc%is_absorbing(2*axis))
                call move_alloc(z, t) ; call move_alloc(a, z) ; call move_alloc(t, a)
             enddo
          enddo
          call move_alloc(a, t) ; call move_alloc(z, a) ; call move_alloc(t, z)
       else
          call transposed_filter_axis(input=a, output=z, axis=1_I4P, p=self%gather_p, radius=self%gather_radius, &
-                                     periodic=self%bc%is_periodic(1))
+                                     periodic=self%bc%is_periodic(1), odd_lo=self%bc%is_absorbing(1), &
+                                     odd_hi=self%bc%is_absorbing(2))
          call transposed_filter_axis(input=z, output=a, axis=2_I4P, p=self%gather_p, radius=self%gather_radius, &
-                                     periodic=self%bc%is_periodic(2))
+                                     periodic=self%bc%is_periodic(2), odd_lo=self%bc%is_absorbing(3), &
+                                     odd_hi=self%bc%is_absorbing(4))
          call transposed_filter_axis(input=a, output=z, axis=3_I4P, p=self%gather_p, radius=self%gather_radius, &
-                                     periodic=self%bc%is_periodic(3))
+                                     periodic=self%bc%is_periodic(3), odd_lo=self%bc%is_absorbing(5), &
+                                     odd_hi=self%bc%is_absorbing(6))
       endif
       q_filtered(1:6,1:ni,1:nj,1:nk,b) = z
       ! periodic axes: the ghosts are the periodic images (a particle beyond the face gathers them), axis by axis so that
@@ -2642,9 +2766,10 @@ contains
    endif
    endsubroutine coherent_field_weighting
 
-   pure subroutine transposed_filter_axis(input, output, axis, p, radius, periodic)
+   pure subroutine transposed_filter_axis(input, output, axis, p, radius, periodic, odd_lo, odd_hi)
    !< Transpose of the P filter along one axis of a block interior, zero extension (circular along a periodic axis, single
-   !< block): output_m = sum_s p(s) input_{m-s} (P^T, equal to P for the symmetric kernels).
+   !< block; odd mirror across an absorbing face, odd_lo/odd_hi): output_m = sum_s p(s) input_{m-s} (P^T, equal to P for the
+   !< symmetric kernels). The odd mirror is its own transpose (P_m(i,j) = p(i-j) - p(i+j-1) is symmetric).
    implicit none
    real(R8P),    intent(in)  :: input(1:,1:,1:,1:) !< Fields (6, ni, nj, nk).
    real(R8P),    intent(out) :: output(1:,1:,1:,1:) !< Filtered fields.
@@ -2652,7 +2777,9 @@ contains
    real(R8P),    intent(in)  :: p(-7:7)            !< P kernel.
    integer(I4P), intent(in)  :: radius             !< Taps of P.
    logical,      intent(in)  :: periodic           !< Periodic axis.
-   integer(I4P)              :: i, j, k, s, ii, jj, kk, n
+   logical,      intent(in)  :: odd_lo, odd_hi     !< Odd mirror closure at the low/high end (absorbing face).
+   integer(I4P)              :: i, j, k, s, ii, jj, kk, n, m
+   real(R8P)                 :: sgn
 
    n = size(input,axis+1)
    output = 0._R8P
@@ -2661,19 +2788,44 @@ contains
          do i=1,size(input,2)
             do s=-radius,radius
                ii=i ; jj=j ; kk=k
+               sgn = 1._R8P
                select case(axis)
-               case(1) ; ii=i-s ; if (periodic) ii = modulo(ii-1,n)+1
-               case(2) ; jj=j-s ; if (periodic) jj = modulo(jj-1,n)+1
-               case(3) ; kk=k-s ; if (periodic) kk = modulo(kk-1,n)+1
+               case(1) ; ii=i-s ; if (periodic) ii = modulo(ii-1,n)+1 ; m = ii
+               case(2) ; jj=j-s ; if (periodic) jj = modulo(jj-1,n)+1 ; m = jj
+               case(3) ; kk=k-s ; if (periodic) kk = modulo(kk-1,n)+1 ; m = kk
+               endselect
+               ! odd mirror of the centers across the face: m <-> 1-m (low), m <-> 2n+1-m (high)
+               if (m < 1 .and. odd_lo) then
+                  m = 1 - m ; sgn = -1._R8P
+               elseif (m > n .and. odd_hi) then
+                  m = 2*n + 1 - m ; sgn = -1._R8P
+               endif
+               select case(axis)
+               case(1) ; ii = m
+               case(2) ; jj = m
+               case(3) ; kk = m
                endselect
                if (ii<1 .or. ii>size(input,2) .or. jj<1 .or. jj>size(input,3) .or. &
                    kk<1 .or. kk>size(input,4)) cycle
-               output(:,i,j,k) = output(:,i,j,k) + p(s)*input(:,ii,jj,kk)
+               output(:,i,j,k) = output(:,i,j,k) + sgn*p(s)*input(:,ii,jj,kk)
             enddo
          enddo
       enddo
    enddo
    endsubroutine transposed_filter_axis
+
+   pure function analytic_centers(x_first, dx, i_min, i_max) result(xc)
+   !< Cell centers i_min..i_max of a uniform axis whose cell 1 is centered at x_first (beyond the cell-center arrays).
+   real(R8P),    intent(in) :: x_first      !< Center of cell 1.
+   real(R8P),    intent(in) :: dx           !< Cell size.
+   integer(I4P), intent(in) :: i_min, i_max !< Cells.
+   real(R8P)                :: xc(i_max-i_min+1)
+   integer(I4P)             :: i
+
+   do i=i_min, i_max
+      xc(i-i_min+1) = x_first + real(i-1_I4P, R8P)*dx
+   enddo
+   endfunction analytic_centers
 
    pure subroutine set_bspline_stencil(order, x_p, x_c, i_p, i_min, i_max)
    !< Compute the one-dimensional B-spline stencil.
