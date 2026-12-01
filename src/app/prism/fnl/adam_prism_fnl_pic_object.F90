@@ -49,6 +49,7 @@ type :: prism_fnl_pic_object
    logical               :: filter_deposition = .false.      !< Apply binomial filtering to particle weighting.
    integer(I4P)          :: stencil_radius = 0_I4P           !< Max cells reached by deposit/gather stencils (multi-block check).
    logical               :: is_periodic(3) = .false.         !< Periodic particle closure along each axis (host pic%bc).
+   logical               :: is_absorbing(6) = .false.        !< Absorbing particle closure of each face (host pic%bc).
    real(R8P)             :: domain_emin(3) = 0.0_R8P         !< Domain minimum coordinates (host pic%bc).
    real(R8P)             :: domain_emax(3) = 0.0_R8P         !< Domain maximum coordinates (host pic%bc).
    real(R8P)             :: domain_length(3) = 0.0_R8P       !< Domain lengths (host pic%bc).
@@ -70,6 +71,7 @@ contains
    procedure, pass(self) :: migrate_particles_dev
    procedure, pass(self) :: particle_cartesian_grid_index_dev_impl
    procedure, pass(self) :: wrap_periodic_positions_dev
+   procedure, pass(self) :: remove_absorbed_dev
    procedure, pass(self) :: NGP_charge_weighting_dev
    procedure, pass(self) :: CIC_charge_weighting_dev
    procedure, pass(self) :: TSC_charge_weighting_dev
@@ -322,6 +324,7 @@ contains
    self%filter_deposition = pic%filter_deposition
    self%stencil_radius    = pic%stencil_radius_cells()
    self%is_periodic       = pic%bc%is_periodic
+   self%is_absorbing      = pic%bc%is_absorbing
    self%domain_emin       = pic%bc%domain_emin
    self%domain_emax       = pic%bc%domain_emax
    self%domain_length     = pic%bc%domain_length
@@ -594,6 +597,9 @@ contains
    real(R8P)                                  :: emin_x, emin_y, emin_z !< Block minimum coordinates.
    real(R8P)                                  :: dmin_x, dmin_y, dmin_z, dmax_x, dmax_y, dmax_z !< Domain bounds.
    logical                                    :: per_x, per_y, per_z !< Periodic particle closure along each axis.
+   logical                                    :: abs_xl, abs_xh, abs_yl, abs_yh, abs_zl, abs_zh, absorbing !< Absorbing faces.
+   real(R8P)                                  :: xo, yo, zo        !< Position clamped inside along the absorbing faces.
+   integer(I4P)                               :: deep              !< Particles beyond an absorbing face deeper than ngc.
    real(R8P), pointer                        :: x_cell_gpu(:,:)   !< Cells x coordinates on GPU.
    real(R8P), pointer                        :: y_cell_gpu(:,:)   !< Cells y coordinates on GPU.
    real(R8P), pointer                        :: z_cell_gpu(:,:)   !< Cells z coordinates on GPU.
@@ -624,6 +630,10 @@ contains
    dmin_x = grid%domain_emin(1) ; dmin_y = grid%domain_emin(2) ; dmin_z = grid%domain_emin(3)
    dmax_x = grid%domain_emax(1) ; dmax_y = grid%domain_emax(2) ; dmax_z = grid%domain_emax(3)
    per_x = self%is_periodic(1) ; per_y = self%is_periodic(2) ; per_z = self%is_periodic(3)
+   abs_xl = self%is_absorbing(1) ; abs_xh = self%is_absorbing(2) ; abs_yl = self%is_absorbing(3)
+   abs_yh = self%is_absorbing(4) ; abs_zl = self%is_absorbing(5) ; abs_zh = self%is_absorbing(6)
+   absorbing = any(self%is_absorbing)
+   deep = 0_I4P
    blocks_number = field_fnl%blocks_number
    x_cell_gpu => field_fnl%x_cell_gpu
    y_cell_gpu => field_fnl%y_cell_gpu
@@ -635,11 +645,11 @@ contains
    lost = 0_I4P
    np = self%particle_number
    !$acc parallel loop independent DEVICEVAR(q_pic_gpu, x_cell_gpu, y_cell_gpu, z_cell_gpu, dxyz_gpu, neighbour_list_gpu)&
-   !$acc& private(x_p, y_p, z_p, dx, dy, dz, emin_x, emin_y, emin_z, i_p, j_p, k_p, block_p, mm) &
-   !$acc& reduction(+:lost,outside)
+   !$acc& private(x_p, y_p, z_p, dx, dy, dz, emin_x, emin_y, emin_z, i_p, j_p, k_p, block_p, mm, xo, yo, zo) &
+   !$acc& reduction(+:lost,outside,deep)
    !$omp OMPLOOP DEVICEPTR(q_pic_gpu, x_cell_gpu, y_cell_gpu, z_cell_gpu, dxyz_gpu, neighbour_list_gpu) &
-   !$omp& private(x_p, y_p, z_p, dx, dy, dz, emin_x, emin_y, emin_z, i_p, j_p, k_p, block_p, mm) &
-   !$omp& reduction(+:lost,outside)
+   !$omp& private(x_p, y_p, z_p, dx, dy, dz, emin_x, emin_y, emin_z, i_p, j_p, k_p, block_p, mm, xo, yo, zo) &
+   !$omp& reduction(+:lost,outside,deep)
    do n = 1, np
       x_p = q_pic_gpu(n,1)
       y_p = q_pic_gpu(n,2)
@@ -669,13 +679,31 @@ contains
             emin_x = x_cell_gpu(b,1+ngc) - 0.5_R8P * dx
             emin_y = y_cell_gpu(b,1+ngc) - 0.5_R8P * dy
             emin_z = z_cell_gpu(b,1+ngc) - 0.5_R8P * dz
-            i_p = ceiling((x_p - emin_x) / dx, kind=I4P)
-            j_p = ceiling((y_p - emin_y) / dy, kind=I4P)
-            k_p = ceiling((z_p - emin_z) / dz, kind=I4P)
+            ! CPU twin: beyond an absorbing face a particle is owned by the block on that face (position clamped inside)
+            ! and located at its true cell, in the boundary ghosts
+            xo = x_p ; yo = y_p ; zo = z_p
+            if (absorbing .and. pass == 1) then
+               if (abs_xl) xo = max(xo, dmin_x + 0.5_R8P*dx)
+               if (abs_xh) xo = min(xo, dmax_x - 0.5_R8P*dx)
+               if (abs_yl) yo = max(yo, dmin_y + 0.5_R8P*dy)
+               if (abs_yh) yo = min(yo, dmax_y - 0.5_R8P*dy)
+               if (abs_zl) zo = max(zo, dmin_z + 0.5_R8P*dz)
+               if (abs_zh) zo = min(zo, dmax_z - 0.5_R8P*dz)
+            endif
+            i_p = ceiling((xo - emin_x) / dx, kind=I4P)
+            j_p = ceiling((yo - emin_y) / dy, kind=I4P)
+            k_p = ceiling((zo - emin_z) / dz, kind=I4P)
             if (i_p >= 1_I4P-mm .and. i_p <= ni+mm .and. &
                 j_p >= 1_I4P-mm .and. j_p <= nj+mm .and. &
                 k_p >= 1_I4P-mm .and. k_p <= nk+mm) then
                block_p = b
+               if (absorbing .and. pass == 1) then
+                  i_p = ceiling((x_p - emin_x) / dx, kind=I4P)
+                  j_p = ceiling((y_p - emin_y) / dy, kind=I4P)
+                  k_p = ceiling((z_p - emin_z) / dz, kind=I4P)
+                  if (min(i_p, j_p, k_p) < 1_I4P-ngc .or. i_p > ni+ngc .or. j_p > nj+ngc .or. k_p > nk+ngc) &
+                     deep = deep + 1_I4P
+               endif
                exit
             endif
          enddo
@@ -699,7 +727,52 @@ contains
                                                      'implemented)')
    if (lost > 0_I4P) call mpih%error_stop(msg=': '//trim(str(lost,.true.))//' PIC particle(s) moved beyond the '// &
                                                   'ghost halo of their rank within a time step')
+   if (deep > 0_I4P) call mpih%error_stop(msg=': '//trim(str(deep,.true.))//' PIC particle(s) beyond an absorbing '// &
+                                                  'face by more than the ghost cells before their removal')
    endsubroutine particle_cartesian_grid_index_dev_impl
+
+   subroutine remove_absorbed_dev(self, pic, q_pic, field_fnl, field, grid)
+   !< Remove the particles whose base shape is entirely beyond an absorbing face (end of a step, after the end-of-step
+   !< deposit, before the migration). CPU twin: prism_pic_object%remove_absorbed, which does the removal here too: a
+   !< device count first (no copy on the steps without absorption), then the particles go through the host and back.
+   class(prism_fnl_pic_object), intent(inout)         :: self         !< PIC object on device.
+   type(prism_pic_object),      intent(inout)         :: pic          !< PIC object on host.
+   real(R8P),                   intent(inout), target :: q_pic(1:,1:) !< PIC variables on host (scratch of the removal).
+   type(field_fnl_object),      intent(in)            :: field_fnl    !< Device field helper.
+   type(field_object),          intent(in)            :: field        !< Host field helper.
+   type(grid_object),           intent(in)            :: grid         !< Host grid helper.
+   real(R8P), pointer                                 :: q_pic_gpu(:,:)
+   real(R8P)                                          :: depth(3), dl1, dl2, dl3, dh1, dh2, dh3
+   logical                                            :: al1, al2, al3, ah1, ah2, ah3
+   integer(I4P)                                       :: n, np, absorbed
+
+   if (.not.any(self%is_absorbing)) return
+   if (self%particle_number == 0_I4P) return
+   q_pic_gpu => self%q_pic_gpu
+   np = self%particle_number
+   depth = pic%removal_depth(field%dxyz(:,1))
+   dl1 = pic%bc%domain_emin(1) - depth(1) ; dh1 = pic%bc%domain_emax(1) + depth(1)
+   dl2 = pic%bc%domain_emin(2) - depth(2) ; dh2 = pic%bc%domain_emax(2) + depth(2)
+   dl3 = pic%bc%domain_emin(3) - depth(3) ; dh3 = pic%bc%domain_emax(3) + depth(3)
+   al1 = self%is_absorbing(1) ; ah1 = self%is_absorbing(2) ; al2 = self%is_absorbing(3)
+   ah2 = self%is_absorbing(4) ; al3 = self%is_absorbing(5) ; ah3 = self%is_absorbing(6)
+   absorbed = 0_I4P
+   !$acc parallel loop independent DEVICEVAR(q_pic_gpu) firstprivate(dl1,dl2,dl3,dh1,dh2,dh3,al1,al2,al3,ah1,ah2,ah3) &
+   !$acc& reduction(+:absorbed)
+   !$omp OMPLOOP DEVICEPTR(q_pic_gpu) firstprivate(dl1,dl2,dl3,dh1,dh2,dh3,al1,al2,al3,ah1,ah2,ah3) reduction(+:absorbed)
+   do n=1, np
+      if ((al1 .and. q_pic_gpu(n,1) <= dl1) .or. (ah1 .and. q_pic_gpu(n,1) >= dh1) .or. &
+          (al2 .and. q_pic_gpu(n,2) <= dl2) .or. (ah2 .and. q_pic_gpu(n,2) >= dh2) .or. &
+          (al3 .and. q_pic_gpu(n,3) <= dl3) .or. (ah3 .and. q_pic_gpu(n,3) >= dh3)) absorbed = absorbed + 1_I4P
+   enddo
+   if (absorbed == 0_I4P) return
+   call self%copy_q_pic_gpu_cpu(q_pic=q_pic)
+   pic%particle_number = np
+   call pic%remove_absorbed(q_pic=q_pic, dxyz=field%dxyz(:,1))
+   call dev_memcpy_to_device(bb=self%db2_q_pic, tb=self%hb2_q_pic, dst=self%q_pic_gpu, src=q_pic, buf=self%buf_q_pic_R8P)
+   self%particle_number = pic%particle_number
+   call self%particle_cartesian_grid_index_dev(field_fnl=field_fnl, field=field, grid=grid, q_pic_gpu=self%q_pic_gpu)
+   endsubroutine remove_absorbed_dev
 
    subroutine wrap_periodic_positions_dev(self)
    !< Bring the particles that crossed a periodic face back in the domain (emin, emax], by one domain length. Particles
@@ -1107,6 +1180,7 @@ contains
    real(R8P)                                  :: xcx(7), xcy(7), xcz(7), wx7(7), wy7(7), wz7(7), pu_error
    integer(I4P)                               :: m, i_lo, j_lo, k_lo
    logical                                    :: closed
+   logical                                    :: absorbing !< Some face absorbs (stencils may pass the ghosts).
    real(R8P),    pointer                      :: x_cell_gpu(:,:), y_cell_gpu(:,:), z_cell_gpu(:,:), dxyz_gpu(:,:)
    integer(I4P), pointer                      :: neighbour_list_gpu(:,:)
 
@@ -1132,6 +1206,7 @@ contains
       enddo
    enddo
 
+   absorbing = any(self%is_absorbing)
    !$acc parallel loop independent DEVICEVAR(q_gpu, q_pic_gpu, x_cell_gpu, y_cell_gpu, z_cell_gpu, dxyz_gpu, neighbour_list_gpu)&
    !$acc& private(block_p, i_p, j_p, k_p, i_min, i_max, j_min, j_max, k_min, k_max, dx, dy, dz, charge_density, wx, wy, wz, weight)&
    !$acc& private(closed, xcx, xcy, xcz, wx7, wy7, wz7, pu_error, m, i_lo, j_lo, k_lo)
@@ -1169,28 +1244,42 @@ contains
       ! Unfiltered shapes: close each 1D stencil to sum exactly 1 (CPU twin: bspline_closed_weights in
       ! bspline_charge_weighting). The Esirkepov current is built from the same closed weights, so rho must match.
       closed = .not.self%filter_deposition
-      if (closed) closed = i_min >= 1-ngc .and. i_max <= ni+ngc .and. &
-                           j_min >= 1-ngc .and. j_max <= nj+ngc .and. &
-                           k_min >= 1-ngc .and. k_max <= nk+ngc
+      ! beyond an absorbing face the stencil may pass the ghosts (CPU twin: analytic centers there, the part beyond the
+      ! ghosts dropped below)
+      if (closed .and. .not.absorbing) closed = i_min >= 1-ngc .and. i_max <= ni+ngc .and. &
+                                                j_min >= 1-ngc .and. j_max <= nj+ngc .and. &
+                                                k_min >= 1-ngc .and. k_max <= nk+ngc
       if (closed) then
          ! one stencil array per direction: nvfortran 25.11 -fast can lose a second store into a reused private array
          ! (see particle_support in adam_prism_fnl_pic_conserving_object)
          i_lo = i_min ; j_lo = j_min ; k_lo = k_min
          !$acc loop seq
          do m = 1, i_max-i_min+1
-            xcx(m) = x_cell_gpu(block_p,i_min-1+m+ngc)
+            if (i_min-1+m >= 1-ngc .and. i_min-1+m <= ni+ngc) then
+               xcx(m) = x_cell_gpu(block_p,i_min-1+m+ngc)
+            else
+               xcx(m) = x_cell_gpu(block_p,1+ngc) + real(i_min-2+m, R8P)*dx
+            endif
          enddo
          call bspline_closed_weights_dev(order=order, x_p=q_pic_gpu(n,1), x_cell=xcx, n=i_max-i_min+1, dx=dx, w=wx7, &
                                          pu_error=pu_error)
          !$acc loop seq
          do m = 1, j_max-j_min+1
-            xcy(m) = y_cell_gpu(block_p,j_min-1+m+ngc)
+            if (j_min-1+m >= 1-ngc .and. j_min-1+m <= nj+ngc) then
+               xcy(m) = y_cell_gpu(block_p,j_min-1+m+ngc)
+            else
+               xcy(m) = y_cell_gpu(block_p,1+ngc) + real(j_min-2+m, R8P)*dy
+            endif
          enddo
          call bspline_closed_weights_dev(order=order, x_p=q_pic_gpu(n,2), x_cell=xcy, n=j_max-j_min+1, dx=dy, w=wy7, &
                                          pu_error=pu_error)
          !$acc loop seq
          do m = 1, k_max-k_min+1
-            xcz(m) = z_cell_gpu(block_p,k_min-1+m+ngc)
+            if (k_min-1+m >= 1-ngc .and. k_min-1+m <= nk+ngc) then
+               xcz(m) = z_cell_gpu(block_p,k_min-1+m+ngc)
+            else
+               xcz(m) = z_cell_gpu(block_p,1+ngc) + real(k_min-2+m, R8P)*dz
+            endif
          enddo
          call bspline_closed_weights_dev(order=order, x_p=q_pic_gpu(n,3), x_cell=xcz, n=k_max-k_min+1, dx=dz, w=wz7, &
                                          pu_error=pu_error)

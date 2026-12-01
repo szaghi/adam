@@ -121,6 +121,8 @@ type :: prism_fnl_pic_conserving_object
    logical      :: filter_deposition = .false. !< Binomial filter on deposition.
    logical      :: tail_cleanup = .false. !< Matched-current per-particle tail cleanup.
    logical      :: is_periodic(3) = .false. !< Periodic particle closure along each axis (host pic%bc).
+   logical      :: is_absorbing(6) = .false. !< Absorbing particle closure of each face (host pic%bc, PEC sink).
+   logical      :: absorbing = .false.     !< Some face absorbs: the line sources carry boundary slots.
    logical      :: box_current = .false.  !< Matched current and charge built per particle on its box (periodic faces).
    real(R8P)    :: sigma        = 0._R8P  !< Gaussian width.
    real(R8P)    :: cutoff_sigma = 0._R8P  !< Gaussian cutoff in sigma units.
@@ -170,6 +172,12 @@ type :: prism_fnl_pic_conserving_object
    real(R8P),    pointer :: fv1_gpu(:)                => null() !< FV_FACE(1:hs,hs), face reconstruction coefficients.
    real(R8P),    pointer :: h_gpu(:,:,:,:,:,:)        => null() !< Stage directional charge changes [nb,ni,nj,nk,3,nrk].
    real(R8P),    pointer :: hs_gpu(:,:,:,:,:)         => null() !< A stage current, scratch [nb,ni,nj,nk,3].
+   real(R8P),    pointer :: hb_gpu(:,:,:,:,:,:)       => null() !< Boundary slots of the absorbing faces [1,na,nb,2,3,nrk]:
+                                                                  !< the normal charge change beyond the low/high face of
+                                                                  !< each line (dir 1: j,k; 2: i,k; 3: i,j).
+   real(R8P),    pointer :: hbs_gpu(:,:,:,:,:)        => null() !< A stage slot set, scratch [1,na,nb,2,3].
+   real(R8P),    pointer :: hf_a_gpu(:,:,:,:)         => null() !< Transversally filtered slots, scratch [1,na,nb,2].
+   real(R8P),    pointer :: hf_b_gpu(:,:,:,:)         => null() !< Transversally filtered slots, scratch [1,na,nb,2].
    real(R8P),    pointer :: q_next_gpu(:,:)           => null() !< Particle stage target [np,8].
    real(R8P),    pointer :: q_ref_gpu(:,:)            => null() !< Particle reference (step start / t0 minus) [np,8].
    real(R8P),    pointer :: q_hist_gpu(:,:,:)         => null() !< Particle stage targets history [np,8,nrk].
@@ -214,6 +222,8 @@ type :: prism_fnl_pic_conserving_object
       procedure, pass(self) :: deposit_matched_current_box !< Matched current per particle on its box, folded (periodic).
       procedure, pass(self) :: store_box_current           !< Real q(J) = virtual stage current of the box solver.
       procedure, pass(self) :: impose_current_ghosts       !< Odd/zero current ghosts on the physical faces of real blocks.
+      procedure, pass(self) :: zero_slots                  !< Zero the boundary slots of a stage (absorbing faces).
+      procedure, pass(self) :: filter_slots                !< Transverse P filter of the boundary slots of a line direction.
       procedure, pass(self) :: reduce_virtual4             !< Sum a rank-4 virtual-block array over the ranks.
       procedure, pass(self) :: reduce_virtual5             !< Sum a rank-5 virtual-block array over the ranks.
       generic               :: reduce_virtual => reduce_virtual4, reduce_virtual5 !< Sum a virtual-block array over the ranks.
@@ -407,6 +417,10 @@ contains
    call free_r5(self%src_gpu)
    call free_r6(self%h_gpu)
    call free_r5(self%hs_gpu)
+   call free_r6(self%hb_gpu)
+   call free_r5(self%hbs_gpu)
+   call free_r4(self%hf_a_gpu)
+   call free_r4(self%hf_b_gpu)
    call free_r6(self%src_stage_gpu)
    call free_i2(self%piv_x_gpu)
    call free_i2(self%piv_y_gpu)
@@ -487,6 +501,8 @@ contains
    self%filter_deposition      = pic%filter_deposition
    self%tail_cleanup           = pic%esirkepov_tail_cleanup
    self%is_periodic            = pic%bc%is_periodic
+   self%is_absorbing           = pic%bc%is_absorbing
+   self%absorbing              = any(pic%bc%is_absorbing)
    self%sigma                  = pic%sigma
    self%cutoff_sigma           = pic%cutoff_sigma
    self%gaussian_support_cells = pic%gaussian_support_cells
@@ -558,6 +574,13 @@ contains
 
    call alloc_r6(self%h_gpu, [1,ni,nj,nk,3,nrk], [1,1,1,1,1,1], 'h_gpu')
    call alloc_r5(self%hs_gpu, [1,ni,nj,nk,3], [1,1,1,1,1], 'hs_gpu')
+   if (self%absorbing) then
+      ! absorbing PEC faces: the boundary slots of the line sources (a few faces, not counted by the layout budget)
+      call alloc_r6(self%hb_gpu, [1,max(ni,nj),max(nj,nk),2,3,nrk], [1,1,1,1,1,1], 'hb_gpu')
+      call alloc_r5(self%hbs_gpu, [1,max(ni,nj),max(nj,nk),2,3], [1,1,1,1,1], 'hbs_gpu')
+      call alloc_r4(self%hf_a_gpu, [1,max(ni,nj),max(nj,nk),2], 'hf_a_gpu')
+      call alloc_r4(self%hf_b_gpu, [1,max(ni,nj),max(nj,nk),2], 'hf_b_gpu')
+   endif
    call alloc_r4(self%work_a_gpu, [1,ni,nj,nk], 'work_a_gpu')
    call alloc_r4(self%work_b_gpu, [1,ni,nj,nk], 'work_b_gpu')
    ! the line scratch serves the line solves and scans of the non-periodic path only (issue #112)
@@ -1056,8 +1079,11 @@ contains
    enddo
    endsubroutine build_centered_trajectory
 
-   subroutine esirkepov_displacement(self, field_fnl, q_ref, q_to, h, p_first, p_last)
+   subroutine esirkepov_displacement(self, field_fnl, q_ref, q_to, h, p_first, p_last, stage)
    !< Symmetric Esirkepov density decomposition. CPU twin: compute_pic_esirkepov_displacement.
+   !<
+   !< Absorbing PEC faces (stage present): the shape beyond a face is truncated; the normal charge change of a cell beyond
+   !< one face only goes to the boundary slot hb_gpu(:,t1,t2,side,dir,stage) of its line, the rest is dropped.
    !<
    !< Parallel mapping: one gang per particle, one vector lane per cell of the particle's trajectory box. The six 1D weight
    !< vectors (3 directions x 2 endpoints) are computed once per gang into gang-private arrays (CPU recomputes them inside
@@ -1073,7 +1099,12 @@ contains
    real(R8P),                              intent(inout) :: h(1:,1:,1:,1:,1:) !< Directional charge change [1,NX,NY,NZ,3].
    integer(I4P),                           intent(in)    :: p_first        !< First particle.
    integer(I4P),                           intent(in)    :: p_last         !< Last particle.
-   real(R8P), pointer                                    :: vx_gpu(:), vy_gpu(:), vz_gpu(:)
+   integer(I4P), optional,                 intent(in)    :: stage          !< Stage slot of the boundary slots.
+   real(R8P), pointer                                    :: vx_gpu(:), vy_gpu(:), vz_gpu(:), hb(:,:,:,:,:,:)
+   logical                                               :: al1, al2, al3, ah1, ah2, ah3, absorbing, inside
+   logical                                               :: lowo(3), higho(3)
+   integer(I4P)                                          :: st, nout, dout, t1, t2, side
+   real(R8P)                                             :: val
    real(R8P)                                             :: wref(MAX_SPAN,3), wto(MAX_SPAN,3), xc(MAX_SPAN)
    real(R8P)                                             :: dxyz(3), xr(3), xt(3), cutoff_limit, charge_density
    real(R8P)                                             :: a0, a1, da, b0, b1, db, c0, c1, dc, sigma
@@ -1084,6 +1115,15 @@ contains
    logical                                               :: modified, filter_esk
 
    call zero_h(self=self, h=h)
+   absorbing = self%absorbing .and. present(stage)
+   st = 1_I4P ; if (present(stage)) st = stage
+   if (absorbing) call self%zero_slots(stage=st)
+   al1 = self%is_absorbing(1) ; ah1 = self%is_absorbing(2) ; al2 = self%is_absorbing(3)
+   ah2 = self%is_absorbing(4) ; al3 = self%is_absorbing(5) ; ah3 = self%is_absorbing(6)
+   if (.not.absorbing) then
+      al1 = .false. ; ah1 = .false. ; al2 = .false. ; ah2 = .false. ; al3 = .false. ; ah3 = .false.
+   endif
+   hb => self%h_gpu ; if (absorbing) hb => self%hb_gpu
    if (p_last < p_first) return
    vx_gpu => self%vx_gpu ; vy_gpu => self%vy_gpu ; vz_gpu => self%vz_gpu
    ni = self%ni ; nj = self%nj ; nk = self%nk ; shp = self%shape
@@ -1098,15 +1138,19 @@ contains
    cutoff_limit = self%cutoff_sigma + 64._R8P*epsilon(self%cutoff_sigma)*max(1._R8P, abs(self%cutoff_sigma))
    ierr = 0_I4P
 
-   !$acc parallel loop gang DEVICEVAR(q_ref,q_to,h,vx_gpu,vy_gpu,vz_gpu) &
+   !$acc parallel loop gang DEVICEVAR(q_ref,q_to,h,vx_gpu,vy_gpu,vz_gpu,hb) &
    !$acc& firstprivate(ni,nj,nk,rad,rmod,shp,modified,filter_esk,sigma,cutoff_limit,e1,e2,e3,d1,d2,d3,s1,s2,s3) &
-   !$acc& private(nn,wref,wto,xc,dxyz,xr,xt,cr,ct,lo,hi,rr,perr,charge_density) reduction(max:ierr)
-   !$omp OMPLOOP DEVICEPTR(q_ref,q_to,h,vx_gpu,vy_gpu,vz_gpu) &
+   !$acc& firstprivate(al1,al2,al3,ah1,ah2,ah3,absorbing,st) &
+   !$acc& private(nn,wref,wto,xc,dxyz,xr,xt,cr,ct,lo,hi,rr,perr,charge_density,lowo,higho) reduction(max:ierr)
+   !$omp OMPLOOP DEVICEPTR(q_ref,q_to,h,vx_gpu,vy_gpu,vz_gpu,hb) &
    !$omp& firstprivate(ni,nj,nk,rad,rmod,shp,modified,filter_esk,sigma,cutoff_limit,e1,e2,e3,d1,d2,d3,s1,s2,s3) &
-   !$omp& private(nn,wref,wto,xc,dxyz,xr,xt,cr,ct,lo,hi,rr,perr,charge_density) reduction(max:ierr)
+   !$omp& firstprivate(al1,al2,al3,ah1,ah2,ah3,absorbing,st) &
+   !$omp& private(nn,wref,wto,xc,dxyz,xr,xt,cr,ct,lo,hi,rr,perr,charge_density,lowo,higho) reduction(max:ierr)
    do p=p_first, p_last
       perr = 0_I4P
       nn(1) = ni ; nn(2) = nj ; nn(3) = nk
+      ! the faces where the shape may pass the domain (absorbing): low/high of each axis
+      lowo(1) = al1 ; lowo(2) = al2 ; lowo(3) = al3 ; higho(1) = ah1 ; higho(2) = ah2 ; higho(3) = ah3
       dxyz(1) = d1 ; dxyz(2) = d2 ; dxyz(3) = d3
       ! base-shape positions (shifted by dx/2 on the dual nodes of the odd esirkepov_Q filters)
       xr(1) = q_ref(p,1) - s1 ; xr(2) = q_ref(p,2) - s2 ; xr(3) = q_ref(p,3) - s3
@@ -1117,7 +1161,8 @@ contains
       cr(3) = ceiling((xr(3) - e3) / d3, kind=I4P) ; ct(3) = ceiling((xt(3) - e3) / d3, kind=I4P)
       !$acc loop seq
       do d=1, 3
-         if (cr(d) < 1_I4P .or. cr(d) > nn(d) .or. ct(d) < 1_I4P .or. ct(d) > nn(d)) perr = ERR_OUTSIDE
+         if ((min(cr(d),ct(d)) < 1_I4P .and. .not.lowo(d)) .or. (max(cr(d),ct(d)) > nn(d) .and. .not.higho(d))) &
+            perr = ERR_OUTSIDE
       enddo
       if (perr == 0_I4P .and. q_ref(p,7) /= q_to(p,7)) perr = ERR_CHARGE
       if (perr == 0_I4P) then
@@ -1125,12 +1170,14 @@ contains
          do d=1, 3
             lo(d) = min(cr(d),ct(d)) - rad
             hi(d) = max(cr(d),ct(d)) + rad
-            if (lo(d) < 1_I4P .or. hi(d) > nn(d)) perr = ERR_BOUNDARY
+            if ((lo(d) < 1_I4P .and. .not.lowo(d)) .or. (hi(d) > nn(d) .and. .not.higho(d))) perr = ERR_BOUNDARY
          enddo
       endif
       if (perr == 0_I4P .and. modified) then
-         if (min(lo(1),lo(2),lo(3)) <= rmod .or. nn(1)-hi(1) <= rmod .or. nn(2)-hi(2) <= rmod .or. nn(3)-hi(3) <= rmod) &
-            perr = ERR_FILTER
+         !$acc loop seq
+         do d=1, 3
+            if ((lo(d) <= rmod .and. .not.lowo(d)) .or. (nn(d)-hi(d) <= rmod .and. .not.higho(d))) perr = ERR_FILTER
+         enddo
       endif
       if (perr == 0_I4P) then
          !$acc loop seq
@@ -1145,11 +1192,20 @@ contains
          do d=1, 3
             !$acc loop seq
             do m=1, rr(d)
-               select case(d)
-               case(1) ; xc(m) = vx_gpu(lo(d)+m-1)
-               case(2) ; xc(m) = vy_gpu(lo(d)+m-1)
-               case(3) ; xc(m) = vz_gpu(lo(d)+m-1)
-               endselect
+               if (lo(d)+m-1 >= 1 .and. lo(d)+m-1 <= nn(d)) then
+                  select case(d)
+                  case(1) ; xc(m) = vx_gpu(lo(d)+m-1)
+                  case(2) ; xc(m) = vy_gpu(lo(d)+m-1)
+                  case(3) ; xc(m) = vz_gpu(lo(d)+m-1)
+                  endselect
+               else
+                  ! beyond an absorbing face: the analytic center of the virtual cell
+                  select case(d)
+                  case(1) ; xc(m) = e1 + (real(lo(d)+m-1, R8P) - 0.5_R8P)*d1
+                  case(2) ; xc(m) = e2 + (real(lo(d)+m-1, R8P) - 0.5_R8P)*d2
+                  case(3) ; xc(m) = e3 + (real(lo(d)+m-1, R8P) - 0.5_R8P)*d3
+                  endselect
+               endif
             enddo
             call shape_weights_dev(shp=shp, filter=filter_esk, sigma=sigma, cutoff_limit=cutoff_limit, &
                                    radius=rad, x=xr(d), ic=cr(d)-lo(d)+1_I4P, span=rr(d), dx=dxyz(d), xc=xc, &
@@ -1163,13 +1219,16 @@ contains
          ierr = max(ierr, perr)
       else
          charge_density = q_ref(p,7) / (dxyz(1)*dxyz(2)*dxyz(3))
-         !$acc loop vector collapse(3) private(a0,a1,da,b0,b1,db,c0,c1,dc)
+         !$acc loop vector collapse(3) private(a0,a1,da,b0,b1,db,c0,c1,dc,inside,nout,dout,t1,t2,side,val)
          do k=lo(3), hi(3)
          do j=lo(2), hi(2)
          do i=lo(1), hi(1)
             c0 = wref(k-lo(3)+1,3) ; c1 = wto(k-lo(3)+1,3) ; dc = c1-c0
             b0 = wref(j-lo(2)+1,2) ; b1 = wto(j-lo(2)+1,2) ; db = b1-b0
             a0 = wref(i-lo(1)+1,1) ; a1 = wto(i-lo(1)+1,1) ; da = a1-a0
+            inside = .true.
+            if (absorbing) inside = i >= 1 .and. i <= ni .and. j >= 1 .and. j <= nj .and. k >= 1 .and. k <= nk
+            if (inside) then
             !$acc atomic update
             !$omp atomic update
             h(1,i,j,k,1) = h(1,i,j,k,1) + charge_density*da*(b0*c0 + 0.5_R8P*(db*c0+b0*dc) + db*dc/3._R8P)
@@ -1179,6 +1238,29 @@ contains
             !$acc atomic update
             !$omp atomic update
             h(1,i,j,k,3) = h(1,i,j,k,3) + charge_density*dc*(a0*b0 + 0.5_R8P*(da*b0+a0*db) + da*db/3._R8P)
+            else
+               ! beyond an absorbing face: the normal component of a cell beyond one face only, into its line's slot
+               nout = 0 ; dout = 0
+               if (i < 1 .or. i > ni) then ; nout = nout + 1 ; dout = 1 ; endif
+               if (j < 1 .or. j > nj) then ; nout = nout + 1 ; dout = 2 ; endif
+               if (k < 1 .or. k > nk) then ; nout = nout + 1 ; dout = 3 ; endif
+               if (nout == 1) then
+                  select case(dout)
+                  case(1)
+                     t1 = j ; t2 = k ; side = merge(1, 2, i < 1)
+                     val = charge_density*da*(b0*c0 + 0.5_R8P*(db*c0+b0*dc) + db*dc/3._R8P)
+                  case(2)
+                     t1 = i ; t2 = k ; side = merge(1, 2, j < 1)
+                     val = charge_density*db*(a0*c0 + 0.5_R8P*(da*c0+a0*dc) + da*dc/3._R8P)
+                  case default
+                     t1 = i ; t2 = j ; side = merge(1, 2, k < 1)
+                     val = charge_density*dc*(a0*b0 + 0.5_R8P*(da*b0+a0*db) + da*db/3._R8P)
+                  endselect
+                  !$acc atomic update
+                  !$omp atomic update
+                  hb(1,t1,t2,side,dout,st) = hb(1,t1,t2,side,dout,st) + val
+               endif
+            endif
          enddo
          enddo
          enddo
@@ -1449,9 +1531,17 @@ contains
                      components=.true.)
    call st%stage_current(s, bx, self%h_gpu(:,:,:,:,:,s), self%h_gpu, self%hs_gpu)
    call selah_copy(bx, self%hs_gpu, self%h_gpu(:,:,:,:,:,s))
+   if (self%absorbing) then
+      ! the boundary slots are part of the line sources: combined as they are
+      bx = box_interior(lb=[1_I4P, 1_I4P, 1_I4P, 1_I4P, 1_I4P], &
+                        ub=[1_I4P, size(self%hb_gpu,2,I4P), size(self%hb_gpu,3,I4P), 2_I4P, 3_I4P], ngc=0_I4P, &
+                        components=.true.)
+      call st%stage_current(s, bx, self%hb_gpu(:,:,:,:,:,s), self%hb_gpu, self%hbs_gpu)
+      call selah_copy(bx, self%hbs_gpu, self%hb_gpu(:,:,:,:,:,s))
+   endif
    endsubroutine combine_stage_source
 
-   subroutine solve_dispatch(self, field_fnl, q, var_jx, hq, dt)
+   subroutine solve_dispatch(self, field_fnl, q, var_jx, hq, dt, stage)
    !< Select the configured current reconstruction. CPU twin: solve_pic_charge_conserving_current_dispatch.
    !< The solve runs on the virtual block (jv_gpu), then J is scattered to the real blocks, ghosts included.
    class(prism_fnl_pic_conserving_object), intent(inout) :: self      !< Conserving current object.
@@ -1460,12 +1550,13 @@ contains
    integer(I4P),                           intent(in)    :: var_jx    !< Jx slot in q (Jy, Jz follow).
    real(R8P),                              intent(in)    :: hq(1:,1:,1:,1:,1:) !< Directional source [1,NX,NY,NZ,3].
    real(R8P),                              intent(in)    :: dt        !< Time step.
+   integer(I4P), optional,                 intent(in)    :: stage     !< Stage slot of the boundary slots (absorbing faces).
 
    select case(self%solver)
    case(CONSERVING_SOLVER_LONDRILLO)
       call self%solve_lines(field_fnl=field_fnl, q=self%jv_gpu, var_jx=1_I4P, hq=hq, dt=dt)
    case(CONSERVING_SOLVER_MODIFIED)
-      call self%solve_modified(field_fnl=field_fnl, q=self%jv_gpu, var_jx=1_I4P, hq=hq, dt=dt)
+      call self%solve_modified(field_fnl=field_fnl, q=self%jv_gpu, var_jx=1_I4P, hq=hq, dt=dt, stage=stage)
    endselect
    call self%scatter_current(q=q, var_jx=var_jx)
    endsubroutine solve_dispatch
@@ -1595,7 +1686,7 @@ contains
    call self%impose_virtual_ghosts(q=q, var_jx=var_jx)
    endsubroutine solve_lines
 
-   subroutine solve_modified(self, field_fnl, q, var_jx, hq, dt)
+   subroutine solve_modified(self, field_fnl, q, var_jx, hq, dt, stage)
    !< J_d = Q_d P_transverse F_d^E. CPU twins: solve_pic_charge_conserving_current_modified, filter_modified_axis,
    !< modified_current_line, build_esirkepov_face_line.
    !<
@@ -1610,12 +1701,16 @@ contains
    integer(I4P),                           intent(in)    :: var_jx    !< Jx slot in q.
    real(R8P),                              intent(in)    :: hq(1:,1:,1:,1:,1:) !< Directional source [nb,ni,nj,nk,3].
    real(R8P),                              intent(in)    :: dt        !< Time step.
-   real(R8P), pointer                                    :: line(:), qw(:), wb(:,:,:,:)
-   real(R8P)                                             :: res, flux, hdx, sol
+   integer(I4P), optional,                 intent(in)    :: stage     !< Stage slot of the boundary slots (absorbing faces).
+   real(R8P), pointer                                    :: line(:), qw(:), wb(:,:,:,:), hf(:,:,:,:)
+   real(R8P)                                             :: res, flux, hdx, sol, slo, shi
    integer(I4P)                                          :: dir, axis_a, axis_b, n, n1, n2, nl, nbl, b, t1, t2, lid
    integer(I4P)                                          :: m, t, f, i, j, k, var, qfirst, nq, last
+   logical                                               :: slots, elo, ehi
 
    call zero_current(self=self, q=q, var_jx=var_jx)
+   slots = self%absorbing .and. present(stage)
+   hf => self%work_b_gpu ; if (slots) hf => self%hf_b_gpu
    nbl = self%blocks_number ; qfirst = self%qfirst ; nq = self%nq
    line => self%line_gpu ; qw => self%qw_gpu ; wb => self%work_b_gpu
    do dir=1, 3
@@ -1627,6 +1722,9 @@ contains
       endselect
       call filter_axis(self=self, input=hq(:,:,:,:,dir), output=self%work_a_gpu, axis=axis_a)
       call filter_axis(self=self, input=self%work_a_gpu, output=self%work_b_gpu, axis=axis_b)
+      ! the boundary slots of the lines, filtered by the same transverse P (CPU twin: the slot rows of the line arrays)
+      if (slots) call self%filter_slots(dir=dir, stage=stage, axis_a=axis_a, axis_b=axis_b, n1=n1, n2=n2)
+      elo = slots .and. self%is_absorbing(2*dir-1) ; ehi = slots .and. self%is_absorbing(2*dir)
       nl  = nbl*n1*n2
       var = var_jx + dir - 1_I4P
       ! face prefix sums, one thread per line. Exact closure: the line sum of the source vanishes analytically (zero-flux
@@ -1634,15 +1732,22 @@ contains
       ! roundoff residual (still reported in residual_max) would otherwise run to the domain boundary as a constant current.
       ! CPU twin: modified_current_line.
       res = 0._R8P
-      !$acc parallel loop independent gang vector collapse(3) DEVICEVAR(wb,line) &
-      !$acc& firstprivate(dir,n,n1,nl,dt,hdx) private(lid,flux,m,i,j,k,last) reduction(max:res)
-      !$omp OMPLOOP collapse(3) DEVICEPTR(wb,line) &
-      !$omp& firstprivate(dir,n,n1,nl,dt,hdx) private(lid,flux,m,i,j,k,last) reduction(max:res)
+      !$acc parallel loop independent gang vector collapse(3) DEVICEVAR(wb,line,hf) &
+      !$acc& firstprivate(dir,n,n1,nl,dt,hdx,slots) private(lid,flux,m,i,j,k,last,slo,shi) reduction(max:res)
+      !$omp OMPLOOP collapse(3) DEVICEPTR(wb,line,hf) &
+      !$omp& firstprivate(dir,n,n1,nl,dt,hdx,slots) private(lid,flux,m,i,j,k,last,slo,shi) reduction(max:res)
       do t2=1, n2
       do t1=1, n1
       do b=1, nbl
          lid = b + nbl*((t1-1) + n1*(t2-1))
+         ! absorbing faces: the flux entering the low face, -dx L/dt, and leaving the high face, dx R/dt (CPU twin:
+         ! modified_current_line with the boundary slots)
+         slo = 0._R8P ; shi = 0._R8P
+         if (slots) then
+            slo = hf(1,t1,t2,1) ; shi = hf(1,t1,t2,2)
+         endif
          flux = 0._R8P
+         if (slo /= 0._R8P) flux = -hdx*slo/dt
          line(lid) = flux
          last = 0
          !$acc loop seq
@@ -1652,11 +1757,11 @@ contains
             line(lid+nl*m) = flux
             if (wb(b,i,j,k) /= 0._R8P) last = m
          enddo
-         res = max(res, abs(flux))
+         res = max(res, abs(flux - hdx*shi/dt))
          if (last > 0) then
             !$acc loop seq
             do m=last, n
-               line(lid+nl*m) = 0._R8P
+               line(lid+nl*m) = hdx*shi/dt
             enddo
          endif
       enddo
@@ -1665,9 +1770,9 @@ contains
       self%residual_max = max(self%residual_max, res)
       ! Q convolution, one thread per cell
       !$acc parallel loop independent gang vector collapse(4) DEVICEVAR(q,line,qw) &
-      !$acc& firstprivate(dir,n,n1,nl,var,qfirst,nq) private(lid,sol,f,i,j,k)
+      !$acc& firstprivate(dir,n,n1,nl,var,qfirst,nq,elo,ehi) private(lid,sol,f,i,j,k)
       !$omp OMPLOOP collapse(4) DEVICEPTR(q,line,qw) &
-      !$omp& firstprivate(dir,n,n1,nl,var,qfirst,nq) private(lid,sol,f,i,j,k)
+      !$omp& firstprivate(dir,n,n1,nl,var,qfirst,nq,elo,ehi) private(lid,sol,f,i,j,k)
       do m=1, n
       do t2=1, n2
       do t1=1, n1
@@ -1677,6 +1782,9 @@ contains
          !$acc loop seq
          do t=0, nq-1
             f = m + qfirst + t
+            ! even mirror of the face fluxes across an absorbing face (f <-> -f, f <-> 2n-f)
+            if (f < 0_I4P .and. elo) f = -f
+            if (f > n .and. ehi) f = 2_I4P*n - f
             if (f < 0_I4P .or. f > n) cycle
             sol = sol + qw(t+1)*line(lid+nl*f)
          enddo
@@ -1969,6 +2077,7 @@ contains
    real(R8P),    pointer                                 :: q_shift(:,:), q_pic(:,:)
    real(R8P)                                             :: s1, s2, s3
    logical                                               :: old_filter
+   logical                                               :: a1l, a1h, a2l, a2h, a3l, a3h
 
    ! periodic faces: built particle by particle and folded (deposit_matched_charge_box); without them the deposit below,
    ! whose results the box deposit reproduces to roundoff only, is kept bitwise
@@ -1983,9 +2092,12 @@ contains
    if (np > 0_I4P) then
       nl_gpu => pic_fnl%neighbour_list_gpu
       ierr = 0_I4P
-      !$acc parallel loop independent gang vector DEVICEVAR(nl_gpu,off) firstprivate(rx,margin,nx,ny,nz) &
-      !$acc& private(gi,gj,gk) reduction(max:ierr)
-      !$omp OMPLOOP DEVICEPTR(nl_gpu,off) firstprivate(rx,margin,nx,ny,nz) private(gi,gj,gk) reduction(max:ierr)
+      a1l = self%is_absorbing(1) ; a1h = self%is_absorbing(2) ; a2l = self%is_absorbing(3)
+      a2h = self%is_absorbing(4) ; a3l = self%is_absorbing(5) ; a3h = self%is_absorbing(6)
+      !$acc parallel loop independent gang vector DEVICEVAR(nl_gpu,off) &
+      !$acc& firstprivate(rx,margin,nx,ny,nz,a1l,a1h,a2l,a2h,a3l,a3h) private(gi,gj,gk) reduction(max:ierr)
+      !$omp OMPLOOP DEVICEPTR(nl_gpu,off) firstprivate(rx,margin,nx,ny,nz,a1l,a1h,a2l,a2h,a3l,a3h) private(gi,gj,gk) &
+      !$omp& reduction(max:ierr)
       do n=1, np
          if (nl_gpu(n,1) <= 0_I4P) then
             ierr = max(ierr, ERR_OUTSIDE)
@@ -1994,9 +2106,10 @@ contains
             gi = off(nl_gpu(n,1),1) + nl_gpu(n,2)
             gj = off(nl_gpu(n,1),2) + nl_gpu(n,3)
             gk = off(nl_gpu(n,1),3) + nl_gpu(n,4)
-            if (gi-rx <= margin .or. nx-gi-rx <= margin .or. &
-                gj-rx <= margin .or. ny-gj-rx <= margin .or. &
-                gk-rx <= margin .or. nz-gk-rx <= margin) ierr = max(ierr, ERR_FILTER)
+            ! the faces without particle closure only (an absorbing face takes the odd image in the filters)
+            if ((gi-rx <= margin .and. .not.a1l) .or. (nx-gi-rx <= margin .and. .not.a1h) .or. &
+                (gj-rx <= margin .and. .not.a2l) .or. (ny-gj-rx <= margin .and. .not.a2h) .or. &
+                (gk-rx <= margin .and. .not.a3l) .or. (nz-gk-rx <= margin .and. .not.a3h)) ierr = max(ierr, ERR_FILTER)
          endif
       enddo
       if (ierr == ERR_OUTSIDE) call mpih%error_stop(msg=': PIC particle outside the domain in '//self%solver_name//' charge')
@@ -2092,15 +2205,21 @@ contains
    integer(I4P)                                          :: b, i, j, k, ni, nj, nk, ngc, nbl, vx, vy, vz, nx, ny, nz
    logical                                               :: xm, xp, ym, yp, zm, zp
    logical                                               :: px, py, pz
+   real(R8P)                                             :: s1l, s1h, s2l, s2h, s3l, s3h
 
    ni = self%bni ; nj = self%bnj ; nk = self%bnk ; ngc = self%ngc ; nbl = self%bblocks
    nx = self%ni ; ny = self%nj ; nz = self%nk
    vx = var_jx ; vy = var_jx + 1_I4P ; vz = var_jx + 2_I4P
    px = self%is_periodic(1) ; py = self%is_periodic(2) ; pz = self%is_periodic(3)
+   ! across an absorbing PEC face the normal current is the even mirror (CPU twin: impose_odd_current_ghosts)
+   s1l = merge(1._R8P, -1._R8P, self%is_absorbing(1)) ; s1h = merge(1._R8P, -1._R8P, self%is_absorbing(2))
+   s2l = merge(1._R8P, -1._R8P, self%is_absorbing(3)) ; s2h = merge(1._R8P, -1._R8P, self%is_absorbing(4))
+   s3l = merge(1._R8P, -1._R8P, self%is_absorbing(5)) ; s3h = merge(1._R8P, -1._R8P, self%is_absorbing(6))
    off => self%off_gpu
    !$acc parallel loop independent gang vector collapse(4) DEVICEVAR(q,off) firstprivate(vx,vy,vz,nx,ny,nz,px,py,pz) &
-   !$acc& private(xm,xp,ym,yp,zm,zp)
-   !$omp OMPLOOP collapse(4) DEVICEPTR(q,off) firstprivate(vx,vy,vz,nx,ny,nz,px,py,pz) private(xm,xp,ym,yp,zm,zp)
+   !$acc& firstprivate(s1l,s1h,s2l,s2h,s3l,s3h) private(xm,xp,ym,yp,zm,zp)
+   !$omp OMPLOOP collapse(4) DEVICEPTR(q,off) firstprivate(vx,vy,vz,nx,ny,nz,px,py,pz,s1l,s1h,s2l,s2h,s3l,s3h) &
+   !$omp& private(xm,xp,ym,yp,zm,zp)
    do k=1-ngc, nk+ngc
    do j=1-ngc, nj+ngc
    do i=1-ngc, ni+ngc
@@ -2109,12 +2228,12 @@ contains
       xm = off(b,1) == 0_I4P .and. (.not.px) ; xp = off(b,1) + ni == nx .and. (.not.px)
       ym = off(b,2) == 0_I4P .and. (.not.py) ; yp = off(b,2) + nj == ny .and. (.not.py)
       zm = off(b,3) == 0_I4P .and. (.not.pz) ; zp = off(b,3) + nk == nz .and. (.not.pz)
-      if (i < 1  .and. xm) q(b,i,j,k,vx) = -q(b,1-i,j,k,vx)
-      if (i > ni .and. xp) q(b,i,j,k,vx) = -q(b,2*ni+1-i,j,k,vx)
-      if (j < 1  .and. ym) q(b,i,j,k,vy) = -q(b,i,1-j,k,vy)
-      if (j > nj .and. yp) q(b,i,j,k,vy) = -q(b,i,2*nj+1-j,k,vy)
-      if (k < 1  .and. zm) q(b,i,j,k,vz) = -q(b,i,j,1-k,vz)
-      if (k > nk .and. zp) q(b,i,j,k,vz) = -q(b,i,j,2*nk+1-k,vz)
+      if (i < 1  .and. xm) q(b,i,j,k,vx) = s1l*q(b,1-i,j,k,vx)
+      if (i > ni .and. xp) q(b,i,j,k,vx) = s1h*q(b,2*ni+1-i,j,k,vx)
+      if (j < 1  .and. ym) q(b,i,j,k,vy) = s2l*q(b,i,1-j,k,vy)
+      if (j > nj .and. yp) q(b,i,j,k,vy) = s2h*q(b,i,2*nj+1-j,k,vy)
+      if (k < 1  .and. zm) q(b,i,j,k,vz) = s3l*q(b,i,j,1-k,vz)
+      if (k > nk .and. zp) q(b,i,j,k,vz) = s3h*q(b,i,j,2*nk+1-k,vz)
    enddo
    enddo
    enddo
@@ -2393,21 +2512,26 @@ contains
    real(R8P),                              intent(inout) :: q(1:,1-self%ngc:,1-self%ngc:,1-self%ngc:,1:) !< Virtual field.
    integer(I4P),                           intent(in)    :: var_jx !< Jx slot in q.
    integer(I4P)                                          :: b, i, j, k, ni, nj, nk, ngc, nbl, vx, vy, vz
+   real(R8P)                                             :: s1l, s1h, s2l, s2h, s3l, s3h
 
    ni = self%ni ; nj = self%nj ; nk = self%nk ; ngc = self%ngc ; nbl = self%blocks_number
    vx = var_jx ; vy = var_jx + 1_I4P ; vz = var_jx + 2_I4P
-   !$acc parallel loop independent gang vector collapse(4) DEVICEVAR(q) firstprivate(vx,vy,vz)
-   !$omp OMPLOOP collapse(4) DEVICEPTR(q) firstprivate(vx,vy,vz)
+   ! across an absorbing PEC face the normal current is the even mirror (CPU twin: impose_odd_current_ghosts)
+   s1l = merge(1._R8P, -1._R8P, self%is_absorbing(1)) ; s1h = merge(1._R8P, -1._R8P, self%is_absorbing(2))
+   s2l = merge(1._R8P, -1._R8P, self%is_absorbing(3)) ; s2h = merge(1._R8P, -1._R8P, self%is_absorbing(4))
+   s3l = merge(1._R8P, -1._R8P, self%is_absorbing(5)) ; s3h = merge(1._R8P, -1._R8P, self%is_absorbing(6))
+   !$acc parallel loop independent gang vector collapse(4) DEVICEVAR(q) firstprivate(vx,vy,vz,s1l,s1h,s2l,s2h,s3l,s3h)
+   !$omp OMPLOOP collapse(4) DEVICEPTR(q) firstprivate(vx,vy,vz,s1l,s1h,s2l,s2h,s3l,s3h)
    do k=1-ngc, nk+ngc
    do j=1-ngc, nj+ngc
    do i=1-ngc, ni+ngc
    do b=1, nbl
-      if (i < 1)  q(b,i,j,k,vx) = -q(b,1-i,j,k,vx)
-      if (i > ni) q(b,i,j,k,vx) = -q(b,2*ni+1-i,j,k,vx)
-      if (j < 1)  q(b,i,j,k,vy) = -q(b,i,1-j,k,vy)
-      if (j > nj) q(b,i,j,k,vy) = -q(b,i,2*nj+1-j,k,vy)
-      if (k < 1)  q(b,i,j,k,vz) = -q(b,i,j,1-k,vz)
-      if (k > nk) q(b,i,j,k,vz) = -q(b,i,j,2*nk+1-k,vz)
+      if (i < 1)  q(b,i,j,k,vx) = s1l*q(b,1-i,j,k,vx)
+      if (i > ni) q(b,i,j,k,vx) = s1h*q(b,2*ni+1-i,j,k,vx)
+      if (j < 1)  q(b,i,j,k,vy) = s2l*q(b,i,1-j,k,vy)
+      if (j > nj) q(b,i,j,k,vy) = s2h*q(b,i,2*nj+1-j,k,vy)
+      if (k < 1)  q(b,i,j,k,vz) = s3l*q(b,i,j,1-k,vz)
+      if (k > nk) q(b,i,j,k,vz) = s3h*q(b,i,j,2*nk+1-k,vz)
    enddo
    enddo
    enddo
@@ -2459,6 +2583,92 @@ contains
    endsubroutine check_source_support
 
    ! private kernels
+   subroutine zero_slots(self, stage)
+   !< Zero the boundary slots of a stage (absorbing faces).
+   class(prism_fnl_pic_conserving_object), intent(in) :: self  !< Conserving current object.
+   integer(I4P),                           intent(in) :: stage !< Stage slot.
+   real(R8P), pointer                                 :: hb(:,:,:,:,:,:)
+   integer(I4P)                                       :: a, c, sd, d, na, nb
+
+   if (.not.self%absorbing) return
+   hb => self%hb_gpu ; na = size(hb,2) ; nb = size(hb,3)
+   !$acc parallel loop independent gang vector collapse(4) DEVICEVAR(hb) firstprivate(stage)
+   !$omp OMPLOOP collapse(4) DEVICEPTR(hb) firstprivate(stage)
+   do d=1, 3
+   do sd=1, 2
+   do c=1, nb
+   do a=1, na
+      hb(1,a,c,sd,d,stage) = 0._R8P
+   enddo
+   enddo
+   enddo
+   enddo
+   endsubroutine zero_slots
+
+   subroutine filter_slots(self, dir, stage, axis_a, axis_b, n1, n2)
+   !< The transverse P filter (axis_a, then axis_b, odd closure across their absorbing faces) of the boundary slots of the
+   !< lines along dir: hb_gpu(:,:,:,:,dir,stage) -> hf_b_gpu (through hf_a_gpu). CPU twin: the slot rows of the line
+   !< arrays filtered with the interior in solve_pic_charge_conserving_current_modified.
+   class(prism_fnl_pic_conserving_object), intent(in) :: self   !< Conserving current object.
+   integer(I4P),                           intent(in) :: dir    !< Line direction.
+   integer(I4P),                           intent(in) :: stage  !< Stage slot.
+   integer(I4P),                           intent(in) :: axis_a !< First transverse axis (t1).
+   integer(I4P),                           intent(in) :: axis_b !< Second transverse axis (t2).
+   integer(I4P),                           intent(in) :: n1, n2 !< Transverse sizes.
+   real(R8P), pointer                                 :: hb(:,:,:,:,:,:), fa(:,:,:,:), fb(:,:,:,:), p(:)
+   real(R8P)                                          :: acc, sgn
+   integer(I4P)                                       :: t1, t2, sd, s, m, radius
+   logical                                            :: alo, ahi, blo, bhi
+
+   hb => self%hb_gpu ; fa => self%hf_a_gpu ; fb => self%hf_b_gpu ; p => self%p_gpu ; radius = self%radius
+   alo = self%is_absorbing(2*axis_a-1) ; ahi = self%is_absorbing(2*axis_a)
+   blo = self%is_absorbing(2*axis_b-1) ; bhi = self%is_absorbing(2*axis_b)
+   !$acc parallel loop independent gang vector collapse(3) DEVICEVAR(hb,fa,p) &
+   !$acc& firstprivate(dir,stage,radius,n1,alo,ahi) private(acc,sgn,m)
+   !$omp OMPLOOP collapse(3) DEVICEPTR(hb,fa,p) firstprivate(dir,stage,radius,n1,alo,ahi) private(acc,sgn,m)
+   do sd=1, 2
+   do t2=1, n2
+   do t1=1, n1
+      acc = 0._R8P
+      !$acc loop seq
+      do s=-radius, radius
+         m = t1 + s ; sgn = 1._R8P
+         if (m < 1 .and. alo) then
+            m = 1 - m ; sgn = -1._R8P
+         elseif (m > n1 .and. ahi) then
+            m = 2*n1 + 1 - m ; sgn = -1._R8P
+         endif
+         if (m < 1 .or. m > n1) cycle
+         acc = acc + sgn*p(s+8)*hb(1,m,t2,sd,dir,stage)
+      enddo
+      fa(1,t1,t2,sd) = acc
+   enddo
+   enddo
+   enddo
+   !$acc parallel loop independent gang vector collapse(3) DEVICEVAR(fa,fb,p) &
+   !$acc& firstprivate(radius,n2,blo,bhi) private(acc,sgn,m)
+   !$omp OMPLOOP collapse(3) DEVICEPTR(fa,fb,p) firstprivate(radius,n2,blo,bhi) private(acc,sgn,m)
+   do sd=1, 2
+   do t2=1, n2
+   do t1=1, n1
+      acc = 0._R8P
+      !$acc loop seq
+      do s=-radius, radius
+         m = t2 + s ; sgn = 1._R8P
+         if (m < 1 .and. blo) then
+            m = 1 - m ; sgn = -1._R8P
+         elseif (m > n2 .and. bhi) then
+            m = 2*n2 + 1 - m ; sgn = -1._R8P
+         endif
+         if (m < 1 .or. m > n2) cycle
+         acc = acc + sgn*p(s+8)*fa(1,t1,m,sd)
+      enddo
+      fb(1,t1,t2,sd) = acc
+   enddo
+   enddo
+   enddo
+   endsubroutine filter_slots
+
    subroutine zero_h(self, h)
    !< h = 0 over the interior directional source.
    class(prism_fnl_pic_conserving_object), intent(in)    :: self              !< Conserving current object.
@@ -2512,14 +2722,16 @@ contains
    real(R8P),                              intent(inout) :: output(1:,1:,1:,1:) !< Output [nb,ni,nj,nk].
    integer(I4P),                           intent(in)    :: axis              !< Filter axis.
    real(R8P), pointer                                    :: p(:)
-   real(R8P)                                             :: acc
+   real(R8P)                                             :: acc, sgn
    integer(I4P)                                          :: b, i, j, k, s, ii, jj, kk, ni, nj, nk, nbl, radius
+   logical                                               :: olo, ohi
 
    ni = self%ni ; nj = self%nj ; nk = self%nk ; nbl = self%blocks_number ; radius = self%radius
    p => self%p_gpu
-   !$acc parallel loop independent gang vector collapse(4) DEVICEVAR(input,output,p) firstprivate(axis,radius) &
-   !$acc& private(acc,ii,jj,kk)
-   !$omp OMPLOOP collapse(4) DEVICEPTR(input,output,p) firstprivate(axis,radius) private(acc,ii,jj,kk)
+   olo = self%is_absorbing(2*axis-1) ; ohi = self%is_absorbing(2*axis)
+   !$acc parallel loop independent gang vector collapse(4) DEVICEVAR(input,output,p) firstprivate(axis,radius,olo,ohi) &
+   !$acc& private(acc,ii,jj,kk,sgn)
+   !$omp OMPLOOP collapse(4) DEVICEPTR(input,output,p) firstprivate(axis,radius,olo,ohi) private(acc,ii,jj,kk,sgn)
    do k=1, nk
    do j=1, nj
    do i=1, ni
@@ -2531,8 +2743,11 @@ contains
          if (axis == 1) ii = i + s
          if (axis == 2) jj = j + s
          if (axis == 3) kk = k + s
+         ! odd mirror of the centers across an absorbing face (CPU twin: filter_modified_axis odd_lo/odd_hi)
+         sgn = 1._R8P
+         if (olo .or. ohi) call odd_mirror_dev(axis, ni, nj, nk, olo, ohi, ii, jj, kk, sgn)
          if (ii < 1 .or. ii > ni .or. jj < 1 .or. jj > nj .or. kk < 1 .or. kk > nk) cycle
-         acc = acc + p(s+8)*input(b,ii,jj,kk)
+         acc = acc + sgn*p(s+8)*input(b,ii,jj,kk)
       enddo
       output(b,i,j,k) = acc
    enddo
@@ -2555,12 +2770,15 @@ contains
    integer(I4P),                           intent(in)    :: first               !< Offset of the first tap.
    integer(I4P),                           intent(in)    :: ntaps               !< Taps number.
    real(R8P), pointer                                    :: wk(:)
-   real(R8P)                                             :: acc
+   real(R8P)                                             :: acc, sgn
    integer(I4P)                                          :: b, i, j, k, t, ii, jj, kk, ni, nj, nk, nbl, n
-   logical                                               :: per
+   logical                                               :: per, olo, ohi
 
    ni = self%ni ; nj = self%nj ; nk = self%nk ; nbl = self%blocks_number
    per = self%is_periodic(axis)
+   ! absorbing faces exist only without periodic ones (no box current): this filter then runs only the P^T passes of the
+   ! factorized gather, on centers, closed by the odd mirror
+   olo = self%is_absorbing(2*axis-1) ; ohi = self%is_absorbing(2*axis)
    select case(axis)
    case(1) ; n = ni
    case(2) ; n = nj
@@ -2568,8 +2786,9 @@ contains
    endselect
    wk => w
    !$acc parallel loop independent gang vector collapse(4) DEVICEVAR(input,output,wk) &
-   !$acc& firstprivate(axis,woff,first,ntaps,per,n) private(acc,ii,jj,kk)
-   !$omp OMPLOOP collapse(4) DEVICEPTR(input,output,wk) firstprivate(axis,woff,first,ntaps,per,n) private(acc,ii,jj,kk)
+   !$acc& firstprivate(axis,woff,first,ntaps,per,n,olo,ohi) private(acc,ii,jj,kk,sgn)
+   !$omp OMPLOOP collapse(4) DEVICEPTR(input,output,wk) firstprivate(axis,woff,first,ntaps,per,n,olo,ohi) &
+   !$omp& private(acc,ii,jj,kk,sgn)
    do k=1, nk
    do j=1, nj
    do i=1, ni
@@ -2586,8 +2805,10 @@ contains
             if (axis == 2) jj = modulo(jj-1, n) + 1
             if (axis == 3) kk = modulo(kk-1, n) + 1
          endif
+         sgn = 1._R8P
+         if (olo .or. ohi) call odd_mirror_dev(axis, ni, nj, nk, olo, ohi, ii, jj, kk, sgn)
          if (ii < 1 .or. ii > ni .or. jj < 1 .or. jj > nj .or. kk < 1 .or. kk > nk) cycle
-         acc = acc + wk(woff+t)*input(b,ii,jj,kk)
+         acc = acc + sgn*wk(woff+t)*input(b,ii,jj,kk)
       enddo
       output(b,i,j,k) = acc
    enddo
@@ -2689,16 +2910,17 @@ contains
    real(R8P),                              intent(inout) :: output(1:,1:,1:,1:) !< Output [nb,ni,nj,nk].
    integer(I4P),                           intent(in)    :: axis              !< Filter axis.
    real(R8P), pointer                                    :: p(:)
-   real(R8P)                                             :: acc
+   real(R8P)                                             :: acc, sgn
    integer(I4P)                                          :: b, i, j, k, s, ii, jj, kk, ni, nj, nk, nbl, radius
-   logical                                               :: per
+   logical                                               :: per, olo, ohi
 
    ni = self%ni ; nj = self%nj ; nk = self%nk ; nbl = self%blocks_number ; radius = self%gradius
    per = self%is_periodic(axis)
+   olo = self%is_absorbing(2*axis-1) ; ohi = self%is_absorbing(2*axis)
    p => self%gp_gpu
-   !$acc parallel loop independent gang vector collapse(4) DEVICEVAR(input,output,p) firstprivate(axis,radius,per) &
-   !$acc& private(acc,ii,jj,kk)
-   !$omp OMPLOOP collapse(4) DEVICEPTR(input,output,p) firstprivate(axis,radius,per) private(acc,ii,jj,kk)
+   !$acc parallel loop independent gang vector collapse(4) DEVICEVAR(input,output,p) firstprivate(axis,radius,per,olo,ohi) &
+   !$acc& private(acc,ii,jj,kk,sgn)
+   !$omp OMPLOOP collapse(4) DEVICEPTR(input,output,p) firstprivate(axis,radius,per,olo,ohi) private(acc,ii,jj,kk,sgn)
    do k=1, nk
    do j=1, nj
    do i=1, ni
@@ -2714,8 +2936,11 @@ contains
          if (per .and. axis == 1) ii = modulo(ii-1, ni) + 1
          if (per .and. axis == 2) jj = modulo(jj-1, nj) + 1
          if (per .and. axis == 3) kk = modulo(kk-1, nk) + 1
+         ! odd mirror across an absorbing face: the transpose of the odd closure of the charge deposit
+         sgn = 1._R8P
+         if (olo .or. ohi) call odd_mirror_dev(axis, ni, nj, nk, olo, ohi, ii, jj, kk, sgn)
          if (ii < 1 .or. ii > ni .or. jj < 1 .or. jj > nj .or. kk < 1 .or. kk > nk) cycle
-         acc = acc + p(s+8)*input(b,ii,jj,kk)
+         acc = acc + sgn*p(s+8)*input(b,ii,jj,kk)
       enddo
       output(b,i,j,k) = acc
    enddo
@@ -2725,6 +2950,33 @@ contains
    endsubroutine transposed_filter_axis
 
    ! device helpers
+   pure subroutine odd_mirror_dev(axis, ni, nj, nk, olo, ohi, ii, jj, kk, sgn)
+   !< Odd mirror of a center index across an absorbing face along axis: m <-> 1-m (low), m <-> 2n+1-m (high), sgn = -1.
+   !$acc routine seq
+   !$omp declare target
+   integer(I4P), intent(in)    :: axis, ni, nj, nk
+   logical,      intent(in)    :: olo, ohi
+   integer(I4P), intent(inout) :: ii, jj, kk
+   real(R8P),    intent(inout) :: sgn
+   integer(I4P)                :: m, n
+
+   select case(axis)
+   case(1) ; m = ii ; n = ni
+   case(2) ; m = jj ; n = nj
+   case default ; m = kk ; n = nk
+   endselect
+   if (m < 1 .and. olo) then
+      m = 1 - m ; sgn = -sgn
+   elseif (m > n .and. ohi) then
+      m = 2*n + 1 - m ; sgn = -sgn
+   endif
+   select case(axis)
+   case(1) ; ii = m
+   case(2) ; jj = m
+   case default ; kk = m
+   endselect
+   endsubroutine odd_mirror_dev
+
    pure subroutine line_cell(dir, m, t1, t2, i, j, k)
    !< Cell (i,j,k) of the m-th element of the line (t1,t2) along dir.
    !$acc routine seq

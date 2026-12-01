@@ -1080,7 +1080,8 @@ contains
          self%pic%neighbour_list = neighbour_list_dev
       endif
       call write_single_particle_output(filename='single_particle_output.dat', time=self%time%time, q_pic=self%q_pic, &
-                                        pic_fields=self%pic_fields, particle_number=self%pic%particle_number)
+                                        pic_fields=self%pic_fields, particle_number=self%pic%particle_number, &
+                                         absorbed=self%pic%bc%absorbed_number)
       self%single_particle_output_last_time = self%time%time
       self%single_particle_output_written = .true.
    endif
@@ -5451,10 +5452,11 @@ contains
                                              p_first=1_I4P, p_last=cc%particle_number, dt=self%time%dt)
       else
          call cc%esirkepov_displacement(field_fnl=self%field_fnl, q_ref=self%pic_fnl%q_pic_gpu, q_to=cc%q_next_gpu, &
-                                        h=cc%h_gpu(:,:,:,:,:,s), p_first=1_I4P, p_last=cc%particle_number)
+                                        h=cc%h_gpu(:,:,:,:,:,s), p_first=1_I4P, p_last=cc%particle_number, stage=s)
       endif
       ! the source of the particles of all the ranks
       call cc%reduce_virtual(a=cc%h_gpu(:,:,:,:,:,s), boxed=cc%box_current)
+      if (cc%absorbing) call cc%reduce_virtual(a=cc%hb_gpu(:,:,:,:,:,s))
       call cc%combine_stage_source(st=self%ts%st, s=s)
 
       ! stage current
@@ -5467,7 +5469,7 @@ contains
                                              mixed_source=cc%h_gpu(:,:,:,:,:,s))
       else
          call cc%solve_dispatch(field_fnl=self%field_fnl, q=u, var_jx=var_jx, &
-                                hq=cc%h_gpu(:,:,:,:,:,s), dt=self%time%dt)
+                                hq=cc%h_gpu(:,:,:,:,:,s), dt=self%time%dt, stage=s)
       endif
       call self%accumulate_charge_conservation_current(q_gpu=u, weight=self%ts%stage_weight(s), s=s)
       call self%register_pic_deposition_on_coils_dev(q_gpu=u, stage=.true., check_current=.true., &
@@ -5510,7 +5512,7 @@ contains
                                           dt=self%time%dt, mixed_source=cc%h_gpu(:,:,:,:,:,nrk))
    else
       call cc%solve_dispatch(field_fnl=self%field_fnl, q=self%q_gpu, var_jx=var_jx, hq=cc%h_gpu(:,:,:,:,:,nrk), &
-                             dt=self%time%dt)
+                             dt=self%time%dt, stage=nrk)
    endif
    call self%register_pic_deposition_on_coils_dev(q_gpu=self%q_gpu, stage=.false., check_current=.true., &
                                                   check_charge=.true., &
@@ -5519,6 +5521,10 @@ contains
    endassociate
    ! the particle terms of the plasma frequencies, while q_pic, pic_fields and the map are aligned (issue #129, R7)
    if (self%plasma_freq%active) call self%compute_plasma_frequencies(cells=.false.)
+   ! absorbing faces: the particles whose shape has left the domain are removed after the end-of-step deposit (CPU twin)
+   call self%pic_fnl%remove_absorbed_dev(pic=self%pic, q_pic=self%q_pic, field_fnl=self%field_fnl, field=self%adam%field, &
+                                         grid=self%adam%grid)
+   if (any(self%pic%bc%is_absorbing)) call self%sync_particle_number
    ! periodic faces: positions wrapped after the end-of-step deposit, before the migration (as integrate_rk_ssp_pic)
    call self%pic_fnl%wrap_periodic_positions_dev
    ! hand the particles that left the blocks of this rank to their new owners
@@ -5555,10 +5561,11 @@ contains
                                           p_first=1_I4P, p_last=cc%particle_number, dt=self%time%dt)
    else
       call cc%esirkepov_displacement(field_fnl=self%field_fnl, q_ref=cc%q_ref_gpu, q_to=cc%q_next_gpu, &
-                                     h=cc%h_gpu(:,:,:,:,:,1), p_first=1_I4P, p_last=cc%particle_number)
+                                     h=cc%h_gpu(:,:,:,:,:,1), p_first=1_I4P, p_last=cc%particle_number, stage=1_I4P)
    endif
    ! the source of the particles of all the ranks
    call cc%reduce_virtual(a=cc%h_gpu(:,:,:,:,:,1), boxed=cc%box_current)
+   if (cc%absorbing) call cc%reduce_virtual(a=cc%hb_gpu(:,:,:,:,:,1))
    if (cc%box_current) then
       call cc%store_box_current(q=self%q_gpu, var_jx=self%physics%var_jx, hq=cc%h_gpu(:,:,:,:,:,1))
    elseif (cc%tail_cleanup) then
@@ -5569,7 +5576,7 @@ contains
                                           mixed_source=cc%h_gpu(:,:,:,:,:,1))
    else
       call cc%solve_dispatch(field_fnl=self%field_fnl, q=self%q_gpu, var_jx=self%physics%var_jx, &
-                             hq=cc%h_gpu(:,:,:,:,:,1), dt=self%time%dt)
+                             hq=cc%h_gpu(:,:,:,:,:,1), dt=self%time%dt, stage=1_I4P)
    endif
    ! plasma on coil cells is registered on the host by compute_coils_current_time_zero, once initialize_coils built J_vec
    call dev_memcpy_from_device(bb=self%db5, ij=[1,5], tb=self%hb5, dst=self%q, src=self%q_gpu, buf=self%buf_5D_R8P)
