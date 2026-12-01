@@ -10,14 +10,15 @@
 #   - positivity with zero floored cells: the floors are disabled, so a non-positive density or pressure stops the run.
 # No conservation check: the outflow boundaries do not conserve. About 10 min on the CPU.
 #
-# Usage: ./check.sh [--np N] [--numerics SOLVER[:RECON[:CORRECTION[:SENSOR]]]] [--cfl C] [--mirror] [--legs LIST]
+# Usage: ./check.sh [--np N] [--numerics SOLVER[:RECON[:CORRECTION[:SENSOR]]]] [--cfl C] [--legs LIST]
 #   LIST: mv13 or all
 #   --cfl moves the round-off seed (default 0.4) to test whether a sensor decision is a lottery on it (issue #154).
-#   --mirror sets [weno] mirror = .true.: SETH's mirror-symmetric WENO-JS kernels (SETH#8, issue #138), which give a
-#   face and its mirror image the same weights ratio bit for bit. HLLD primitive (2026-11-29, jobs 1370916, 1370918):
-#   CPU 1.27e-8 at CFL 0.4, 2.7e-9 at 0.4 (1 + 1e-8), no flip; FNL 6.08e-5 (the flip) and 3.1e-7, since nvfortran
-#   contracts the kernel's two rows into FMAs differently (without FMA contraction the A30 gives the CPU's values,
-#   job 1370936). The bounds per spec stay those below (the FNL default build still flips).
+#   Mirror symmetry (#138, SETH#8 G2, night 2026-11-30): with SETH's WENO-JS kernels mirror-symmetric (SETH#8's
+#   fold) and FLUME's HLLD fluxes mirror-exact (the contact speed, the star pressure and the zero-speed ties), the CPU
+#   run stays symmetric bit for bit: HLLD primitive 0.0 at step 100 and at the end, at CFL 0.4 and 0.4 (1 + 1e-8)
+#   (job 1371014). The A30 default build (FMA contraction on) does not: 1 ulp from step 1, then 1.9e-7 at CFL 0.4 and
+#   2.5e-4 (a sensor flip) at 0.4 (1 + 1e-8) (job 1371034). Built with -gpu=nofma (device code without FMA
+#   contraction) the A30 is exactly symmetric too, 0.0 at step 100 and at the end at both CFLs (job 1371043).
 #
 # --numerics runs the legs on `scheme_space = weno-riemann` (mhd/numerics.sh, issue #47 M3-P3c). The final defect
 # grows from round-off and orders by the dissipation of the solver and by the backend's round-off (at M3-P3c, October:
@@ -34,14 +35,17 @@
 # truncation level, 1e-3, from the first steps), and at the end within a bound per spec (issue #142 A9): 10 times the
 # larger of the CPU and FNL defects measured on medooza (develop 0bcdf870, CPU gfortran 16.2 / FNL nvfortran 26.9 on
 # an A30, job 1369317, 2026-11-22), rounded up to one digit:
-#   hll:*:6th:weno                  5e-10 (CPU 4.4e-11, FNL 1.2e-11)
-#   hlld:primitive:6th:weno         7e-4  (CPU 6.08e-5, FNL 6.08e-5: one sensor flip at step 912, the same on both
-#                                          backends since SELAH sums the update in the FNL order; the bound admits
-#                                          a flip, 2.5e-4 measured, and stays below a truncation-level defect, 1e-3)
-#   hlld:primitive:6th:none         4e-6  (CPU 3.4e-7, FNL 1.8e-8)
-#   hlld:characteristic:6th:weno    8e-9  (CPU 7.4e-10, FNL 3.6e-10)
+#   hll:*:6th:weno                  5e-10 (CPU 4.4e-11, FNL 1.2e-11; 2026-11-30 CPU: primitive 0.0, characteristic
+#                                          7.3e-14)
+#   hlld:primitive:6th:weno         7e-4  (CPU 6.08e-5, FNL 6.08e-5: one sensor flip at step 912; the bound admits
+#                                          a flip, 2.5e-4 measured, and stays below a truncation-level defect, 1e-3.
+#                                          2026-11-30: CPU 0.0, exactly symmetric; FNL default flips, see above)
+#   hlld:primitive:6th:none         4e-6  (CPU 3.4e-7, FNL 1.8e-8; 2026-11-30 CPU 0.0)
+#   hlld:characteristic:6th:weno    8e-9  (CPU 7.4e-10, FNL 3.6e-10; 2026-11-30 CPU 2.8e-10: the characteristic
+#                                          projection seeds 1 ulp per step)
 #   any other spec                  1e-4  (not measured: gross failures only)
-# Without --numerics (the splitting scheme) the end bound stays SYM_TOL 1e-8 (CPU 6.5e-10, FNL 6.4e-10).
+# Without --numerics (the splitting scheme) the end bound stays SYM_TOL 1e-8 (CPU 6.5e-10, FNL 6.4e-10; 2026-11-30 CPU
+# 6.3e-13). The bounds are kept: the FNL default build still flips, and the other FNL values were not re-measured.
 #
 # FLUME_EXE overrides the executable under test, e.g. FLUME_EXE=$REPO/exe/adam_flume_fnl ./check.sh
 # The caller owns the matching environment (FNL: nvhpc mpirun on PATH and, on WSL, the UCX knobs of issue #12).
@@ -53,7 +57,6 @@ REPO_ROOT="$(cd "$CASE_DIR/../../../../../.." && pwd)"
 EXE="${FLUME_EXE:-$REPO_ROOT/exe/adam_flume_cpu}"
 NP=2
 CFL="0.4"
-MIRROR=0
 source "$CASE_DIR/../numerics.sh"
 SYM_TOL="1.0e-8"
 EARLY_SYM_TOL="1.0e-8"
@@ -66,9 +69,8 @@ while [[ $# -gt 0 ]]; do
       --np) NP="$2" ; shift 2 ;;
       --numerics) NUMERICS="$2" ; shift 2 ;;
       --cfl) CFL="$2" ; shift 2 ;;
-      --mirror) MIRROR=1 ; shift ;;
       --legs) legs_select "$2" ; shift 2 ;;
-      *)    echo "check.sh: unknown argument '$1' (accepted: --np N, --numerics SPEC, --cfl C, --mirror, --legs LIST)" >&2
+      *)    echo "check.sh: unknown argument '$1' (accepted: --np N, --numerics SPEC, --cfl C, --legs LIST)" >&2
             exit 2 ;;
    esac
 done
@@ -92,7 +94,6 @@ MAKE_OPTS=()
 [[ -n $NUMERICS ]] && MAKE_OPTS=(--it-save 100)
 TAG="$(basename "$EXE")-np$NP$(numerics_tag)"
 [[ $CFL != 0.4 ]] && TAG="$TAG-cfl$CFL"
-[[ $MIRROR -eq 1 ]] && TAG="$TAG-mirror"
 
 STATUS=0
 if has_leg mv13; then
@@ -101,7 +102,6 @@ if has_leg mv13; then
    rm -rf "$w" ; mkdir -p "$w"
    "$VENV_PY" "$CASE_DIR/make_rotor.py" "$VERIF_DIR/vortex/vortex-n064.ini" "$w/rotor.ini" --cells 256 --cfl "$CFL" "${MAKE_OPTS[@]}"
    numerics_apply "$w/rotor.ini"
-   [[ $MIRROR -eq 1 ]] && "$VENV_PY" "$REPO_ROOT/src/tests/flume/speedup/ini_set.py" "$w/rotor.ini" weno.mirror=.true.
    if ! (cd "$w" && mpirun -np "$NP" "$EXE" rotor.ini > log.txt 2>&1); then
       echo "check.sh: rotor run failed (a floor stop is a positivity failure), see $w/log.txt" >&2
       exit 1
