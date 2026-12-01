@@ -1292,12 +1292,21 @@ contains
          call mpih%error_stop(msg=': PIC particle '//trim(str(n,.true.))//' is outside the domain across a face without '// &
                                   'particle closure (periodic and absorbing PEC are implemented)')
       do b = 1, blocks_number
-         i_p = ceiling((q_pic(1,n) - emin(1,b)) / dx(b))
-         j_p = ceiling((q_pic(2,n) - emin(2,b)) / dy(b))
-         k_p = ceiling((q_pic(3,n) - emin(3,b)) / dz(b))
+         ! the halo of a local block, the position clamped inside along the absorbing faces (as for the ownership)
+         i_p = ceiling((x_own(1) - emin(1,b)) / dx(b))
+         j_p = ceiling((x_own(2) - emin(2,b)) / dy(b))
+         k_p = ceiling((x_own(3) - emin(3,b)) / dz(b))
          if (i_p >= 1_I4P-m .and. i_p <= ni+m .and. &
              j_p >= 1_I4P-m .and. j_p <= nj+m .and. &
              k_p >= 1_I4P-m .and. k_p <= nk+m) then
+            if (absorbing) then
+               i_p = ceiling((q_pic(1,n) - emin(1,b)) / dx(b))
+               j_p = ceiling((q_pic(2,n) - emin(2,b)) / dy(b))
+               k_p = ceiling((q_pic(3,n) - emin(3,b)) / dz(b))
+               if (min(i_p, j_p, k_p) < 1_I4P-ngc .or. i_p > ni+ngc .or. j_p > nj+ngc .or. k_p > nk+ngc) &
+                  call mpih%error_stop(msg=': PIC particle '//trim(str(n,.true.))//' is beyond an absorbing face by more '// &
+                                           'than the ghost cells before its removal')
+            endif
             neighbour_list(:,n) = [b, i_p, j_p, k_p]
             exit
          endif

@@ -663,9 +663,10 @@ contains
       do pass = 1, 2
          if (pass == 2) then
             if (m < 0_I4P) exit
-            if (((.not.per_x) .and. (x_p <= dmin_x .or. x_p > dmax_x)) .or. &
-                ((.not.per_y) .and. (y_p <= dmin_y .or. y_p > dmax_y)) .or. &
-                ((.not.per_z) .and. (z_p <= dmin_z .or. z_p > dmax_z))) then
+            ! outside across a face without particle closure (neither periodic nor absorbing)
+            if (((.not.per_x) .and. ((x_p <= dmin_x .and. .not.abs_xl) .or. (x_p > dmax_x .and. .not.abs_xh))) .or. &
+                ((.not.per_y) .and. ((y_p <= dmin_y .and. .not.abs_yl) .or. (y_p > dmax_y .and. .not.abs_yh))) .or. &
+                ((.not.per_z) .and. ((z_p <= dmin_z .and. .not.abs_zl) .or. (z_p > dmax_z .and. .not.abs_zh)))) then
                outside = outside + 1_I4P
                exit
             endif
@@ -680,9 +681,10 @@ contains
             emin_y = y_cell_gpu(b,1+ngc) - 0.5_R8P * dy
             emin_z = z_cell_gpu(b,1+ngc) - 0.5_R8P * dz
             ! CPU twin: beyond an absorbing face a particle is owned by the block on that face (position clamped inside)
-            ! and located at its true cell, in the boundary ghosts
+            ! and located at its true cell, in the boundary ghosts; in the halo pass too (the block on the face may belong
+            ! to another rank, the particle still in the halo of a block of this one until the migration)
             xo = x_p ; yo = y_p ; zo = z_p
-            if (absorbing .and. pass == 1) then
+            if (absorbing) then
                if (abs_xl) xo = max(xo, dmin_x + 0.5_R8P*dx)
                if (abs_xh) xo = min(xo, dmax_x - 0.5_R8P*dx)
                if (abs_yl) yo = max(yo, dmin_y + 0.5_R8P*dy)
@@ -697,7 +699,7 @@ contains
                 j_p >= 1_I4P-mm .and. j_p <= nj+mm .and. &
                 k_p >= 1_I4P-mm .and. k_p <= nk+mm) then
                block_p = b
-               if (absorbing .and. pass == 1) then
+               if (absorbing) then
                   i_p = ceiling((x_p - emin_x) / dx, kind=I4P)
                   j_p = ceiling((y_p - emin_y) / dy, kind=I4P)
                   k_p = ceiling((z_p - emin_z) / dz, kind=I4P)
