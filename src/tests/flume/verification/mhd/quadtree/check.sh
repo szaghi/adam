@@ -20,16 +20,16 @@
 #          quadtree nk = 4 z spread 0;
 #   blast  the Balsara-Spicer blast (../positivity-probe/make_blast.py, EGLM), 32^2 base with [0.25, 0.75]^2 refined,
 #          positivity limiter on, t = 0.006 (the outer shock crosses the seams): the limiter synchronises the seam flux
-#          at every stage (2x1 fine faces per coarse face cell on a quadtree). Run with [weno] weights = si (issue #138,
-#          option 2): with the default js the octree's identical z layers drift apart (psi 1.9e-3 CPU, 2.5e-3 FNL), a
-#          round-off amplification of about 1e6 at the blast front by SETH's smoothness indicators, evaluated as a
-#          quadratic form of the raw values (#138 night 2026-11-29: in difference form the spread is 4.2e-8), grown
-#          by the splitting scheme's low-beta instability (#77). With si the spread at t = 0.006 is psi 4.7e-8 to
-#          7.8e-8 over five CPU runs (not bit-reproducible run to run, on any build), 5.8e-8 on FNL; rho 3.1e-8 to
-#          4.8e-8, 3.8e-8. It is bounded at BLAST_Z_TOL 1e-6, so the leg is again a z-invariance check. The quadtree
-#          differs from the reference by no more than twice that spread, per variable (psi 5.6e-8 to 6.3e-8 CPU,
-#          5.1e-8 FNL: 0.8x to 1.2x; 578 limited stages), the leg's assertion. Before #46 a quadtree seam gave 1e-2 at
-#          the first step.
+#          at every stage (2x1 fine faces per coarse face cell on a quadtree). On the default js weights: before
+#          SETH#11 the octree's identical z layers drifted apart (psi 1.9e-3 CPU, 2.5e-3 FNL), a round-off amplification
+#          of about 1e6 at the blast front by SETH's smoothness indicators, evaluated as a quadratic form of the raw
+#          values, grown by the splitting scheme's low-beta instability (#77); the leg ran on si meanwhile (#138,
+#          option 2). SETH#11 evaluates the indicators as sums of squares (exact LDL^T): the spread at t = 0.006 is
+#          psi 2.8e-8 to 3.1e-8, rho 6.7e-9 to 6.9e-9 (CPU, two runs, night 2026-11-30, jobs 1371005, 1371018), psi
+#          5.6e-8 on FNL (1371033), the level si had (psi 4.7e-8 to 7.8e-8; not bit-reproducible run to run, on any
+#          build). It is bounded at BLAST_Z_TOL 1e-6, a z-invariance check. The quadtree differs from the reference by
+#          no more than twice that spread, per variable (psi 1.9e-8 to 2.5e-8 CPU: 0.7x to 0.8x; 3.3e-8 FNL: 0.6x), the
+#          leg's assertion. Before #46 a quadtree seam gave 1e-2 at the first step.
 # About 6 min on the CPU, 9 on FNL (WSL).
 #
 # Usage: ./check.sh [--np N] [--legs LIST] [--keep]   LIST: ot, blast or all (default ot,blast)
@@ -45,8 +45,8 @@ EXE="${FLUME_EXE:-$REPO_ROOT/exe/adam_flume_cpu}"
 NP=2
 TOL="1.0e-10"               # agreement with the octree reference, relative (measured 4.1e-12, psi)
 Z_TOL="1.0e-10"             # z invariance of the octree reference (measured 5.7e-12, psi)
-BLAST_Z_TOL="1.0e-6"        # z invariance of the blast reference, weights si (psi <= 7.8e-8 CPU, 5.8e-8 FNL)
-BLAST_SPREAD_FACTOR="2.0"   # blast agreement over the reference z spread (si: up to 1.2 on the CPU; js: 0.09-1.06)
+BLAST_Z_TOL="1.0e-6"        # z invariance of the blast reference, js weights (psi <= 3.1e-8 CPU, 5.6e-8 FNL)
+BLAST_SPREAD_FACTOR="2.0"   # blast agreement over the reference z spread (js: 0.7-0.8 CPU; si: up to 1.2)
 KEEP=0
 source "$VERIF_DIR/legs.sh"
 legs_declare "ot blast"
@@ -109,7 +109,6 @@ if has_leg blast; then
          --refine-box 0.25 0.25 0.75 0.75 --ratio "$([[ $tree == octree ]] && echo 8 || echo 4)" > /dev/null
       sed -i -E 's/^(reflux\s*=.*)$/\1\npositivity_limiter       = cell/' "$w/blast.ini"
       grep -q '^positivity_limiter *= *cell' "$w/blast.ini"
-      "$VENV_PY" "$REPO_ROOT/src/tests/flume/speedup/ini_set.py" "$w/blast.ini" weno.weights=si # #138, option 2
       run "$w" blast.ini && works+=("$w")
    done
    if [[ ${#works[@]} -eq 2 ]]; then

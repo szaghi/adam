@@ -70,16 +70,17 @@ FLUME_EXE=$PWD/../../../../../exe/adam_flume_fnl quadtree/check.sh    # FNL
 | Leg | Quadtree `nk = 1` against the octree | Octree z spread | Quadtree `nk = 4` z spread |
 |---|---|---|---|
 | Orszag–Tang, $32^2$ + $[0.25, 0.75]^2$ refined, $t = 0.2$ | $4.1\cdot10^{-12}$ ($\psi$; $\le 3\cdot10^{-13}$ elsewhere) | $5.7\cdot10^{-12}$ | 0 |
-| Balsara–Spicer blast, limiter on, $t = 0.006$, `weights = si` | $5.6$ to $6.3\cdot10^{-8}$ ($\psi$), $3.5\cdot10^{-8}$ ($\rho$) | $4.7$ to $7.8\cdot10^{-8}$, $3.1$ to $4.8\cdot10^{-8}$ | — |
-| the same with the default `js` (before [#138](https://github.com/szaghi/adam/issues/138)) | $3.5\cdot10^{-4}$ ($\psi$), $1.0\cdot10^{-4}$ ($\rho$) | $1.9\cdot10^{-3}$, $3.0\cdot10^{-4}$ | — |
+| Balsara–Spicer blast, limiter on, $t = 0.006$, default `js` (since [SETH#11](https://github.com/szaghi/SETH/issues/11)) | $1.9$ to $2.5\cdot10^{-8}$ ($\psi$), $3.5$ to $5.1\cdot10^{-9}$ ($\rho$) | $2.8$ to $3.1\cdot10^{-8}$, $6.7$ to $6.9\cdot10^{-9}$ | — |
+| the same with `weights = si` (2026-11-29) | $5.6$ to $6.3\cdot10^{-8}$ ($\psi$), $3.5\cdot10^{-8}$ ($\rho$) | $4.7$ to $7.8\cdot10^{-8}$, $3.1$ to $4.8\cdot10^{-8}$ | — |
+| `js` before SETH#11 ([#138](https://github.com/szaghi/adam/issues/138)) | $3.5\cdot10^{-4}$ ($\psi$), $1.0\cdot10^{-4}$ ($\rho$) | $1.9\cdot10^{-3}$, $3.0\cdot10^{-4}$ | — |
 
 | Check | Bound | CPU | FNL |
 |---|---|---|---|
 | `ot`: quadtree `nk = 1` against the octree, relative | $10^{-10}$ | $4.1\cdot10^{-12}$ | $6.4\cdot10^{-12}$ |
 | `ot`: octree $z$ spread | $10^{-10}$ | $5.7\cdot10^{-12}$ | pass |
 | `ot`: quadtree `nk = 4` $z$ spread | 0 (bitwise) | 0 | 0 |
-| `blast` (on `si`): octree $z$ spread | $10^{-6}$ | $4.7$ to $7.8\cdot10^{-8}$ ($\psi$, five runs) | $5.8\cdot10^{-8}$ |
-| `blast`: quadtree against the octree, per variable | $\max(10^{-10}, 2\times$ the octree $z$ spread$)$ | ratio 0.8 to 1.2 ($\psi$) | ratio 0.9 ($\psi$) |
+| `blast`: octree $z$ spread | $10^{-6}$ | $2.8$ to $3.1\cdot10^{-8}$ ($\psi$, two runs) | $5.6\cdot10^{-8}$ |
+| `blast`: quadtree against the octree, per variable | $\max(10^{-10}, 2\times$ the octree $z$ spread$)$ | ratio 0.7 to 0.8 ($\psi$) | ratio 0.6 ($\psi$) |
 | `blast`: limited stages | reported | 578 | 578 |
 
 Related cases: [Orszag–Tang](./orszag-tang) is the `--amr` problem of MV-12; [positivity limiter](./positivity-limiter)
@@ -120,13 +121,16 @@ quadtrees; [ghost probe](../infrastructure/ghost-probe) checks every seam ghost 
   $1.9\cdot10^{-3}$ ($\psi$) since [#134](https://github.com/szaghi/adam/issues/134) D4, $2.3\cdot10^{-5}$ before
   it, and $1.8\cdot10^{-4}$ on SSP-33, which D4 leaves bitwise: D4 changes the sample at the seam crossing, not the
   growth before it (a factor $\le 2$ at step 88).
-- Since [#138](https://github.com/szaghi/adam/issues/138) the leg runs the blast with `[weno] weights = si`. The
-  octree spread at $t = 0.006$ is then $4.7$ to $7.8\cdot10^{-8}$ ($\psi$) over five CPU runs, which are not
-  bit-reproducible run to run in this round-off-amplified quantity, and $5.8\cdot10^{-8}$ on FNL. It is bounded at
-  $10^{-6}$, so the leg checks the $z$ invariance again. With `js` it was $1.9\cdot10^{-3}$ CPU and
-  $2.5\cdot10^{-3}$ FNL, bounded at $10^{-2}$ as a guard. The quadtree differs from the octree by less than twice
-  that spread (ratio 0.8 to 1.2 on the CPU, 0.9 on FNL; the same 578 limited stages): this is the leg's assertion, a
-  bound relative to the reference's own spread, not a fixed tolerance.
+- The leg runs the blast on the default `js` weights. From [#138](https://github.com/szaghi/adam/issues/138) until
+  [SETH#11](https://github.com/szaghi/SETH/issues/11) it ran on `weights = si` (octree spread $4.7$ to
+  $7.8\cdot10^{-8}$, $\psi$, five CPU runs; $5.8\cdot10^{-8}$ FNL). SETH#11 evaluates the WENO-JS smoothness
+  indicators as sums of squares (an exact $LDL^T$ factorisation of the quadratic form, as WENO-Z and TENO already
+  were), whose round-off is linear in the data: with `js` the octree spread at $t = 0.006$ is now $2.8$ to
+  $3.1\cdot10^{-8}$ ($\psi$) over two CPU runs (night 2026-11-30; not bit-reproducible run to run in this
+  round-off-amplified quantity), $5.6\cdot10^{-8}$ on FNL, against $1.9\cdot10^{-3}$ before. It is bounded at $10^{-6}$, so
+  the leg checks the $z$ invariance. The quadtree differs from the octree by less than twice that spread (ratio 0.7
+  to 0.8 on the CPU): this is the leg's assertion, a bound relative to the reference's own spread, not a fixed
+  tolerance.
 - FNL gives the same picture on Orszag–Tang ($6.4\cdot10^{-12}$ against the octree, $z$ spread 0 with `nk = 4`).
 - The `nk = 4` quadtree computes the $z$ fluxes and keeps the solution $z$-invariant bit for bit. Its $z$ cells enter
   the time step, so its step sequence differs and it is compared with itself only.
