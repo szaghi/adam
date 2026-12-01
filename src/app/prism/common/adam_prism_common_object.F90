@@ -1295,7 +1295,9 @@ contains
                                '" exceeds the particle arrays capacity "'//trim(str(size(self%q_pic, dim=2)))//'"')
    endif
    call MPI_ALLREDUCE(particle_number, total_number, 1, MPI_INTEGER, MPI_SUM, MPI_COMM_WORLD, mpih%error)
-   if (total_number /= self%pic%particle_number_global) then
+   ! absorbing PEC faces remove particles: the stored count may be lower than the injected one, never higher
+   if (total_number /= self%pic%particle_number_global .and. &
+       .not.(self%pic%bc%any_absorbing() .and. total_number < self%pic%particle_number_global)) then
       call mpih%error_stop(msg=': PIC restart particle count "'//trim(str(total_number))// &
                                '" differs from configured particle count "'//trim(str(self%pic%particle_number_global))//'"')
    endif

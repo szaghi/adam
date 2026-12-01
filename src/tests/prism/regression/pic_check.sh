@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Shared driver of the PIC regression cases (pic-periodic, pic-slab-pulse), called by each case's check.sh.
+# Shared driver of the PIC regression cases (pic-periodic, pic-slab-pulse, pic-pec-absorb), called by each case's check.sh.
 #
 # The cases run the PIC path of the production runs: TSC, conserving current esirkepov_Q10 with the coherent gather, the
 # t0 ELISHA solves of D and B, FD6, RK SSP54, macroparticles (particle_weight, 2 per cell per species), fixed seed, no
@@ -13,6 +13,10 @@
 #                  three probe planes, the same
 #                  input matches the exact cold slab like the pilot plane study at this dx (plane-mean L2 3.3 / 3.3 /
 #                  6.2 % reflected / inside / transmitted; study 2.7 / 4.2 / 7.0 %; second order in dx).
+#   pic-pec-absorb the uniform plasma of pic-periodic in a box of PEC faces (absorbing particle closure, the particle
+#                  outflow), 40 steps: electrons at 30 keV leave through the six faces, the charge is checked cell by cell
+#                  (PIC_CHECK_ABSORBING=1: continuity and Gauss's law as charges in one cell, net residual), the CPU leg
+#                  runs all the steps.
 # Times of one run (pic-periodic / pic-slab-pulse, 2026-11-23): CPU np 1 ~15 / ~20 s, FNL np 1 ~20 s / ~3 min (RTX 4070
 # laptop), FNL np 2 ~1.2 / ~3 min (two A30, medooza); the restart legs about double them.
 #
@@ -99,8 +103,23 @@ w = float(re.search(r'Particle weight \(real particles per macroparticle\):\s*([
 q = 1.6e-19*ne*w                                   # charge of one species
 names = [l[1:].strip() for l in open(sys.argv[1]) if l.startswith('#')]
 h = np.loadtxt(sys.argv[1], comments='#', ndmin=2)
-err = max(np.abs(h[:, names.index(c)]).max() for c in ('Q_deposition_error', 'dQ_num_net'))
-print(f'>> charge: max |Q_deposition_error|, |dQ_num_net| = {err:.3e} C = {err/q:.2e} of one species')
+import os
+if os.environ.get('PIC_CHECK_ABSORBING', '0') == '1':
+    # absorbing PEC faces: the deposited charge holds the filtered image near the faces and drops as the particles leave,
+    # so Q_deposition_error is not a check; the continuity and Gauss's law are checked cell by cell instead, as charges
+    # in one cell (R_cont dt V, Gauss V), with the net residual dQ_num_net
+    ini = open(sys.argv[1].rsplit('/', 1)[0] + '/input.ini').read()
+    g = lambda k: float(re.search(r'^\s*' + k + r'\s*=\s*([-+0-9.Ee]+)', ini, re.M).group(1))
+    lv = int(g('iu_ref_levels'))
+    vol = np.prod([(g(f'emax_{a}') - g(f'emin_{a}'))/(g(f'n{c}')*2**lv) for a, c in zip('xyz', 'ijk')])
+    dt = float(re.search(r'time step:\s*([-+0-9.Ee]+)', log).group(1))
+    err = max(np.abs(h[:, names.index('dQ_num_net')]).max(), h[:, names.index('R_cont_Linf')].max()*dt*vol,
+              h[:, names.index('Gauss_Linf')].max()*vol)
+    print(f'>> charge (absorbing): max |dQ_num_net|, R_cont_Linf dt V, Gauss_Linf V = {err:.3e} C = {err/q:.2e} of one species; '
+          f'Q_particles {h[0, names.index("Q_particles")]:.4e} -> {h[-1, names.index("Q_particles")]:.4e} C')
+else:
+    err = max(np.abs(h[:, names.index(c)]).max() for c in ('Q_deposition_error', 'dQ_num_net'))
+    print(f'>> charge: max |Q_deposition_error|, |dQ_num_net| = {err:.3e} C = {err/q:.2e} of one species')
 sys.exit(0 if err <= 1e-12*q else 1)
 EOF
 

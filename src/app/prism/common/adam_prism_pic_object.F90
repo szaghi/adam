@@ -1383,6 +1383,8 @@ contains
       self%bc%absorbed_charge = self%bc%absorbed_charge + q_pic(7,n)
    enddo
    self%bc%absorbed_number = self%bc%absorbed_number + n_abs
+   call mpih%print_message('PIC absorbed by the faces: '//trim(str(n_abs,.true.))//' particles this step, '// &
+                           trim(str(self%bc%absorbed_number,.true.))//' in all, charge '//trim(str(self%bc%absorbed_charge))//' C')
    call compaction_moves(particle_number=self%particle_number, departed=departed, moves=moves, n_moves=n_moves)
    do n=1, n_moves
       q_pic(:,moves(2,n)) = q_pic(:,moves(1,n))
