@@ -1216,8 +1216,10 @@
       f = fR
       return
    endif
-   rs  = (sR * uR(1) - sL * uL(1) - fR(1) + fL(1)) / (sR - sL)
-   ms  = (sR * uR(2) - sL * uL(2) - fR(2) + fL(2)) / (sR - sL)
+   ! the flux jump grouped as one difference, so that a face and its mirror image (L <-> R, normal components negated)
+   ! round alike (issue #138)
+   rs  = (sR * uR(1) - sL * uL(1) + (fL(1) - fR(1))) / (sR - sL)
+   ms  = (sR * uR(2) - sL * uL(2) + (fL(2) - fR(2))) / (sR - sL)
    frs = (sR * fL(1) - sL * fR(1) + sL * sR * (uR(1) - uL(1))) / (sR - sL)
    fms = (sR * fL(2) - sL * fR(2) + sL * sR * (uR(2) - uL(2))) / (sR - sL)
    if (.not.(rs > 0._R8P)) then
@@ -1236,7 +1238,13 @@
    endif
    call hlld_star(s=sL, ssL=ssL, ssR=ssR, rs=rs, ms=ms, us=us, w=wL, ust=usL)
    call hlld_star(s=sR, ssL=ssL, ssR=ssR, rs=rs, ms=ms, us=us, w=wR, ust=usR)
-   if (ssL >= 0._R8P) then
+   ! a tie at zero (ssL = ssR = 0: B_n = 0 and u* = 0) takes the mean of the two star fluxes, equal in exact arithmetic:
+   ! a face and its mirror image then round alike (-0 >= 0 would send the image to the same side; issue #138)
+   if (ssL == 0._R8P .and. ssR == 0._R8P) then
+      do k=1, NV_MHD
+         f(k) = 0.5_R8P * ((fL(k) + sL * (usL(k) - uL(k))) + (fR(k) + sR * (usR(k) - uR(k))))
+      enddo
+   elseif (ssL >= 0._R8P) then
       do k=1, NV_MHD
          f(k) = fL(k) + sL * (usL(k) - uL(k))
       enddo
