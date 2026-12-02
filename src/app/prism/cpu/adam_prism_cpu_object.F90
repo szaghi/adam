@@ -4390,10 +4390,10 @@ contains
 
 
    call check_conserving_single_block(self=self)
-   ! with periodic faces the matched currents are built particle by particle on the trajectory boxes and folded
-   ! (deposit_matched_current), the stage currents combined as the stage sources were (the solve is linear); without them
-   ! the line solve of the summed source is kept bitwise (the box current reproduces it to roundoff only)
-   box_current = self%pic%matched_current() .and. (.not.self%pic%esirkepov_tail_cleanup) .and. any(self%pic%bc%is_periodic)
+   ! the matched currents are built particle by particle on the trajectory boxes and folded (deposit_matched_current),
+   ! the stage currents combined as the stage sources were (the solve is linear): always, but with the tail cleanup (its
+   ! line solves); the box current reproduces the line solve of the summed source to roundoff
+   box_current = self%pic%matched_current() .and. (.not.self%pic%esirkepov_tail_cleanup)
    np = self%pic%particle_number
    nrk = self%ts%stages()
    call ts_begin_step(self)
@@ -5221,18 +5221,25 @@ contains
    enddo
    endsubroutine filter_modified_axis
 
-   subroutine filter_matched_box_axis(input, output, axis, w, first, periodic)
+   subroutine filter_matched_box_axis(input, output, axis, w, first, periodic, odd_lo, odd_hi)
    !< Convolution along one axis of the matched box current, output_c = sum_t w(t) input_{c+first+t}: circular along a
-   !< periodic axis (the fold of deposit_matched_current), zero extension otherwise (supports stay off the non-periodic
-   !< faces, check_matched_support). Q: w = qw(0:nq-1), first = qfirst (faces to cells, face f stored at cell f);
+   !< periodic axis (the fold of deposit_matched_current), the odd mirror of the centers across an absorbing face
+   !< (odd_lo/odd_hi: c <-> 1-c, c <-> 2n+1-c, negated; P of the charge and of the transverse current, the image of the
+   !< grounded wall, as filter_modified_axis), zero extension otherwise (supports stay off the other faces,
+   !< check_matched_support). Q: w = qw(0:nq-1), first = qfirst (faces to cells, face f stored at cell f);
    !< P: w = p(-radius:radius), first = -radius. FNL twin: box_filter_axis.
    implicit none
-   real(R8P),    intent(in)  :: input(1:,1:,1:), w(0:)
-   real(R8P),    intent(out) :: output(1:,1:,1:)
-   integer(I4P), intent(in)  :: axis, first
-   logical,      intent(in)  :: periodic
-   integer(I4P)              :: i, j, k, t, ii, jj, kk, n(3)
+   real(R8P),    intent(in)           :: input(1:,1:,1:), w(0:)
+   real(R8P),    intent(out)          :: output(1:,1:,1:)
+   integer(I4P), intent(in)           :: axis, first
+   logical,      intent(in)           :: periodic
+   logical,      intent(in), optional :: odd_lo, odd_hi
+   integer(I4P)                       :: i, j, k, t, ii, jj, kk, m, n(3)
+   logical                            :: olo, ohi
+   real(R8P)                          :: sgn
 
+   olo = .false. ; if (present(odd_lo)) olo = odd_lo
+   ohi = .false. ; if (present(odd_hi)) ohi = odd_hi
    n = shape(input)
    output = 0._R8P
    do k=1, n(3)
@@ -5241,17 +5248,76 @@ contains
             do t=0, size(w)-1
                ii = i ; jj = j ; kk = k
                select case(axis)
-               case(1) ; ii = i + first + t ; if (periodic) ii = modulo(ii-1_I4P, n(1)) + 1_I4P
-               case(2) ; jj = j + first + t ; if (periodic) jj = modulo(jj-1_I4P, n(2)) + 1_I4P
-               case(3) ; kk = k + first + t ; if (periodic) kk = modulo(kk-1_I4P, n(3)) + 1_I4P
+               case(1) ; m = i + first + t
+               case(2) ; m = j + first + t
+               case(3) ; m = k + first + t
                endselect
-               if (ii < 1 .or. ii > n(1) .or. jj < 1 .or. jj > n(2) .or. kk < 1 .or. kk > n(3)) cycle
-               output(i,j,k) = output(i,j,k) + w(t)*input(ii,jj,kk)
+               sgn = 1._R8P
+               if (periodic) then
+                  m = modulo(m-1_I4P, n(axis)) + 1_I4P
+               elseif (m < 1 .and. olo) then
+                  m = 1 - m ; sgn = -1._R8P
+               elseif (m > n(axis) .and. ohi) then
+                  m = 2*n(axis) + 1 - m ; sgn = -1._R8P
+               endif
+               if (m < 1 .or. m > n(axis)) cycle
+               select case(axis)
+               case(1) ; ii = m
+               case(2) ; jj = m
+               case(3) ; kk = m
+               endselect
+               output(i,j,k) = output(i,j,k) + sgn*w(t)*input(ii,jj,kk)
             enddo
          enddo
       enddo
    enddo
    endsubroutine filter_matched_box_axis
+
+   subroutine filter_matched_faces_axis(input, slot, output, axis, qw, qfirst, nq, even_lo, even_hi)
+   !< Q of the matched box current along its own axis (faces to cells), with the low absorbing face: input holds the
+   !< faces 1..n (face f stored at cell f), slot the face 0 (the flux through the low wall, one value per transverse cell).
+   !< Across an absorbing face Q reads the even mirror of the face fluxes (f <-> -f, f <-> 2n-f), the faces past the
+   !< others are zero (supports stay off them). Same taps and order as modified_current_line (the line solve).
+   implicit none
+   real(R8P),    intent(in)  :: input(1:,1:,1:), slot(1:,1:), qw(0:9)
+   real(R8P),    intent(out) :: output(1:,1:,1:)
+   integer(I4P), intent(in)  :: axis, qfirst, nq
+   logical,      intent(in)  :: even_lo, even_hi
+   real(R8P), allocatable    :: flux(:)
+   integer(I4P)              :: i, t1, t2, t, f, n, n1, n2
+
+   n = size(input, axis)
+   select case(axis)
+   case(1) ; n1 = size(input,2) ; n2 = size(input,3)
+   case(2) ; n1 = size(input,1) ; n2 = size(input,3)
+   case(3) ; n1 = size(input,1) ; n2 = size(input,2)
+   endselect
+   allocate(flux(0:n))
+   output = 0._R8P
+   do t2=1, n2
+      do t1=1, n1
+         flux(0) = slot(t1,t2)
+         select case(axis)
+         case(1) ; flux(1:n) = input(:,t1,t2)
+         case(2) ; flux(1:n) = input(t1,:,t2)
+         case(3) ; flux(1:n) = input(t1,t2,:)
+         endselect
+         do i=1, n
+            do t=0, nq-1
+               f = i + qfirst + t
+               if (f < 0 .and. even_lo) f = -f
+               if (f > n .and. even_hi) f = 2*n - f
+               if (f < 0 .or. f > n) cycle
+               select case(axis)
+               case(1) ; output(i,t1,t2) = output(i,t1,t2) + qw(t)*flux(f)
+               case(2) ; output(t1,i,t2) = output(t1,i,t2) + qw(t)*flux(f)
+               case(3) ; output(t1,t2,i) = output(t1,t2,i) + qw(t)*flux(f)
+               endselect
+            enddo
+         enddo
+      enddo
+   enddo
+   endsubroutine filter_matched_faces_axis
 
    subroutine filter_matched_passes(self, kernel, fa, fb, axis)
    !< The P or Q kernel of the matched current along one axis as the passes of matched_factors (issue #112, M3 F2), each
@@ -5332,29 +5398,44 @@ contains
    margin = modified_filter_radius(self)
    do a=1, 3
       if (self%pic%bc%is_periodic(a)) cycle
-      if (lo(a) <= margin .or. n(a)-hi(a) <= margin) &
+      if ((lo(a) <= margin .and. .not.self%pic%bc%is_absorbing(2*a-1)) .or. &
+          (n(a)-hi(a) <= margin .and. .not.self%pic%bc%is_absorbing(2*a))) &
          call mpih%error_stop(msg=': '//self%pic%conserving_solver_name()//' P filter support reaches a boundary '// &
                                   'without particle closure')
    enddo
    endsubroutine check_matched_support
 
-   subroutine fold_matched_cell(self, idx)
-   !< Fold an unwrapped cell into the block interior along the periodic axes; along the others it must be inside.
+   function fold_matched_cell(self, idx, face_axis) result(kind)
+   !< Fold an unwrapped cell into the block interior along the periodic axes. Across an absorbing face the cell is
+   !< dropped (the charge gone to ground; its image is made by the odd/even mirrors of the filters), except the face 0
+   !< of the low wall along face_axis (the axis of a face-centered current, 0 for the charge): the boundary slot of the
+   !< flux through that wall. Along the other axes the cell must be inside. kind: 0 dropped, 1 interior, 2 slot.
    implicit none
    class(prism_cpu_object), intent(in)    :: self
    integer(I4P),            intent(inout) :: idx(3)
+   integer(I4P),            intent(in)    :: face_axis
+   integer(I4P)                           :: kind
    integer(I4P)                           :: a, n(3)
 
    n = [self%ni, self%nj, self%nk]
+   kind = 1_I4P
    do a=1, 3
       if (self%pic%bc%is_periodic(a)) then
          idx(a) = modulo(idx(a)-1_I4P, n(a)) + 1_I4P
+      elseif (idx(a) < 1_I4P .and. self%pic%bc%is_absorbing(2*a-1)) then
+         if (a == face_axis .and. idx(a) == 0_I4P) then
+            if (kind == 1_I4P) kind = 2_I4P
+         else
+            kind = 0_I4P
+         endif
+      elseif (idx(a) > n(a) .and. self%pic%bc%is_absorbing(2*a)) then
+         kind = 0_I4P
       elseif (idx(a) < 1_I4P .or. idx(a) > n(a)) then
          call mpih%error_stop(msg=': '//self%pic%conserving_solver_name()//' support leaves the block along a '// &
                                   'non-periodic axis')
       endif
    enddo
-   endsubroutine fold_matched_cell
+   endfunction fold_matched_cell
 
    subroutine deposit_matched_current(self, q_ref, q_to, jc)
    !< Matched current (totorica, esirkepov_Q<N>) of the trajectories q_ref -> q_to, folded into the block interior:
@@ -5367,22 +5448,30 @@ contains
    !< residual cut as the zero-flux closure of the line solve did), so the current of a particle is exactly zero outside
    !< its box widened by the P and Q taps (no tails between particles) and the current through a periodic face is kept; a
    !< prefix sum on the grid would make J nonlocal and lose that k = 0 mode. Cells are unwrapped and folded modulo n along
-   !< the periodic axes on writing. In exact arithmetic it equals the line solve of the summed source
-   !< (solve_pic_charge_conserving_current_modified). Single block (check_conserving_single_block). FNL twin:
-   !< deposit_matched_current_box.
+   !< the periodic axes on writing. Absorbing (grounded PEC) faces: the prefix sum runs on the whole shape, the faces past
+   !< a wall and the transverse cells beyond it are dropped (charge gone to ground) but the face 0 of a low wall, the flux
+   !< through it, kept in a slot; Q reads the even mirror of the face fluxes across the wall, P the odd mirror of the
+   !< centers (the image). In exact arithmetic it equals the line solve of the summed source
+   !< (solve_pic_charge_conserving_current_modified, its boundary slots included). Single block
+   !< (check_conserving_single_block). FNL twin: deposit_matched_current_box.
    implicit none
    class(prism_cpu_object), intent(inout) :: self
    real(R8P),               intent(in)    :: q_ref(1:,1:), q_to(1:,1:)
    real(R8P),               intent(out)   :: jc(1:,1:,1:,1:,1:) !< Current (3, ni, nj, nk, nb), block interior.
    real(R8P), allocatable               :: w0(:,:), w1(:,:)    !< Endpoint weights (cell, axis).
    real(R8P), allocatable               :: g(:), fa(:,:,:), fb(:,:,:)
+   real(R8P), allocatable               :: slot_x(:,:), slot_y(:,:), slot_z(:,:) !< Flux through the low walls (face 0).
    real(R8P)                            :: p(-7:7), qw(0:9), shift(3), xr(3), xt(3), rho_q, value, s0, ds
    integer(I4P)                         :: radius, qfirst, nq, part, b, a, d, e1, e2, j, k, f, last
    integer(I4P)                         :: r(3), icr(3), ict(3), lo(3), hi(3), idx(3)
+   logical                              :: absorbing
 
    call modified_kernels(self=self, p=p, qw=qw, radius=radius, qfirst=qfirst, nq=nq)
    shift = modified_position_shift(self)
    jc = 0._R8P
+   absorbing = self%pic%bc%any_absorbing()
+   allocate(slot_x(self%nj,self%nk), slot_y(self%ni,self%nk), slot_z(self%ni,self%nj))
+   slot_x = 0._R8P ; slot_y = 0._R8P ; slot_z = 0._R8P
    b = 1_I4P
    call particle_weighting_radius(self=self, b=b, rx=r(1), ry=r(2), rz=r(3))
    do part=1, self%pic%particle_number
@@ -5427,8 +5516,16 @@ contains
                   value = g(f)*(w0(j,e1)*(s0 + 0.5_R8P*ds) + (w1(j,e1) - w0(j,e1))*(0.5_R8P*s0 + ds/3._R8P))
                   if (value == 0._R8P) cycle
                   idx(d) = f ; idx(e1) = j ; idx(e2) = k
-                  call fold_matched_cell(self=self, idx=idx)
-                  jc(d,idx(1),idx(2),idx(3),b) = jc(d,idx(1),idx(2),idx(3),b) + value
+                  select case(fold_matched_cell(self=self, idx=idx, face_axis=d))
+                  case(1)
+                     jc(d,idx(1),idx(2),idx(3),b) = jc(d,idx(1),idx(2),idx(3),b) + value
+                  case(2)
+                     select case(d)
+                     case(1) ; slot_x(idx(2),idx(3)) = slot_x(idx(2),idx(3)) + value
+                     case(2) ; slot_y(idx(1),idx(3)) = slot_y(idx(1),idx(3)) + value
+                     case(3) ; slot_z(idx(1),idx(2)) = slot_z(idx(1),idx(2)) + value
+                     endselect
+                  endselect
                enddo
             enddo
          enddo
@@ -5444,7 +5541,32 @@ contains
       case(2) ; e1 = 1_I4P ; e2 = 3_I4P
       case(3) ; e1 = 1_I4P ; e2 = 2_I4P
       endselect
-      if (self%pic%factorized_filters) then
+      if (absorbing) then
+         ! absorbing faces: the full Q with the even mirror of the face fluxes and the wall slot along d, the full P with
+         ! the odd mirror of the centers across the transverse walls (the taps and closures of the line solve)
+         if (self%pic%bc%is_periodic(d)) then
+            call filter_matched_box_axis(input=jc(d,:,:,:,b), output=fa, axis=d, w=qw(0:nq-1), first=qfirst, &
+                                         periodic=.true.)
+         else
+            select case(d)
+            case(1)
+               call filter_matched_faces_axis(input=jc(d,:,:,:,b), slot=slot_x, output=fa, axis=d, qw=qw, qfirst=qfirst, &
+                                              nq=nq, even_lo=self%pic%bc%is_absorbing(1), even_hi=self%pic%bc%is_absorbing(2))
+            case(2)
+               call filter_matched_faces_axis(input=jc(d,:,:,:,b), slot=slot_y, output=fa, axis=d, qw=qw, qfirst=qfirst, &
+                                              nq=nq, even_lo=self%pic%bc%is_absorbing(3), even_hi=self%pic%bc%is_absorbing(4))
+            case(3)
+               call filter_matched_faces_axis(input=jc(d,:,:,:,b), slot=slot_z, output=fa, axis=d, qw=qw, qfirst=qfirst, &
+                                              nq=nq, even_lo=self%pic%bc%is_absorbing(5), even_hi=self%pic%bc%is_absorbing(6))
+            endselect
+         endif
+         call filter_matched_box_axis(input=fa, output=fb, axis=e1, w=p(-radius:radius), first=-radius, &
+                                      periodic=self%pic%bc%is_periodic(e1), &
+                                      odd_lo=self%pic%bc%is_absorbing(2*e1-1), odd_hi=self%pic%bc%is_absorbing(2*e1))
+         call filter_matched_box_axis(input=fb, output=fa, axis=e2, w=p(-radius:radius), first=-radius, &
+                                      periodic=self%pic%bc%is_periodic(e2), &
+                                      odd_lo=self%pic%bc%is_absorbing(2*e2-1), odd_hi=self%pic%bc%is_absorbing(2*e2))
+      elseif (self%pic%factorized_filters) then
          fa = jc(d,:,:,:,b)
          call filter_matched_passes(self=self, kernel='Q', fa=fa, fb=fb, axis=d)
          call filter_matched_passes(self=self, kernel='P', fa=fa, fb=fb, axis=e1)
@@ -5512,7 +5634,7 @@ contains
                value = rho_q*w(i-lo(1),1)*w(j-lo(2),2)*w(k-lo(3),3)
                if (value == 0._R8P) cycle
                idx = [i, j, k]
-               call fold_matched_cell(self=self, idx=idx)
+               if (fold_matched_cell(self=self, idx=idx, face_axis=0_I4P) /= 1_I4P) cycle
                q(self%nv,idx(1),idx(2),idx(3),b) = q(self%nv,idx(1),idx(2),idx(3),b) + value
             enddo
          enddo
@@ -5520,7 +5642,18 @@ contains
    enddo
    ! P along every axis, on the block
    allocate(fa(self%ni,self%nj,self%nk), fb(self%ni,self%nj,self%nk))
-   if (self%pic%factorized_filters) then
+   if (self%pic%bc%any_absorbing()) then
+      ! absorbing faces: the full P with the odd mirror of the centers (the image of the grounded wall)
+      call filter_matched_box_axis(input=q(self%nv,1:self%ni,1:self%nj,1:self%nk,b), output=fa, axis=1_I4P, &
+                                   w=p(-radius:radius), first=-radius, periodic=self%pic%bc%is_periodic(1), &
+                                   odd_lo=self%pic%bc%is_absorbing(1), odd_hi=self%pic%bc%is_absorbing(2))
+      call filter_matched_box_axis(input=fa, output=fb, axis=2_I4P, w=p(-radius:radius), first=-radius, &
+                                   periodic=self%pic%bc%is_periodic(2), &
+                                   odd_lo=self%pic%bc%is_absorbing(3), odd_hi=self%pic%bc%is_absorbing(4))
+      call filter_matched_box_axis(input=fb, output=fa, axis=3_I4P, w=p(-radius:radius), first=-radius, &
+                                   periodic=self%pic%bc%is_periodic(3), &
+                                   odd_lo=self%pic%bc%is_absorbing(5), odd_hi=self%pic%bc%is_absorbing(6))
+   elseif (self%pic%factorized_filters) then
       fa = q(self%nv,1:self%ni,1:self%nj,1:self%nk,b)
       call filter_matched_passes(self=self, kernel='P', fa=fa, fb=fb, axis=1_I4P)
       call filter_matched_passes(self=self, kernel='P', fa=fa, fb=fb, axis=2_I4P)
@@ -5546,9 +5679,9 @@ contains
    integer(I4P)                           :: radius,qfirst,nq,b,part,rx,ry,rz,margin
    logical                                :: old_filter
 
-   ! periodic faces: built particle by particle and folded (deposit_matched_charge_box); without them the block deposit
-   ! below, whose results the box deposit reproduces to roundoff only, is kept bitwise
-   if (any(self%pic%bc%is_periodic)) then
+   ! built particle by particle and folded (deposit_matched_charge_box) with the box current; the block deposit below
+   ! (the tail cleanup's, equal to roundoff) otherwise
+   if (.not.self%pic%esirkepov_tail_cleanup) then
       call deposit_matched_charge_box(self=self, q=q)
       return
    endif
@@ -5621,8 +5754,8 @@ contains
    q_minus(1:3,:) = self%q_pic(1:3,:) - 0.5_R8P*self%time%dt*self%q_pic(4:6,:)
    q_plus(1:3,:) = self%q_pic(1:3,:) + 0.5_R8P*self%time%dt*self%q_pic(4:6,:)
 
-   if (self%pic%matched_current() .and. (.not.self%pic%esirkepov_tail_cleanup) .and. any(self%pic%bc%is_periodic)) then
-      ! periodic faces: matched current particle by particle on the trajectory boxes (deposit_matched_current)
+   if (self%pic%matched_current() .and. (.not.self%pic%esirkepov_tail_cleanup)) then
+      ! matched current particle by particle on the trajectory boxes (deposit_matched_current), as the evolution
       allocate(j_box(1:3,1:self%ni,1:self%nj,1:self%nk,1:self%blocks_number))
       call deposit_matched_current(self=self, q_ref=q_minus, q_to=q_plus, jc=j_box)
       call store_matched_current(self=self, q=self%q, jc=j_box)
