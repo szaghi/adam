@@ -211,6 +211,13 @@ call obj%destroy()
 
 The build system uses [FoBiS](https://github.com/szaghi/FoBiS) — CLI binary `fobis` (3.8+). All flags are double-dash long form; the legacy `FoBiS.py build -mode X` short-form is no longer accepted.
 
+**Paths in the fobos (FoBiS 4.0, 2026-12-02).** FoBiS 4.0 makes every path key (`src`, `build_dir`, `include`, `lib_dir`,
+`libs`, a `target` with a directory, `dependon`) relative to the file that writes it, so a literal relative path written
+in `fobos.d/*.fobos` means `fobos.d/...` (the CI image's FoBiS 4.0.1 then found no sources: five jobs failed on 2aea1fd3).
+Keep literal paths in the root `fobos` (`[template-base]` lives there for this reason; written there they mean the same
+under FoBiS 3.x, still on medooza, and 4.x); in `fobos.d/` use `$VARIABLES` (FoBiS 4 does not rebase them) or bare file
+names. `fobis rule --get src --mode <mode>` shows what a key resolves to; FoBiS 4 also ends a value at an inline ` #` or ` ;`.
+
 **NVF/OpenACC modes require a varset.** `$NVF_CC` (the `-gpu=ccXX` compute
 capability) is defined only in the NVF varsets, not the `local_gnu` default.
 Build any `*-fnl-nvf` / `*-nvf*` mode with `--varset local_nvf` (sets
