@@ -140,8 +140,9 @@ cannot become negative through round-off when $\mathbf{B}$ is aligned with $\mat
 evaluated at the arithmetic average of the two face states (a physical state, so the Roe-matrix factors are $X = 0$,
 $Y = 1$), with $B_n$ as a parameter. The degenerate states are handled explicitly: a vanishing transverse field
 ($|B_t| \le 10^{-12}\max(|\mathbf{B}|, \sqrt\rho\,a)$) and the triple umbilic ($c_f^2 - c_s^2 \le 10^{-12} c_f^2$).
-Every three-term sum ($|\mathbf{u}|^2$, $|\mathbf{B}|^2$, $\mathbf{u}\cdot\mathbf{B}$) is summed in increasing order of its terms, so
-the result does not depend on the order of the components and rotated problems stay bitwise equal. The unit test
+Every three-term sum ($|\mathbf{u}|^2$, $|\mathbf{B}|^2$, $\mathbf{u}\cdot\mathbf{B}$) is summed as (smallest + largest) + median (`mhd_sum3`), so
+the result does not depend on the order of the components (rotated problems stay bitwise equal) and changes sign exactly with
+its terms (a face and its mirror image round alike, [mirror symmetry](./numerics#weno-reconstruction)). The unit test
 `test_flume_mhd_library` checks the eigensystem, including the degenerate states.
 
 ### Divergence control: mixed GLM

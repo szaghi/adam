@@ -699,17 +699,21 @@ contains
    endsubroutine mhd_primitive_to_conservative
 
    pure function mhd_sum3(a, b, c) result(s)
-   !< Return `a + b + c` summed in increasing order, so the result does not depend on the order of the arguments.
+   !< Return `a + b + c` summed as (smallest + largest) + median: the result does not depend on the order of the
+   !< arguments, and it is odd, `mhd_sum3(-a, -b, -c) = -mhd_sum3(a, b, c)`, both bit for bit.
    !<
    !< Why: `|u|^2`, `|B|^2`, `u.B` summed in the fixed x, y, z order round differently when the components are permuted,
    !< so a problem rotated from x to y or z (cyclic tangents) drifts at round-off (issue #41, MV-4). Sorting the three
    !< terms (branchless `min`/`max`) makes the sum a function of the set of terms: rotations are bitwise invariant.
+   !< Negation swaps the smallest and the largest and keeps the median, so this order is odd too, with no exception for
+   !< ties; the increasing order (smallest + median) + largest is not, and a face and its mirror image, whose `u.B` has
+   !< the opposite sign, then differ by an ulp on 3-D states (issue #166).
    real(R8P), intent(in) :: a, b, c !< Terms.
    real(R8P)             :: s       !< Sum.
    !$acc routine seq
    !$omp declare target
 
-   s = (min(a, b, c) + max(min(a, b), min(max(a, b), c))) + max(a, b, c)
+   s = (min(a, b, c) + max(a, b, c)) + max(min(a, b), min(max(a, b), c))
    endfunction mhd_sum3
 
    pure subroutine mhd_state_magnitudes(q, qa, qm)

@@ -506,13 +506,14 @@
    endsubroutine mhd_primitive_to_conservative
 
    pure function mhd_sum3(a, b, c) result(s)
-   !< Return `a + b + c` summed in increasing order (rotation-invariant sums, issue #41, MV-4).
+   !< Return `a + b + c` summed as (smallest + largest) + median, as the adiabatic library's: rotation-invariant (issue
+   !< #41, MV-4) and odd under negation (issue #166), bit for bit.
    real(R8P), intent(in) :: a, b, c !< Terms.
    real(R8P)             :: s       !< Sum.
    !$acc routine seq
    !$omp declare target
 
-   s = (min(a, b, c) + max(min(a, b), min(max(a, b), c))) + max(a, b, c)
+   s = (min(a, b, c) + max(a, b, c)) + max(min(a, b), min(max(a, b), c))
    endfunction mhd_sum3
 
    pure subroutine mhd_state_magnitudes(q, qa, qm)
