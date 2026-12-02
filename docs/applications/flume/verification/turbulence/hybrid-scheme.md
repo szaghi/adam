@@ -38,7 +38,7 @@ Ducros-type sensor flags a cell (T2.1–T2.3). WENO is kept on the skin of 2:1 s
 | Setup | |
 |---|---|
 | cases | the [ILES baseline](./iles-baseline) inputs with `scheme_space = hybrid-kep-weno` |
-| sensor | thresholds 0.2 and 0.1 and the floor at their defaults (not calibrated) |
+| sensor | thresholds 0.2 and 0.1 and the floor at their defaults (the threshold measured in [the sensors on ADAM's flows](#the-sensors-on-adam-s-flows)) |
 | model | none, or Vreman acting off flagged cells only (T2.6) |
 | run | `turbulence/tgv_campaign.sh`, 4 ranks on A30 |
 
@@ -146,6 +146,65 @@ $0.3 < t < 19.7$ relative to the DNS, $-dK/dt$ over the same window. This table 
 - **The skin.** On the 2:1 box the WENO skin (0.269) is further than uniform $64^3$ (0.237); the central skin ties it on
   $-dK/dt$ (0.236) and beats it on $Z$ (0.580 against 0.615). Smooth flow only.
 
+## The sensors on ADAM's flows
+
+[#165](https://github.com/szaghi/adam/issues/165) (the ADAM half of SETH#4 step 5.2) measures SETH's four stencil sensors
+against the Ducros sensor the hybrid switches on, on three flows. `[numerics] hybrid_sensor_diagnostics = .true.` writes,
+with every field output, `s_lcr`, `s_tau`, `s_teno`, `s_ren` (SETH's sensors at the papers' thresholds, the minimum over the
+cell's faces along every direction and over $\rho$ and $p$, each normalised by its range over the realm) and `ducros`
+(the hybrid's sensor, density-jump override included) and `ducros0` (the ratio alone). It is a diagnostic: the flux never
+reads it, and with the key off every regression case is bit for bit the same (67 of 67, CPU). `sensor_compare.py` turns the
+outputs into flagged fractions (a stencil sensor flags $s < 1$; Ducros $\psi \ge$ the threshold) and overlaps.
+
+| Flow | Run | Cells | Li, Chen & Ren | Wan & Xia | TENO (Fu) | Ren | Ducros 0.05 / 0.1 / **0.2** / 0.5 |
+|---|---|---|---|---|---|---|---|
+| Taylor-Green, $t = 0$ | M 0.1, Re 1600, hybrid, $64^3$ | all | 0 % | 0 % | 0 % | 71.5 % | 0 / 0 / **0** / 0 % |
+| Taylor-Green, $t = 9.4$ | $64^3$ | all | 83.4 % | 100 % | 100 % | 97.9 % | 12.5 / 6.0 / **2.1** / 0.2 % |
+| Taylor-Green, $t = 20$ | $64^3$ | all | 86.0 % | 100 % | 100 % | 98.5 % | 7.0 / 2.9 / **1.1** / 0.1 % |
+| Taylor-Green, $t = 0$ | $128^3$ | all | 0 % | 0 % | 0 % | 31.9 % | 0 / 0 / **0** / 0 % |
+| Taylor-Green, $t = 9.4$ | $128^3$ | all | 80.2 % | 100 % | 100 % | 97.3 % | 8.3 / 3.3 / **1.05** / 0.1 % |
+| Taylor-Green, $t = 20$ | $128^3$ | all | 85.2 % | 100 % | 100 % | 98.7 % | 2.0 / 0.7 / **0.25** / 0.02 % |
+| Channel, M 1.5, $Re_\tau \approx 218$ | the T3.5 resolved run, 10 checkpoints | $y^+ < 30$ | 13.0 % | 99.1 % | 65.6 % | 78.7 % | 0.16 / – / **0.15** / – % |
+| | | $30 < y^+ < 100$ | 10.8 % | 98.4 % | 51.6 % | 74.9 % | 0.50 / – / **0.08** / – % |
+| | | core | 4.1 % | 97.5 % | 26.8 % | 66.1 % | 0.87 / – / **0.13** / – % |
+| Shock/boundary layer, M 2.28 | the S4 run at $t = 1200$, 3 checkpoints | shock cells | 55.6 % | 100 % | 100 % | 57 % | 99.7 / 99.5 / **99.2** / 98.1 % |
+| | | boundary layer upstream | 60 % | 100 % | 99.8 % | 98.3 % | 12.7 / 9.7 / **8.4** / 7.6 % |
+| | | elsewhere | 9.4 % | 26.7 % | 13.7 % | 19.4 % | 77.2 / 74.4 / **70.9** / 63.5 % |
+
+*Shock cells: compression with $h\lvert\nabla p\rvert/p \ge 0.1$; the boundary layer upstream: $20 < x < 35$, $y < 1.2$,
+away from the shock. Cells within 3 of a non-periodic face are counted apart. Measured: ADAM `f5b997fa` + the night tree,
+FNL on 4 A30 (medooza), 2026-12-02 (`turbulence/tgv_campaign.sh` with `tgv_cases_sensors.txt`, jobs 1371246; the channel and
+the interaction restarted from the T3.5 and S4 dumps with the key, jobs 1371249, 1371254).*
+
+![Flagged fraction of each sensor against time on the Taylor-Green vortex](/flume/tgv-sensors.png)
+
+*The flagged fraction of the cells against time, Taylor-Green at M 0.1; solid $64^3$, dashed $128^3$.*
+
+**SETH's findings, checked on ADAM's flows:**
+
+| SETH's finding (1-D and analytic data) | Here |
+|---|---|
+| Li, Chen & Ren's flags nothing on the Taylor-Green field | confirmed at $t = 0$ (0 %, both resolutions); from $t \approx 4$ it flags 80–86 % |
+| Ren's flags every extremum | confirmed: 71.5 % at $t = 0$ on $64^3$, 31.9 % on $128^3$ |
+| Ducros never flags the Taylor-Green vortex | confirmed at $t = 0$; 1–2 % at the dissipation peak |
+| Li, Chen & Ren's is the most selective stencil sensor | confirmed on every flow (channel core 4.1 % against 27–98 %) |
+| Ducros misses a shock inside a strong vortex | not separable here: Ducros flags 99.2 % of the shock cells, Li, Chen & Ren's 55.6 % |
+
+**What it shows.**
+- **The stencil sensors are smoothness tests, not shock tests.** On the developed Taylor-Green flow they flag 80–100 % of the
+  cells, at $64^3$ and at $128^3$ alike; computed again on $\rho$, $p$ and $u$ separately (Li, Chen & Ren's, $t = 20$, $64^3$),
+  each field alone is flagged in 78 %, 77 % and 54 % of the cells: the fields are not smooth at the grid scale, as an
+  under-resolved turbulent field is not. A hybrid switched by them would run WENO almost everywhere on these flows.
+- **Ducros is the selective one on turbulence and the inclusive one at shocks:** 0.1–2 % of the turbulent cells, 99.2 % of the
+  shock cells at the default threshold. It is not selective in the interaction's irrotational free stream (71 % of the cells
+  away from the shock): there $\omega \approx 0$, and the ratio $\theta^2/(\theta^2 + \omega^2)$ reads any dilatation as a
+  shock. That costs WENO where the flow is smooth, not accuracy.
+- **Calibration** (#119 T2.1, the criterion of #165 3.1: the largest threshold at which every shock cell is flagged): no
+  threshold of 0.05–0.5 flags all of them; 0.05 flags 99.7 %, 0.2 flags 99.2 %, 0.5 flags 98.1 %. Lowering the threshold
+  from 0.2 to 0.05 gains half a percent of the shock cells and flags 6 to 8 times more of the Taylor-Green flow (12.5 %
+  against 2.1 % at $64^3$, $t = 9.4$). **The default 0.2 stays**, and so do the floor and the density override (not varied).
+  A stencil sensor is not recommended in place of Ducros on these flows; a combination is not motivated by these numbers.
+
 ## The flow
 
 ![Vorticity of the Taylor-Green vortex and of the isotropic turbulence](/flume/tgv-fields.png)
@@ -176,7 +235,7 @@ kernels; a single kernel with a mask was not tried, so what skipping WENO would 
 
 ## Not done
 
-- Calibration of the sensor thresholds and floor.
+- Calibration of the floor and of the density-jump override (the threshold: [the sensors on ADAM's flows](#the-sensors-on-adam-s-flows)).
 - The source of the flicker of $-dK/dt$.
 - A model masked by face rather than by cell; the mask on ghost cells at an interface.
 - `central-bcs` on a forest seam (the sensor ghost is computed locally there).
