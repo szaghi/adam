@@ -45,7 +45,10 @@
 #                                          projection seeds 1 ulp per step)
 #   any other spec                  1e-4  (not measured: gross failures only)
 # Without --numerics (the splitting scheme) the end bound stays SYM_TOL 1e-8 (CPU 6.5e-10, FNL 6.4e-10; 2026-11-30 CPU
-# 6.3e-13). The bounds are kept: the FNL default build still flips, and the other FNL values were not re-measured.
+# 6.3e-13). Since #166 G1 (2026-12-02) the five specs above are 0 at step 100 and at the end at both CFLs on the CPU
+# (#138, #166) and on the A30 with the default build, which no longer contracts FMAs (job 1371272): their end bound is the
+# rule's floor, 1e-8 (10 times the larger defect, 0); a spec never measured keeps 1e-4. The per-spec values above are the
+# history that led there.
 #
 # FLUME_EXE overrides the executable under test, e.g. FLUME_EXE=$REPO/exe/adam_flume_fnl ./check.sh
 # The caller owns the matching environment (FNL: nvhpc mpirun on PATH and, on WSL, the UCX knobs of issue #12).
@@ -83,10 +86,7 @@ VENV_PY="$REPO_ROOT/exe/.regression-venv/bin/python"
 numerics_check
 if [[ -n $NUMERICS ]]; then
    case "$NUMERICS" in # the end-of-run bound per spec (see the header)
-      hll:*:6th:weno)               SYM_TOL="5.0e-10" ;;
-      hlld:primitive:6th:weno)      SYM_TOL="7.0e-4" ;;
-      hlld:primitive:6th:none)      SYM_TOL="4.0e-6" ;;
-      hlld:characteristic:6th:weno) SYM_TOL="8.0e-9" ;;
+      hll:*:6th:weno|hlld:*:6th:weno|hlld:primitive:6th:none) SYM_TOL="1.0e-8" ;; # 0 on CPU and A30 (#166 G1)
       *)                            SYM_TOL="1.0e-4" ;;
    esac
 fi

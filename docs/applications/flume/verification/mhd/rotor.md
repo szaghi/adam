@@ -74,6 +74,7 @@ rotor/check.sh --numerics hlld:primitive                           # weno-rieman
 | `--numerics`: symmetry at the end, HLLD primitive without the sensor | $4\cdot10^{-6}$ | $3.4\cdot10^{-7}$ | $1.8\cdot10^{-8}$ |
 | `--numerics`, since [#138](https://github.com/szaghi/adam/issues/138) (night 2026-11-30): symmetry at step 100 and at the end, HLLD primitive (with and without the sensor), HLL primitive | as above | $0$ at CFL 0.4 and $0.4\,(1+10^{-8})$ (bit for bit); HLL characteristic $7.3\cdot10^{-14}$, HLLD characteristic $2.8\cdot10^{-10}$, splitting $6.3\cdot10^{-13}$ | default build: $1.9\cdot10^{-7}$, $2.5\cdot10^{-4}$ (one flip); `-gpu=nofma`: $0$ at both CFLs (bit for bit) |
 | `--numerics`, since [#166](https://github.com/szaghi/adam/issues/166) (night 2026-12-01): symmetry at step 100 and at the end, HLLD and HLL characteristic, HLLD primitive, at CFL 0.4 and $0.4\,(1+10^{-8})$ | as above | $0$ for all (bit for bit; characteristic $2.8\cdot10^{-10}$ and $7.3\cdot10^{-14}$ before) | `nofma` overlay: $0$ for all; default build: HLLD characteristic $5.7\cdot10^{-10}$, $3.4\cdot10^{-10}$, HLL characteristic $5.0\cdot10^{-14}$, $7.6\cdot10^{-14}$, HLLD primitive $1.9\cdot10^{-7}$, $2.5\cdot10^{-4}$ (one flip) |
+| `--numerics`, since #166 G1 (2026-12-02): symmetry at step 100 and at the end, HLLD and HLL characteristic and primitive, HLLD primitive without the sensor, at CFL 0.4 and $0.4\,(1+10^{-8})$ | $10^{-8}$ for all five (the rows above and below are the bounds before) | $0$ for all (rows since #138 and #166) | default build (no FMA): $0$ for all (job 1371272; check.sh with the new bounds, 1371277) |
 | `--numerics`: symmetry at the end, HLLD characteristic | $8\cdot10^{-9}$ | $7.4\cdot10^{-10}$ | $3.6\cdot10^{-10}$ |
 | `--numerics`: symmetry at the end, any other spec | $10^{-4}$ (gross failures only) | not measured | not measured |
 
@@ -146,6 +147,10 @@ explains the two-point symmetry check; [multi-realm runs](../euler/multi-realm) 
   `-gpu=nofma` the A30 run is exactly symmetric step by step and at the end, $0$ at both CFLs (job 1371043); on three small regression cases it costs $-0.4$ to
   $+1.2\,\%$ of the wall time (job 1371048, not a production timing). The bound of the HLLD primitive spec stays the rule's
   $7\cdot10^{-4}$, since the FNL default build still flips.
+- **The bounds since #166 G1** (2026-12-02): the NVF builds no longer contract FMAs, and the default A30 build gives
+  $0$ for HLLD and HLL, characteristic and primitive, and HLLD primitive without the sensor, at step 100 and at the end
+  and at both CFLs (job 1371272), as the CPU does. Every bound of these five specs is the rule's floor, $10^{-8}$ (10
+  times the larger defect, 0); a spec never measured keeps $10^{-4}$.
 - **The characteristic reconstruction is mirror-exact since #166.** Two drivers over random states,
   `test_flume_mirror_projection` and `test_flume_mirror_riemann`, compare a face with its mirror image bit for bit. The
   eigenvectors, the projected fields and the descaler were already exact; the back-projection summed the waves left to
@@ -153,8 +158,8 @@ explains the two-point symmetry check; [multi-realm runs](../euler/multi-realm) 
   $0$ with HLLD and HLL characteristic at both CFLs. On the A30 the `nofma` build was still off ($3\cdot10^{-10}$): the same
   driver compiled with nvfortran found the slow rows 3 and 5 of the left eigenvectors, four-term sums the compiler
   re-associated; written with explicit grouping, the A30 run with `nofma` is $0$ for every spec measured (jobs 1371245 CPU,
-  1371253 A30 `nofma`, 1371255 A30 default). The default A30 build still contracts FMAs and still flips at
-  $0.4\,(1+10^{-8})$.
+  1371253 A30 `nofma`, 1371255 A30 default). The default A30 build of that night still contracted FMAs and still
+  flipped at $0.4\,(1+10^{-8})$; since #166 G1 the default build is `nofma` (above).
 - **The noise of the smoothness indicators is a different defect.** SETH evaluates them as a quadratic form of the raw
   values, which cancels on large data: the amplifier of the MV-15 blast's layer drift
   ([quadtree AMR](./quadtree-amr)). Evaluated in difference form (a scratch build of SETH) they leave this flip in
