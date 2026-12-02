@@ -45,6 +45,96 @@ skip      = .github/workflows/docs.yml
             LICENSE.gpl3.md
             docs/guide/contributing.md
 
+# The base template lives here, not in fobos.d/templates.fobos: since FoBiS 4.0 every path of a fobos is relative to
+# the file that writes it, so its src and build_dir written in fobos.d/ would mean fobos.d/src and fobos.d/exe. Written
+# in this root fobos they mean ./src and ./exe under FoBiS 3.x (relative to the current directory) and 4.x alike.
+[template-base]
+mod_dir      = ./mod/
+obj_dir      = ./obj/
+src          = ./src/
+build_dir    = ./exe/
+colors       = True
+quiet        = False
+log          = True
+jobs         = 4
+mpi          = True
+# `cudafor` (and its CUDA-runtime siblings) ship as intrinsic modules with
+# nvfortran only.  FoBiS parses the whole `src/` tree for every mode, so the
+# CUDA Fortran backend (src/lib/nvf/, src/app/*/nvf/) is scanned even by GNU
+# and AMD modes that never compile it -- emitting "depends on 'cudafor' that
+# is unreachable" noise whose only "fix" would be to switch compiler.  Declare
+# them intrinsic project-wide so the dependency scanner skips the `use` lines
+# regardless of the active compiler.  Matching is case-insensitive, so this
+# also covers the `use CUDAFOR` spelling in adam_{field,ib}_nvf_kernels.F90. `cufft` and `openacc` (nvfortran
+# intrinsic modules too) serve the FNL FFT Poisson solver (issue #81).
+intrinsic_modules = cudafor cudadeviceprop cufft openacc
+ext_libs     = z hdf5_fortran dl
+libs         = $HDF5_PREFIX/lib/libhdf5_fortran.a $HDF5_PREFIX/lib/libhdf5_f90cstub.a $HDF5_PREFIX/lib/libhdf5.a
+lib_dir      = $HDF5_PREFIX/lib
+include      = $HDF5_PREFIX/include
+# The fetched dependencies' docs/ hold documentation snippets (1968 of the tree's 4243 Fortran files), never used by a
+# target: before FoBiS 3.19 every non-module one was compiled serially (FoBiS#218), and every one is still parsed.
+exclude_dirs = references/
+               FiNeR/docs/
+               FOSSIL/docs/
+               FoXy/docs/
+               FUNDAL/docs/
+               StringiFor/docs/
+               VecFor/docs/
+               VTKFortran/docs/
+               BeFoR64/src/tests/
+               BeFoR64/src/third_party/
+               FACE/src/tests/
+               FACE/src/third_party/
+               FiNeR/src/tests/
+               FiNeR/src/third_party/
+               FOSSIL/src/app/
+               FOSSIL/src/tests/
+               FOSSIL/src/third_party/
+               FoXy/src/tests/
+               FoXy/src/third_party/
+               FUNDAL/src/examples/
+               FUNDAL/src/tests/
+               FUNDAL/src/third_party/
+               FUNDAL/compilers_proofs/
+               ELISHA/build/
+               ELISHA/docs/
+               ELISHA/notes/
+               ELISHA/scripts/
+               ELISHA/src/bench/
+               ELISHA/src/tests/
+               ELISHA/src/third_party/
+               GIDEON/build/
+               GIDEON/docs/
+               GIDEON/notes/
+               GIDEON/src/bench/
+               GIDEON/src/tests/
+               GIDEON/src/third_party/
+               HERALD/docs/
+               HERALD/notes/
+               HERALD/src/tests/
+               MORTIF/src/tests/
+               MORTIF/src/third_party/
+               MOTIOn/src/tests/
+               MOTIOn/src/third_party/
+               MOTIOn/lib
+               PENF/src/tests/
+               SELAH/docs/
+               SELAH/src/bench/
+               SELAH/src/tests/
+               SELAH/src/third_party/
+               SETH/docs/
+               SETH/src/bench/
+               SETH/src/tests/
+               SETH/src/third_party/
+               StringiFor/src/tests/
+               StringiFor/src/third_party/
+               VecFor/src/tests/
+               VecFor/src/third_party/
+               VTKFortran/src/tests/
+               VTKFortran/src/third_party/
+
+
 [include]
 paths =  fobos.d/templates.fobos
          fobos.d/rules.fobos
