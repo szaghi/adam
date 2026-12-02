@@ -5446,17 +5446,17 @@ contains
       call self%pic_st%lookahead(s, pic_box(self), self%time%dt, self%pic_fnl%q_pic_gpu, cc%q_next_gpu)
       if (cleanup) call cc%copy_particles(src=cc%q_next_gpu, dst=cc%q_hist_gpu(:,:,s))
       if (cc%box_current) then
-         ! periodic faces: the stage slot receives the matched current built on the trajectory boxes, combined over the
-         ! stages as the sources are (the solve is linear)
+         ! the stage slot receives the matched current built on the trajectory boxes, combined over the stages as the
+         ! sources are (the solve is linear)
          call cc%deposit_matched_current_box(q_ref=self%pic_fnl%q_pic_gpu, q_to=cc%q_next_gpu, h=cc%h_gpu(:,:,:,:,:,s), &
-                                             p_first=1_I4P, p_last=cc%particle_number, dt=self%time%dt)
+                                             p_first=1_I4P, p_last=cc%particle_number, dt=self%time%dt, stage=s)
       else
          call cc%esirkepov_displacement(field_fnl=self%field_fnl, q_ref=self%pic_fnl%q_pic_gpu, q_to=cc%q_next_gpu, &
                                         h=cc%h_gpu(:,:,:,:,:,s), p_first=1_I4P, p_last=cc%particle_number, stage=s)
       endif
       ! the source of the particles of all the ranks
       call cc%reduce_virtual(a=cc%h_gpu(:,:,:,:,:,s), boxed=cc%box_current)
-      if (cc%absorbing) call cc%reduce_virtual(a=cc%hb_gpu(:,:,:,:,:,s))
+      if (cc%absorbing .and. .not.cc%box_current) call cc%reduce_virtual(a=cc%hb_gpu(:,:,:,:,:,s))
       call cc%combine_stage_source(st=self%ts%st, s=s)
 
       ! stage current
@@ -5558,14 +5558,14 @@ contains
    call cc%build_centered_trajectory(q_pic=self%pic_fnl%q_pic_gpu, dt=self%time%dt)
    if (cc%box_current) then
       call cc%deposit_matched_current_box(q_ref=cc%q_ref_gpu, q_to=cc%q_next_gpu, h=cc%h_gpu(:,:,:,:,:,1), &
-                                          p_first=1_I4P, p_last=cc%particle_number, dt=self%time%dt)
+                                          p_first=1_I4P, p_last=cc%particle_number, dt=self%time%dt, stage=1_I4P)
    else
       call cc%esirkepov_displacement(field_fnl=self%field_fnl, q_ref=cc%q_ref_gpu, q_to=cc%q_next_gpu, &
                                      h=cc%h_gpu(:,:,:,:,:,1), p_first=1_I4P, p_last=cc%particle_number, stage=1_I4P)
    endif
    ! the source of the particles of all the ranks
    call cc%reduce_virtual(a=cc%h_gpu(:,:,:,:,:,1), boxed=cc%box_current)
-   if (cc%absorbing) call cc%reduce_virtual(a=cc%hb_gpu(:,:,:,:,:,1))
+   if (cc%absorbing .and. .not.cc%box_current) call cc%reduce_virtual(a=cc%hb_gpu(:,:,:,:,:,1))
    if (cc%box_current) then
       call cc%store_box_current(q=self%q_gpu, var_jx=self%physics%var_jx, hq=cc%h_gpu(:,:,:,:,:,1))
    elseif (cc%tail_cleanup) then
