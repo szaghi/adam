@@ -1,0 +1,6 @@
+# Round-off fields of this case, compared by magnitude, not value (digest.py, issue #120).
+# Constrained transport on B (constrained_transport = DB) keeps div(B) at round-off, so the GLM scalar psi, driven by
+# div(B), is round-off (~1e-13) and so is its residual res_psi = -(chi c)^2 div(B) - alpha psi (round-off times c^2 ~ 9e16:
+# its min moved 4 % between the CI image, WSL and medooza, each reproducible on its machine).
+psi
+res_psi

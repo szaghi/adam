@@ -380,6 +380,16 @@ exist for the machine-to-machine case.
   340 k cells) has a `sum` that is pure cancellation noise — `1e-3` treats
   it as indistinguishable from zero. A genuine non-cancelling aggregate
   like `Jx` `sum` (~4.6e8) is utterly unaffected by a `1e-3` floor.
+- **`sum` is compared on the field's scale** (#120): the tolerance of the `sum` row is
+  `atol + rtol * sqrt(count * sum_sq)`, not `atol + rtol * |sum|`. By Cauchy-Schwarz
+  `|sum| <= sqrt(count * sum_sq)`, so no row that passed can fail; the bound only widens where the sum
+  cancels, which `atol` alone cannot cover when the cells are large: `rmf-hyperbolic`'s `res_phi`
+  (±1.3e7 per cell) sums to +70 in the CI image, +70.5 on WSL and -37 on medooza, each reproducible on its
+  machine, 1e-10 of its scale (~4e11).
+- **Round-off fields** (#120): a case names, in `digest-noise.txt` beside `golden/`, the fields that are
+  round-off by construction in it (`rmf-hyperbolic`: `psi` and `res_psi`, since constrained transport keeps
+  div(B) at round-off). Their rows are compared by magnitude: `count` exactly, and `max(|min|, |max|)` at
+  most 10 times the golden's. Not global like the `div_*` exclusion: FLUME's GLM `psi` is a field.
 
 **Residuals log** (`digest.py compare-residuals`): compared **tolerance-aware**,
 with the *same* `(rtol = 1e-6, atol = 1e-3)` calibration as the field digest —

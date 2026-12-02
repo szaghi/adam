@@ -45,6 +45,8 @@ Usage:
 
 ``write`` emits a deterministic, sorted digest. ``compare`` exits 0 when every
 row matches within tolerance, non-zero otherwise, printing the offending rows.
+A row's ``sum`` is compared on the field's scale sqrt(count * sum_sq), and the
+round-off fields a case names in ``digest-noise.txt`` by their magnitude (#120).
 ``compare-residuals`` is the same shape for *-residuals.dat files: header line
 verbatim, integer columns exact, float columns within (rtol, atol).
 """
@@ -126,8 +128,25 @@ _PER_BLOCK_METADATA_VARS = frozenset({"dxdydz", "origin", "time_iteration"})
 #                340k cells) has a `sum` that is pure cancellation noise;
 #                1e-3 treats it as indistinguishable from zero, while a
 #                genuine aggregate like Jx `sum` (~4.6e8) is unaffected.
+#
+# The `sum` row is compared on the scale of the field, sqrt(count * sum_sq), not on its own value (issue #120). By
+# Cauchy-Schwarz |sum| <= sqrt(count * sum_sq), so the tolerance atol + rtol * scale is never tighter than the former
+# atol + rtol * |sum|: a row that passed still passes. It differs only where the sum cancels: a perturbation of relative
+# size eps in every cell moves the sum by up to eps * sum|x| <= eps * scale, however small the sum itself. rmf-hyperbolic's
+# res_phi (+-1.3e7 per cell over 262144 cells) sums to +70 in the CI image, +70.5 on WSL and -37 on medooza, each
+# reproducible on its machine: 1e-10 of its scale (~4e11), far above atol and far below any change of the field.
 _DEFAULT_RTOL = 1.0e-6
 _DEFAULT_ATOL = 1.0e-3
+
+# A case's round-off fields (issue #120), named one per line in `digest-noise.txt` in the case directory (the directory
+# holding golden/<backend>/digest.txt): fields whose value is round-off by construction, like the div_* fields above, but
+# not in every case (FLUME's GLM psi is a field; PRISM's psi exists only with constrained transport on B, which keeps
+# div(B), hence psi and its residual, at round-off). Their rows are compared by magnitude, not value: the count exactly,
+# and max(|min|, |max|) of the produced row at most _NOISE_FACTOR times the golden's, with no absolute floor (atol would
+# make the bound vacuous: psi is ~1e-13). A leak of the constraint grows the field by orders of magnitude and fails;
+# round-off of another machine does not.
+_NOISE_FILE = "digest-noise.txt"
+_NOISE_FACTOR = 10.0
 
 
 def _variable_of(dataset_name: str) -> str | None:
@@ -325,18 +344,46 @@ def _parse_digest(path: Path) -> dict[tuple[str, str], list[str]]:
     return table
 
 
-def _values_match(produced: list[str], golden: list[str], rtol: float, atol: float) -> str | None:
-    """Return None if all five reductions match within tolerance, else a reason."""
+def _values_match(produced: list[str], golden: list[str], rtol: float, atol: float, noise: bool = False) -> str | None:
+    """Return None if all five reductions match within tolerance, else a reason.
+
+    `sum` is compared on the field's scale sqrt(count * sum_sq) (see _DEFAULT_RTOL); a round-off field (`noise`, see
+    _NOISE_FILE) by its magnitude max(|min|, |max|) alone.
+    """
     # count is integral and must match exactly.
     if produced[0] != golden[0]:
         return f"count {produced[0]} != {golden[0]}"
+    p_val = [float(v) for v in produced[1:]]
+    g_val = [float(v) for v in golden[1:]]
+    if not all(np.isfinite(p_val)):
+        return f"non-finite reduction {produced[1:]}"
+    if noise:
+        p_mag = max(abs(p_val[0]), abs(p_val[1]))
+        g_mag = max(abs(g_val[0]), abs(g_val[1]))
+        if p_mag > max(_NOISE_FACTOR * g_mag, np.finfo(np.float64).tiny):
+            return f"round-off field magnitude {p_mag:.16e} > {_NOISE_FACTOR:g} x {g_mag:.16e}"
+        return None
+    count = float(produced[0])
     labels = ("min", "max", "sum", "sum_sq")
-    for idx, label in enumerate(labels, start=1):
-        p = float(produced[idx])
-        g = float(golden[idx])
-        if not np.isclose(p, g, rtol=rtol, atol=atol):
+    for idx, label in enumerate(labels):
+        p = p_val[idx]
+        g = g_val[idx]
+        if label == "sum":
+            scale = np.sqrt(count * max(p_val[3], g_val[3]))
+            if abs(p - g) > atol + rtol * scale:
+                return f"sum {p:.16e} != {g:.16e} (scale sqrt(count*sum_sq) {scale:.3e})"
+        elif not np.isclose(p, g, rtol=rtol, atol=atol):
             return f"{label} {p:.16e} != {g:.16e}"
     return None
+
+
+def _noise_variables(golden_path: Path) -> frozenset[str]:
+    """The round-off fields of the golden's case: `digest-noise.txt` beside golden/ (one name per line, # comments)."""
+    noise_file = golden_path.resolve().parent.parent.parent / _NOISE_FILE
+    if not noise_file.is_file():
+        return frozenset()
+    names = (line.split("#", 1)[0].strip() for line in noise_file.read_text().splitlines())
+    return frozenset(name for name in names if name)
 
 
 def cmd_compare(produced_path: str, golden_path: str, rtol: float, atol: float) -> int:
@@ -351,6 +398,9 @@ def cmd_compare(produced_path: str, golden_path: str, rtol: float, atol: float) 
 
     produced = _parse_digest(produced_p)
     golden = _parse_digest(golden_p)
+    noise = _noise_variables(golden_p)
+    if noise:
+        print(f">> round-off fields compared by magnitude ({_NOISE_FILE}): {', '.join(sorted(noise))}")
 
     failures: list[str] = []
     metadata_skips: list[str] = []  # benign per-block-metadata mismatches (see _PER_BLOCK_METADATA_VARS)
@@ -374,7 +424,7 @@ def cmd_compare(produced_path: str, golden_path: str, rtol: float, atol: float) 
             failures.append(f"EXTRA    {key[0]} / {key[1]} — produced, not in golden")
 
     for key in sorted(set(produced) & set(golden)):
-        reason = _values_match(produced[key], golden[key], rtol, atol)
+        reason = _values_match(produced[key], golden[key], rtol, atol, noise=key[1] in noise)
         if reason is not None:
             # Per-block-metadata variables (`dxdydz`, `origin`,
             # `time_iteration`) are downgraded to SKIP_METADATA: their
