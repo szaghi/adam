@@ -365,9 +365,11 @@ re-run in CI on the same image but also, manually, on dev workstations with
 different GCC versions. Same-machine reruns are bit-identical; the tolerances
 exist for the machine-to-machine case.
 
-**Field digest** (`digest.py compare`): `count` must match exactly; `min`,
-`max`, `sum`, `sum_sq` are compared with `numpy.isclose` at `rtol = 1e-6`,
-`atol = 1e-3`.
+**Field digest** (`digest.py compare`): `count` must match exactly; every reduction is compared on its own field's
+scale, with no absolute floor (since #120's follow-up): `min` and `max` within `rtol * max(|min|, |max|)`, `sum` within
+`rtol * sqrt(count * sum_sq)`, `sum_sq` within `rtol * sum_sq`, `rtol = 1e-6`. A floor in field units cannot fit every
+field: the former `atol = 1e-3`, calibrated on Jz (A/m²), made every row of PRISM's B (~1e-8 T), D, coil currents and
+phi pass whatever its value (1259 of 2134 golden rows, 2026-12-02). The bullets below describe that former rule.
 
 - `rtol = 1e-6` absorbs floating-point association noise from differing
   compiler codegen, libm implementations, FMA contraction and MPI reduction

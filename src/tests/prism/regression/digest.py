@@ -138,6 +138,13 @@ _PER_BLOCK_METADATA_VARS = frozenset({"dxdydz", "origin", "time_iteration"})
 _DEFAULT_RTOL = 1.0e-6
 _DEFAULT_ATOL = 1.0e-3
 
+# The field digest compares every reduction on its field's own scale (proposal after #120): min and max within
+# rtol * max(|min|, |max|), sum within rtol * sqrt(count * sum_sq), sum_sq within rtol * sum_sq, so its absolute floor is 0.
+# An absolute floor is in the field's units: 1e-3 was calibrated on Jz (A/m^2) and made every row of PRISM's B (~1e-8 T),
+# D, coil currents and phi pass whatever its value (1259 of 2134 rows of the regression goldens, 2026-12-02). The
+# residuals logs keep _DEFAULT_ATOL.
+_DIGEST_ATOL = 0.0
+
 # A case's round-off fields (issue #120), named one per line in `digest-noise.txt` in the case directory (the directory
 # holding golden/<backend>/digest.txt): fields whose value is round-off by construction, like the div_* fields above, but
 # not in every case (FLUME's GLM psi is a field; PRISM's psi exists only with constrained transport on B, which keeps
@@ -364,16 +371,15 @@ def _values_match(produced: list[str], golden: list[str], rtol: float, atol: flo
             return f"round-off field magnitude {p_mag:.16e} > {_NOISE_FACTOR:g} x {g_mag:.16e}"
         return None
     count = float(produced[0])
+    magnitude = max(abs(p_val[0]), abs(p_val[1]), abs(g_val[0]), abs(g_val[1]))
+    sum_sq = max(p_val[3], g_val[3])
+    scales = (magnitude, magnitude, np.sqrt(count * sum_sq), sum_sq)
     labels = ("min", "max", "sum", "sum_sq")
     for idx, label in enumerate(labels):
         p = p_val[idx]
         g = g_val[idx]
-        if label == "sum":
-            scale = np.sqrt(count * max(p_val[3], g_val[3]))
-            if abs(p - g) > atol + rtol * scale:
-                return f"sum {p:.16e} != {g:.16e} (scale sqrt(count*sum_sq) {scale:.3e})"
-        elif not np.isclose(p, g, rtol=rtol, atol=atol):
-            return f"{label} {p:.16e} != {g:.16e}"
+        if abs(p - g) > atol + rtol * scales[idx]:
+            return f"{label} {p:.16e} != {g:.16e} (field scale {scales[idx]:.3e})"
     return None
 
 
@@ -580,7 +586,7 @@ def main(argv: list[str]) -> int:
             print("ERROR: compare needs <produced.txt> <golden.txt>", file=sys.stderr)
             return 2
         rtol = _DEFAULT_RTOL
-        atol = _DEFAULT_ATOL
+        atol = _DIGEST_ATOL
         rest = argv[4:]
         i = 0
         while i < len(rest):

@@ -1,0 +1,3 @@
+# Round-off fields of this case, compared by magnitude, not value (digest.py).
+# MHD with GLM cleaning: div(B) stays at round-off, so the GLM scalar psi does too (|psi| ~ 1e-15 against |B| ~ 1).
+psi
