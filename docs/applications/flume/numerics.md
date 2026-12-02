@@ -152,8 +152,8 @@ a face and its image differently: 1 ulp from the first step, then $1.9\cdot10^{-
 ($0$ at step 100 and at the end, at both CFLs). Its cost, measured on the speedup study's sphere
 (4 A30) and on the Couette profile (one A30), three interleaved repetitions: $-1.0$ to $+0.9\,\%$ of the step, of either
 sign ([speedup README](https://github.com/szaghi/adam/tree/develop/src/tests/flume/speedup#the-cost-of-the-nofma-build-166-2026-12-01)); no
-MHD production case was timed. The default build keeps FMA; the overlay varset `nofma` (`--varset "iac_nvf nofma"`,
-[install](/start/install#varsets-one-per-machine-and-toolchain)) builds it without. With #166 the CPU rotor is exactly symmetric with the characteristic
+MHD production case was timed. Since #166 G1 the NVF varsets build without FMA ([install](/start/install#varsets-one-per-machine-and-toolchain);
+the overlay `fma` restores it for timing), and the FNL goldens are that build's. With #166 the CPU rotor is exactly symmetric with the characteristic
 reconstruction too ($0$ at step 100 and at the end, at both CFLs, HLLD; $2.8\cdot10^{-10}$ before), and so is a 3-D state symmetric
 under the inversion, with every component of $\mathbf u$ and $\mathbf B$ non-zero (`mhd/mirror3d/check.sh`: $0$ at
 steps 10 and 100 for HLLD, HLL and LLF, characteristic and primitive, GLM and EGLM; the code before #166 gives

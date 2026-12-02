@@ -1035,7 +1035,8 @@ three interleaved repetitions, medooza gnode01 (A30, driver 575.51). Raw numbers
 
 Measured as the forest's step time, medians of three; spread = (max - min) / median. 2a does not fit one A30, so the sphere ran
 on one node. The changes are within +-1 %, of either sign: `nofma` has no cost that these cases resolve. (The sphere and Couette
-are Euler and Navier-Stokes cases; an MHD production case was not timed.)
+are Euler and Navier-Stokes cases; an MHD production case was not timed.) On these numbers `nofma` became the NVF
+varsets' default (#166 G1, 2026-12-02); the overlay `fma` builds the former default, for timing against it.
 
 ### Residual biases (phase 4.4)
 

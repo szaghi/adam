@@ -102,7 +102,7 @@ $HDF5_PREFIX = /opt/hdf5
 [varset:local_nvf]
 $HDF5_PREFIX = lib/hdf5/develop/nvf/26.9
 $NVF_CC      = cc89
-$NVF_LTO     = ,lto
+$NVF_LTO     = ,lto,nofma
 $NVF_SPLIT   = -Wnvlink,--split-compile=16
 
 [varset:local_amd]
@@ -153,8 +153,9 @@ $HDF5_PREFIX = /leonardo/prod/spack/06/install/0.22/linux-rhel8-icelake/nvhpc-24
 $NVF_CC      = cc80
 
 [varset:nolto]
-# overlay (after an NVF varset): the optimized NVF modes without device link-time optimisation, the build before it
-$NVF_LTO =
+# overlay (after an NVF varset): the optimized NVF modes without device link-time optimisation, the build before it;
+# FMA contraction stays off as in the default (#166)
+$NVF_LTO = ,nofma
 
 [varset:fastlink]
 # overlay (after an NVF varset): the device LTO link split at the linker on 16 threads, any CUDA (issue #131): about
@@ -162,10 +163,15 @@ $NVF_LTO =
 $NVF_SPLIT = -Wnvlink,--split-compile-extended=16
 
 [varset:nofma]
-# overlay (after an NVF varset): the optimized NVF modes without FMA contraction in the device code, LTO kept (issues
-# #138, #166). An FMA rounds a face and its mirror image differently, so a symmetric setup is symmetric bit for bit on
-# the GPU only with it: for symmetry studies, not the default (results differ from the default build at round-off).
+# overlay (after an NVF varset): the device code without FMA contraction, LTO kept (#138, #166). Since #166 G1 this is
+# what iac_nvf and local_nvf set already; kept so that `--varset "iac_nvf nofma"` keeps working.
 $NVF_LTO = ,lto,nofma
+
+[varset:fma]
+# overlay (after an NVF varset): the device code with FMA contraction, LTO kept: the NVF default before #166 G1. An FMA
+# rounds a face and its mirror image differently, so a symmetric setup does not stay symmetric bit for bit; its results
+# differ from the goldens at round-off. For timing against the former default only.
+$NVF_LTO = ,lto
 
 [varset:iac_gnu]
 $HDF5_PREFIX = lib/hdf5/develop/iac/gnu/16.2.0/openmpi-5.0.11
@@ -175,7 +181,7 @@ $HDF5_PREFIX = lib/hdf5/develop/iac/gnu/16.2.0/openmpi-5.0.11
 # login node); the A30 nodes' driver 575 runs CUDA 12.9 at most, so a login-node build failed at the first GPU call.
 $HDF5_PREFIX = lib/hdf5/develop/iac/nvf/26.9
 $NVF_CC      = cc80,cuda12.9
-$NVF_LTO     = ,lto
+$NVF_LTO     = ,lto,nofma
 
 [varset:spacehpc]
 $HDF5_PREFIX = /opt/cray/pe/hdf5/1.14.3.3/nvidia/23.3
@@ -188,7 +194,7 @@ $NVF_CC      = cc90
 # on the cluster (scripts/hdf5_build.sh recipe). No $NVF_SPLIT: a CUDA 12.9 device link (#131).
 $HDF5_PREFIX = lib/hdf5/develop/spacehpc/nvf/26.3
 $NVF_CC      = cc90,cuda12.9
-$NVF_LTO     = ,lto
+$NVF_LTO     = ,lto,nofma
 
 [varset:spacehpc_gnu]
 # ESA SpaceHPC, the CPU backend on a gpu4_std node (2 x AMD EPYC 9454; issue #160): gfortran 16.2.0 (medooza's build,

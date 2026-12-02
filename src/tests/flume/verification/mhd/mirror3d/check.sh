@@ -4,8 +4,8 @@
 # Why: the rotor (MV-13) is two-dimensional, w = bz = 0, where the three-term sums of the MHD library (mhd_sum3) carry two
 # terms; a sum that rounds a face and its mirror image differently shows only with three non-zero terms of either sign. The
 # state of make_mirror3d.py has every component of u and B non-zero and is symmetric under the inversion about the centre;
-# after IT_MAX steps of each scheme the symmetry defect must be 0 (CPU; the A30 default build contracts FMAs, so there it
-# is measured, not asserted, unless the executable is built with the nofma varset: --tol T sets the bound).
+# after IT_MAX steps of each scheme the symmetry defect must be 0, on the CPU and, since #166 G1 (the NVF varsets build
+# without FMA contraction), on the A30; an executable built with the fma overlay needs --tol T, the bound it is held to.
 #
 # Usage: ./check.sh [--np N] [--specs "SPEC ..."] [--controls "C ..."] [--it-max N] [--tol T] [--legs LIST]
 #   SPEC    solver:recon:correction:sensor of mhd/numerics.sh (default: HLLD, HLL and LLF, each characteristic and primitive)
