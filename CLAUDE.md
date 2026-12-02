@@ -347,6 +347,10 @@ Use `-fbounds-check -fcheck=all` (GNU) or `-check all -traceback` (Intel) during
     `flume-fnl-nvf`). `template-nvf` sets `cflags_heritage`, so switching it recompiles everything. nvfortran's own
     `-Minline` is NOT a substitute: it does not inline across files, and forcing it (`-Minline=reshape` on included
     library bodies) leaves the inlined arrays out of the OpenACC `private` clauses (implicit copies, launch fault).
+  - The overlay varset **`nofma`** (`--varset "iac_nvf nofma"`, `$NVF_LTO = ,lto,nofma`) builds the same device code
+    without FMA contraction, LTO kept (#138, #166): an FMA rounds a face and its mirror image differently, so a symmetric
+    setup stays symmetric bit for bit on the GPU only with it. Symmetry studies only: the default keeps FMA and the
+    goldens are the default build's. Switching it recompiles everything (`cflags_heritage`).
   - **`$NVF_SPLIT`**: the parallel device LTO link, appended to every `lflags` that has `$NVF_LTO` (a link flag; not part
     of `cflags`). Which nvlink option works depends on the **CUDA of the link**
     ([issue #131](https://github.com/szaghi/adam/issues/131)). `local_nvf` (CUDA 13.3) uses `-Wnvlink,--split-compile=16`

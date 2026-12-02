@@ -187,7 +187,10 @@ and 40% off its face-flux kernel
 ([profiling results](https://github.com/szaghi/adam/tree/develop/src/tests/flume/speedup/profile-couette3d#results)),
 at the cost of a longer build. It is empty (off) by default and in the varsets whose nvfortran has not been checked
 with it; the debug modes never use it. The overlay varset `nolto` turns it off (`--varset "iac_nvf nolto"`), and a
-change of it recompiles every file (`cflags_heritage`).
+change of it recompiles every file (`cflags_heritage`). The overlay varset `nofma` (`--varset "iac_nvf nofma"`,
+`-gpu=...,lto,nofma`) keeps LTO and stops the compiler from contracting products into fused multiply-adds in the device
+code: a face and its mirror image then round alike, and a symmetric setup stays symmetric bit for bit on the GPU
+([mirror symmetry](/applications/flume/numerics)). It is for symmetry studies; the default build keeps FMA.
 
 The optimized GNU modes link with `-mdaz-ftz` (GCC 12 or newer, x86): it sets flush-to-zero and denormals-are-zero
 before the program starts, so values below 2.2·10⁻³⁰⁸ become 0 instead of subnormal numbers, which x86 cores handle many

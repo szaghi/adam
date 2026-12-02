@@ -161,6 +161,12 @@ $NVF_LTO =
 # half the link time, 7-10 % slower device code on an A30 (CUDA 12.9); for development builds, not for timings
 $NVF_SPLIT = -Wnvlink,--split-compile-extended=16
 
+[varset:nofma]
+# overlay (after an NVF varset): the optimized NVF modes without FMA contraction in the device code, LTO kept (issues
+# #138, #166). An FMA rounds a face and its mirror image differently, so a symmetric setup is symmetric bit for bit on
+# the GPU only with it: for symmetry studies, not the default (results differ from the default build at round-off).
+$NVF_LTO = ,lto,nofma
+
 [varset:iac_gnu]
 $HDF5_PREFIX = lib/hdf5/develop/iac/gnu/16.2.0/openmpi-5.0.11
 
