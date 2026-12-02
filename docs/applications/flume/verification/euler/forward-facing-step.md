@@ -181,7 +181,7 @@ with every value finite. The speedup matrix's leg 1 therefore runs WENO-7 (medoo
 ($h = 1/80$ to $1/320$), 20304 steps: the density with the blocks outlined and the numerical schlieren
 $\log_{10}\lvert\nabla\rho\rvert$ on the cell layer just above the mid plane $z = L_z/2$.*
 
-*Measured: ADAM `0bcdf870` + the night-2026-11-22 tree (the paper commit, tag pending), FNL nvfortran 26.9, CUDA 12.9
+*Measured: ADAM `0bcdf870` + the night-2026-11-22 tree, FNL nvfortran 26.9, CUDA 12.9
 (`iac_nvf`) on 4 NVIDIA A30, 2026-11-22 to 2026-11-23 (`make_step.py <dir> --layout aligned --dims 3 --weno 7
 --base-level 0 --max-level 2 --runtime --time-max 4.0`, job 1369369).*
 

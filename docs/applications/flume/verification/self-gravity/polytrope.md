@@ -81,7 +81,7 @@ $0.8a$ and over the whole star (the cells denser than a tenth of the central den
 | SV-8 | drift of $E + W$ at CFL 0.4, 0.2, 0.1: $5.97\cdot10^{-7}$, $8.29\cdot10^{-8}$, $9.71\cdot10^{-9}$; order in $\Delta t$ | $\ge 2.5$ | 2.85, 3.09 | 2.85, 3.09 (the same drifts) |
 | SV-8 | the largest $\lvert\int\rho\mathbf u\rvert$ | $10^{-14}$ | $7.8\cdot10^{-18}$ | $6.5\cdot10^{-18}$ |
 
-*Measured: ADAM `0bcdf870` + the night-2026-11-22 tree (the paper commit, tag pending), CPU gfortran 16.2.0 + Open
+*Measured: ADAM `0bcdf870` + the night-2026-11-22 tree, CPU gfortran 16.2.0 + Open
 MPI 5.0.11 (`iac_gnu`) on medooza (gnode22), FNL nvfortran 26.9, CUDA 12.9 (`iac_nvf`) on NVIDIA A30, 2026-11-23
 (`selfgravity/star.sh --legs sv7,sv8`, jobs 1369376 CPU, 1369378 FNL).*
 

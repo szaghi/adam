@@ -77,8 +77,7 @@ rg3, rg4 and rg5 run on both backends (np 2); the measured values are the same o
 | rg5 | 1 (176 → 344 blocks) | 24 / 0 | completes, admissible |
 | rg6 | 10, the same on both | 20 / 4 | fields within $7.0\cdot10^{-14}$; FNL round trips 0.016 to 0.033 s each (2.3 to 3.1 s before #75) |
 
-*Rows rg3, rg4, rg5 and the FNL round trips of row rg6: Measured: ADAM `0bcdf870` + the night-2026-11-22 tree (the
-paper commit, tag pending), CPU gfortran 16.2.0 + Open MPI 5.0.11 (`iac_gnu`) on medooza (gnode22), FNL nvfortran
+*Rows rg3, rg4, rg5 and the FNL round trips of row rg6: Measured: ADAM `0bcdf870` + the night-2026-11-22 tree, CPU gfortran 16.2.0 + Open MPI 5.0.11 (`iac_gnu`) on medooza (gnode22), FNL nvfortran
 26.9, CUDA 12.9 (`iac_nvf`) on NVIDIA A30, 2026-11-23 (`regrid/check.sh --legs rg3,rg4,rg5`, jobs 1369376 CPU, 1369378
 FNL). The rg6 field comparison was not re-measured.*
 

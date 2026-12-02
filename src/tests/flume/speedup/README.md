@@ -1516,5 +1516,6 @@ Owner, 2026-11-22 (the re-analysis against `0bcdf870`, comment on #133):
 
 1. **Leg 1 stays 2-D** (D1 holds on every backend); a **3-D demonstration step at h = 1/320 on 4 A30** is added for
    the figure of #142.
-2. The paper commit is tagged after the step and #142 Part A.
+2. The paper commit is tagged after the step and #142 Part A (dropped 2026-12-02: the paper cites ADAM's latest
+   development status, no tag).
 3. The immersed-boundary rectangle distance bug goes to its own issue (#143).

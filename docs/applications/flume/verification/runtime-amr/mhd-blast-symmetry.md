@@ -77,7 +77,7 @@ does); the others were measured before it.
 | `weno-riemann`: HLLD with and without the 6th-order correction, LLF, HLLD with primitive interpolation | symmetric to 10⁻¹² – 10⁻¹⁰ through t = 0.01 |
 | positivity limiter activity | flux splitting: faces limited at every step (428 of 428; β × 100: 46 of 384); `weno-riemann`: only in the first 17–27 steps. The backbone flux the limiter falls back to is the same on both paths. *Rerun* (rank 0's log): splitting every step (423 of 423; CFL 0.2: 1155 of 1155; β × 10: 382 of 384; β × 100: 24 of 384); HLLD in 7 steps, the last at step 10 |
 
-*Measured (rows marked rerun): ADAM `0bcdf870` + the night-2026-11-22 tree (the paper commit, tag pending), CPU
+*Measured (rows marked rerun): ADAM `0bcdf870` + the night-2026-11-22 tree, CPU
 gfortran 16.2.0 + Open MPI 5.0.11 (`iac_gnu`) on medooza (gnode22), FNL nvfortran 26.9, CUDA 12.9 (`iac_nvf`) on
 NVIDIA A30 (the CPU-against-FNL run), 2026-11-23 (`make_regrid.py blast-av` and `make_blast.py --eglm` inputs as
 listed in the #142 run plan, jobs 1369376 CPU, 1369378 FNL, 1369379 comparison; the defects computed from the
@@ -91,7 +91,7 @@ The bound that closes the study (av3c, `weno-riemann` with `riemann_solver = hll
 | point symmetry, tracked (3 regrids) | $10^{-10}$ | $4.6\cdot10^{-12}$ | $6.0\cdot10^{-12}$ |
 | shock radius on the four half-axes | — | the same on both runs | the same on both runs |
 
-*Measured: ADAM `0bcdf870` + the night-2026-11-22 tree (the paper commit, tag pending), CPU gfortran 16.2.0 + Open
+*Measured: ADAM `0bcdf870` + the night-2026-11-22 tree, CPU gfortran 16.2.0 + Open
 MPI 5.0.11 (`iac_gnu`) on medooza (gnode22), FNL nvfortran 26.9, CUDA 12.9 (`iac_nvf`) on NVIDIA A30, 2026-11-23
 (`regrid/accuracy.sh --legs av3c`, jobs 1369376 CPU, 1369378 FNL).*
 

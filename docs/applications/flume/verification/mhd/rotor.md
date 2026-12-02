@@ -80,7 +80,7 @@ rotor/check.sh --numerics hlld:primitive                           # weno-rieman
 
 *Measured: ADAM `0bcdf870`, CPU gfortran 16.2.0 + Open MPI 5.0.11 (`iac_gnu`) on medooza, FNL nvfortran 26.9, CUDA
 12.9 (`iac_nvf`) on NVIDIA A30, 2026-11-22 (`rotor/check.sh --numerics <spec>`, job 1369317): the `--numerics` rows at
-the end. Repeated on ADAM `0bcdf870` + the night-2026-11-22 tree (the paper commit, tag pending), medooza (gnode22) and
+the end. Repeated on ADAM `0bcdf870` + the night-2026-11-22 tree, medooza (gnode22) and
 A30, 2026-11-23 (`rotor/check.sh`, `rotor/check.sh --numerics <spec>` for the four specs, jobs 1369376 CPU, 1369378
 FNL): every end value the same to the printed digits, plus the splitting row and the step-100 row. Repeated again on
 ADAM `95ffd728` + the night-2026-11-22 tree (part 3), medooza and A30, 2026-11-23 (`rotor/check.sh --numerics <spec>`

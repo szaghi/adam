@@ -86,7 +86,7 @@ gives the orders of the two pairs.*
 | MV-7, $\max\lvert\nabla\cdot\mathbf{B}\rvert$ convergence | order $\ge 1.7$ (second-order operator) | 2.04 ($7.08\cdot10^{-5}$ at $N = 256$) | 2.04 |
 | MV-7, initial checkpoint against the exact vortex | $10^{-14}$ | $\le 8.9\cdot10^{-16}$ | $\le 8.9\cdot10^{-16}$ |
 
-*Measured: ADAM `0bcdf870` + the night-2026-11-22 tree (the paper commit, tag pending), CPU gfortran 16.2.0 + Open
+*Measured: ADAM `0bcdf870` + the night-2026-11-22 tree, CPU gfortran 16.2.0 + Open
 MPI 5.0.11 (`iac_gnu`) on medooza (gnode22), FNL nvfortran 26.9, CUDA 12.9 (`iac_nvf`) on NVIDIA A30, 2026-11-23
 (`linear-wave/check.sh`, `linear-wave/check.sh --numerics hlld`, `cpaw/check.sh`, `vortex/check.sh`, jobs 1369376 CPU,
 1369378 FNL).*

@@ -84,7 +84,7 @@ field-loop/check.sh --amr                                               # 2:1 se
 | `--agree`: CPU against FNL at the final time, largest relative difference, $N = 64 / 128$ | $10^{-10}$ | $8.2\cdot10^{-14}$ / $2.1\cdot10^{-13}$ (on $\mathbf{B}$; the fluid $\le 1.7\cdot10^{-14}$) | — |
 | `--amr --agree`, $N = 32 / 64$ | $10^{-10}$ | $7.4\cdot10^{-14}$ / $8.5\cdot10^{-14}$ | — |
 
-*Measured: ADAM `0bcdf870` + the night-2026-11-22 tree (the paper commit, tag pending), CPU gfortran 16.2.0 + Open
+*Measured: ADAM `0bcdf870` + the night-2026-11-22 tree, CPU gfortran 16.2.0 + Open
 MPI 5.0.11 (`iac_gnu`) on medooza (gnode22), FNL nvfortran 26.9, CUDA 12.9 (`iac_nvf`) on NVIDIA A30, 2026-11-23
 (`field-loop/check.sh`, `--amr`, then `--agree` and `--amr --agree` on the last checkpoints of both, jobs 1369376 CPU,
 1369378 FNL, 1369379 agree): every row; the `--amr` values the same as the first measurement below.*

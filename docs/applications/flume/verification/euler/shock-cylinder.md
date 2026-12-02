@@ -77,7 +77,7 @@ cd ../riemann-flux && ./check.sh --legs cylinder                              # 
 | min $\rho$, min $p$ in the fluid | positive, finite | 1.393, 0.995 | the same | 1.367, 0.970 | the same |
 | CPU against FNL, relative, every field | — | $1.1\cdot10^{-11}$ | | | |
 
-*Rows 1–3: Measured: ADAM `0bcdf870` + the night-2026-11-22 tree (the paper commit, tag pending), CPU gfortran
+*Rows 1–3: Measured: ADAM `0bcdf870` + the night-2026-11-22 tree, CPU gfortran
 16.2.0 + Open MPI 5.0.11 (`iac_gnu`) on medooza (gnode22), FNL nvfortran 26.9, CUDA 12.9 (`iac_nvf`) on NVIDIA A30,
 2026-11-23 (`shock-cylinder/check.sh`, `riemann-flux/check.sh --legs cylinder`, jobs 1369376 CPU, 1369378 FNL). The
 CPU-against-FNL row was not re-measured.*

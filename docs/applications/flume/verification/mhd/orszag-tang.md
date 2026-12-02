@@ -85,12 +85,12 @@ orszag-tang/check.sh --amr                                               # 2:1 s
 | `--amr`: conservation | $10^{-13}$ | $5.6\cdot10^{-17}$ | $1.1\cdot10^{-16}$ |
 | `--amr`: peak seam $\max\lvert\nabla\cdot\mathbf{B}\rvert$ / peak $\max\lvert\nabla\cdot\mathbf{B}\rvert$ of the uniform $32^2$ run | 1.0 | 0.76 ($0.884/1.170$) | the same |
 
-*Measured: ADAM `0bcdf870` + the night-2026-11-22 tree (the paper commit, tag pending), CPU gfortran 16.2.0 + Open
+*Measured: ADAM `0bcdf870` + the night-2026-11-22 tree, CPU gfortran 16.2.0 + Open
 MPI 5.0.11 (`iac_gnu`) on medooza (gnode22), FNL nvfortran 26.9, CUDA 12.9 (`iac_nvf`) on NVIDIA A30, 2026-11-23
 (`orszag-tang/check.sh`, `orszag-tang/check.sh --amr`, jobs 1369376 CPU, 1369378 FNL).*
 
 The symmetry defect of the uniform run grows from $1.7\cdot10^{-13}$ at step 100 to $3\cdot10^{-11}$ at step 300, when
-the shocks form, and $1.3\cdot10^{-9}$ at $t = 0.5$ (CPU, M2-P6a); at the paper commit it ends at $2.7\cdot10^{-9}$ (CPU)
+the shocks form, and $1.3\cdot10^{-9}$ at $t = 0.5$ (CPU, M2-P6a); in the reruns of 2026-11-23 it ends at $2.7\cdot10^{-9}$ (CPU)
 and $6.4\cdot10^{-9}$ (FNL), a round-off seed amplified by the flow on both backends (FMA contraction on FNL), below the
 bound. $w$ and $B_z$ stay exactly 0 on both backends in these runs. The `--amr` rows run on the quadtree with
 `nk = 1`; the octree values of M2 (null $z$, `nk = 4`) were $9.1\cdot10^{-13}$, $1.1\cdot10^{-16}$ and 0.76: the

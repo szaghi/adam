@@ -72,7 +72,7 @@ Bound: $10^{-10}$ on every run.
 | VV-7 forests | 8 | $3.5\cdot10^{-14}$ |
 | VV-8 seams | 9 | $2.0\cdot10^{-14}$ |
 
-*Measured: ADAM `0bcdf870` + the night-2026-11-22 tree (the paper commit, tag pending), CPU gfortran 16.2.0 + Open
+*Measured: ADAM `0bcdf870` + the night-2026-11-22 tree, CPU gfortran 16.2.0 + Open
 MPI 5.0.11 (`iac_gnu`) on medooza (gnode22), FNL nvfortran 26.9, CUDA 12.9 (`iac_nvf`, the OpenACC build
 `flume-fnl-nvf`) on NVIDIA A30, 2026-11-23 (`viscous/check.sh` on both executables, then `viscous/check.sh --legs
 agree`, jobs 1369376 CPU, 1369378 FNL, 1369379 agree).*

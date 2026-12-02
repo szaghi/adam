@@ -5678,7 +5678,7 @@ N3F_COMMIT = "95ffd728 (develop; the tree of the working copy at 2026-11-23 23:3
 def paper_figures_144() -> list:
     """The results figures of the paper regenerated in issue #144 (paper-only functions, fig_paper_*), with the
     provenance traced by hand: the run directories on medooza, their Slurm jobs, the commit that recorded the numbers the
-    paper quotes, the toolchain and the device. The validation runs predate the paper commit."""
+    paper quotes, the toolchain and the device. The validation runs predate the reruns of #142 Part C."""
     from paper_style import Spec  # noqa: PLC0415
 
     t0camp = "medooza:/ifs/hpc/home/szaghi/adam-tests/i110/t0camp"
