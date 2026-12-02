@@ -12,17 +12,16 @@ drawn from runs of the current tree, in the one publication style of the paper (
   code samples it, gamma_max (1 - m/(N - 1))^n at the cell m from the wall), the CFS layer, the grid-scale wave
   Silver-Mueller and Neumann both send back, and the noise floor (all the runs of sweep.sh).
 
-The rotating-field figures of the paper (prism-rmf-b-phases, prism-rmf-comparison, prism-rmf-divergence) are not
-drawn: their case (a 25.6 x 25.6 x 32 cm PEC cavity, 1 mm cells, 99.5 A) is the co-author's and has no input in the
-repository (the nearest, src/tests/prism/fnl/fd/BC_tests/Rectangular_array_PEC, is a 38.4 x 38.4 x 48 cm cavity on 2 mm
-cells): the manifest lists them as skipped.
+* prism-rmf-b-phases, prism-rmf-comparison, prism-rmf-divergence (with --rmf-run): the rotating field of four coils in a
+  PEC cavity, the run of rmf-cavity/run.sh. The paper's own run is the co-author's and its input is in no repository: this
+  is a reconstruction (rmf-cavity/input.ini says which parameters the manuscript does not state).
 
 Usage:
-    make_paper_figures.py --pml-runs <sweep out> --out <dir> [--fnl-runs <sweep out>] [--provenance <json>]
-                          [--docs <docs/public/prism>]
+    make_paper_figures.py --out <dir> [--pml-runs <sweep out> [--fnl-runs <sweep out>]] [--rmf-run <rmf-cavity out>]
+                          [--provenance <json>] [--docs <docs/public/prism>]
 
---docs also writes the sweep figure for the documentation (pml-sweep.png on the washi ground of the docs, and its
-silver-ink twin pml-sweep-dark.png; docs/scripts/figure_theme.py), outside the publication style.
+--docs also writes the sweep figure (and, with --rmf-run, the rmf-cavity one) for the documentation (pml-sweep.png,
+rmf-cavity.png on the washi ground of the docs, and their silver-ink twins -dark.png; docs/scripts/figure_theme.py), outside the publication style.
 
 --provenance is a JSON object merged into the manifest (commit, toolchain, device, date, jobs of the runs).
 Writes <out>/<name>.pdf and .png at the printed width, and <out>/figures.json.
@@ -332,20 +331,102 @@ def fig_sweep(
     )
 
 
+def fig_rmf_comparison(run: Path, out: Path, entries: list[dict], docs_name: str | None = None) -> None:
+    """B_x and B_y at the centre of the cavity against the Biot-Savart field of the four coils."""
+    res = json.loads((run / "results.json").read_text())
+    h = {k: np.array(v) for k, v in res["history"].items()}
+    frac = 0.8
+    fig, axes = plt.subplots(2, 1, figsize=(frac * PAGE_WIDTHS["text"], 2.9), sharex=True, constrained_layout=True)
+    for k, (ax, c, name) in enumerate(zip(axes, ("Bx", "By"), ("$B_x$", "$B_y$"), strict=True)):
+        ax.plot(h["t"] * 1e9, h[c] * 1e3, color=PAPER_PALETTE[0], lw=1.2, label="PRISM")
+        ax.plot(h["t"] * 1e9, h[c + "_ref"] * 1e3, color="black", lw=0.8, ls="--", label="Biot-Savart")
+        ax.axvline(10.0, color="0.5", lw=0.7, ls=":")
+        ax.set_ylabel(f"{name} [mT]")
+        ax.set_xlim(0.0, 14.0)
+        ax.grid(True)
+        if k == 0:
+            ax.legend(loc="lower left", fontsize=7)
+        if docs_name is None:
+            label(ax, k)
+    axes[1].set_xlabel("$t$ [ns]")
+    if docs_name is not None:
+        fig.savefig(out / f"{docs_name}.png", dpi=150)
+        plt.close(fig)
+        return
+    save(fig, out, "prism-rmf-comparison", frac, entries, [run],
+         "field at the sample point nearest the centre; dotted: end of the switch-on, t_d = 10 ns; dashed: thin-wire Biot-Savart "
+         "with the run's currents. Reconstructed case (rmf-cavity/input.ini)")
+
+
+def fig_rmf_phases(run: Path, out: Path, entries: list[dict]) -> None:
+    """|B| and its direction on the mid-plane at the phases 0, 90, 180, 270 degrees."""
+    d = np.load(run / "slices.npz")
+    steps = sorted((k for k in d.files if k.startswith("b_")), key=lambda s: int(s[2:]))
+    x, y = d["x"] * 100.0, d["y"] * 100.0
+    vmax = max(float(np.hypot(d[s][0], d[s][1]).max()) for s in steps) * 1e3
+    frac = 0.75
+    fig, axes = plt.subplots(2, 2, figsize=(frac * PAGE_WIDTHS["text"], frac * PAGE_WIDTHS["text"] * 0.94), sharex=True, sharey=True,
+                             constrained_layout=True)
+    im = None
+    for k, (ax, s) in enumerate(zip(axes.flat, steps, strict=True)):
+        bx, by = d[s][0] * 1e3, d[s][1] * 1e3
+        im = ax.imshow(np.hypot(bx, by), origin="lower", extent=(x[0], x[-1], y[0], y[-1]), cmap="viridis", vmin=0.0, vmax=vmax,
+                       rasterized=True, interpolation="nearest")
+        ax.streamplot(x, y, bx, by, color="white", linewidth=0.4, density=1.1, arrowsize=0.5)
+        ax.set_xlim(x[0], x[-1])
+        ax.set_ylim(y[0], y[-1])
+        ax.set_aspect("equal")
+        label(ax, k)
+    for ax in axes[1]:
+        ax.set_xlabel("$x$ [cm]")
+    for ax in axes[:, 0]:
+        ax.set_ylabel("$y$ [cm]")
+    fig.colorbar(im, ax=axes, label=r"$|\mathbf{B}|$ [mT] in the plane", shrink=0.85)
+    save(fig, out, "prism-rmf-b-phases", frac, entries, [run],
+         "plane of cells nearest z = 0 at t = 10, 11, 12, 13 ns (phases 0, 90, 180, 270 degrees): magnitude of the in-plane field "
+         "and its field lines. Reconstructed case (rmf-cavity/input.ini)")
+
+
+def fig_rmf_divergence(run: Path, out: Path, entries: list[dict]) -> None:
+    """max |div B| against time."""
+    res = json.loads((run / "results.json").read_text())
+    dv = np.array(res["divergence"])
+    cols = [n for n in res["divergence_header"] if n not in ("%VARIABLES=", "VARIABLES=")]
+    t, b = dv[:, cols.index("time")] * 1e9, np.abs(dv[:, cols.index("B_divergence")])
+    frac = 0.6
+    fig, ax = plt.subplots(figsize=(frac * PAGE_WIDTHS["text"], 2.1), constrained_layout=True)
+    ax.semilogy(t[b > 0.0], b[b > 0.0], color=PAPER_PALETTE[0])
+    ax.set_xlabel("$t$ [ns]")
+    ax.set_ylabel(r"$\max|\nabla\cdot\mathbf{B}|$ [T/m]")
+    ax.set_xlim(0.0, 14.0)
+    ax.grid(True)
+    save(fig, out, "prism-rmf-divergence", frac, entries, [run],
+         "max over the grid of the sixth-order centred divergence, every 20 steps. Reconstructed case "
+         "(rmf-cavity/input.ini)")
+
+
 def main() -> int:
     """Draw the figures and the manifest."""
     parser = argparse.ArgumentParser(description=__doc__.splitlines()[0])
-    parser.add_argument("--pml-runs", type=Path, required=True)
+    parser.add_argument("--pml-runs", type=Path, default=None)
     parser.add_argument("--fnl-runs", type=Path, default=None)
+    parser.add_argument("--rmf-run", type=Path, default=None)
     parser.add_argument("--out", type=Path, required=True)
     parser.add_argument("--provenance", type=Path, default=None)
     parser.add_argument("--docs", type=Path, default=None)
     args = parser.parse_args()
+    if not (args.pml_runs or args.rmf_run):
+        parser.error("nothing to draw: give --pml-runs, --rmf-run or both")
     args.out.mkdir(parents=True, exist_ok=True)
     entries: list[dict] = []
     with paper():
-        fig_reflection(args.pml_runs, args.out, entries)
-        fig_sweep(args.pml_runs, args.out, entries, args.fnl_runs)
+        if args.pml_runs:
+            fig_reflection(args.pml_runs, args.out, entries)
+            fig_sweep(args.pml_runs, args.out, entries, args.fnl_runs)
+        if args.rmf_run:
+            fig_rmf_phases(args.rmf_run, args.out, entries)
+            fig_rmf_comparison(args.rmf_run, args.out, entries)
+            fig_rmf_divergence(args.rmf_run, args.out, entries)
     doc = {
         "generated": dt.datetime.now().astimezone().isoformat(timespec="seconds"),
         "script": str(Path(__file__)),
@@ -353,14 +434,8 @@ def main() -> int:
         **script_provenance(REPO),
         "matplotlib": matplotlib.__version__,
         "figures": entries,
-        "skipped": {
-            n: "the co-author's rotating-field cavity has no input in the repository"
-            for n in (
-                "prism-rmf-b-phases",
-                "prism-rmf-comparison",
-                "prism-rmf-divergence",
-            )
-        },
+        "skipped": {n: "no --rmf-run" for n in ("prism-rmf-b-phases", "prism-rmf-comparison", "prism-rmf-divergence") if not args.rmf_run}
+        | {n: "no --pml-runs" for n in ("prism-pml-reflection", "prism-pml-sweep") if not args.pml_runs},
     }
     if args.docs:
         args.docs.mkdir(parents=True, exist_ok=True)
@@ -377,13 +452,16 @@ def main() -> int:
                 theme(name),
             ):
                 docs_entries: list[dict] = []
-                fig_sweep(
-                    args.pml_runs,
-                    args.docs,
-                    docs_entries,
-                    args.fnl_runs,
-                    docs_name="pml-sweep",
-                )
+                if args.pml_runs:
+                    fig_sweep(
+                        args.pml_runs,
+                        args.docs,
+                        docs_entries,
+                        args.fnl_runs,
+                        docs_name="pml-sweep",
+                    )
+                if args.rmf_run:
+                    fig_rmf_comparison(args.rmf_run, args.docs, docs_entries, docs_name="rmf-cavity")
     if args.provenance:
         doc["runs_provenance"] = json.loads(args.provenance.read_text())
     (args.out / "figures.json").write_text(json.dumps(doc, indent=2) + "\n")

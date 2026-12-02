@@ -399,6 +399,7 @@ export default withMermaid({
                         { text: 'Quadtree 2:1 seams', link: '/applications/prism/verification/quadtree' },
                         { text: 'FV reflux on a capped last step', link: '/applications/prism/verification/reflux-capped-step' },
                         { text: 'Coils at the stage time: the time order', link: '/applications/prism/verification/coils-stage-time' },
+                        { text: 'Rotating magnetic field in a cavity', link: '/applications/prism/verification/rmf-cavity' },
                       ],
                     },
                     {

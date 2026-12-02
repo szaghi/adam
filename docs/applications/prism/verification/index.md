@@ -33,6 +33,8 @@ The source-free Maxwell system and its discrete invariants on a uniform grid, th
 
 [![Coils at the stage time](/prism/coils-order.png)<strong>Coils at the stage time: the time order</strong><span>a coil-driven case on the two-register and Butcher paths: observed orders 2, 3 and 4 with the currents stamped at each stage's time</span><em>physics</em>](./coils-stage-time)
 
+[![Rotating magnetic field](/prism/rmf-cavity.png)<strong>Rotating magnetic field in a cavity</strong><span>four coils in quadrature in a PEC cavity: the field at the centre against Biot–Savart, the divergence at round-off (the paper's case, reconstructed)</span><em>physics</em>](./rmf-cavity)
+
 </div>
 
 ## Forests of realms
@@ -101,6 +103,7 @@ The pages in the order the capabilities were implemented, with the issues that b
 | [#38](https://github.com/szaghi/adam/issues/38) | [FV reflux on a capped last step](./reflux-capped-step) | `rmf-amr-fv-pulse-timed/check.sh` |
 | [#31](https://github.com/szaghi/adam/issues/31), [#58](https://github.com/szaghi/adam/issues/58), [#95](https://github.com/szaghi/adam/issues/95) (P5.1) | [Absorbing layers on AMR](./absorbing-layers-amr) | `rmf-fwl`, `rmf-fwl-amr`, `rmf-pml-amr` (digests) |
 | [#134](https://github.com/szaghi/adam/issues/134) (1.2, 2.6) | [Coils at the stage time: the time order](./coils-stage-time) | `src/tests/prism/verification/coils-stage-time/run.sh` (12 runs; a measurement, not a leg) |
+| [#142](https://github.com/szaghi/adam/issues/142) (Part D) | [Rotating magnetic field in a cavity](./rmf-cavity) | `src/tests/prism/verification/rmf-cavity/run.sh` (1 run, 4 A30; a measurement, not a leg) |
 | [#145](https://github.com/szaghi/adam/issues/145) | [PML reflection at normal incidence](./pml-reflection) | `src/tests/prism/verification/pml-reflection/sweep.sh` (16 runs; a measurement, not a leg) |
 | [#11](https://github.com/szaghi/adam/issues/11), [#55](https://github.com/szaghi/adam/issues/55), [#56](https://github.com/szaghi/adam/issues/56), [#57](https://github.com/szaghi/adam/issues/57), [#61](https://github.com/szaghi/adam/issues/61), [#84](https://github.com/szaghi/adam/issues/84), [#111](https://github.com/szaghi/adam/issues/111) | [Input validation and refusals](./refusals) | `refusals.sh` (24 legs); `rmf-hyperbolic` (digest, `nv = 11`) |
 | [#84](https://github.com/szaghi/adam/issues/84) (E3b, E3c) | [t0 elliptic solves on ELISHA](./t0-elliptic) | `rmf-pec-t0`, `rmf-open-t0`, `pic-pec-t0`, `pic-open-t0` (`check.sh` each) |
