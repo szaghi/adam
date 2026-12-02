@@ -1,0 +1,16 @@
+# #166 1.2: FLUME FNL on one A30 (medooza gnode01, driver 575.51, 2026-12-02, job 1371243): profile-couette3d, size medium, 40
+# steps, np 1, three interleaved repetitions. default = iac_nvf, nofma = "iac_nvf nofma", the same sources. loop, steps: the
+# forest timing of the run [s] (loop includes the regrids of the refined variant).
+variant,build,repetition,loop,steps
+refined,default,1,32.9358,29.0404
+refined,default,2,33.1395,29.2460
+refined,default,3,33.1714,29.2535
+refined,nofma,1,32.9259,29.0218
+refined,nofma,2,32.9664,29.0458
+refined,nofma,3,32.9295,29.0281
+uniform,default,1,67.4440,67.4037
+uniform,default,2,67.6176,67.5769
+uniform,default,3,67.5782,67.5361
+uniform,nofma,1,67.8334,67.7925
+uniform,nofma,2,67.9020,67.8599
+uniform,nofma,3,67.8489,67.8075

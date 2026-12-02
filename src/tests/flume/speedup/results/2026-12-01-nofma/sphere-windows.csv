@@ -1,0 +1,16 @@
+# #166 1.2: FLUME FNL on 4 A30 (medooza gnode01, driver 575.51, 2026-12-01, job 1371238): the speedup matrix windows from the
+# speedup-133 leg-2 dumps, three interleaved repetitions. default = iac_nvf (C-fnl), nofma = "iac_nvf nofma" (N-fnl), the same
+# sources. loop_10, loop_110: the forest loop time [s] of the 10- and 110-step runs; step = (loop_110 - loop_10) / 100.
+case,build,repetition,loop_10,loop_110,step
+2a-sphere-uniform,default,1,5.8296,63.4524,0.576228
+2a-sphere-uniform,default,2,5.8332,63.5107,0.576775
+2a-sphere-uniform,default,3,5.8548,64.2143,0.583595
+2a-sphere-uniform,nofma,1,5.8730,64.0435,0.581705
+2a-sphere-uniform,nofma,2,5.8691,64.0769,0.582078
+2a-sphere-uniform,nofma,3,5.8766,64.0856,0.582090
+2c-sphere-fixed,default,1,2.0640,22.2032,0.201392
+2c-sphere-fixed,default,2,2.0731,22.2144,0.201413
+2c-sphere-fixed,default,3,2.0714,22.2148,0.201434
+2c-sphere-fixed,nofma,1,2.0489,21.9562,0.199073
+2c-sphere-fixed,nofma,2,2.0570,22.0031,0.199461
+2c-sphere-fixed,nofma,3,2.0425,21.9933,0.199508

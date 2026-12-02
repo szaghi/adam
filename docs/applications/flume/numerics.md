@@ -149,9 +149,10 @@ With them the CPU rotor stays symmetric bit for bit: $0$ at step 100 and at the 
 (night 2026-11-30); LLF and HLL were already exact. The A30's default build contracts products into FMAs, which round
 a face and its image differently: 1 ulp from the first step, then $1.9\cdot10^{-7}$ or a flipped face
 ($2.5\cdot10^{-4}$) depending on the CFL. Built with `-gpu=nofma` the A30 run is exactly symmetric too
-($0$ at step 100 and at the end, at both CFLs). Its cost was measured only on three small regression cases (the rotor,
-`rj2a-hlld`, `blast3d-limiter`; three interleaved runs on one A30, wall time with start-up): $-0.4$ to $+1.2\,\%$, within
-the run-to-run spread; a production timing is not done. The default build keeps FMA; the overlay varset `nofma` (`--varset "iac_nvf nofma"`,
+($0$ at step 100 and at the end, at both CFLs). Its cost, measured on the speedup study's sphere
+(4 A30) and on the Couette profile (one A30), three interleaved repetitions: $-1.0$ to $+0.9\,\%$ of the step, of either
+sign ([speedup README](https://github.com/szaghi/adam/tree/develop/src/tests/flume/speedup#the-cost-of-the-nofma-build-166-2026-12-01)); no
+MHD production case was timed. The default build keeps FMA; the overlay varset `nofma` (`--varset "iac_nvf nofma"`,
 [install](/start/install#varsets-one-per-machine-and-toolchain)) builds it without. With #166 the CPU rotor is exactly symmetric with the characteristic
 reconstruction too ($0$ at step 100 and at the end, at both CFLs, HLLD; $2.8\cdot10^{-10}$ before), and so is a 3-D state symmetric
 under the inversion, with every component of $\mathbf u$ and $\mathbf B$ non-zero (`mhd/mirror3d/check.sh`: $0$ at

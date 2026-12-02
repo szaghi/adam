@@ -1021,6 +1021,22 @@ The step's ceiling ("The step's memory ceiling" in phase 9) is unchanged in kind
 is set by the budget, and the budget's 64 fields, the null-axis ghosts and the equal share per realm all shrink it;
 draft issue `issue-step-memory-ceiling.md`.
 
+### The cost of the `nofma` build (#166, 2026-12-01)
+
+The device code without FMA contraction (`--varset "iac_nvf nofma"`, LTO kept) against the default build of the same sources,
+three interleaved repetitions, medooza gnode01 (A30, driver 575.51). Raw numbers: `results/2026-12-01-nofma/`.
+
+| Case | Devices | Default, median | `nofma`, median | Change | Spread of the default |
+|---|---|---|---|---|---|
+| 2a, uniform sphere, 56.6 M cells (100-step window) | 4 A30 | 0.5768 s/step | 0.5821 s/step | +0.9 % | 1.3 % |
+| 2c, frozen-AMR sphere (100-step window) | 4 A30 | 0.2014 s/step | 0.1995 s/step | -1.0 % | 0.02 % |
+| Couette profile, medium, refined walls (40 steps) | 1 A30 | 29.25 s | 29.03 s | -0.7 % | 0.7 % |
+| Couette profile, medium, uniform (40 steps) | 1 A30 | 67.54 s | 67.81 s | +0.4 % | 0.3 % |
+
+Measured as the forest's step time, medians of three; spread = (max - min) / median. 2a does not fit one A30, so the sphere ran
+on one node. The changes are within +-1 %, of either sign: `nofma` has no cost that these cases resolve. (The sphere and Couette
+are Euler and Navier-Stokes cases; an MHD production case was not timed.)
+
 ### Residual biases (phase 4.4)
 
 Measured in job n3m-A (one node, three interleaved windows per variant, from the matrix's window dumps). The progress
