@@ -104,6 +104,7 @@ def main() -> int:
     ap.add_argument("--rr-delta-ratio", type=float, default=0.0, help="--inflow recycling: delta(x_r) / delta(0) (default: the correlation)")
     ap.add_argument("--rr-beta", type=float, default=0.0, help="--inflow recycling: delta_v(x_r) / delta_v(0) (default: the correlation)")
     ap.add_argument("--scheme-space", default="hybrid-kep-weno")
+    ap.add_argument("--sensor-diagnostics", action="store_true", help="[numerics] hybrid_sensor_diagnostics: the shock and smoothness sensors with each checkpoint (#165)")
     ap.add_argument("--sgs-model", default="none")
     ap.add_argument("--cfl", type=float, default=0.5)
     ap.add_argument("--time-max", type=float, default=1.0)
@@ -145,7 +146,7 @@ def main() -> int:
         law = {"viscosity_law": "sutherland", "sutherland_temperature": repr(args.sutherland * t_inf)}
     text = section(text, "physics", {"cp": "3.5", "cv": "2.5", "reynolds": str(args.reynolds), "prandtl": "0.71", **law,
                                      "reference_temperature": repr(t_inf)})
-    text = section(text, "numerics", {"scheme_space": args.scheme_space})
+    text = section(text, "numerics", {"scheme_space": args.scheme_space} | ({"hybrid_sensor_diagnostics": ".true."} if args.sensor_diagnostics else {}))
     dx = args.lx / args.nx
     dy = args.ly / args.ny
     if args.inflow == "recycling":  # issue #121, S5: the ratios from the correlation unless given

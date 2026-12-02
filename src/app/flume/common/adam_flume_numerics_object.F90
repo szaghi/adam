@@ -57,6 +57,7 @@ type :: flume_numerics_object
    real(R8P)                 :: hybrid_floor=1.e-8_R8P   !< Hybrid: floor of the sensor denominator over (a / dx)^2.
    real(R8P)                 :: hybrid_jump=0.1_R8P      !< Hybrid: largest relative density jump of a central cell.
    logical                   :: hybrid_skin_seams=.true. !< Hybrid: WENO on the skin of resolution jumps (T2.4).
+   logical                   :: hybrid_sensor_diagnostics=.false. !< Write the shock and smoothness sensors with the fields (#165).
    logical                   :: hybrid_skin_bcs=.true.   !< Hybrid: WENO on the skin of boundary faces, forest seams included (T2.4).
    contains
       ! public methods
@@ -166,6 +167,8 @@ contains
       if (.not.(self%hybrid_threshold > 0._R8P .and. self%hybrid_floor > 0._R8P .and. self%hybrid_jump > 0._R8P)) &
          call mpih%error_stop(msg=': ['//INI_SECTION_NAME//'].(hybrid_threshold), (hybrid_floor) and (hybrid_jump) must be positive')
    endif
+   ! a diagnostic of the fields, whatever the scheme (issue #165)
+   call ini_get(file_parameters, INI_SECTION_NAME, 'hybrid_sensor_diagnostics', self%hybrid_sensor_diagnostics, default=.false.)
    select case(self%scheme_space)
    case(SCHEME_SPACE_WENO, SCHEME_SPACE_WENO_RIEMANN)
    case default

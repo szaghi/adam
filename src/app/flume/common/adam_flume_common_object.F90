@@ -62,6 +62,7 @@ use :: adam_flume_parameters,         only : has_entropy, is_hydrodynamic, has_i
 use :: adam_weno_object,              only : WENO_WEIGHTS_SI
 use :: adam_flume_physics_object,     only : flume_physics_object
 use :: adam_flume_reference_object,   only : flume_reference_object
+use :: adam_flume_sensor_library,     only : compute_sensor_fields, sensor_inverse_range, sensor_range, NV_SENSOR, SENSOR_NAME
 use :: adam_flume_sinks_object,       only : flume_sinks_object
 use :: adam_flume_time_object,        only : flume_time_object
 use :: adam_flume_wall_model_library, only : sample_cells, wall_coupling_viscosity, wall_model_solve, wall_model_solve_inverse, wall_model_solve_pressure, &
@@ -2028,7 +2029,8 @@ contains
 
    subroutine save_xh5f(self, output_basename, with_ghost)
    !< Save fields in XH5F format: `q` always, `dq` when `[IO].(save_residual_fields)`, the auxiliary variables (computed
-   !< from the saved `q`, ghost cells included) when `[IO].(save_auxiliary_fields)`. With `[reference] output_units =
+   !< from the saved `q`, ghost cells included) when `[IO].(save_auxiliary_fields)`, the shock and smoothness sensors when
+   !< `[numerics].(hybrid_sensor_diagnostics)`. With `[reference] output_units =
    !< dimensional` every field, the grid and the time are multiplied by their output factors (a scaled copy of each block,
    !< the state itself is untouched).
    class(flume_common_object), intent(inout)        :: self             !< The equation.
@@ -2048,6 +2050,10 @@ contains
    real(R8P),    allocatable                        :: factor_dq(:)     !< Output factors of dq.
    real(R8P),    allocatable                        :: factor_aux(:)    !< Output factors of q_aux.
    real(R8P),    allocatable                        :: factor_derived(:) !< Output factors of the MHD derived fields.
+   real(R8P),    allocatable                        :: sensor(:,:,:,:)  !< Sensor fields of one block (issue #165).
+   type(string)                                     :: sensor_name_(NV_SENSOR) !< Sensor fields names.
+   real(R8P)                                        :: factor_sensor(NV_SENSOR) !< Output factors of the sensor fields, 1: no dimension.
+   real(R8P)                                        :: rmu(2)           !< Inverse range of density and pressure over the realm.
    integer(I4P)                                     :: b, v             !< Counters.
 
    call mpih%barrier(tictoc=.true.)
@@ -2064,7 +2070,7 @@ contains
    nijk = [ijk(2,1)-ijk(1,1)+1, ijk(2,2)-ijk(1,2)+1, ijk(2,3)-ijk(1,3)+1]
    endassociate
    if (with_ghost_) call self%fill_null_ghosts_host
-   if (self%save_auxiliary_fields) call self%compute_q_aux_host
+   if (self%save_auxiliary_fields .or. self%numerics%hybrid_sensor_diagnostics) call self%compute_q_aux_host
    with_derived = self%save_auxiliary_fields .and. .not.is_hydrodynamic(self%physics%model)
    if (with_derived) then
       allocate(derived(4,1-self%ngc:self%ni+self%ngc,1-self%ngc:self%nj+self%ngc,1-self%ngc:self%nk+self%ngc))
@@ -2076,6 +2082,7 @@ contains
    factor_q   = self%output_factors(self%q_name)
    factor_dq  = self%output_factors(self%dq_name)
    factor_aux = self%output_factors(self%q_aux_name)
+   if (self%numerics%hybrid_sensor_diagnostics) call prepare_sensors
    call self%open_file_xh5f(basename=trim(output_basename_), xh5f=xh5f)
    do b=1, self%adam%field%blocks_number
       bn = 'block_'//trim(strz(b, 9))//'-proc'//trim(strz(mpih%myrank, 6))
@@ -2088,11 +2095,36 @@ contains
          call self%compute_mhd_derived(b=b, derived=derived)
          call save_block(q=derived, q_name=derived_name, factor=factor_derived)
       endif
+      if (self%numerics%hybrid_sensor_diagnostics) then
+         call compute_sensor_fields(ni=self%ni, nj=self%nj, nk=self%nk, ngc=self%ngc, dxyz=self%adam%field%dxyz(:,b),     &
+                                    is_null=self%adam%grid%null_xyz, floor=self%numerics%hybrid_floor,                    &
+                                    jump_max=self%numerics%hybrid_jump, rmu=rmu, qa=self%q_aux(:,:,:,:,b), s=sensor)
+         call save_block(q=sensor, q_name=sensor_name_, factor=factor_sensor)
+      endif
       call self%close_block_xh5f(xh5f=xh5f)
    enddo
    call self%close_file_xh5f(xh5f=xh5f)
    call mpih%barrier(tictoc=.true.)
    contains
+      subroutine prepare_sensors
+      !< Reduce the ranges of the density and of the pressure over the realm, and name the sensor fields (issue #165).
+      real(R8P)    :: lo(2), hi(2) !< Smallest and largest density and pressure.
+      integer(I4P) :: b_, v_       !< Counters.
+
+      lo = huge(1._R8P) ; hi = -huge(1._R8P)
+      do b_=1, self%adam%field%blocks_number
+         call sensor_range(ni=self%ni, nj=self%nj, nk=self%nk, ngc=self%ngc, qa=self%q_aux(:,:,:,:,b_), lo=lo, hi=hi)
+      enddo
+      call MPI_ALLREDUCE(MPI_IN_PLACE, lo, 2, MPI_REAL8, MPI_MIN, MPI_COMM_WORLD, mpih%error)
+      call MPI_ALLREDUCE(MPI_IN_PLACE, hi, 2, MPI_REAL8, MPI_MAX, MPI_COMM_WORLD, mpih%error)
+      rmu = sensor_inverse_range(lo=lo, hi=hi)
+      do v_=1, NV_SENSOR
+         sensor_name_(v_) = trim(SENSOR_NAME(v_))
+      enddo
+      factor_sensor = 1._R8P
+      allocate(sensor(NV_SENSOR,1-self%ngc:self%ni+self%ngc,1-self%ngc:self%nj+self%ngc,1-self%ngc:self%nk+self%ngc))
+      endsubroutine prepare_sensors
+
       subroutine save_block(q, q_name, factor)
       !< Save the variables of one block, multiplied by their output factors (as they are with code output units).
       real(R8P),    intent(in) :: q(1:,1:,1:,1:) !< Variables of the block [nv,ni,nj,nk], ghost cells included.
@@ -3642,6 +3674,8 @@ contains
    !< Refuse what `scheme_space = hybrid-kep-weno` does not handle (issue #119, T2): Euler only, 6 cells of stencil.
    class(flume_common_object), intent(in) :: self !< The equation.
 
+   if (self%numerics%hybrid_sensor_diagnostics .and. (self%physics%model /= MODEL_EULER .or. self%ngc < 3_I4P)) &
+      call mpih%error_stop(msg=': [numerics].(hybrid_sensor_diagnostics) requires [physics].(physical_model) = euler and [grid].(ngc) >= 3')
    if (.not.self%numerics%is_hybrid) return
    if (self%physics%model /= MODEL_EULER) &
       call mpih%error_stop(msg=': [numerics].(scheme_space)=hybrid-kep-weno requires [physics].(physical_model) = euler')

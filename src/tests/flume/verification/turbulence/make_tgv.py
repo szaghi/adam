@@ -55,6 +55,7 @@ def main() -> None:
     parser.add_argument("--density-wave", type=float, default=0.0, help="> 0: instead, a density wave of this relative amplitude advected at u = p = 1")
     parser.add_argument("--hybrid-threshold", type=float, default=0.0, help="> 0: [numerics] hybrid_threshold")
     parser.add_argument("--hybrid-skin", default="", help="[numerics] hybrid_skin")
+    parser.add_argument("--sensor-diagnostics", action="store_true", help="[numerics] hybrid_sensor_diagnostics: the shock and smoothness sensors with each checkpoint (#165)")
     parser.add_argument("--shock-vortex", action="store_true", help="instead, a vortex after Jiang & Shu (1996), the code's profile, through a stationary Mach 1.1 shock, on the unit square")
     parser.add_argument("--restart-save", type=int, default=0, help="cadence of the restart files")
     parser.add_argument("--restart", action="store_true", help="restart from them")
@@ -91,6 +92,7 @@ def main() -> None:
     numerics = {"scheme_space": args.scheme_space}
     numerics |= {"hybrid_threshold": str(args.hybrid_threshold)} if args.hybrid_threshold > 0.0 else {}
     numerics |= {"hybrid_skin": args.hybrid_skin} if args.hybrid_skin else {}
+    numerics |= {"hybrid_sensor_diagnostics": ".true."} if args.sensor_diagnostics else {}
     if args.scheme_space == "weno-riemann":
         numerics["riemann_solver"] = args.riemann
         numerics |= {"flux_correction": "6th", "flux_correction_sensor": "weno"}

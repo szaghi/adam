@@ -40,6 +40,7 @@ def main() -> int:
     ap.add_argument("--power-law", type=float, default=0.0, help="> 0: viscosity (T / T_wall)^this, as Coleman (0.7)")
     ap.add_argument("--perturbation", type=float, default=0.0)
     ap.add_argument("--scheme-space", default="weno")
+    ap.add_argument("--sensor-diagnostics", action="store_true", help="[numerics] hybrid_sensor_diagnostics: the shock and smoothness sensors with each checkpoint (#165)")
     ap.add_argument("--wall", default="wall-isothermal")
     ap.add_argument("--wall-heat", type=float, default=1.0, help="the wall temperature over the gas temperature of the start")
     ap.add_argument("--wm-height", type=float, default=0.0, help="[bc] wall_model_height, 0: the 3rd cell")
@@ -92,7 +93,7 @@ def main() -> int:
     if args.gas == "gamma":  # the template's cp, cv go: the physics refuses gamma with them
         text = re.sub(r"^(cp|cv)\s*=.*\n", "", text, flags=re.M)
     text = section(text, "physics", physics)
-    text = section(text, "numerics", {"scheme_space": args.scheme_space})
+    text = section(text, "numerics", {"scheme_space": args.scheme_space} | ({"hybrid_sensor_diagnostics": ".true."} if args.sensor_diagnostics else {}))
     for face in ("x_min", "x_max", "z_min", "z_max"):
         text = section(text, f"bc_{face}", {"type": "periodic"})
     for face in ("y_min", "y_max"):

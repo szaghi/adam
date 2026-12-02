@@ -1,0 +1,4 @@
+# issue #165 2.1: the Taylor-Green vortex with the sensor fields in every checkpoint (one per unit of time), 64^3 and 128^3,
+# the hybrid scheme at its defaults: sensor_compare.py reads t = 0, 9 and 20
+m0.1-sensors-n64 64 0.1 hybrid-kep-weno weno-u-5 --sensor-diagnostics
+m0.1-sensors-n128 128 0.1 hybrid-kep-weno weno-u-5 --sensor-diagnostics
