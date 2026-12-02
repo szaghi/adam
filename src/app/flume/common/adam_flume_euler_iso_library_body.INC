@@ -111,9 +111,14 @@
    !$omp declare target
 
    if (is_characteristic) then
+      ! the waves are summed in mirror pairs (u_n - c, u_n + c): a face and its mirror image, whose pairs swap, round alike
+      ! (issue #166)
       do v=1, NV_K
-         flux(v) = 0._R8P
-         do k=1, NV_K
+         flux(v) = er(v,1) * (vr(1,1) + vr(2,1)) + er(v,5) * (vr(1,5) + vr(2,5)) ! the mirror pair of waves
+         do k=2, 4
+            flux(v) = flux(v) + er(v,k) * (vr(1,k) + vr(2,k))
+         enddo
+         do k=NV_BASE+1, NV_K ! advected scalars
             flux(v) = flux(v) + er(v,k) * (vr(1,k) + vr(2,k))
          enddo
       enddo
@@ -298,10 +303,16 @@
    !$omp declare target
 
    if (is_characteristic) then
+      ! the waves are summed in mirror pairs (u_n - c, u_n + c): a face and its mirror image, whose pairs swap, round alike
+      ! (issue #166)
       do v=1, NV_K
-         qL(v) = 0._R8P
-         qR(v) = 0._R8P
-         do k=1, NV_K
+         qL(v) = er(v,1) * vr(2,1) + er(v,5) * vr(2,5) ! the mirror pair of waves
+         qR(v) = er(v,1) * vr(1,1) + er(v,5) * vr(1,5)
+         do k=2, 4
+            qL(v) = qL(v) + er(v,k) * vr(2,k)
+            qR(v) = qR(v) + er(v,k) * vr(1,k)
+         enddo
+         do k=NV_BASE+1, NV_K ! advected scalars
             qL(v) = qL(v) + er(v,k) * vr(2,k)
             qR(v) = qR(v) + er(v,k) * vr(1,k)
          enddo

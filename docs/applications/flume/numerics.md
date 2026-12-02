@@ -130,13 +130,20 @@ longer. Two legs fail their bounds, which are calibrated on `js` within 2 % and 
 results equal bit for bit, or a switch on them (the WENO sensor of the flux correction, $\min_k w_k/d_k \ge \tau$) can
 decide differently at the two ([#154](https://github.com/szaghi/adam/issues/154)): the MV-13 rotor (`weno-riemann`
 HLLD primitive with the sensor) jumped from $10^{-9}$ to $6\cdot10^{-5}$ on one flipped face, a lottery on the
-round-off seed ([#138](https://github.com/szaghi/adam/issues/138)). Three pieces make the evaluation mirror-exact:
+round-off seed ([#138](https://github.com/szaghi/adam/issues/138)). Five pieces make the evaluation mirror-exact:
 - SETH's WENO-JS kernels evaluate every face in the mirror order ([SETH#8](https://github.com/szaghi/SETH/issues/8)'s
   fold, the default since SETH 9d04f510c; `[weno] mirror` is deprecated and has no effect);
 - the scale-invariant descaler $\mu$ of the model adapters sums the stencil in mirror pairs $(m, 1-m)$;
 - the HLLD fluxes (adiabatic and isothermal) group the pressure jump and the product of the two $S - u_n$ so that both
   sides round alike, and at a tie at zero speed ($B_n = 0$ and $S_M = 0$, a fluid at rest; `-0 >= 0` sends the image
-  to the same branch) take the mean of the two candidate fluxes, equal in exact arithmetic.
+  to the same branch) take the mean of the two candidate fluxes, equal in exact arithmetic;
+- the back-projection from the characteristic variables sums the waves in mirror pairs, $(u_n - c, u_n + c)$ first, in
+  every model ([#166](https://github.com/szaghi/adam/issues/166)): the mirror of a face swaps the two waves of each pair,
+  and a left-to-right sum over the waves rounds the image differently. The eigenvectors, the projected fields and the
+  descaler were already exact (`test_flume_mirror_projection`);
+- the three-term sums of MHD (`mhd_sum3`) add (smallest + largest) + median: independent of the order of the
+  components (rotated problems stay bitwise equal) and odd under negation, so that $u\cdot B$ of a face and of its image
+  are exact opposites. The increasing order used before #166 was not odd, which showed only with three non-zero terms.
 
 With them the CPU rotor stays symmetric bit for bit: $0$ at step 100 and at the end, at CFL 0.4 and 0.4 $(1 + 10^{-8})$
 (night 2026-11-30); LLF and HLL were already exact. The A30's default build contracts products into FMAs, which round
@@ -144,9 +151,13 @@ a face and its image differently: 1 ulp from the first step, then $1.9\cdot10^{-
 ($2.5\cdot10^{-4}$) depending on the CFL. Built with `-gpu=nofma` the A30 run is exactly symmetric too
 ($0$ at step 100 and at the end, at both CFLs). Its cost was measured only on three small regression cases (the rotor,
 `rj2a-hlld`, `blast3d-limiter`; three interleaved runs on one A30, wall time with start-up): $-0.4$ to $+1.2\,\%$, within
-the run-to-run spread; a production timing is not done. The default build keeps FMA. Not covered: the characteristic reconstruction (the eigenvector projection seeds 1 ulp per step;
-HLLD characteristic $2.8\cdot10^{-10}$ at the end) and 3-D states, where `mhd_sum3` (a sorted sum, rotation-invariant
-but not odd under negation) makes the energy flux differ by an ulp when $u\cdot B$ has three nonzero terms.
+the run-to-run spread; a production timing is not done. The default build keeps FMA; the overlay varset `nofma` (`--varset "iac_nvf nofma"`,
+[install](/start/install#varsets-one-per-machine-and-toolchain)) builds it without. With #166 the CPU rotor is exactly symmetric with the characteristic
+reconstruction too ($0$ at step 100 and at the end, at both CFLs, HLLD; $2.8\cdot10^{-10}$ before), and so is a 3-D state symmetric
+under the inversion, with every component of $\mathbf u$ and $\mathbf B$ non-zero (`mhd/mirror3d/check.sh`: $0$ at
+steps 10 and 100 for HLLD, HLL and LLF, characteristic and primitive, GLM and EGLM; the code before #166 gives
+$2.6\cdot10^{-16}$ to $1.6\cdot10^{-15}$). Not covered: the flux splitting ($6.3\cdot10^{-13}$ at the
+end of the rotor, night 2026-11-30; not located, $f^- = g - f^+$ is the candidate by inspection). It has no switch to flip.
 
 The WENO kernel takes its coefficient tables as arguments, so one kernel serves two purposes:
 

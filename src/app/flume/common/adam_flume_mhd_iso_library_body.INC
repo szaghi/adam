@@ -128,11 +128,15 @@
    !$omp declare target
 
    if (is_characteristic) then
+      ! the waves are summed in mirror pairs (u_n - c, u_n + c): a face and its mirror image, whose pairs swap, round alike
+      ! (issue #166)
       do v=1, NV_MHD
          flux(v) = 0._R8P
-         do k=1, NV_MHD
-            flux(v) = flux(v) + er(v,k) * (vr(1,k) + vr(2,k))
+         do k=1, 3 ! the mirror pairs of waves
+            flux(v) = flux(v) + (er(v,k) * (vr(1,k) + vr(2,k)) + er(v,7-k) * (vr(1,7-k) + vr(2,7-k)))
          enddo
+         flux(v) = flux(v) + er(v,7) * (vr(1,7) + vr(2,7))
+         flux(v) = flux(v) + er(v,8) * (vr(1,8) + vr(2,8))
       enddo
    else
       do v=1, NV_MHD
@@ -361,11 +365,15 @@
    !$omp declare target
 
    if (is_characteristic) then
+      ! the waves are summed in mirror pairs (u_n - c, u_n + c): a face and its mirror image, whose pairs swap, round alike
+      ! (issue #166)
       do v=1, NV_MHD_GLM
          flux(v) = 0._R8P
-         do k=1, NV_MHD_GLM
-            flux(v) = flux(v) + er(v,k) * (vr(1,k) + vr(2,k))
+         do k=1, 3 ! the mirror pairs of waves
+            flux(v) = flux(v) + (er(v,k) * (vr(1,k) + vr(2,k)) + er(v,7-k) * (vr(1,7-k) + vr(2,7-k)))
          enddo
+         flux(v) = flux(v) + er(v,7) * (vr(1,7) + vr(2,7))
+         flux(v) = flux(v) + (er(v,8) * (vr(1,8) + vr(2,8)) + er(v,9) * (vr(1,9) + vr(2,9)))
       enddo
    else
       do v=1, NV_MHD_GLM
@@ -654,13 +662,19 @@
    !$omp declare target
 
    if (is_characteristic) then
+      ! the waves are summed in mirror pairs (u_n - c, u_n + c): a face and its mirror image, whose pairs swap, round alike
+      ! (issue #166)
       do v=1, NV_MHD
          qL(v) = 0._R8P
          qR(v) = 0._R8P
-         do k=1, NV_MHD
-            qL(v) = qL(v) + er(v,k) * vr(2,k)
-            qR(v) = qR(v) + er(v,k) * vr(1,k)
+         do k=1, 3 ! the mirror pairs of waves
+            qL(v) = qL(v) + (er(v,k) * vr(2,k) + er(v,7-k) * vr(2,7-k))
+            qR(v) = qR(v) + (er(v,k) * vr(1,k) + er(v,7-k) * vr(1,7-k))
          enddo
+         qL(v) = qL(v) + er(v,7) * vr(2,7)
+         qR(v) = qR(v) + er(v,7) * vr(1,7)
+         qL(v) = qL(v) + er(v,8) * vr(2,8)
+         qR(v) = qR(v) + er(v,8) * vr(1,8)
       enddo
    else
       call mhd_primitive_to_conservative(gamma=gamma, r=vr(2,1), u=vr(2,2), v=vr(2,3), w=vr(2,4), p=vr(2,5), &
@@ -763,13 +777,19 @@
    !$omp declare target
 
    if (is_characteristic) then
+      ! the waves are summed in mirror pairs (u_n - c, u_n + c): a face and its mirror image, whose pairs swap, round alike
+      ! (issue #166)
       do v=1, NV_MHD_GLM
          qL(v) = 0._R8P
          qR(v) = 0._R8P
-         do k=1, NV_MHD_GLM
-            qL(v) = qL(v) + er(v,k) * vr(2,k)
-            qR(v) = qR(v) + er(v,k) * vr(1,k)
+         do k=1, 3 ! the mirror pairs of waves
+            qL(v) = qL(v) + (er(v,k) * vr(2,k) + er(v,7-k) * vr(2,7-k))
+            qR(v) = qR(v) + (er(v,k) * vr(1,k) + er(v,7-k) * vr(1,7-k))
          enddo
+         qL(v) = qL(v) + er(v,7) * vr(2,7)
+         qR(v) = qR(v) + er(v,7) * vr(1,7)
+         qL(v) = qL(v) + (er(v,8) * vr(2,8) + er(v,9) * vr(2,9))
+         qR(v) = qR(v) + (er(v,8) * vr(1,8) + er(v,9) * vr(1,9))
       enddo
    else
       call mhd_primitive_to_conservative(gamma=gamma, r=vr(2,1), u=vr(2,2), v=vr(2,3), w=vr(2,4), p=vr(2,5), &
