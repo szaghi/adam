@@ -24,6 +24,14 @@ module adam_prism_fnl_pic_conserving_object
 !< scatters the result on its own blocks. The per-particle cleanup sums the particle currents of each rank, then reduces
 !< the virtual current.
 !<
+!< Per-block path (issue #112, M3 F3): the box path of totorica and the even esirkepov_Q<N> (matched current, matched
+!< charge, coherent gather) does not use the virtual block. Each particle deposits in the block that holds it, ghosts
+!< included; reduce_ghost_local_gpu / reduce_ghost_mpi_gpu fold the ghosts onto their owners (periodic images included);
+!< Q, P and P^T run as the exact passes of matched_factors (each reads at most 3 ghost cells), in place on the blocks,
+!< with the face ghosts of their axis refreshed before every pass through ghost maps restricted to them (prepare_blocks).
+!< Work, memory and communication follow the blocks of the rank. The virtual block remains for londrillo, the tail
+!< cleanup and the odd esirkepov_Q<N>.
+!<
 !< Device layouts (FNL convention, block index first):
 !<+ real q-like fields: `[nb, 1-ngc:ni+ngc, 1-ngc:nj+ngc, 1-ngc:nk+ngc, nv]`;
 !<+ virtual fields: the same with nb=1 and NX, NY, NZ (H, scratches, line buffers, the virtual current `jv_gpu`);
@@ -297,9 +305,10 @@ contains
    layout%dual         = pic%matched_gather() .and. mod(pic%gather_q, 2_I4P) == 1_I4P
    ! the boxed sums: the matched current and charge on the particle boxes, and the coherent gather
    layout%boxed_reduce = ranks > 1_I4P .and. (layout%box_current .or. pic%matched_gather())
-   ! issue #112, M3 F3: the box path on the blocks of each rank (even Q and totorica: the odd Q shift the base shape)
-   layout%blocks       = layout%box_current .and. pic%conserving_blocks .and. (.not.layout%shifted) .and. &
-                         (.not.layout%dual)
+   ! issue #112, M3 F3: the box path on the blocks of each rank (even Q and totorica: the odd Q shift the base shape and
+   ! keep the virtual block); its sums are the ghost folds and exchanges of the blocks
+   layout%blocks       = layout%box_current .and. (.not.layout%shifted) .and. (.not.layout%dual)
+   if (layout%blocks) layout%boxed_reduce = .false.
    layout%nv              = nv
    layout%coherent        = pic%matched_gather()
    layout%external_gather = external
@@ -354,7 +363,8 @@ contains
    nrk = int(self%nrk, I8P)
    n   = int(self%n, I8P)
    pv  = int(PIC_VARIABLES_NUMBER, I8P)
-   bytes = 8_I8P*(3_I8P*nrk + 3_I8P + 2_I8P)*c                                    ! h, hs, work_a/b
+   bytes = 0_I8P
+   if (.not.self%blocks) bytes = 8_I8P*(3_I8P*nrk + 3_I8P + 2_I8P)*c              ! h, hs, work_a/b
    if (.not.self%box_current) bytes = bytes + 8_I8P*(3_I8P*cg + product(n + 1_I8P)) ! jv, line
    if (cap > 0_I8P) then
       bytes = bytes + 8_I8P*pv*cap*2_I8P                                         ! q_next, q_ref
@@ -621,7 +631,8 @@ contains
       call dev_assign_to_device(src=[self%p],  dst=self%p_gpu)
       call dev_assign_to_device(src=[self%qw], dst=self%qw_gpu)
       ! issue #112, M3 F2: P and Q as passes of <= 7 taps (box path only: the line solves keep their kernels)
-      self%factorized = pic%factorized_filters
+      ! the per-block path always runs the passes (each reads at most 3 ghost cells)
+      self%factorized = pic%factorized_filters .or. self%layout%blocks
       if (self%factorized) then
          call matched_factors(solver=pic%current_conserving_solver, q=self%esirkepov_q, hs=hs, kernel='P', &
                               nf=self%fnf(1), first=self%ffirst(:,1), ntaps=self%fntaps(:,1), w=self%fw(:,:,1))
@@ -630,11 +641,8 @@ contains
          call dev_assign_to_device(src=reshape(self%fw, [63]), dst=self%fw_gpu)
       endif
    endif
-   ! issue #112, M3 F3: the box path on the blocks of each rank (temporary key [PIC] conserving_blocks)
+   ! issue #112, M3 F3: the box path on the blocks of each rank
    self%blocks = self%layout%blocks
-   if (pic%conserving_blocks .and. (.not.self%blocks)) &
-      call mpih%error_stop(msg=': [PIC] conserving_blocks needs totorica or an even esirkepov_Q<N> without the tail '// &
-                               'cleanup')
    if (self%blocks) then
       do n=1, 2
          do f=1, self%fnf(n)
@@ -643,6 +651,12 @@ contains
                                         trim(str(self%pass_width(kernel=n, f=f),.true.)))
          enddo
       enddo
+      ! ngc above what the field solver (hs) and the particles (stencil + 2: the particle is up to one cell outside its block
+      ! during the stages) need costs memory and exchanges on every variable
+      if (self%ngc > max(hs, pic%stencil_radius_cells() + 2_I4P)) &
+         call mpih%print_message('warning: ngc = '//trim(str(self%ngc,.true.))//' is more than the field solver and the '// &
+                                 'matched PIC need ('//trim(str(max(hs, pic%stencil_radius_cells()+2_I4P),.true.))// &
+                                 '): memory and ghost exchanges on every variable for nothing')
       if (max(self%bni, self%bnj, self%bnk) > LINE_MAX .or. self%ngc > LINE_HALO) &
          call mpih%error_stop(msg=': the matched filters on the blocks need block sides <= '// &
                                   trim(str(LINE_MAX,.true.))//' and ngc <= '//trim(str(LINE_HALO,.true.)))
@@ -657,8 +671,11 @@ contains
       call mpih%error_stop(msg=': particle support too wide for the FNL Esirkepov current (MAX_SPAN='// &
                                trim(str(MAX_SPAN,.true.))//')')
 
-   call alloc_r6(self%h_gpu, [1,ni,nj,nk,3,nrk], [1,1,1,1,1,1], 'h_gpu')
-   call alloc_r5(self%hs_gpu, [1,ni,nj,nk,3], [1,1,1,1,1], 'hs_gpu')
+   ! the virtual block (sources, scratches) only off the per-block path
+   if (.not.self%layout%blocks) then
+      call alloc_r6(self%h_gpu, [1,ni,nj,nk,3,nrk], [1,1,1,1,1,1], 'h_gpu')
+      call alloc_r5(self%hs_gpu, [1,ni,nj,nk,3], [1,1,1,1,1], 'hs_gpu')
+   endif
    if (self%absorbing) then
       ! absorbing PEC faces: the boundary slots of the line sources (a few faces, not counted by the layout budget)
       call alloc_r6(self%hb_gpu, [1,max(ni,nj),max(nj,nk),2,3,nrk], [1,1,1,1,1,1], 'hb_gpu')
@@ -666,8 +683,10 @@ contains
       call alloc_r4(self%hf_a_gpu, [1,max(ni,nj),max(nj,nk),2], 'hf_a_gpu')
       call alloc_r4(self%hf_b_gpu, [1,max(ni,nj),max(nj,nk),2], 'hf_b_gpu')
    endif
-   call alloc_r4(self%work_a_gpu, [1,ni,nj,nk], 'work_a_gpu')
-   call alloc_r4(self%work_b_gpu, [1,ni,nj,nk], 'work_b_gpu')
+   if (.not.self%layout%blocks) then
+      call alloc_r4(self%work_a_gpu, [1,ni,nj,nk], 'work_a_gpu')
+      call alloc_r4(self%work_b_gpu, [1,ni,nj,nk], 'work_b_gpu')
+   endif
    ! the line scratch serves the line solves and scans only (issue #112)
    if (.not.self%layout%box_current) then
       nl = (ni+1)*(nj+1)*(nk+1)
@@ -819,7 +838,7 @@ contains
    call dev_assign_to_device(src=[pic%gather_p], dst=self%gp_gpu)
    ! issue #112, M3 F2: P^T as the transposes of the passes of P (pic%gather_pass, kernels on the offsets -3..3), each a
    ! forward pass with the taps reversed: output_m = sum_o p(o) input_{m-o} = sum_t p(3-t) input_{m-3+t}
-   if (pic%factorized_filters) then
+   if (pic%factorized_filters .or. self%layout%blocks) then
       self%factorized = .true.
       self%fnf(3) = pic%gather_nf
       do n=1, pic%gather_nf
@@ -3515,7 +3534,8 @@ contains
    if (absorbing) call self%zero_slots(stage=stage)
    al1 = self%is_absorbing(1) ; ah1 = self%is_absorbing(2) ; al2 = self%is_absorbing(3)
    ah2 = self%is_absorbing(4) ; al3 = self%is_absorbing(5) ; ah3 = self%is_absorbing(6)
-   hb => self%h_gpu ; if (absorbing) hb => self%hb_gpu
+   ! without absorbing faces no slot is written: any allocated rank-6 array stands for hb_gpu
+   hb => self%jh_gpu ; if (absorbing) hb => self%hb_gpu
    off => self%off_gpu
    ni = self%ni ; nj = self%nj ; nk = self%nk ; shp = self%shape ; ngc = self%ngc
    bni = self%bni ; bnj = self%bnj ; bnk = self%bnk
