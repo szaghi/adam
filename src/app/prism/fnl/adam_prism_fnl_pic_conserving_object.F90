@@ -95,8 +95,6 @@ integer(I4P), parameter :: ERR_BLOCK    = 9_I4P !< Per-block path: trajectory bo
 
 ! per-block path (issue #112, M3 F3)
 integer(I4P), parameter :: MAX_PASS_WIDTH = 3_I4P   !< Ghost cells a filter pass reads on either side (matched_factors).
-integer(I4P), parameter :: LINE_MAX       = 512_I4P !< Longest block side of the per-block filter passes (private line).
-integer(I4P), parameter :: LINE_HALO      = 8_I4P   !< Cells of the private line beyond each end of a block.
 integer(I4P), parameter :: CLOSE_FACES    = 1_I4P   !< Pass closure: face fluxes (Q), even mirror of the faces or zero.
 integer(I4P), parameter :: CLOSE_EVEN     = 2_I4P   !< Pass closure: centers (Q), even mirror or zero.
 integer(I4P), parameter :: CLOSE_ODD      = 3_I4P   !< Pass closure: centers (P, P^T), odd mirror or zero.
@@ -216,6 +214,8 @@ type :: prism_fnl_pic_conserving_object
    real(R8P),    pointer :: gq_gpu(:,:,:,:,:)         => null() !< Coherent gather: E, B filtered by P^T [bnb,...,6].
    real(R8P),    pointer :: jh_gpu(:,:,:,:,:,:)       => null() !< Per-block path: stage currents [bnb,bni,bnj,bnk,3,nrk].
    real(R8P),    pointer :: jhs_gpu(:,:,:,:,:)        => null() !< Per-block path: a stage current, scratch [bnb,...,3].
+   real(R8P),    pointer :: wb_gpu(:,:,:,:)           => null() !< Per-block path: the low-wall planes of hb_gpu that the
+                                                                  !< ranks sum, packed [1,planes cells,1,1].
    real(R8P),    pointer :: q_dual_gpu(:,:)           => null() !< Coherent gather: stage particles at x-dx/2 [np,8].
    real(R8P),    pointer :: jp_gpu(:,:,:,:,:)         => null() !< Single-particle virtual current, cleanup [1,ghosts...,3].
    real(R8P),    pointer :: src_gpu(:,:,:,:,:)        => null() !< Single-particle source, cleanup [nb,ni,nj,nk,3].
@@ -270,6 +270,7 @@ type :: prism_fnl_pic_conserving_object
       procedure, pass(self), private :: block_filters_current !< Per-block path: Q_d P_e1 P_e2 of the current.
       procedure, pass(self), private :: load_wall_fluxes   !< Per-block path: low-wall fluxes into ghost 0.
       procedure, pass(self), private :: zero_block_variables !< Per-block path: zero some variables of q.
+      procedure, pass(self), private :: reduce_wall_fluxes !< Per-block path: the low-wall fluxes summed over the ranks.
       ! private methods
       procedure, pass(self), private :: build_virtual_geometry  !< Virtual block of the whole domain.
       procedure, pass(self), private :: scatter_current         !< Real q(J) = virtual J, ghosts included.
@@ -497,6 +498,7 @@ contains
    call free_i2(self%piv_z_gpu)
    call free_r1(self%pack_gpu)
    call free_r6(self%jh_gpu)
+   call free_r4(self%wb_gpu)
    call free_r5(self%jhs_gpu)
    do w=1, MAX_PASS_WIDTH
       do a=1, 3
@@ -663,9 +665,21 @@ contains
          call mpih%print_message('warning: ngc = '//trim(str(self%ngc,.true.))//' is more than the field solver and the '// &
                                  'matched PIC need ('//trim(str(max(hs, pic%stencil_radius_cells()+2_I4P),.true.))// &
                                  '): memory and ghost exchanges on every variable for nothing')
-      if (max(self%bni, self%bnj, self%bnk) > LINE_MAX .or. self%ngc > LINE_HALO) &
-         call mpih%error_stop(msg=': the matched filters on the blocks need block sides <= '// &
-                                  trim(str(LINE_MAX,.true.))//' and ngc <= '//trim(str(LINE_HALO,.true.)))
+      ! the sliding window of block_pass: at most 8 taps, the last one at the output cell or beyond
+      do n=1, 2
+         do f=1, self%fnf(n)
+            if (self%fntaps(f,n) > 7_I4P .or. self%ffirst(f,n) + self%fntaps(f,n) - 1_I4P < 0_I4P) &
+               call mpih%error_stop(msg=': a matched filter pass does not fit the per-block sliding window')
+         enddo
+      enddo
+      ! the low-wall planes the ranks sum (a few faces, not counted by the layout budget, as hb_gpu)
+      if (self%absorbing) then
+         nl = 0
+         if (self%is_absorbing(1) .and. .not.self%is_periodic(1)) nl = nl + nj*nk
+         if (self%is_absorbing(3) .and. .not.self%is_periodic(2)) nl = nl + ni*nk
+         if (self%is_absorbing(5) .and. .not.self%is_periodic(3)) nl = nl + ni*nj
+         call alloc_r4(self%wb_gpu, [1,max(1,nl),1,1], 'wb_gpu')
+      endif
       call alloc_r6(self%jh_gpu, [self%bnb,self%bni,self%bnj,self%bnk,3,nrk], [1,1,1,1,1,1], 'jh_gpu')
       call alloc_r5(self%jhs_gpu, [self%bnb,self%bni,self%bnj,self%bnk,3], [1,1,1,1,1], 'jhs_gpu')
    endif
@@ -3316,14 +3330,16 @@ contains
 
    subroutine block_pass(self, q, nc, v1, v2, axis, kernel, f, closure, face0)
    !< Pass f of kernel (1 = P, 2 = Q, 3 = the gather P^T, matched_factors) along axis, in place on the variables v1 (and
-   !< v2 if nc = 2) of q, block by block: one thread per line of a block, the line with its ghosts read into a private
-   !< buffer, output_m = sum_t w(t) line_{m+first+t} written back on the interior. The interface and periodic ghosts are
-   !< the exchanged ones (block_exchange before the pass); across a physical face the buffer is closed as the virtual
-   !< path closes it: closure CLOSE_FACES (Q on face fluxes, face f stored at cell f, face 0 in ghost 0): even mirror of
-   !< the faces across an absorbing face (f <-> -f, f <-> 2n-f; ghost 0 holds the flux through the low wall), zero past the
-   !< other faces; CLOSE_EVEN (Q on centers): even mirror of the centers (m <-> 1-m, m <-> 2n+1-m) or zero; CLOSE_ODD
-   !< (P, P^T): odd mirror of the centers or zero. face0: the pass maps faces to faces, so the flux through an absorbing
-   !< low wall (ghost 0) is filtered too.
+   !< v2 if nc = 2, or nc > 2 contiguous ones from v1) of q, block by block: one thread per line of a block, output_m =
+   !< sum_t w(t) input_{m+first+t} written back on the interior. The inputs come through a sliding window of the last 8
+   !< original values (the taps reach at most 7 cells and at least the output cell itself, last tap >= 0, so every input
+   !< is read before its cell is overwritten): no private copy of the line. The interface and periodic ghosts are the
+   !< exchanged ones (block_exchange before the pass); across a physical face the line is closed as the virtual path
+   !< closes it, from the original values next to the face read before the sweep: closure CLOSE_FACES (Q on face fluxes,
+   !< face f stored at cell f, face 0 in ghost 0): even mirror of the faces across an absorbing face (f <-> -f,
+   !< f <-> 2n-f; ghost 0 holds the flux through the low wall), zero past the other faces; CLOSE_EVEN (Q on centers): even
+   !< mirror of the centers (m <-> 1-m, m <-> 2n+1-m) or zero; CLOSE_ODD (P, P^T): odd mirror of the centers or zero.
+   !< face0: the pass maps faces to faces, so the flux through an absorbing low wall (ghost 0) is filtered too.
    class(prism_fnl_pic_conserving_object), intent(in)    :: self    !< Conserving current object.
    real(R8P),                              intent(inout) :: q(1:,1-self%ngc:,1-self%ngc:,1-self%ngc:,1:) !< Field.
    integer(I4P),                           intent(in)    :: nc      !< Variables (1, 2 or nc > 2 contiguous from v1).
@@ -3336,9 +3352,9 @@ contains
    logical,                                intent(in)    :: face0   !< Filter the low-wall face 0 too.
    real(R8P), pointer                                    :: fw(:)
    integer(I4P), pointer                                 :: off(:,:)
-   real(R8P)                                             :: line(1-LINE_HALO:LINE_MAX+LINE_HALO), acc, sg
+   real(R8P)                                             :: win(0:7), lo_s(0:7), hi_s(0:7), acc, sg, val
    integer(I4P)                                          :: b, c, t1, t2, m, t, v, n, n1, n2, ng, ngc, nbl, woff, first
-   integer(I4P)                                          :: ntaps, ii, jj, kk, clo, mm
+   integer(I4P)                                          :: ntaps, ii, jj, kk, clo, mm, jin, jsrc
    logical                                               :: per, alo, ahi, lowp, highp
 
    ngc = self%ngc ; nbl = self%bblocks
@@ -3350,13 +3366,14 @@ contains
    per = self%is_periodic(axis) ; alo = self%is_absorbing(2*axis-1) ; ahi = self%is_absorbing(2*axis)
    woff = 7_I4P*(f-1_I4P) + 21_I4P*(kernel-1_I4P) + 1_I4P
    first = self%ffirst(f,kernel) ; ntaps = self%fntaps(f,kernel)
+   sg = 1._R8P ; if (closure == CLOSE_ODD) sg = -1._R8P
    fw => self%fw_gpu ; off => self%off_gpu
    !$acc parallel loop independent gang vector collapse(4) DEVICEVAR(q,fw,off) &
-   !$acc& firstprivate(nc,v1,v2,axis,n,n1,n2,ng,ngc,woff,first,ntaps,per,alo,ahi,closure,face0) &
-   !$acc& private(line,acc,sg,v,m,t,ii,jj,kk,clo,mm,lowp,highp)
+   !$acc& firstprivate(nc,v1,v2,axis,n,n1,n2,ng,ngc,woff,first,ntaps,per,alo,ahi,closure,face0,sg) &
+   !$acc& private(win,lo_s,hi_s,acc,val,v,m,t,ii,jj,kk,clo,mm,jin,jsrc,lowp,highp)
    !$omp OMPLOOP collapse(4) DEVICEPTR(q,fw,off) &
-   !$omp& firstprivate(nc,v1,v2,axis,n,n1,n2,ng,ngc,woff,first,ntaps,per,alo,ahi,closure,face0) &
-   !$omp& private(line,acc,sg,v,m,t,ii,jj,kk,clo,mm,lowp,highp)
+   !$omp& firstprivate(nc,v1,v2,axis,n,n1,n2,ng,ngc,woff,first,ntaps,per,alo,ahi,closure,face0,sg) &
+   !$omp& private(win,lo_s,hi_s,acc,val,v,m,t,ii,jj,kk,clo,mm,jin,jsrc,lowp,highp)
    do c=1, nc
    do t2=1, n2
    do t1=1, n1
@@ -3365,69 +3382,61 @@ contains
       v = v1 ; if (c == 2 .and. nc == 2) v = v2 ; if (nc > 2) v = v1 + c - 1
       lowp  = (.not.per) .and. off(b,axis) == 0_I4P
       highp = (.not.per) .and. off(b,axis) + n == ng
+      ! the original values the closures mirror: lo_s(k) = input at cell k (0: ghost 0, the low-wall flux), hi_s(k) =
+      ! input at cell n-k, read before any output is written
       !$acc loop seq
-      do m=1-ngc, n+ngc
-         call line_cell(axis, m, t1, t2, ii, jj, kk)
-         line(m) = q(b,ii,jj,kk,v)
+      do mm=0, 7
+         lo_s(mm) = 0._R8P ; hi_s(mm) = 0._R8P
+         if (lowp .and. mm <= n) then
+            call line_cell(axis, mm, t1, t2, ii, jj, kk)
+            lo_s(mm) = q(b,ii,jj,kk,v)
+         endif
+         if (highp .and. mm < n) then
+            call line_cell(axis, n-mm, t1, t2, ii, jj, kk)
+            hi_s(mm) = q(b,ii,jj,kk,v)
+         endif
       enddo
-      ! the closures of a physical face (the buffer reaches LINE_HALO cells beyond it)
-      if (lowp) then
-         if (closure == CLOSE_FACES) then
-            if (alo) then
-               !$acc loop seq
-               do mm=1, LINE_HALO-1
-                  line(-mm) = line(min(mm, n))
-               enddo
+      clo = 1_I4P ; if (face0 .and. lowp .and. alo) clo = 0_I4P
+      ! the window holds the inputs clo+first .. m+first+ntaps-1 (by cell modulo 8)
+      !$acc loop seq
+      do jin=clo+first, n+first+ntaps-1
+         ! the input at cell jin: interior or exchanged ghost from q, closed values beyond a physical face
+         if (lowp .and. jin < 1_I4P) then
+            val = 0._R8P
+            if (closure == CLOSE_FACES) then
+               ! faces: ghost 0 is the wall flux (absorbing) or zero; beyond it the even mirror f <-> -f
+               if (alo) val = lo_s(min(-jin, 7))
             else
-               !$acc loop seq
-               do mm=0, LINE_HALO-1
-                  line(-mm) = 0._R8P
-               enddo
+               ! centers: m <-> 1-m
+               if (alo) val = sg*lo_s(min(1-jin, 7))
+            endif
+         elseif (highp .and. jin > n) then
+            val = 0._R8P
+            if (ahi) then
+               if (closure == CLOSE_FACES) then
+                  ! faces: f <-> 2n-f, i.e. n+k <-> n-k
+                  val = hi_s(min(jin-n, 7))
+               else
+                  ! centers: n+k <-> n+1-k
+                  val = sg*hi_s(min(jin-n-1, 7))
+               endif
             endif
          else
-            sg = 1._R8P ; if (closure == CLOSE_ODD) sg = -1._R8P
-            !$acc loop seq
-            do mm=1, LINE_HALO
-               if (alo) then
-                  line(1-mm) = sg*line(min(mm, n))
-               else
-                  line(1-mm) = 0._R8P
-               endif
-            enddo
+            jsrc = jin
+            call line_cell(axis, jsrc, t1, t2, ii, jj, kk)
+            val = q(b,ii,jj,kk,v)
          endif
-      endif
-      if (highp) then
-         if (closure == CLOSE_FACES) then
+         win(modulo(jin, 8_I4P)) = val
+         m = jin - first - ntaps + 1_I4P
+         if (m >= clo) then
+            acc = 0._R8P
             !$acc loop seq
-            do mm=1, LINE_HALO
-               if (ahi) then
-                  line(n+mm) = line(max(n-mm, 0))
-               else
-                  line(n+mm) = 0._R8P
-               endif
+            do t=0, ntaps-1
+               acc = acc + fw(woff+t)*win(modulo(m+first+t, 8_I4P))
             enddo
-         else
-            sg = 1._R8P ; if (closure == CLOSE_ODD) sg = -1._R8P
-            !$acc loop seq
-            do mm=1, LINE_HALO
-               if (ahi) then
-                  line(n+mm) = sg*line(max(n+1-mm, 1))
-               else
-                  line(n+mm) = 0._R8P
-               endif
-            enddo
+            call line_cell(axis, m, t1, t2, ii, jj, kk)
+            q(b,ii,jj,kk,v) = acc
          endif
-      endif
-      clo = 1_I4P ; if (face0 .and. lowp .and. alo) clo = 0_I4P
-      !$acc loop seq
-      do m=clo, n
-         acc = 0._R8P
-         !$acc loop seq
-         do t=0, ntaps-1
-            acc = acc + fw(woff+t)*line(m+first+t)
-         enddo
-         call line_cell(axis, m, t1, t2, ii, jj, kk)
-         q(b,ii,jj,kk,v) = acc
       enddo
    enddo
    enddo
@@ -3612,7 +3621,7 @@ contains
    call check_particle_error(ierr)
    self%residual_max = max(self%residual_max, res)
    ! the wall fluxes of all the ranks (a few planes), the ghosts onto their owners, then the filters
-   if (absorbing) call self%reduce_virtual(a=self%hb_gpu(:,:,:,:,:,stage))
+   if (absorbing) call self%reduce_wall_fluxes(stage=stage)
    call self%block_fold(field_fnl=field_fnl, maps=maps, q=q, v_first=vj, v_last=vj+2_I4P)
    call self%block_filters_current(field_fnl=field_fnl, q=q, var_jx=vj, stage=stage)
    endsubroutine deposit_matched_current_blocks
@@ -4201,6 +4210,49 @@ contains
                                     q_gpu=gq, q_pic_gpu=q_pic_gpu, nv=nv)
    pic_fnl%filter_deposition = old_filter
    endsubroutine coherent_field_weighting_blocks
+
+   subroutine reduce_wall_fluxes(self, stage)
+   !< Sum over the ranks the fluxes through the absorbing low walls of a stage (hb_gpu(:,:,:,1,d,stage)), the only planes
+   !< of hb_gpu the per-block path writes: packed on the device, summed through the host (reduce_virtual4), unpacked.
+   !< Collective; no-op on one rank.
+   class(prism_fnl_pic_conserving_object), intent(inout) :: self  !< Conserving current object.
+   integer(I4P),                           intent(in)    :: stage !< Stage slot.
+   real(R8P), pointer                                    :: hb(:,:,:,:,:,:), wb(:,:,:,:)
+   integer(I4P)                                          :: d, t1, t2, n1, n2, base, pass
+
+   if (mpih%procs_number == 1_I4P) return
+   hb => self%hb_gpu ; wb => self%wb_gpu
+   do pass=1, 2
+      base = 0_I4P
+      do d=1, 3
+         if (.not.(self%is_absorbing(2*d-1) .and. (.not.self%is_periodic(d)))) cycle
+         select case(d)
+         case(1) ; n1 = self%nj ; n2 = self%nk
+         case(2) ; n1 = self%ni ; n2 = self%nk
+         case default ; n1 = self%ni ; n2 = self%nj
+         endselect
+         if (pass == 1) then
+            !$acc parallel loop independent gang vector collapse(2) DEVICEVAR(hb,wb) firstprivate(d,stage,n1,base)
+            !$omp OMPLOOP collapse(2) DEVICEPTR(hb,wb) firstprivate(d,stage,n1,base)
+            do t2=1, n2
+            do t1=1, n1
+               wb(1,base+t1+(t2-1)*n1,1,1) = hb(1,t1,t2,1,d,stage)
+            enddo
+            enddo
+         else
+            !$acc parallel loop independent gang vector collapse(2) DEVICEVAR(hb,wb) firstprivate(d,stage,n1,base)
+            !$omp OMPLOOP collapse(2) DEVICEPTR(hb,wb) firstprivate(d,stage,n1,base)
+            do t2=1, n2
+            do t1=1, n1
+               hb(1,t1,t2,1,d,stage) = wb(1,base+t1+(t2-1)*n1,1,1)
+            enddo
+            enddo
+         endif
+         base = base + n1*n2
+      enddo
+      if (pass == 1) call self%reduce_virtual(a=self%wb_gpu)
+   enddo
+   endsubroutine reduce_wall_fluxes
 
    ! device helpers
    pure subroutine odd_mirror_dev(axis, ni, nj, nk, olo, ohi, ii, jj, kk, sgn)
