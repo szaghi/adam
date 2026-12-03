@@ -12,7 +12,7 @@ use :: adam_mpih_global,  only : mpih
 use :: mpi
 ! PRISM modules
 use :: adam_prism_parameters
-use :: adam_prism_pic_bc_object, only : prism_pic_bc_object, pic_periodic_axes
+use :: adam_prism_pic_bc_object, only : prism_pic_bc_object
 use :: adam_prism_physics_object, only : prism_physics_object, is_adim_model
 ! third party modules
 use :: finer, only : file_ini
@@ -628,10 +628,9 @@ contains
    print '(A)', mpih%myrankstr//'prism_pic_object%initialize start'
 
    call self%load_from_file(file_parameters=file_parameters)
-   ! the absorbing closure of the PEC faces runs on the line solves of the matched current: not with periodic faces, whose
-   ! matched current is built on the trajectory boxes (there the PEC faces keep the legacy closure)
-   call self%bc%initialize(grid=grid, absorb=self%absorbing_closure_supported() .and. &
-                                            .not.any(pic_periodic_axes(grid%bc_type)))
+   ! the absorbing closure of the PEC faces, also next to periodic faces: the matched current is built on the trajectory
+   ! boxes for both, closed axis by axis (circular along a periodic axis, odd/even mirror at an absorbing face)
+   call self%bc%initialize(grid=grid, absorb=self%absorbing_closure_supported())
    if (self%bc%any_absorbing()) then
       if (self%shape_order() + 2_I4P > 2_I4P*grid%ngc) &
          call mpih%error_stop(msg=': the absorbing PEC closure locates a particle in the boundary ghosts until its shape '// &
