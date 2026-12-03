@@ -477,6 +477,7 @@ contains
                                       external=external_fields%ef_type /= EF_TYPE_NONE)
       virtual_bytes = layout%device_bytes()
       extra_fields = extra_fields + layout%slot_fields() ! gq_gpu, gather_gpu on the block slots
+      extra_fields = extra_fields + layout%block_current_fields() ! per-block stage currents (#112 M3 F3)
    endif
    reserved_memory = real(particles_bytes + companion_bytes + virtual_bytes, R8P)/1e9_R8P
    call mpih%print_message('prism_fnl_object estimate_backend_memory: '//trim(str(pic%particle_capacity, .true.))// &
@@ -5405,6 +5406,7 @@ contains
    var_jx = self%physics%var_jx
    cleanup = cc%tail_cleanup
    call cc%prepare(field=self%adam%field, grid=self%adam%grid)
+   call cc%prepare_blocks(maps=self%adam%maps)
    call ts_begin_step(self)
    call pic_begin_step(self)
    call pml_begin_step(self)
@@ -5445,31 +5447,41 @@ contains
       ! stage trajectory end point (SELAH's look-ahead state, the state of stage s+1; #134 D5) and its charge change
       call self%pic_st%lookahead(s, pic_box(self), self%time%dt, self%pic_fnl%q_pic_gpu, cc%q_next_gpu)
       if (cleanup) call cc%copy_particles(src=cc%q_next_gpu, dst=cc%q_hist_gpu(:,:,s))
-      if (cc%box_current) then
-         ! the stage slot receives the matched current built on the trajectory boxes, combined over the stages as the
-         ! sources are (the solve is linear)
-         call cc%deposit_matched_current_box(q_ref=self%pic_fnl%q_pic_gpu, q_to=cc%q_next_gpu, h=cc%h_gpu(:,:,:,:,:,s), &
-                                             p_first=1_I4P, p_last=cc%particle_number, dt=self%time%dt, stage=s)
+      if (cc%blocks) then
+         ! issue #112, M3 F3: the matched current on the blocks of this rank, its stage combination and its ghosts
+         call cc%deposit_matched_current_blocks(field_fnl=self%field_fnl, maps=self%adam%maps, q=u, var_jx=var_jx, &
+                                                q_ref=self%pic_fnl%q_pic_gpu, q_to=cc%q_next_gpu,                  &
+                                                owner=self%pic_fnl%neighbour_list_gpu, p_first=1_I4P,             &
+                                                p_last=cc%particle_number, dt=self%time%dt, stage=s)
+         call cc%combine_block_current(st=self%ts%st, s=s, q=u, var_jx=var_jx)
+         call cc%store_block_current(field_fnl=self%field_fnl, maps=self%adam%maps, q=u, var_jx=var_jx)
       else
-         call cc%esirkepov_displacement(field_fnl=self%field_fnl, q_ref=self%pic_fnl%q_pic_gpu, q_to=cc%q_next_gpu, &
-                                        h=cc%h_gpu(:,:,:,:,:,s), p_first=1_I4P, p_last=cc%particle_number, stage=s)
-      endif
-      ! the source of the particles of all the ranks
-      call cc%reduce_virtual(a=cc%h_gpu(:,:,:,:,:,s), boxed=cc%box_current)
-      if (cc%absorbing .and. .not.cc%box_current) call cc%reduce_virtual(a=cc%hb_gpu(:,:,:,:,:,s))
-      call cc%combine_stage_source(st=self%ts%st, s=s)
+         if (cc%box_current) then
+            ! the stage slot receives the matched current built on the trajectory boxes, combined over the stages as the
+            ! sources are (the solve is linear)
+            call cc%deposit_matched_current_box(q_ref=self%pic_fnl%q_pic_gpu, q_to=cc%q_next_gpu, h=cc%h_gpu(:,:,:,:,:,s), &
+                                                p_first=1_I4P, p_last=cc%particle_number, dt=self%time%dt, stage=s)
+         else
+            call cc%esirkepov_displacement(field_fnl=self%field_fnl, q_ref=self%pic_fnl%q_pic_gpu, q_to=cc%q_next_gpu, &
+                                           h=cc%h_gpu(:,:,:,:,:,s), p_first=1_I4P, p_last=cc%particle_number, stage=s)
+         endif
+         ! the source of the particles of all the ranks
+         call cc%reduce_virtual(a=cc%h_gpu(:,:,:,:,:,s), boxed=cc%box_current)
+         if (cc%absorbing .and. .not.cc%box_current) call cc%reduce_virtual(a=cc%hb_gpu(:,:,:,:,:,s))
+         call cc%combine_stage_source(st=self%ts%st, s=s)
 
-      ! stage current
-      if (cc%box_current) then
-         call cc%store_box_current(q=u, var_jx=var_jx, hq=cc%h_gpu(:,:,:,:,:,s))
-      elseif (cleanup) then
-         call cc%solve_modified_with_cleanup(pic_fnl=self%pic_fnl, field_fnl=self%field_fnl, q=u, &
-                                             var_jx=var_jx, q_ref=self%pic_fnl%q_pic_gpu, q_hist=cc%q_hist_gpu, &
-                                             active_stage=s, st=self%ts%st, dt=self%time%dt, &
-                                             mixed_source=cc%h_gpu(:,:,:,:,:,s))
-      else
-         call cc%solve_dispatch(field_fnl=self%field_fnl, q=u, var_jx=var_jx, &
-                                hq=cc%h_gpu(:,:,:,:,:,s), dt=self%time%dt, stage=s)
+         ! stage current
+         if (cc%box_current) then
+            call cc%store_box_current(q=u, var_jx=var_jx, hq=cc%h_gpu(:,:,:,:,:,s))
+         elseif (cleanup) then
+            call cc%solve_modified_with_cleanup(pic_fnl=self%pic_fnl, field_fnl=self%field_fnl, q=u, &
+                                                var_jx=var_jx, q_ref=self%pic_fnl%q_pic_gpu, q_hist=cc%q_hist_gpu, &
+                                                active_stage=s, st=self%ts%st, dt=self%time%dt, &
+                                                mixed_source=cc%h_gpu(:,:,:,:,:,s))
+         else
+            call cc%solve_dispatch(field_fnl=self%field_fnl, q=u, var_jx=var_jx, &
+                                   hq=cc%h_gpu(:,:,:,:,:,s), dt=self%time%dt, stage=s)
+         endif
       endif
       call self%accumulate_charge_conservation_current(q_gpu=u, weight=self%ts%stage_weight(s), s=s)
       call self%register_pic_deposition_on_coils_dev(q_gpu=u, stage=.true., check_current=.true., &
@@ -5504,7 +5516,9 @@ contains
       call self%fold_deposited_ghosts_dev(q_gpu=self%q_gpu, v_first=self%nv, v_last=self%nv)
    endif
    call self%finalize_charge_conservation_diagnostic
-   if (cc%box_current) then
+   if (cc%blocks) then
+      call cc%store_block_current(field_fnl=self%field_fnl, maps=self%adam%maps, q=self%q_gpu, var_jx=var_jx, s_hist=nrk)
+   elseif (cc%box_current) then
       call cc%store_box_current(q=self%q_gpu, var_jx=var_jx, hq=cc%h_gpu(:,:,:,:,:,nrk))
    elseif (cleanup) then
       call cc%solve_modified_with_cleanup(pic_fnl=self%pic_fnl, field_fnl=self%field_fnl, q=self%q_gpu, var_jx=var_jx, &
@@ -5556,7 +5570,16 @@ contains
    if (self%time%it_max <= 0_I4P) self%time%dt = min(self%time%dt, self%time%time_max)
    if (self%time%dt <= 0._R8P) call mpih%error_stop(msg=': nonpositive initial PIC timestep')
    call cc%build_centered_trajectory(q_pic=self%pic_fnl%q_pic_gpu, dt=self%time%dt)
-   if (cc%box_current) then
+   if (cc%blocks) then
+      ! issue #112, M3 F3: the matched current on the blocks of this rank
+      call cc%prepare_blocks(maps=self%adam%maps)
+      call cc%deposit_matched_current_blocks(field_fnl=self%field_fnl, maps=self%adam%maps, q=self%q_gpu, &
+                                             var_jx=self%physics%var_jx, q_ref=cc%q_ref_gpu, q_to=cc%q_next_gpu, &
+                                             owner=self%pic_fnl%neighbour_list_gpu, p_first=1_I4P,              &
+                                             p_last=cc%particle_number, dt=self%time%dt, stage=1_I4P)
+      call cc%store_block_current(field_fnl=self%field_fnl, maps=self%adam%maps, q=self%q_gpu, &
+                                  var_jx=self%physics%var_jx)
+   elseif (cc%box_current) then
       call cc%deposit_matched_current_box(q_ref=cc%q_ref_gpu, q_to=cc%q_next_gpu, h=cc%h_gpu(:,:,:,:,:,1), &
                                           p_first=1_I4P, p_last=cc%particle_number, dt=self%time%dt, stage=1_I4P)
    else
@@ -5564,9 +5587,11 @@ contains
                                      h=cc%h_gpu(:,:,:,:,:,1), p_first=1_I4P, p_last=cc%particle_number, stage=1_I4P)
    endif
    ! the source of the particles of all the ranks
-   call cc%reduce_virtual(a=cc%h_gpu(:,:,:,:,:,1), boxed=cc%box_current)
+   if (.not.cc%blocks) call cc%reduce_virtual(a=cc%h_gpu(:,:,:,:,:,1), boxed=cc%box_current)
    if (cc%absorbing .and. .not.cc%box_current) call cc%reduce_virtual(a=cc%hb_gpu(:,:,:,:,:,1))
-   if (cc%box_current) then
+   if (cc%blocks) then
+      continue
+   elseif (cc%box_current) then
       call cc%store_box_current(q=self%q_gpu, var_jx=self%physics%var_jx, hq=cc%h_gpu(:,:,:,:,:,1))
    elseif (cc%tail_cleanup) then
       call cc%copy_particles(src=cc%q_next_gpu, dst=cc%q_hist_gpu(:,:,1))
@@ -6174,6 +6199,9 @@ contains
                                   trim(str(gather_fields, .true.))//' fields ('//trim(str(gather_fields*field, .true.))// &
                                   ' B), wp2 '//trim(str(wp2, .true.))//' B within '//trim(str(wp2_fields, .true.))//   &
                                   ' fields ('//trim(str(wp2_fields*field, .true.))//' B)')
+      if (self%conserving_fnl%allocated_block_current_bytes() > &
+          int(self%conserving_fnl%layout%block_current_fields(), I8P)*field) &
+         call mpih%error_stop(msg=': the per-block stage currents exceed their block fields in the budget (#112 M3 F3)')
       if (gather /= gather_fields*field .or. wp2 > wp2_fields*field) &
          call mpih%error_stop(msg=': the PIC arrays on the block slots differ from the block fields of the budget: '// &
                                       'an allocation outside conserving_layout%slot_fields / '// &

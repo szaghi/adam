@@ -165,6 +165,8 @@ type :: prism_pic_object
    character(len=99)         :: field_weighting_model       !< Field weighting model.
    logical                   :: esirkepov_tail_cleanup = .false. !< Remove small current leakage outside each particle's support.
    logical                   :: factorized_filters = .false. !< Matched P and Q applied as passes of <= 7 taps (#112 M3 F2).
+   logical                   :: conserving_blocks = .false. !< FNL matched current, charge and gather on the blocks (#112
+                                                             !< M3 F3, temporary A/B key; implies factorized_filters).
    character(len=99)         :: current_conserving_solver = LONDRILLO_CURRENT_CONSERVING_SOLVER !< Conserving current solver.
    integer(I4P)              :: esirkepov_q = 0_I4P         !< Q filter coefficients of esirkepov_Q<N> (5,6,8,10), 0 otherwise.
    integer(I4P)              :: gather_q = 0_I4P            !< Coherent gather esirkepov_Q<N>: N (5,6,8,10), 0 otherwise.
@@ -1042,6 +1044,11 @@ contains
    ! passes of matched_factors (equal to the single convolution up to roundoff); off by default
    self%factorized_filters = .false.
    call ini_get(file_parameters, INI_SECTION_NAME, 'factorized_filters', self%factorized_filters, default=.false.)
+   ! issue #112, M3 F3 (temporary A/B key, removed when the per-block path becomes the only one): the FNL matched current,
+   ! charge and coherent gather built on the blocks of each rank instead of the virtual block; their filters run as passes
+   self%conserving_blocks = .false.
+   call ini_get(file_parameters, INI_SECTION_NAME, 'conserving_blocks', self%conserving_blocks, default=.false.)
+   if (self%conserving_blocks) self%factorized_filters = .true.
 
    buff = ''
    call ini_check()
