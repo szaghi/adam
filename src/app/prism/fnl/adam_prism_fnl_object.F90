@@ -5336,7 +5336,14 @@ contains
    real(R8P),               intent(in)    :: q_gpu(1:,1-self%ngc:,1-self%ngc:,1-self%ngc:,1:) !< Fields on device.
    real(R8P),               intent(in)    :: q_pic_gpu(1:,1:)                                 !< Particles on device.
 
-   if (self%pic%matched_gather()) then
+   if (self%pic%matched_gather() .and. self%conserving_fnl%blocks) then
+      ! issue #112, M3 F3d: P^T on the blocks of this rank
+      call self%conserving_fnl%coherent_field_weighting_blocks(field_fnl=self%field_fnl, maps=self%adam%maps,      &
+                                                               pic_fnl=self%pic_fnl, field=self%adam%field,        &
+                                                               grid=self%adam%grid,                                &
+                                                               pic_fields_gpu=self%pic_fnl%pic_fields_gpu, q=q_gpu, &
+                                                               q_pic_gpu=q_pic_gpu, nv=self%nv)
+   elseif (self%pic%matched_gather()) then
       call self%conserving_fnl%coherent_field_weighting(pic_fnl=self%pic_fnl, field_fnl=self%field_fnl, &
                                                         field=self%adam%field, grid=self%adam%grid, &
                                                         pic_fields_gpu=self%pic_fnl%pic_fields_gpu, q=q_gpu, &
@@ -5507,7 +5514,10 @@ contains
    ! end-of-step charge and current
    call self%pic_fnl%particle_cartesian_grid_index_dev(field_fnl=self%field_fnl, field=self%adam%field, &
                                                        grid=self%adam%grid, q_pic_gpu=self%pic_fnl%q_pic_gpu)
-   if (cc%solver == CONSERVING_SOLVER_MODIFIED) then
+   if (cc%blocks) then
+      call cc%deposit_matched_charge_blocks(field_fnl=self%field_fnl, maps=self%adam%maps, pic_fnl=self%pic_fnl, &
+                                            q=self%q_gpu, nv=self%nv)
+   elseif (cc%solver == CONSERVING_SOLVER_MODIFIED) then
       call cc%deposit_modified_charge(pic_fnl=self%pic_fnl, field_fnl=self%field_fnl, field=self%adam%field, &
                                       grid=self%adam%grid, q=self%q_gpu, nv=self%nv)
    else
@@ -5561,9 +5571,14 @@ contains
    call self%pic_fnl%copy_cpu_gpu(pic=self%pic, q_pic=self%q_pic, pic_fields=self%pic_fields)
    call self%pic_fnl%particle_cartesian_grid_index_dev(field_fnl=self%field_fnl, field=self%adam%field, &
                                                        grid=self%adam%grid, q_pic_gpu=self%pic_fnl%q_pic_gpu)
-   if (cc%solver == CONSERVING_SOLVER_MODIFIED) &
+   if (cc%blocks) then
+      call cc%prepare_blocks(maps=self%adam%maps)
+      call cc%deposit_matched_charge_blocks(field_fnl=self%field_fnl, maps=self%adam%maps, pic_fnl=self%pic_fnl, &
+                                            q=self%q_gpu, nv=self%nv)
+   elseif (cc%solver == CONSERVING_SOLVER_MODIFIED) then
       call cc%deposit_modified_charge(pic_fnl=self%pic_fnl, field_fnl=self%field_fnl, field=self%adam%field, &
                                       grid=self%adam%grid, q=self%q_gpu, nv=self%nv)
+   endif
 
    ! the virtual interval is centered on the real particle positions and uses the first CFL step
    call self%compute_dt
