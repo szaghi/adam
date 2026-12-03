@@ -183,6 +183,9 @@ type :: prism_fnl_pic_conserving_object
    logical      :: blocks = .false.      !< Matched current, charge and gather on the blocks of the rank (#112 M3 F3).
    type(maps_object)     :: pmaps(3,MAX_PASS_WIDTH)     !< Per-block path: ghost maps of the face ghosts (axis, width).
    type(maps_fnl_object) :: pmaps_fnl(3,MAX_PASS_WIDTH) !< Device copies of pmaps.
+   integer(I4P)          :: gdepth = 0_I4P               !< Per-block path: ghost depth the gather reads (0: every ghost).
+   type(maps_object)     :: gmaps                        !< Per-block path: ghost maps restricted to gdepth (the gather).
+   type(maps_fnl_object) :: gmaps_fnl                    !< Device copy of gmaps.
    ! device data
    integer(I4P), pointer :: off_gpu(:,:)              => null() !< Real block origin in the virtual block, cells [bnb,3].
    real(R8P),    pointer :: vx_gpu(:)                 => null() !< Virtual x cell centers [NX].
@@ -501,6 +504,9 @@ contains
          self%pmaps(a,w)%parent_build = -1_I4P
       enddo
    enddo
+   call self%gmaps_fnl%destroy
+   self%gmaps%parent_build = -1_I4P
+   self%gdepth   = 0_I4P
    self%blocks   = .false.
    self%enabled  = .false.
    self%prepared = .false.
@@ -2788,7 +2794,7 @@ contains
    enddo
    endsubroutine zero_slots
 
-   subroutine filter_slots(self, dir, stage, axis_a, axis_b, n1, n2)
+   subroutine filter_slots(self, dir, stage, axis_a, axis_b, n1, n2, axes)
    !< The transverse P filter (axis_a, then axis_b, odd closure across their absorbing faces) of the boundary slots of the
    !< lines along dir: hb_gpu(:,:,:,:,dir,stage) -> hf_b_gpu (through hf_a_gpu). CPU twin: the slot rows of the line
    !< arrays filtered with the interior in solve_pic_charge_conserving_current_modified.
@@ -2798,24 +2804,39 @@ contains
    integer(I4P),                           intent(in) :: axis_a !< First transverse axis (t1).
    integer(I4P),                           intent(in) :: axis_b !< Second transverse axis (t2).
    integer(I4P),                           intent(in) :: n1, n2 !< Transverse sizes.
+   integer(I4P), optional,                 intent(in) :: axes   !< Transverse axes filtered: 2 (default) axis_a and
+                                                                !< axis_b, 1 axis_a only, 0 none (a copy).
    real(R8P), pointer                                 :: hb(:,:,:,:,:,:), fa(:,:,:,:), fb(:,:,:,:), p(:)
    real(R8P)                                          :: acc, sgn
-   integer(I4P)                                       :: t1, t2, sd, s, m, radius
-   logical                                            :: alo, ahi, blo, bhi
+   integer(I4P)                                       :: t1, t2, sd, s, m, radius, rad_a, rad_b
+   logical                                            :: alo, ahi, blo, bhi, pa, pb
 
    hb => self%hb_gpu ; fa => self%hf_a_gpu ; fb => self%hf_b_gpu ; p => self%p_gpu ; radius = self%radius
    alo = self%is_absorbing(2*axis_a-1) ; ahi = self%is_absorbing(2*axis_a)
    blo = self%is_absorbing(2*axis_b-1) ; bhi = self%is_absorbing(2*axis_b)
+   ! circular along a periodic transverse axis (the box path; the line path has no periodic face)
+   pa = self%is_periodic(axis_a) ; pb = self%is_periodic(axis_b)
+   ! an unfiltered axis is the identity: the kernel restricted to its central tap (p(0) = 1 is not assumed: a copy)
+   rad_a = radius ; rad_b = radius
+   if (present(axes)) then
+      if (axes < 2_I4P) rad_b = -1_I4P
+      if (axes < 1_I4P) rad_a = -1_I4P
+   endif
    !$acc parallel loop independent gang vector collapse(3) DEVICEVAR(hb,fa,p) &
-   !$acc& firstprivate(dir,stage,radius,n1,alo,ahi) private(acc,sgn,m)
-   !$omp OMPLOOP collapse(3) DEVICEPTR(hb,fa,p) firstprivate(dir,stage,radius,n1,alo,ahi) private(acc,sgn,m)
+   !$acc& firstprivate(dir,stage,radius,n1,alo,ahi,pa,rad_a) private(acc,sgn,m)
+   !$omp OMPLOOP collapse(3) DEVICEPTR(hb,fa,p) firstprivate(dir,stage,radius,n1,alo,ahi,pa,rad_a) private(acc,sgn,m)
    do sd=1, 2
    do t2=1, n2
    do t1=1, n1
+      if (rad_a < 0_I4P) then
+         fa(1,t1,t2,sd) = hb(1,t1,t2,sd,dir,stage)
+         cycle
+      endif
       acc = 0._R8P
       !$acc loop seq
       do s=-radius, radius
          m = t1 + s ; sgn = 1._R8P
+         if (pa) m = modulo(m-1, n1) + 1
          if (m < 1 .and. alo) then
             m = 1 - m ; sgn = -1._R8P
          elseif (m > n1 .and. ahi) then
@@ -2829,15 +2850,20 @@ contains
    enddo
    enddo
    !$acc parallel loop independent gang vector collapse(3) DEVICEVAR(fa,fb,p) &
-   !$acc& firstprivate(radius,n2,blo,bhi) private(acc,sgn,m)
-   !$omp OMPLOOP collapse(3) DEVICEPTR(fa,fb,p) firstprivate(radius,n2,blo,bhi) private(acc,sgn,m)
+   !$acc& firstprivate(radius,n2,blo,bhi,pb,rad_b) private(acc,sgn,m)
+   !$omp OMPLOOP collapse(3) DEVICEPTR(fa,fb,p) firstprivate(radius,n2,blo,bhi,pb,rad_b) private(acc,sgn,m)
    do sd=1, 2
    do t2=1, n2
    do t1=1, n1
+      if (rad_b < 0_I4P) then
+         fb(1,t1,t2,sd) = fa(1,t1,t2,sd)
+         cycle
+      endif
       acc = 0._R8P
       !$acc loop seq
       do s=-radius, radius
          m = t2 + s ; sgn = 1._R8P
+         if (pb) m = modulo(m-1, n2) + 1
          if (m < 1 .and. blo) then
             m = 1 - m ; sgn = -1._R8P
          elseif (m > n2 .and. bhi) then
@@ -3229,6 +3255,21 @@ contains
          deallocate(keep)
       enddo
    enddo
+   ! the ghosts the coherent gather reads: the base shape (support radius) of a particle up to one cell outside its block
+   ! (faces, edges and corners); every ghost when that is all of them
+   if (self%coherent) then
+      self%gdepth = support_radius(self) + 1_I4P
+      if (self%gdepth >= ngc) self%gdepth = 0_I4P
+      if (self%gdepth > 0_I4P .and. self%gmaps%parent_build /= maps%ghost_maps_build) then
+         w = self%gdepth
+         allocate(keep(1:max(1_I4P,nbl), 1-ngc:ni+ngc, 1-ngc:nj+ngc, 1-ngc:nk+ngc), source=.false.)
+         keep(1:nbl,1-w:ni+w,1-w:nj+w,1-w:nk+w) = .true.
+         keep(1:nbl,1:ni,1:nj,1:nk) = .false.
+         call self%gmaps%make_restricted_ghost_maps(parent=maps, ngc=ngc, keep=keep)
+         call self%gmaps_fnl%copy_cpu_gpu(maps=self%gmaps)
+         deallocate(keep)
+      endif
+   endif
    endsubroutine prepare_blocks
 
    pure function pass_width(self, kernel, f) result(w)
@@ -3395,31 +3436,32 @@ contains
    endsubroutine block_pass
 
    subroutine block_filters_current(self, field_fnl, q, var_jx, stage)
-   !< Q_d P_e1 P_e2 of the deposited current, on the blocks, as the passes of matched_factors: first Q along its own axis
-   !< for every component (so that the flux through an absorbing low wall, loaded in ghost 0, is consumed before any
-   !< transverse pass), then P along each axis for the two components transverse to it. Before every pass the face ghosts
-   !< of its axis are exchanged, as deep as the pass reads. The order of the operators of a component is the one of the
-   !< virtual path (Q along d, then P along the two other axes in increasing order).
+   !< Q_d P_e1 P_e2 of the deposited current, on the blocks, as the passes of matched_factors, axis by axis: along each
+   !< axis the passes of Q of the component of that axis and of P of the two others share the exchanges (pass f of
+   !< both after one refresh of the face ghosts of the axis, as deep as the deeper of the two reads). Separable 1-D
+   !< operators along different axes commute, so the order of the axes is free; the flux through an absorbing low wall
+   !< enters J_d only when Q along d runs, so it takes on its plane (filter_slots) the transverse P of the axes that run
+   !< before d, and the others with the interior.
    class(prism_fnl_pic_conserving_object), intent(inout) :: self      !< Conserving current object.
    type(field_fnl_object),                 intent(inout) :: field_fnl !< Device field helper.
    real(R8P),                              intent(inout) :: q(1:,1-self%ngc:,1-self%ngc:,1-self%ngc:,1:) !< Field.
    integer(I4P),                           intent(in)    :: var_jx    !< Jx slot in q.
    integer(I4P),                           intent(in)    :: stage     !< Stage slot of the wall fluxes.
-   integer(I4P)                                          :: d, a, f, v1, v2, closure
+   integer(I4P)                                          :: d, a, f, v1, v2, closure, w, n1, n2, ta, tb
    logical                                               :: faces
 
    do d=1, 3
-      if (self%is_absorbing(2*d-1) .and. (.not.self%is_periodic(d))) &
+      if (self%is_absorbing(2*d-1) .and. (.not.self%is_periodic(d))) then
+         select case(d)
+         case(1) ; ta = 2 ; tb = 3 ; n1 = self%nj ; n2 = self%nk
+         case(2) ; ta = 1 ; tb = 3 ; n1 = self%ni ; n2 = self%nk
+         case default ; ta = 1 ; tb = 2 ; n1 = self%ni ; n2 = self%nj
+         endselect
+         ! the transverse axes the sweep below runs before d (ta < tb): along those P reaches the interior of J_d before
+         ! Q brings the wall flux in, so the flux takes them here; the later ones it takes with the interior
+         call self%filter_slots(dir=d, stage=stage, axis_a=ta, axis_b=tb, n1=n1, n2=n2, axes=count([ta, tb] < d))
          call self%load_wall_fluxes(q=q, var_jx=var_jx, dir=d, stage=stage)
-      faces = .true.
-      do f=1, self%fnf(2)
-         call self%block_exchange(field_fnl=field_fnl, q=q, axis=d, w=self%pass_width(kernel=2_I4P, f=f))
-         closure = CLOSE_EVEN ; if (faces) closure = CLOSE_FACES
-         call self%block_pass(q=q, nc=1_I4P, v1=var_jx+d-1_I4P, v2=0_I4P, axis=d, kernel=2_I4P, f=f, closure=closure, &
-                              face0=faces .and. mod(self%fntaps(f,2), 2_I4P) == 1_I4P)
-         ! an even number of taps maps the faces to the centers
-         if (mod(self%fntaps(f,2), 2_I4P) == 0_I4P) faces = .false.
-      enddo
+      endif
    enddo
    do a=1, 3
       select case(a)
@@ -3427,22 +3469,35 @@ contains
       case(2) ; v1 = var_jx         ; v2 = var_jx + 2_I4P
       case default ; v1 = var_jx    ; v2 = var_jx + 1_I4P
       endselect
-      do f=1, self%fnf(1)
-         call self%block_exchange(field_fnl=field_fnl, q=q, axis=a, w=self%pass_width(kernel=1_I4P, f=f))
-         call self%block_pass(q=q, nc=2_I4P, v1=v1, v2=v2, axis=a, kernel=1_I4P, f=f, closure=CLOSE_ODD, face0=.false.)
+      faces = .true.
+      do f=1, max(self%fnf(1), self%fnf(2))
+         w = 0_I4P
+         if (f <= self%fnf(2)) w = max(w, self%pass_width(kernel=2_I4P, f=f))
+         if (f <= self%fnf(1)) w = max(w, self%pass_width(kernel=1_I4P, f=f))
+         call self%block_exchange(field_fnl=field_fnl, q=q, axis=a, w=w)
+         if (f <= self%fnf(2)) then
+            closure = CLOSE_EVEN ; if (faces) closure = CLOSE_FACES
+            call self%block_pass(q=q, nc=1_I4P, v1=var_jx+a-1_I4P, v2=0_I4P, axis=a, kernel=2_I4P, f=f, &
+                                 closure=closure, face0=faces .and. mod(self%fntaps(f,2), 2_I4P) == 1_I4P)
+            ! an even number of taps maps the faces to the centers
+            if (mod(self%fntaps(f,2), 2_I4P) == 0_I4P) faces = .false.
+         endif
+         if (f <= self%fnf(1)) &
+            call self%block_pass(q=q, nc=2_I4P, v1=v1, v2=v2, axis=a, kernel=1_I4P, f=f, closure=CLOSE_ODD, face0=.false.)
       enddo
    enddo
    endsubroutine block_filters_current
 
    subroutine load_wall_fluxes(self, q, var_jx, dir, stage)
-   !< The flux through the absorbing low wall along dir (the wall slots hb_gpu, summed over the ranks) into ghost 0 of the
-   !< current component dir of the blocks on that wall, transverse interior cells.
+   !< The flux through the absorbing low wall along dir (the wall slots hb_gpu, summed over the ranks and filtered by the
+   !< transverse P in hf_b_gpu, filter_slots) into ghost 0 of the current component dir of the blocks on that wall,
+   !< transverse interior cells: Q along dir reads it whenever it runs, before or after the transverse passes.
    class(prism_fnl_pic_conserving_object), intent(in)    :: self   !< Conserving current object.
    real(R8P),                              intent(inout) :: q(1:,1-self%ngc:,1-self%ngc:,1-self%ngc:,1:) !< Field.
    integer(I4P),                           intent(in)    :: var_jx !< Jx slot in q.
    integer(I4P),                           intent(in)    :: dir    !< Direction.
    integer(I4P),                           intent(in)    :: stage  !< Stage slot.
-   real(R8P),    pointer                                 :: hb(:,:,:,:,:,:)
+   real(R8P),    pointer                                 :: hb(:,:,:,:)
    integer(I4P), pointer                                 :: off(:,:)
    integer(I4P)                                          :: b, t1, t2, n1, n2, nbl, v, ii, jj, kk, g1, g2
 
@@ -3452,7 +3507,7 @@ contains
    case(2) ; n1 = self%bni ; n2 = self%bnk
    case default ; n1 = self%bni ; n2 = self%bnj
    endselect
-   hb => self%hb_gpu ; off => self%off_gpu
+   hb => self%hf_b_gpu ; off => self%off_gpu
    !$acc parallel loop independent gang vector collapse(3) DEVICEVAR(q,hb,off) firstprivate(dir,stage,v) &
    !$acc& private(ii,jj,kk,g1,g2)
    !$omp OMPLOOP collapse(3) DEVICEPTR(q,hb,off) firstprivate(dir,stage,v) private(ii,jj,kk,g1,g2)
@@ -3466,7 +3521,7 @@ contains
          case(2) ; ii = t1 ; jj = 0  ; kk = t2 ; g1 = off(b,1) + t1 ; g2 = off(b,3) + t2
          case default ; ii = t1 ; jj = t2 ; kk = 0 ; g1 = off(b,1) + t1 ; g2 = off(b,2) + t2
          endselect
-         q(b,ii,jj,kk,v) = hb(1,g1,g2,1,dir,stage)
+         q(b,ii,jj,kk,v) = hb(1,g1,g2,1)
       endif
    enddo
    enddo
@@ -3792,7 +3847,7 @@ contains
    enddo
    endsubroutine combine_block_current
 
-   subroutine store_block_current(self, field_fnl, maps, q, var_jx, s_hist)
+   subroutine store_block_current(self, field_fnl, maps, q, var_jx, s_hist, exchange)
    !< The ghosts of the current of the per-block path, as store_box_current writes them: interface and periodic ghosts
    !< exchanged, across a physical face the normal component mirrored (odd; even across an absorbing face) and the
    !< tangential ones zero. With s_hist, the interior first takes the stage current J_s_hist (the end of the step).
@@ -3802,11 +3857,15 @@ contains
    real(R8P),                              intent(inout)        :: q(1:,1-self%ngc:,1-self%ngc:,1-self%ngc:,1:) !< Field.
    integer(I4P),                           intent(in)           :: var_jx    !< Jx slot in q.
    integer(I4P),                           intent(in), optional :: s_hist    !< Stage current to store first.
+   logical,                                intent(in), optional :: exchange  !< Exchange the ghosts (default); without, only
+                                                                             !< the physical ghosts (an RK stage: its
+                                                                             !< readers take J pointwise, the next stage
+                                                                             !< exchanges every ghost first).
    real(R8P),    pointer                                        :: jh(:,:,:,:,:,:)
    integer(I4P), pointer                                        :: off(:,:)
    integer(I4P)                                                 :: b, i, j, k, d, ni, nj, nk, ngc, nbl, vj, s, nx, ny, nz
    integer(I4P)                                                 :: ci, cj, ck
-   logical                                                      :: xl, xh, yl, yh, zl, zh, zero, negate, out
+   logical                                                      :: xl, xh, yl, yh, zl, zh, zero, negate, out, exchange_
    logical                                                      :: al1, al2, al3, ah1, ah2, ah3, px, py, pz
    real(R8P)                                                    :: val
 
@@ -3828,9 +3887,12 @@ contains
       enddo
       enddo
    endif
-   call field_fnl%update_ghost_local_gpu(q_gpu=q, seam_guard=.false.)
-   call field_fnl%update_ghost_mpi_gpu(comm_map_send_ptr_ghost=maps%comm_map_send_ptr_ghost, &
-                                       comm_map_recv_ptr_ghost=maps%comm_map_recv_ptr_ghost, q_gpu=q, seam_guard=.false.)
+   exchange_ = .true. ; if (present(exchange)) exchange_ = exchange
+   if (exchange_) then
+      call field_fnl%update_ghost_local_gpu(q_gpu=q, seam_guard=.false.)
+      call field_fnl%update_ghost_mpi_gpu(comm_map_send_ptr_ghost=maps%comm_map_send_ptr_ghost, &
+                                          comm_map_recv_ptr_ghost=maps%comm_map_recv_ptr_ghost, q_gpu=q, seam_guard=.false.)
+   endif
    al1 = self%is_absorbing(1) ; ah1 = self%is_absorbing(2) ; al2 = self%is_absorbing(3)
    ah2 = self%is_absorbing(4) ; al3 = self%is_absorbing(5) ; ah3 = self%is_absorbing(6)
    px = self%is_periodic(1) ; py = self%is_periodic(2) ; pz = self%is_periodic(3)
@@ -3957,11 +4019,13 @@ contains
    al3 = absorbing(5) ; ah3 = absorbing(6)
    !$acc parallel loop gang DEVICEVAR(qf,off,q_pic,owner) &
    !$acc& firstprivate(ngc,np,nv,ni,nj,nk,bni,bnj,bnk,rad,radius,shp,sigma,cutoff_limit,e1,e2,e3,d1,d2,d3,px,py,pz) &
-   !$acc& firstprivate(al1,al2,al3,ah1,ah2,ah3) private(w,xc,dxyz,x,emin,ic,lo,rr,nn,o,blo,bhi,lowo,higho,per_,perr,charge_density) &
+   !$acc& firstprivate(al1,al2,al3,ah1,ah2,ah3) &
+   !$acc& private(w,xc,dxyz,x,emin,ic,lo,rr,nn,o,blo,bhi,lowo,higho,per_,perr,charge_density) &
    !$acc& reduction(max:ierr)
    !$omp OMPLOOP DEVICEPTR(qf,off,q_pic,owner) &
    !$omp& firstprivate(ngc,np,nv,ni,nj,nk,bni,bnj,bnk,rad,radius,shp,sigma,cutoff_limit,e1,e2,e3,d1,d2,d3,px,py,pz) &
-   !$omp& firstprivate(al1,al2,al3,ah1,ah2,ah3) private(w,xc,dxyz,x,emin,ic,lo,rr,nn,o,blo,bhi,lowo,higho,per_,perr,charge_density) &
+   !$omp& firstprivate(al1,al2,al3,ah1,ah2,ah3) &
+   !$omp& private(w,xc,dxyz,x,emin,ic,lo,rr,nn,o,blo,bhi,lowo,higho,per_,perr,charge_density) &
    !$omp& reduction(max:ierr)
    do part=1, np
       perr = 0_I4P
@@ -4039,7 +4103,7 @@ contains
    enddo
    endsubroutine charge_blocks_particles
 
-   subroutine store_block_ghosts(self, field_fnl, maps, q, v, v_last)
+   subroutine store_block_ghosts(self, field_fnl, maps, q, v, v_last, shallow)
    !< The ghosts of variables v..v_last (v alone by default) of the per-block path: exchanged at the block interfaces and
    !< periodic faces, 0 beyond a physical face (the zero extension of the virtual path).
    class(prism_fnl_pic_conserving_object), intent(inout) :: self      !< Conserving current object.
@@ -4048,13 +4112,21 @@ contains
    real(R8P),                              intent(inout) :: q(1:,1-self%ngc:,1-self%ngc:,1-self%ngc:,1:) !< Field.
    integer(I4P),                           intent(in)    :: v         !< First variable.
    integer(I4P), optional,                 intent(in)    :: v_last    !< Last variable.
+   logical,      optional,                 intent(in)    :: shallow   !< Exchange only the ghosts the gather reads.
    integer(I4P), pointer                                 :: off(:,:)
    integer(I4P)                                          :: b, i, j, k, c, vl, ni, nj, nk, ngc, nbl, nx, ny, nz
-   logical                                               :: px, py, pz, out
+   logical                                               :: px, py, pz, out, shallow_
 
-   call field_fnl%update_ghost_local_gpu(q_gpu=q, seam_guard=.false.)
-   call field_fnl%update_ghost_mpi_gpu(comm_map_send_ptr_ghost=maps%comm_map_send_ptr_ghost, &
-                                       comm_map_recv_ptr_ghost=maps%comm_map_recv_ptr_ghost, q_gpu=q, seam_guard=.false.)
+   shallow_ = .false. ; if (present(shallow)) shallow_ = shallow .and. self%gdepth > 0_I4P
+   if (shallow_) then
+      call field_fnl%update_ghost_local_gpu_maps(maps=self%gmaps_fnl, q_gpu=q)
+      call field_fnl%update_ghost_mpi_gpu_maps(maps=self%gmaps_fnl, comm_map_send_ptr_ghost=self%gmaps%comm_map_send_ptr_ghost, &
+                                               comm_map_recv_ptr_ghost=self%gmaps%comm_map_recv_ptr_ghost, q_gpu=q)
+   else
+      call field_fnl%update_ghost_local_gpu(q_gpu=q, seam_guard=.false.)
+      call field_fnl%update_ghost_mpi_gpu(comm_map_send_ptr_ghost=maps%comm_map_send_ptr_ghost, &
+                                          comm_map_recv_ptr_ghost=maps%comm_map_recv_ptr_ghost, q_gpu=q, seam_guard=.false.)
+   endif
    ni = self%bni ; nj = self%bnj ; nk = self%bnk ; ngc = self%ngc ; nbl = self%bblocks
    nx = self%ni ; ny = self%nj ; nz = self%nk
    px = self%is_periodic(1) ; py = self%is_periodic(2) ; pz = self%is_periodic(3)
@@ -4122,7 +4194,7 @@ contains
                               face0=.false.)
       enddo
    enddo
-   call self%store_block_ghosts(field_fnl=field_fnl, maps=maps, q=self%gq_gpu, v=1_I4P, v_last=6_I4P)
+   call self%store_block_ghosts(field_fnl=field_fnl, maps=maps, q=self%gq_gpu, v=1_I4P, v_last=6_I4P, shallow=.true.)
    old_filter = pic_fnl%filter_deposition
    pic_fnl%filter_deposition = .false.
    call pic_fnl%field_weighting_dev(field_fnl=field_fnl, field=field, grid=grid, pic_fields_gpu=pic_fields_gpu, &

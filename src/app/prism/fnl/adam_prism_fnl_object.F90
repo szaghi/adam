@@ -5461,7 +5461,7 @@ contains
                                                 owner=self%pic_fnl%neighbour_list_gpu, p_first=1_I4P,             &
                                                 p_last=cc%particle_number, dt=self%time%dt, stage=s)
          call cc%combine_block_current(st=self%ts%st, s=s, q=u, var_jx=var_jx)
-         call cc%store_block_current(field_fnl=self%field_fnl, maps=self%adam%maps, q=u, var_jx=var_jx)
+         call cc%store_block_current(field_fnl=self%field_fnl, maps=self%adam%maps, q=u, var_jx=var_jx, exchange=.false.)
       else
          if (cc%box_current) then
             ! the stage slot receives the matched current built on the trajectory boxes, combined over the stages as the
