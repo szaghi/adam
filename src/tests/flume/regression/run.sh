@@ -110,6 +110,8 @@
 #   sod-amr-weno6            sod-amr with seam_ghost_fill = seam_restriction = weno6, nj = nk = 6: the nonlinear 2:1 seam
 #                            transfer (#139)
 #   sod-amr-troubled         sod-amr with reflux_policy = troubled: the seam WENO-5 sensor (#139)
+#   sod-hll                  sod-hllc with riemann_solver = hll: HLL, which no other case runs (#167, D3 B)
+#   sod-hllc-de-ps           sod-hllc with euler-de and passive_scalars = 2: HLLC at width 10 (#167, D3 B)
 #
 # A private Python venv (exe/.regression-venv/, gitignored) is created on first run to provide h5py for digest.py.
 

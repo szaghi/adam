@@ -7,7 +7,7 @@ conservation property) and run for the part a change touches. This page is the r
 
 | Suite | Directory | Cases | Backends | Built modes |
 |---|---|---|---|---|
-| FLUME | `src/tests/flume/regression/` | 67 | CPU (CI), FNL (workstation) | `flume-cpu-gnu` + `flume-cpu-gnu-fft`, `flume-fnl-nvf` + `flume-fnl-nvf-fft` |
+| FLUME | `src/tests/flume/regression/` | 69 | CPU (CI), FNL (workstation) | `flume-cpu-gnu` + `flume-cpu-gnu-fft`, `flume-fnl-nvf` + `flume-fnl-nvf-fft` |
 | PRISM | `src/tests/prism/regression/` | 24 | CPU (CI), FNL (workstation) | `prism-cpu-gnu`, `prism-fnl-nvf` |
 
 ## The harness
@@ -213,6 +213,8 @@ cuFFT on FNL), since every self-gravity solve needs an FFT; the CI job installs 
 | `tgv-hybrid` | `tgv-small` on `scheme_space = hybrid-kep-weno`: the KEEP-PE central flux and the Ducros sensor; per-backend goldens | [#139](https://github.com/szaghi/adam/issues/139) S0 |
 | `sod-amr-weno6` | `sod-amr` with `[amr] seam_ghost_fill = weno6` and `seam_restriction = weno6`, `nj = nk = 6` (the 6-point footprint check covers the null axes): the nonlinear 2:1 seam transfer; per-backend goldens | [#139](https://github.com/szaghi/adam/issues/139) S0 |
 | `sod-amr-troubled` | `sod-amr` with `[numerics] reflux_policy = troubled`: the seam WENO-5 sensor that selects the corrected faces; per-backend goldens | [#139](https://github.com/szaghi/adam/issues/139) S0 |
+| `sod-hll` | `sod-hllc` with `riemann_solver = hll`: the HLL flux, which no other case runs | [#167](https://github.com/szaghi/adam/issues/167) D3 |
+| `sod-hllc-de-ps` | `sod-hllc` with `physical_model = euler-de` and `passive_scalars = 2` (`s1 = s2 = 1` left of the diaphragm): HLLC at width 10, the largest ideal-gas width. With `sod-hll` it keeps RUTH's solvers under the regression although RUTH is fetched from its `main` | [#167](https://github.com/szaghi/adam/issues/167) D3 |
 
 The self-gravity goldens agree across the backends to $9\cdot10^{-14}$ relative in the volume integrals and $E + W$,
 and to $1.8\cdot10^{-18}$ absolute in the momentum, which is round-off.
