@@ -456,7 +456,8 @@ adam_common_library
  ├── adam_eos_ic_object, adam_elliptic_object (ELISHA), adam_slices_object
  ├── adam_turbulence_object, adam_turbulence_library, adam_turbulence_kernels
  ├── adam_tree_node_object, adam_tree_bucket_object
- ├── adam_riemann_euler_library  (the FD/FV operators are GIDEON's, `use gideon`, #159)
+ ├── adam_riemann_euler_library  (the FD/FV operators are GIDEON's, `use gideon`, #159; FLUME's ideal-gas Euler
+ │                                system layer and solvers are RUTH's, `use ruth`, #167)
  └── adam_mpih_global  (the only singleton, HERALD's mpih_object; also via `adam_globals`)
 
 adam_fnl_library

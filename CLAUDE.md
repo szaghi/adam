@@ -49,7 +49,7 @@ src/
 │   ├── nvf/          # CUDA Fortran GPU implementations
 │   └── gmp/          # OpenMP offloading (in development)
 ├── tests/            # Unit and integration tests
-└── third_party/      # fetched by `fobis fetch` (PENF, StringiFor, FiNeR, VTKFortran, SELAH, SETH, GIDEON, ELISHA, HERALD, ...)
+└── third_party/      # fetched by `fobis fetch` (PENF, StringiFor, FiNeR, VTKFortran, SELAH, SETH, GIDEON, ELISHA, HERALD, RUTH, ...)
 ```
 
 ### Core Objects (src/lib/common/)
@@ -67,7 +67,8 @@ src/
 | `adam_forest_object` | Time-loop orchestrator (`simulate`, `simulate_from_manifest`): single-realm fast path, AMR-staged path, multi-realm seams |
 | `adam_mpih_global` | The **only** CPU program-scope singleton (`mpih`, an instance of [HERALD](https://github.com/szaghi/HERALD)'s `mpih_object`, #158: ADAM's own `adam_mpih_object` is deleted) and `host_memory_avail()` (the CPU block budget, kB/1e6: HERALD's `memory_avail` is GiB, never use it for `nb`); `adam_globals` re-exports just this |
 | GIDEON (fetched, `use gideon`) | The FD/FV operators since #159 ([GIDEON](https://github.com/szaghi/GIDEON)): one `pure`, device-callable kernel per operator and order, `gideon_<data>_<op>_c(order, ...)` with explicit-shape windows (the caller's window: a wrong length is not detected); `FD_D1(m,s)`/`FV_FACE(m,s)` for a row chosen at run time. ADAM has no FDV library of its own |
-| `adam_riemann_euler_library` | Euler equation Riemann solvers |
+| RUTH (fetched, `use ruth`) | FLUME's ideal-gas Euler system layer and LLF/HLL/HLLC solvers since #167 ([RUTH](https://github.com/szaghi/RUTH)): each `adam_flume_euler{,_de,_ps,_de_ps}_library` imports RUTH's instances of its own width (`ruth_euler_<routine>_nv{5,6,9,10}`) under ADAM's names (`compute_flux`, `compute_riemann_hllc`, ...), so no call site names RUTH. Explicit-shape dummies: an instance of another width compiles and reads past its arrays. `RUTH/notes/` and `RUTH/src/tests/` hold frozen copies of ADAM's modules under ADAM's names: they stay in the root fobos's `exclude_dirs`. The barotropic, isothermal and MHD solvers are still ADAM's |
+| `adam_riemann_euler_library` | Euler Riemann solvers in a normal frame (exact, HLLC, HLLC-LM, HLLEM, LLF, two-shock); only the unmaintained NASTO calls it |
 
 ### Object ownership: realm composition, not singletons
 

@@ -36,10 +36,11 @@ Among them, [SELAH](https://github.com/szaghi/SELAH) holds the time integrators 
 the space operators (WENO, TENO, the hybrid central fluxes and sensors), [GIDEON](https://github.com/szaghi/GIDEON) the
 finite difference/volume operators (derivatives, face values, curl, divergence, gradient),
 [ELISHA](https://github.com/szaghi/ELISHA) the elliptic (Poisson) solvers, spectral and multigrid, and
-[HERALD](https://github.com/szaghi/HERALD) the MPI handler (ranks, node topology, memory budget, messages, device binding).
+[HERALD](https://github.com/szaghi/HERALD) the MPI handler (ranks, node topology, memory budget, messages, device binding),
+and [RUTH](https://github.com/szaghi/RUTH) the Riemann solvers and the Euler system layer of FLUME's ideal-gas models.
 A checkout fetched before a dependency was added (SETH, [#139](https://github.com/szaghi/adam/issues/139); HERALD,
 [#158](https://github.com/szaghi/adam/issues/158); GIDEON, [#159](https://github.com/szaghi/adam/issues/159); ELISHA,
-[#136](https://github.com/szaghi/adam/issues/136)) gets it with a plain `fobis fetch`, which downloads only the missing
+[#136](https://github.com/szaghi/adam/issues/136); RUTH, [#167](https://github.com/szaghi/adam/issues/167)) gets it with a plain `fobis fetch`, which downloads only the missing
 libraries.
 
 ADAM tracks the newest `main`/`master` of every dependency: no commit is pinned, and the `fobos.lock` that `fobis fetch`
