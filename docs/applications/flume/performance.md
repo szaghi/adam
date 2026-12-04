@@ -339,6 +339,35 @@ the accuracy-first paths:
 | H3: on the sphere, the GPU runtime overhead is the regrid's host round trip; on the CPU it stays a few percent | **confirmed** | 38 % on 4 A30, all outside the steps, paid at every regrid step (1.4 s) whether or not the grid changes; 1.3 % on the CPU node, whose runtime overhead is inside the steps (half of it the runtime layout) |
 | H4: on the channel, T(runtime) ≈ T(frozen) + regrid, the gain from the core alone | **confirmed on the GPU node, refuted on the CPU node** | 4 A30: 0.1432 + 0.0414 = 0.1846 s against 0.1842; the grid coarsens the core only. 64 cores: the runtime layout leaves the busiest rank with the uniform grid's load (gain 1.03) |
 
+## The Riemann and flux-splitting face kernels on RUTH
+
+[#167](https://github.com/szaghi/adam/issues/167) replaced the ideal-gas Euler solvers and system layer by
+[RUTH](https://github.com/szaghi/RUTH)'s per-width instances, bitwise (every FLUME regression case, A against B, CPU and
+FNL). Their cost, develop (`e47afa81`) against the swap, both built clean on medooza:
+
+**One A30** (`iac_nvf`, LTO, no FMA contraction; one rank, Nsight Systems, the mean per launch; 4 rounds with the order
+alternating, the spread of each set of rounds at most 0.22 %; job 1371567):
+
+| Kernel | Case | develop | RUTH | RUTH / develop |
+|---|---|---|---|---|
+| flux splitting, width 5 | couette `medium`, refined walls | 21.960 ms | 21.951 ms | 0.9996 |
+| HLLC (`weno-riemann`), width 5 | `sod-hllc` made 3-D, 512 blocks of 32³ | 35.402 ms | 35.426 ms | 1.0007 |
+| HLLC, width 10 (`euler-de`, 2 passive scalars) | the same, blocks of 24³ | 45.049 ms | 45.061 ms | 1.0003 |
+| flux splitting, width 10 | the same, `weno` | 66.458 ms | 66.419 ms | 0.9994 |
+
+The device link inlines RUTH's routines into the fused face kernels as it inlined ADAM's: the HLLC kernel keeps 244
+registers (255 at width 10) and its stack.
+
+**One CPU node** (`iac_gnu`, `-O2`, 16 ranks, the forest loop, 3 rounds alternating; job 1371570): couette `medium`
+uniform 320.3 s against 325.4 s (1.016), `sod-hllc` 3-D 512 blocks of 16³ 18.22 s against 18.46 s (1.013). The CPU
+build has no link-time optimisation: gfortran inlined ADAM's `compute_flux` and `compute_eigenvalues` into
+`compute_face_split_fluxes` (the same module), and calls RUTH's (another module); the 1–2 % is those calls.
+
+**RUTH's run-time dispatcher** (`ruth_euler_riemann(id, nv, ...)`, RUTH's D4) in the fused HLLC kernel instead of the
+named instance, the id a run-time value: 0.980 of the named instance at width 5 and 0.989 at width 10 (4 rounds,
+spreads ≤ 0.4 %, results bitwise; job 1371576). FLUME keeps the named instances (D2 R); the dispatcher costs nothing
+here.
+
 ## Limits
 
 - Two machines: the full matrix on medooza (A30, Xeon Gold 6338), the uniform sphere only on ESA SpaceHPC (H100, no
