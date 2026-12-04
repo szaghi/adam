@@ -29,6 +29,16 @@ use :: adam_flume_parameters, only : IA_A, IA_H, IA_P, IA_R, IA_S, IA_T, IA_U, I
                                      NV_POSITIVE=>NV_EULER, S_MAX
 ! third party modules
 use :: penf,                  only : I4P, R8P
+! RUTH's system layer and solvers at this module's width, under ADAM's names (issue #167, D1 B1, D2 R)
+use :: ruth,                  only : compute_eigenvalues=>ruth_euler_eigenvalues_nv9,                     &
+                                     compute_eigenvectors=>ruth_euler_eigenvectors_nv9,                   &
+                                     compute_flux=>ruth_euler_flux_nv9,                                   &
+                                     compute_riemann_hll=>ruth_euler_hll_nv9,                             &
+                                     compute_riemann_hllc=>ruth_euler_hllc_nv9,                           &
+                                     compute_riemann_llf=>ruth_euler_llf_nv9,                             &
+                                     compute_roe_average=>ruth_euler_roe_average_nv9,                     &
+                                     conservative_to_auxiliary=>ruth_euler_conservative_to_auxiliary_nv9, &
+                                     primitive_to_conservative=>ruth_euler_primitive_to_conservative_nv9
 
 implicit none
 private

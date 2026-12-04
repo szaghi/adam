@@ -235,6 +235,30 @@ in `adam_prism_cpu_object`); the FNL kernels already pass private contiguous ste
 over GIDEON, bound by `[fdv] fdv_scheme` (`compute_curl`, `compute_divergence`, `compute_gradient`), for the PRISM
 diagnostics and the coil sources.
 
+### The ideal-gas Euler system layer and Riemann solvers: RUTH
+
+Since [#167](https://github.com/szaghi/adam/issues/167) FLUME's four ideal-gas Euler libraries keep no copy of the
+routines [RUTH](https://github.com/szaghi/RUTH) holds. Each imports RUTH's instance of its own width under ADAM's
+name and re-exports it, so no call site changed (the dummies' names are ADAM's):
+
+| Library | Width | RUTH's instances |
+|---|---|---|
+| `adam_flume_euler_library` | 5 | `ruth_euler_<routine>_nv5` |
+| `adam_flume_euler_de_library` | 6 | `ruth_euler_<routine>_nv6` |
+| `adam_flume_euler_ps_library` | 9 | `ruth_euler_<routine>_nv9` |
+| `adam_flume_euler_de_ps_library` | 10 | `ruth_euler_<routine>_nv10` |
+
+The nine routines: `conservative_to_auxiliary`, `primitive_to_conservative`, `compute_flux`, `compute_eigenvalues`,
+`compute_eigenvectors`, `compute_roe_average`, `compute_riemann_{llf,hll,hllc}` (RUTH's `ruth_euler_{conservative_to_auxiliary,
+primitive_to_conservative,flux,eigenvalues,eigenvectors,roe_average,llf,hll,hllc}_nv<w>`). The width is a compile-time
+constant in each instance, as it was in ADAM's body, and RUTH's dummies are explicit-shape: a library that imported an
+instance of another width would compile and read past its arrays, so each library names its own width only. The shared
+body `adam_flume_euler_library_body.INC` keeps ADAM's face routines (split, interpolation fields, back-projection, face
+states, state magnitudes), which call the imports. RUTH's own suite is their test: bitwise against frozen copies of
+ADAM's kernels at every width (`ruth_test_adam`), the eigensystem and solver properties, host against device. RUTH is
+fetched from its `main` (no pin): the `sod-hll` and `sod-hllc-de-ps` regression cases keep HLL and width 10 under the
+regression, and `src/tests/regression-ab-riemann.sh` runs every model with every solver A against B.
+
 ### `adam_riemann_euler_library`
 
 Euler Riemann solvers on left/right primitive states, with the optional maximum wave speed `lmax`. No maintained

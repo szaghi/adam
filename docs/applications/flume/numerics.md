@@ -214,6 +214,13 @@ $s \in \{0, 1\}$ a per-face sensor:
    - `hllc` (Toro, Spruce & Speares 1994) with the same outer speeds and the contact speed of Batten et al. (1997),
      $S_M = \dfrac{p_R - p_L + \rho_L u_{n,L}(S_L - u_{n,L}) - \rho_R u_{n,R}(S_R - u_{n,R})}{\rho_L(S_L - u_{n,L}) - \rho_R(S_R - u_{n,R})}$;
      it resolves an isolated contact exactly.
+
+   For the ideal-gas Euler models (`euler`, `euler-de`, with or without passive scalars) the three solvers, and the
+   conversions, physical flux, Roe average and eigensystem the projection uses, are
+   [RUTH](https://github.com/szaghi/RUTH)'s ([#167](https://github.com/szaghi/adam/issues/167)): each model's library
+   imports RUTH's instance of its width (5, 6, 9, 10) under ADAM's name, bitwise ADAM's former kernels
+   ([RUTH's verification](https://szaghi.github.io/RUTH/verification/adam)). The barotropic, isothermal and MHD solvers
+   are still ADAM's.
 3. **Correction** (`flux_correction`), coefficients derived with sympy so that the flux difference approximates the
    derivative of point values:
 
@@ -255,7 +262,7 @@ face kernel.
 stage keep the density and the pressure positive, so the floors are not needed on hard problems.
 
 **Backbone.** Per cell, the backbone is the forward-Euler update with the first-order Lax–Friedrichs fluxes of the cell
-states: Rusanov for Euler; for MHD the Wu speed, which adds $|\mathbf{B}_L - \mathbf{B}_R| / (\sqrt{\rho_L} + \sqrt{\rho_R})$
+states: Rusanov for Euler (RUTH's LLF for the ideal gas); for MHD the Wu speed, which adds $|\mathbf{B}_L - \mathbf{B}_R| / (\sqrt{\rho_L} + \sqrt{\rho_R})$
 to the fastest wave, and with EGLM at least $c_h$. EGLM also takes the second-order nonconservative sources. With the
 Godunov–Powell (EGLM) sources the backbone is admissible under the CFL bound (Wu 2018, Wu & Shu 2018).
 
