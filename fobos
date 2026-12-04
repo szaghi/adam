@@ -21,6 +21,7 @@ FoXy       = https://github.com/szaghi/FoXy
 MORTIF     = https://github.com/szaghi/MORTIF
 MOTIOn     = https://github.com/szaghi/MOTIOn
 PENF       = https://github.com/szaghi/PENF
+RUTH       = https://github.com/szaghi/RUTH
 SELAH      = https://github.com/szaghi/SELAH
 SETH       = https://github.com/szaghi/SETH
 StringiFor = https://github.com/szaghi/StringiFor
@@ -119,6 +120,12 @@ exclude_dirs = references/
                MOTIOn/src/third_party/
                MOTIOn/lib
                PENF/src/tests/
+               RUTH/docs/
+               RUTH/notes/
+               RUTH/scripts/
+               RUTH/src/bench/
+               RUTH/src/tests/
+               RUTH/src/third_party/
                SELAH/docs/
                SELAH/src/bench/
                SELAH/src/tests/
