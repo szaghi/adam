@@ -9,10 +9,15 @@
 #
 # --scheme overrides `[runge_kutta] scheme` in the run directory's copies of the case inputs (every INI with a
 # [runge_kutta] section; a realm INI that extends another inherits it): the old integrators no committed case runs,
-# without committing an input. Nothing is written in the case directory except work-ab-*/.
+# without committing an input. --set SECTION.KEY=VALUE (repeatable) overrides any other key the same way (#167: the
+# Riemann matrix runs each ideal-gas model with each solver on one committed case): the key is replaced where the
+# section sets it, added at the end of the section where it does not, in every INI that has the section; a section no
+# INI has is an error. The label of the run directory names the overrides. Nothing is written in the case directory
+# except work-ab-*/.
 #
 # Usage:
-#   regression-ab.sh --case DIR --exe-a EXE --exe-b EXE [--scheme NAME] [--np N] [--work DIR] [--timeout SECONDS]
+#   regression-ab.sh --case DIR --exe-a EXE --exe-b EXE [--scheme NAME] [--set SECTION.KEY=VALUE]... [--np N]
+#                    [--work DIR] [--timeout SECONDS]
 # Environment: PYTHON (default exe/.regression-venv/bin/python, with h5py and numpy), ADAM_MEMORY_FRACTION and
 # ADAM_UNUSED_KEYS (defaults as run.sh), MPIRUN_ARGS (extra mpirun arguments).
 # Exit status: 0 bitwise, 1 different, 2 usage error, 3 a run did not complete.
@@ -22,13 +27,15 @@
 
 set -uo pipefail
 
-CASE="" ; EXE_A="" ; EXE_B="" ; SCHEME="" ; NP=2 ; WORK="" ; TIMEOUT=900
+CASE="" ; EXE_A="" ; EXE_B="" ; SCHEME="" ; NP=2 ; WORK="" ; TIMEOUT=900 ; SETS=()
 while [[ $# -gt 0 ]]; do
    case "$1" in
       --case)    CASE="$2" ; shift ;;
       --exe-a)   EXE_A="$2" ; shift ;;
       --exe-b)   EXE_B="$2" ; shift ;;
       --scheme)  SCHEME="$2" ; shift ;;
+      --set)     [[ "$2" =~ ^[A-Za-z0-9_]+\.[A-Za-z0-9_]+=.+$ ]] || { echo "ERROR: --set wants SECTION.KEY=VALUE, got '$2'" >&2 ; exit 2 ; }
+                 SETS+=("$2") ; shift ;;
       --np)      NP="$2" ; shift ;;
       --work)    WORK="$2" ; shift ;;
       --timeout) TIMEOUT="$2" ; shift ;;
@@ -36,7 +43,7 @@ while [[ $# -gt 0 ]]; do
    esac
    shift
 done
-[[ -n "$CASE" && -n "$EXE_A" && -n "$EXE_B" ]] || { sed -n 2,21p "$0" >&2 ; exit 2 ; }
+[[ -n "$CASE" && -n "$EXE_A" && -n "$EXE_B" ]] || { sed -n 2,27p "$0" >&2 ; exit 2 ; }
 [[ -f "$CASE/input.ini" ]] || { echo "ERROR: $CASE/input.ini not found" >&2 ; exit 2 ; }
 for e in "$EXE_A" "$EXE_B"; do [[ -x "$e" ]] || { echo "ERROR: executable $e not found" >&2 ; exit 2 ; } ; done
 CASE="$(cd "$CASE" && pwd)"
@@ -46,6 +53,7 @@ REPO_ROOT="$(cd "$(dirname "$0")/../.." && pwd)"
 PYTHON="${PYTHON:-$REPO_ROOT/exe/.regression-venv/bin/python}"
 [[ -x "$PYTHON" ]] || { echo "ERROR: no Python with h5py at $PYTHON (set PYTHON)" >&2 ; exit 2 ; }
 label="${SCHEME:-as-committed}"
+for s in "${SETS[@]}"; do label="$label+${s//[^A-Za-z0-9_.=-]/_}"; done
 WORK="${WORK:-$CASE/work-ab-$label}"
 export ADAM_UNUSED_KEYS="${ADAM_UNUSED_KEYS:-error}"
 if [[ -z "${ADAM_MEMORY_FRACTION:-}" ]]; then # the cap of run.sh: 5 %, at least 2.5 GB of the node
@@ -54,8 +62,28 @@ if [[ -z "${ADAM_MEMORY_FRACTION:-}" ]]; then # the cap of run.sh: 5 %, at least
 fi
 export ADAM_MEMORY_FRACTION
 
-prepare() { # $1 = run directory: the case inputs, the scheme overlay
+overlay() { # $1 = run directory, $2 = SECTION.KEY=VALUE: set the key in every INI of $1 that has the section
+   local sec="${2%%.*}" rest="${2#*.}" f n=0
+   local key="${rest%%=*}" val="${rest#*=}"
+   for f in "$1"/*.ini; do
+      grep -qiE "^[[:space:]]*\[$sec\][[:space:]]*(;.*)?$" "$f" || continue
+      awk -v s="[$(echo "$sec" | tr '[:upper:]' '[:lower:]')]" -v k="$key" -v v="$val" '
+         function head(x) { x = tolower(x); gsub(/[[:space:]]/, "", x); sub(/;.*/, "", x); return x }
+         /^[[:space:]]*\[/ { if (insec && !done) { print k " = " v " ; A/B overlay (regression-ab.sh)"; done = 1 }
+                             insec = (head($0) == s); print; next }
+         insec && tolower($0) ~ "^[[:space:]]*" tolower(k) "[[:space:]]*=" {
+            if (!done) print k " = " v " ; A/B overlay (regression-ab.sh)"; done = 1; next }
+         { print }
+         END { if (insec && !done) print k " = " v " ; A/B overlay (regression-ab.sh)" }' "$f" > "$f.tmp" && mv "$f.tmp" "$f"
+      n=$((n + 1))
+   done
+   [[ $n -gt 0 ]] || { echo "ERROR: no [$sec] section in the inputs of $CASE: --set $2 has nothing to override" >&2 ; return 1 ; }
+}
+
+prepare() { # $1 = run directory: the case inputs, the scheme overlay, the --set overlays
    rm -rf "$1" && mkdir -p "$1" && cp "$CASE"/*.ini "$1/" || return 1
+   local s
+   for s in "${SETS[@]}"; do overlay "$1" "$s" || return 1; done
    [[ -z "$SCHEME" ]] && return 0
    local f n=0
    for f in "$1"/*.ini; do

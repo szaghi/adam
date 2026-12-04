@@ -114,6 +114,25 @@ src/tests/regression-ab.sh --case src/tests/flume/regression/vortex-rk3 \
    --exe-a exe-develop/adam_flume_cpu --exe-b exe/adam_flume_cpu --scheme runge-kutta-2
 ```
 
+`--set SECTION.KEY=VALUE` (repeatable) overrides any other key in the same way: it replaces the key where the section
+sets it and adds it at the end of the section where it does not, in every INI that has the section; a section no INI
+has is an error. The overrides are named in the run directory.
+
+**The Riemann matrix** ([#167](https://github.com/szaghi/adam/issues/167)). The committed cases run the ideal-gas
+Riemann solvers at width 5 only (HLLC in `sod-hllc`, the LLF of the positivity backbone in `sinks-shu`), so
+`src/tests/regression-ab-riemann.sh` runs every model with every solver on two builds, through `--set`: 12 variants of
+`sod-hllc` (`euler`, `euler-de`, `euler` with two passive scalars, `euler-de` with two passive scalars: widths 5, 6, 9,
+10; each with `llf`, `hll`, `hllc`) and 4 of `sinks-shu` (the backbone at each width):
+
+```bash
+src/tests/regression-ab-riemann.sh --backend cpu --exe-a exe-develop --exe-b exe --jobs 4
+```
+
+`exe-develop` and `exe` hold `adam_flume_<backend>` and `adam_flume_<backend>_fft`. Each variant prints
+`RIEMANN-AB <case>-<model>-<solver> rc <rc>` with the width and the solver its run reported; the exit status is 0 when
+every variant is bitwise. A planted sign error in ADAM's former HLL (`+ S_L S_R (q_R - q_L)` made `-`) fails exactly
+the four HLL variants, whose B runs abort, and leaves the other twelve bitwise (#167, step 1.2, medooza job 1371552).
+
 The outputs go to `<case>/work-ab-<scheme>/{a,b}`; the exit status is 0 bitwise, 1 different, 3 a run that did not
 complete. A block dataset that differs only in its ghost layers (`[grid] ngc` of the case) is a note, not a difference:
 two runs of the same FNL executable store different values in some edge and corner ghost cells of a null axis
