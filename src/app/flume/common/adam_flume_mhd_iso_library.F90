@@ -7,7 +7,7 @@ module adam_flume_mhd_iso_library
 !< the MHD kernels and objects without divergence control and with the mixed GLM (EGLM is refused for these gases).
 !< Isothermal gas, `p = c0^2 rho`, `a = c0`: the energy slot is inert (D-M13-1), and the EOS argument named `gamma`
 !< carries c0^2. The body (adam_flume_mhd_iso_library_body.INC) documents the eigensystem (Kim et al. 1999) and the HLLD
-!< solver (Mignone 2007).
+!< solver (Mignone 2007), both RUTH's (issue #167).
 
 ! FLUME modules
 use :: adam_flume_parameters, only : IA_A, IA_BX, IA_BY, IA_BZ, IA_H, IA_P, IA_R, IA_T, IA_U, IA_V, IA_W, IQ_BX, &
@@ -15,6 +15,14 @@ use :: adam_flume_parameters, only : IA_A, IA_BX, IA_BY, IA_BZ, IA_H, IA_P, IA_R
                                      NV_MHD_GLM, S_MAX
 ! third party modules
 use :: penf,                  only : I4P, R8P
+! RUTH's barotropic MHD system layer and solvers (issue #167): five under ADAM's names, the rest bound in the body
+use :: ruth,                  only : mhd_eigenvalues=>ruth_mhd_baro_eigenvalues, mhd_fast_speed=>ruth_mhd_baro_fast_speed, &
+                                     mhd_flux=>ruth_mhd_baro_flux, mhd_glm_eigenvalues=>ruth_mhd_baro_glm_eigenvalues,     &
+                                     mhd_glm_flux=>ruth_mhd_baro_glm_flux, ruth_mhd_baro_backbone_flux,                    &
+                                     ruth_mhd_baro_conservative_to_auxiliary, ruth_mhd_baro_eigenvectors,                  &
+                                     ruth_mhd_baro_face_average, ruth_mhd_baro_glm_eigenvectors, ruth_mhd_baro_glm_hll,    &
+                                     ruth_mhd_baro_glm_hlld, ruth_mhd_baro_glm_llf, ruth_mhd_baro_hll, ruth_mhd_baro_hlld,  &
+                                     ruth_mhd_baro_llf, ruth_mhd_baro_primitive_to_conservative
 
 implicit none
 private
@@ -46,10 +54,6 @@ public :: mhd_riemann_hlld
 public :: mhd_riemann_llf
 public :: mhd_state_magnitudes
 public :: mhd_sum3
-
-real(R8P), parameter :: EPS_BT=1.e-12_R8P   !< Degenerate transverse field: |B_t| <= EPS_BT max(|B|, sqrt(rho) a).
-real(R8P), parameter :: EPS_FS=1.e-12_R8P   !< Degenerate fast-slow pair (triple umbilic): c_f^2 - c_s^2 <= EPS_FS c_f^2.
-real(R8P), parameter :: EPS_HLLD=1.e-12_R8P !< Degenerate HLLD star: rho* |(S-S*_L)(S-S*_R)| <= EPS_HLLD (rho (S-u)^2 + B_n^2).
 
 contains
 #include "adam_flume_mhd_iso_library_body.INC"

@@ -25,79 +25,25 @@
 !< checked against `dF/dU` in src/tests/flume/verification/eos/eos_oracle.py (eigen). The Roe average of two
 !< barotropic states is the sqrt(rho)-weighted velocity with the speed of `eos_roe_sound_speed`: c0 for the isothermal
 !< gas, the secant sqrt([P] / [rho]) for a table (the Roe property [F] = A~ [U] needs exactly that speed).
+!<
+!< The system layer and the LLF, HLL and HLLC fluxes are RUTH's barotropic Euler kernels (issue #167; RUTH's decision
+!< D5: the EOS is the caller's). The including module imports `compute_eigenvalues` and `compute_flux` from RUTH under
+!< these names; every other routine RUTH holds is a binding here, with this interface, that evaluates the EOS hooks as
+!< FLUME's own body did (pressure and sound speed of each state, the Roe sound speed, the pressure of the Roe density)
+!< and passes them to RUTH. RUTH's kernels are width 5 (NV_EULER, NV_AUX): both including modules have NV_K = NV_BASE.
+!< The face routines (split, interpolation fields, states, back-projection) and the descaler magnitudes stay here.
    ! public procedures
-   pure subroutine compute_eigenvalues(d, qa, lambda)
-   !< Compute the eigenvalues of the flux Jacobian in direction `d`: `(u_n - a, 0, u_n, u_n, u_n + a)`.
-   integer(I4P), intent(in)  :: d            !< Direction, 1=x, 2=y, 3=z.
-   real(R8P),    intent(in)  :: qa(NV_AUX_K) !< Auxiliary variables.
-   real(R8P),    intent(out) :: lambda(NV_K) !< Eigenvalues.
-   real(R8P)                 :: un           !< Normal velocity.
-   integer(I4P)              :: v            !< Counter.
-   !$acc routine seq
-   !$omp declare target
-
-   un = qa(IA_U+d-1)
-   lambda(1) = un - qa(IA_A)
-   lambda(2) = 0._R8P
-   lambda(3) = un
-   lambda(4) = un
-   lambda(5) = un + qa(IA_A)
-   do v=NV_BASE+1, NV_K ! advected scalars
-      lambda(v) = un
-   enddo
-   endsubroutine compute_eigenvalues
-
    pure subroutine compute_eigenvectors(gamma, d, qa, el, er)
-   !< Compute the left (rows) and right (columns) eigenvectors of the flux Jacobian in direction `d` at state `qa`.
-   real(R8P),    intent(in)  :: gamma         !< Isothermal sound speed squared c0^2 (unused: a is in qa).
+   !< Compute the left (rows) and right (columns) eigenvectors of the flux Jacobian in direction `d` at state `qa`: RUTH's.
+   real(R8P),    intent(in)  :: gamma         !< EOS parameter (unused: a is in qa).
    integer(I4P), intent(in)  :: d             !< Direction, 1=x, 2=y, 3=z.
    real(R8P),    intent(in)  :: qa(NV_AUX_K)  !< Auxiliary variables (e.g. a Roe average).
    real(R8P),    intent(out) :: el(NV_K,NV_K) !< Left eigenvectors, el(k,:) = l_k.
    real(R8P),    intent(out) :: er(NV_K,NV_K) !< Right eigenvectors, er(:,k) = r_k.
-   real(R8P)                 :: u(3)          !< Velocity.
-   real(R8P)                 :: a             !< Speed of sound.
-   integer(I4P)              :: d1, d2        !< Tangential directions.
-   integer(I4P)              :: c, v          !< Counters.
-   real(R8P)                 :: sc            !< Specific advected scalar.
    !$acc routine seq
    !$omp declare target
 
-   d1 = mod(d, 3) + 1
-   d2 = mod(d + 1, 3) + 1
-   u(1) = qa(IA_U) ; u(2) = qa(IA_V) ; u(3) = qa(IA_W)
-   a  = qa(IA_A)
-   er = 0._R8P
-   el = 0._R8P
-   ! right eigenvectors (columns)
-   er(1,1) = 1._R8P
-   er(1,5) = 1._R8P
-   do c=1, 3
-      er(1+c,1) = u(c)
-      er(1+c,5) = u(c)
-   enddo
-   er(1+d,1)  = u(d) - a
-   er(1+d,5)  = u(d) + a
-   er(IQ_RE,2) = 1._R8P
-   er(1+d1,3) = 1._R8P
-   er(1+d2,4) = 1._R8P
-   ! left eigenvectors (rows)
-   el(1,1)    = 0.5_R8P * (u(d) + a) / a
-   el(1,1+d)  = -0.5_R8P / a
-   el(2,IQ_RE) = 1._R8P
-   el(3,1)    = -u(d1)
-   el(3,1+d1) = 1._R8P
-   el(4,1)    = -u(d2)
-   el(4,1+d2) = 1._R8P
-   el(5,1)    = -0.5_R8P * (u(d) - a) / a
-   el(5,1+d)  = 0.5_R8P / a
-   do v=NV_BASE+1, NV_K ! advected scalars: s rides the acoustic waves, its own wave is e_v
-      sc = qa(IA_S+v-NV_BASE-1)
-      er(v,1) = sc
-      er(v,5) = sc
-      er(v,v) = 1._R8P
-      el(v,1) = -sc
-      el(v,v) = 1._R8P
-   enddo
+   call ruth_euler_baro_eigenvectors(d=d, qa=qa, el=el, er=er)
    endsubroutine compute_eigenvectors
 
    pure subroutine compute_face_flux_back_projection(is_characteristic, er, vr, flux)
@@ -338,175 +284,105 @@
    if (.not.ok) qR = q1
    endsubroutine compute_face_states
 
-   pure subroutine compute_flux(d, q, qa, f)
-   !< Compute the physical flux in direction `d`: `rho u_d (1, u, v, w, 0) + p (0, e_d, 0)`, p = c0^2 rho.
-   integer(I4P), intent(in)  :: d            !< Direction, 1=x, 2=y, 3=z.
-   real(R8P),    intent(in)  :: q(NV_K)      !< Conservative variables.
-   real(R8P),    intent(in)  :: qa(NV_AUX_K) !< Auxiliary variables.
-   real(R8P),    intent(out) :: f(NV_K)      !< Physical flux.
-   real(R8P)                 :: un           !< Normal velocity.
-   integer(I4P)              :: v            !< Counter.
-   !$acc routine seq
-   !$omp declare target
-
-   un = qa(IA_U+d-1)
-   f(IQ_R)  = q(IQ_R)  * un
-   f(IQ_RU) = q(IQ_RU) * un
-   f(IQ_RV) = q(IQ_RV) * un
-   f(IQ_RW) = q(IQ_RW) * un
-   f(IQ_RU+d-1) = f(IQ_RU+d-1) + qa(IA_P)
-   f(IQ_RE) = 0._R8P
-   do v=NV_BASE+1, NV_K ! advected scalars
-      f(v) = q(v) * un
-   enddo
-   endsubroutine compute_flux
-
    pure subroutine compute_roe_average(gamma, qaL, qaR, roe)
-   !< Compute the Roe average of two barotropic states: the `sqrt(rho)`-weighted velocity, the density `sqrt(rho_L
-   !< rho_R)`, the speed of `eos_roe_sound_speed` and the pressure of the average density; enthalpy and temperature are
-   !< set to zero.
+   !< Compute the Roe average of two barotropic states (RUTH's): the speed of `eos_roe_sound_speed` and the pressure of
+   !< the average density `sqrt(rho_L rho_R)`, both from the EOS hooks.
    real(R8P), intent(in)  :: gamma         !< EOS parameter (eos_arg).
    real(R8P), intent(in)  :: qaL(NV_AUX_K) !< Left state auxiliary variables.
    real(R8P), intent(in)  :: qaR(NV_AUX_K) !< Right state auxiliary variables.
    real(R8P), intent(out) :: roe(NV_AUX_K) !< Roe average.
-   real(R8P)              :: wL, wR        !< Square roots of the densities.
-   real(R8P)              :: cL, cR        !< Normalized weights.
-   integer(I4P)           :: v             !< Counter.
    !$acc routine seq
    !$omp declare target
 
-   wL = sqrt(qaL(IA_R))
-   wR = sqrt(qaR(IA_R))
-   cL = wL / (wL + wR)
-   cR = wR / (wL + wR)
-   roe(IA_R) = wL * wR
-   roe(IA_U) = cL * qaL(IA_U) + cR * qaR(IA_U)
-   roe(IA_V) = cL * qaL(IA_V) + cR * qaR(IA_V)
-   roe(IA_W) = cL * qaL(IA_W) + cR * qaR(IA_W)
-   roe(IA_H) = 0._R8P
-   roe(IA_A) = eos_roe_sound_speed(gamma=gamma, rhoL=qaL(IA_R), rhoR=qaR(IA_R), pL=qaL(IA_P), pR=qaR(IA_P))
-   roe(IA_P) = eos_pressure(gamma=gamma, rho=roe(IA_R))
-   roe(IA_T) = 0._R8P
-   do v=NV_AUX_BASE+1, NV_AUX_K ! advected scalars, sqrt(rho)-weighted like the velocity
-      roe(v) = cL * qaL(v) + cR * qaR(v)
-   enddo
+   call ruth_euler_baro_roe_average(qaL=qaL, qaR=qaR,                                                                  &
+                                    a=eos_roe_sound_speed(gamma=gamma, rhoL=qaL(IA_R), rhoR=qaR(IA_R), pL=qaL(IA_P), &
+                                                          pR=qaR(IA_P)),                                             &
+                                    p=eos_pressure(gamma=gamma, rho=sqrt(qaL(IA_R)) * sqrt(qaR(IA_R))), roe=roe)
    endsubroutine compute_roe_average
 
    pure subroutine compute_riemann_hll(gamma, d, qL, qR, f)
-   !< Compute the HLL flux of two isothermal states in direction `d` with the Einfeldt speeds `S_L = min(u_nL - c0,
-   !< u~_n - c0)`, `S_R = max(u_nR + c0, u~_n + c0)` (`~` the Roe average); the inert slot's flux is zero.
-   real(R8P),    intent(in)  :: gamma         !< Isothermal sound speed squared c0^2.
-   integer(I4P), intent(in)  :: d             !< Direction, 1=x, 2=y, 3=z.
-   real(R8P),    intent(in)  :: qL(NV_K)      !< Left state.
-   real(R8P),    intent(in)  :: qR(NV_K)      !< Right state.
-   real(R8P),    intent(out) :: f(NV_K)       !< Flux.
-   real(R8P)                 :: qaL(NV_AUX_K) !< Left auxiliary variables.
-   real(R8P)                 :: qaR(NV_AUX_K) !< Right auxiliary variables.
-   real(R8P)                 :: fL(NV_K)      !< Left physical flux.
-   real(R8P)                 :: fR(NV_K)      !< Right physical flux.
-   real(R8P)                 :: sL, sR        !< Left and right wave speeds.
+   !< Compute the HLL flux of two barotropic states in direction `d` (RUTH's): the pressures, the sound speeds and the
+   !< sound speed of the Roe average (`eos_roe_sound_speed`) from the EOS hooks, as FLUME's own solver took them.
+   real(R8P),    intent(in)  :: gamma    !< EOS parameter (eos_arg).
+   integer(I4P), intent(in)  :: d        !< Direction, 1=x, 2=y, 3=z.
+   real(R8P),    intent(in)  :: qL(NV_K) !< Left state.
+   real(R8P),    intent(in)  :: qR(NV_K) !< Right state.
+   real(R8P),    intent(out) :: f(NV_K)  !< Flux.
+   real(R8P)                 :: pL, pR   !< Pressures P(rho).
+   real(R8P)                 :: aL, aR   !< Sound speeds sqrt(dP/drho).
+   real(R8P)                 :: aRoe     !< Sound speed of the Roe average.
    !$acc routine seq
    !$omp declare target
 
-   call hll_flux(gamma=gamma, d=d, qL=qL, qR=qR, qaL=qaL, qaR=qaR, fL=fL, fR=fR, sL=sL, sR=sR, f=f)
+   pL = eos_pressure(gamma=gamma, rho=qL(IQ_R))
+   pR = eos_pressure(gamma=gamma, rho=qR(IQ_R))
+   aL = eos_sound_speed(gamma=gamma, rho=qL(IQ_R))
+   aR = eos_sound_speed(gamma=gamma, rho=qR(IQ_R))
+   aRoe = eos_roe_sound_speed(gamma=gamma, rhoL=qL(IQ_R), rhoR=qR(IQ_R), pL=pL, pR=pR)
+   call ruth_euler_baro_hll(d=d, qL=qL, qR=qR, pL=pL, pR=pR, aL=aL, aR=aR, aRoe=aRoe, f=f)
    endsubroutine compute_riemann_hll
 
    pure subroutine compute_riemann_hllc(gamma, d, qL, qR, f)
-   !< Compute the isothermal HLLC flux of two states in direction `d`: HLL for the mass and the normal momentum, the
-   !< transverse momenta and the advected scalars the HLL mass flux times the upwind specific value (the contact, the
-   !< only wave the isothermal system has between the acoustic ones, carries the tangential velocity and the scalars
-   !< and nothing else: it needs no star pressure). Checked against eos_oracle.py (flux: consistency, isolated contact).
-   real(R8P),    intent(in)  :: gamma         !< Isothermal sound speed squared c0^2.
-   integer(I4P), intent(in)  :: d             !< Direction, 1=x, 2=y, 3=z.
-   real(R8P),    intent(in)  :: qL(NV_K)      !< Left state.
-   real(R8P),    intent(in)  :: qR(NV_K)      !< Right state.
-   real(R8P),    intent(out) :: f(NV_K)       !< Flux.
-   real(R8P)                 :: qaL(NV_AUX_K) !< Left auxiliary variables.
-   real(R8P)                 :: qaR(NV_AUX_K) !< Right auxiliary variables.
-   real(R8P)                 :: fL(NV_K)      !< Left physical flux.
-   real(R8P)                 :: fR(NV_K)      !< Right physical flux.
-   real(R8P)                 :: sL, sR        !< Left and right wave speeds.
-   integer(I4P)              :: d1, d2        !< Tangential directions.
-   integer(I4P)              :: v             !< Counter.
+   !< Compute the HLLC flux of two barotropic states in direction `d` (RUTH's): the pressures, the sound speeds and the
+   !< sound speed of the Roe average (`eos_roe_sound_speed`) from the EOS hooks, as FLUME's own solver took them.
+   real(R8P),    intent(in)  :: gamma    !< EOS parameter (eos_arg).
+   integer(I4P), intent(in)  :: d        !< Direction, 1=x, 2=y, 3=z.
+   real(R8P),    intent(in)  :: qL(NV_K) !< Left state.
+   real(R8P),    intent(in)  :: qR(NV_K) !< Right state.
+   real(R8P),    intent(out) :: f(NV_K)  !< Flux.
+   real(R8P)                 :: pL, pR   !< Pressures P(rho).
+   real(R8P)                 :: aL, aR   !< Sound speeds sqrt(dP/drho).
+   real(R8P)                 :: aRoe     !< Sound speed of the Roe average.
    !$acc routine seq
    !$omp declare target
 
-   call hll_flux(gamma=gamma, d=d, qL=qL, qR=qR, qaL=qaL, qaR=qaR, fL=fL, fR=fR, sL=sL, sR=sR, f=f)
-   d1 = mod(d, 3) + 1
-   d2 = mod(d + 1, 3) + 1
-   if (f(IQ_R) >= 0._R8P) then
-      f(IQ_RU+d1-1) = f(IQ_R) * qaL(IA_U+d1-1)
-      f(IQ_RU+d2-1) = f(IQ_R) * qaL(IA_U+d2-1)
-      do v=NV_BASE+1, NV_K
-         f(v) = f(IQ_R) * qaL(IA_S+v-NV_BASE-1)
-      enddo
-   else
-      f(IQ_RU+d1-1) = f(IQ_R) * qaR(IA_U+d1-1)
-      f(IQ_RU+d2-1) = f(IQ_R) * qaR(IA_U+d2-1)
-      do v=NV_BASE+1, NV_K
-         f(v) = f(IQ_R) * qaR(IA_S+v-NV_BASE-1)
-      enddo
-   endif
+   pL = eos_pressure(gamma=gamma, rho=qL(IQ_R))
+   pR = eos_pressure(gamma=gamma, rho=qR(IQ_R))
+   aL = eos_sound_speed(gamma=gamma, rho=qL(IQ_R))
+   aR = eos_sound_speed(gamma=gamma, rho=qR(IQ_R))
+   aRoe = eos_roe_sound_speed(gamma=gamma, rhoL=qL(IQ_R), rhoR=qR(IQ_R), pL=pL, pR=pR)
+   call ruth_euler_baro_hllc(d=d, qL=qL, qR=qR, pL=pL, pR=pR, aL=aL, aR=aR, aRoe=aRoe, f=f)
    endsubroutine compute_riemann_hllc
 
    pure subroutine compute_riemann_llf(gamma, d, qL, qR, f)
-   !< Compute the local Lax-Friedrichs (Rusanov) flux of two states in direction `d`,
-   !< `F = (f(qL) + f(qR)) / 2 - alpha (qR - qL) / 2`, `alpha = max(|u_n|) + c0`; the inert slot's flux is zero.
-   real(R8P),    intent(in)  :: gamma         !< Isothermal sound speed squared c0^2.
-   integer(I4P), intent(in)  :: d             !< Direction, 1=x, 2=y, 3=z.
-   real(R8P),    intent(in)  :: qL(NV_K)      !< Left state.
-   real(R8P),    intent(in)  :: qR(NV_K)      !< Right state.
-   real(R8P),    intent(out) :: f(NV_K)       !< Flux.
-   real(R8P)                 :: qaL(NV_AUX_K) !< Left auxiliary variables.
-   real(R8P)                 :: qaR(NV_AUX_K) !< Right auxiliary variables.
-   real(R8P)                 :: fL(NV_K)      !< Left physical flux.
-   real(R8P)                 :: fR(NV_K)      !< Right physical flux.
-   real(R8P)                 :: alpha         !< Lax-Friedrichs speed.
-   integer(I4P)              :: v             !< Counter.
+   !< Compute the local Lax-Friedrichs (Rusanov) flux of two barotropic states in direction `d` (RUTH's): the pressures
+   !< and the sound speeds from the EOS hooks, as FLUME's own solver took them.
+   real(R8P),    intent(in)  :: gamma    !< EOS parameter (eos_arg).
+   integer(I4P), intent(in)  :: d        !< Direction, 1=x, 2=y, 3=z.
+   real(R8P),    intent(in)  :: qL(NV_K) !< Left state.
+   real(R8P),    intent(in)  :: qR(NV_K) !< Right state.
+   real(R8P),    intent(out) :: f(NV_K)  !< Flux.
+   real(R8P)                 :: pL, pR   !< Pressures P(rho).
+   real(R8P)                 :: aL, aR   !< Sound speeds sqrt(dP/drho).
    !$acc routine seq
    !$omp declare target
 
-   ! the gas constant only sets the temperature, which the flux does not use
-   call conservative_to_auxiliary(gamma=gamma, R=1._R8P, q=qL, qa=qaL)
-   call conservative_to_auxiliary(gamma=gamma, R=1._R8P, q=qR, qa=qaR)
-   call compute_flux(d=d, q=qL, qa=qaL, f=fL)
-   call compute_flux(d=d, q=qR, qa=qaR, f=fR)
-   alpha = max(abs(qaL(IA_U+d-1)) + qaL(IA_A), abs(qaR(IA_U+d-1)) + qaR(IA_A))
-   do v=1, NV_K
-      f(v) = 0.5_R8P * (fL(v) + fR(v)) - 0.5_R8P * alpha * (qR(v) - qL(v))
-   enddo
-   f(IQ_RE) = 0._R8P
+   pL = eos_pressure(gamma=gamma, rho=qL(IQ_R))
+   pR = eos_pressure(gamma=gamma, rho=qR(IQ_R))
+   aL = eos_sound_speed(gamma=gamma, rho=qL(IQ_R))
+   aR = eos_sound_speed(gamma=gamma, rho=qR(IQ_R))
+   call ruth_euler_baro_llf(d=d, qL=qL, qR=qR, pL=pL, pR=pR, aL=aL, aR=aR, f=f)
    endsubroutine compute_riemann_llf
 
    pure subroutine conservative_to_auxiliary(gamma, R, q, qa)
-   !< Compute the auxiliary variables of a cell from its conservative variables: `p = P(rho)`, `a = sqrt(dP/drho)`,
-   !< `T = P / (rho R)`, `H = 0` (no energy equation).
+   !< Compute the auxiliary variables of a cell from its conservative variables (RUTH's): `p = P(rho)`, `a =
+   !< sqrt(dP/drho)`, `T = P / (rho R)` from the EOS hooks, `H = 0` (no energy equation).
    real(R8P), intent(in)  :: gamma        !< EOS parameter (eos_arg).
    real(R8P), intent(in)  :: R            !< Gas constant.
    real(R8P), intent(in)  :: q(NV_K)      !< Conservative variables.
    real(R8P), intent(out) :: qa(NV_AUX_K) !< Auxiliary variables.
-   integer(I4P)           :: v            !< Counter.
    !$acc routine seq
    !$omp declare target
 
-   qa(IA_R) = q(IQ_R)
-   qa(IA_U) = q(IQ_RU) / q(IQ_R)
-   qa(IA_V) = q(IQ_RV) / q(IQ_R)
-   qa(IA_W) = q(IQ_RW) / q(IQ_R)
-   qa(IA_P) = eos_pressure(gamma=gamma, rho=q(IQ_R))
-   qa(IA_T) = eos_temperature(gamma=gamma, R=R, rho=q(IQ_R))
-   qa(IA_H) = 0._R8P
-   qa(IA_A) = eos_sound_speed(gamma=gamma, rho=q(IQ_R))
-   do v=NV_BASE+1, NV_K ! advected scalars, specific
-      qa(IA_S+v-NV_BASE-1) = q(v) / q(IQ_R)
-   enddo
+   call ruth_euler_baro_conservative_to_auxiliary(q=q, p=eos_pressure(gamma=gamma, rho=q(IQ_R)),                     &
+                                                  t=eos_temperature(gamma=gamma, R=R, rho=q(IQ_R)),                 &
+                                                  a=eos_sound_speed(gamma=gamma, rho=q(IQ_R)), qa=qa)
    endsubroutine conservative_to_auxiliary
 
    pure subroutine primitive_to_conservative(gamma, r, u, v, w, p, q)
-   !< Compute the conservative variables of a cell from its primitive variables: the pressure is not a state variable
-   !< of the isothermal gas (P = c0^2 rho), so `p` is ignored and the inert slot set to 0 (the advected scalars, if any,
-   !< are the caller's).
-   real(R8P), intent(in)  :: gamma   !< Isothermal sound speed squared c0^2 (unused).
+   !< Compute the conservative variables of a cell from its primitive variables (RUTH's): the pressure is not a state
+   !< variable of a barotropic gas, so `p` is ignored and the inert slot set to 0.
+   real(R8P), intent(in)  :: gamma   !< EOS parameter (unused).
    real(R8P), intent(in)  :: r       !< Density.
    real(R8P), intent(in)  :: u, v, w !< Velocity components.
    real(R8P), intent(in)  :: p       !< Pressure (ignored).
@@ -514,51 +390,10 @@
    !$acc routine seq
    !$omp declare target
 
-   q(IQ_R)  = r
-   q(IQ_RU) = r * u
-   q(IQ_RV) = r * v
-   q(IQ_RW) = r * w
-   q(IQ_RE) = 0._R8P
+   call ruth_euler_baro_primitive_to_conservative(r=r, u=u, v=v, w=w, q=q)
    endsubroutine primitive_to_conservative
 
    ! private procedures
-   pure subroutine hll_flux(gamma, d, qL, qR, qaL, qaR, fL, fR, sL, sR, f)
-   !< The HLL flux with the Einfeldt speeds, its auxiliary states, physical fluxes and speeds (shared by HLL and HLLC).
-   real(R8P),    intent(in)  :: gamma         !< Isothermal sound speed squared c0^2.
-   integer(I4P), intent(in)  :: d             !< Direction, 1=x, 2=y, 3=z.
-   real(R8P),    intent(in)  :: qL(NV_K)      !< Left state.
-   real(R8P),    intent(in)  :: qR(NV_K)      !< Right state.
-   real(R8P),    intent(out) :: qaL(NV_AUX_K) !< Left auxiliary variables.
-   real(R8P),    intent(out) :: qaR(NV_AUX_K) !< Right auxiliary variables.
-   real(R8P),    intent(out) :: fL(NV_K)      !< Left physical flux.
-   real(R8P),    intent(out) :: fR(NV_K)      !< Right physical flux.
-   real(R8P),    intent(out) :: sL, sR        !< Left and right wave speeds.
-   real(R8P),    intent(out) :: f(NV_K)       !< Flux.
-   real(R8P)                 :: roe(NV_AUX_K) !< Roe average.
-   integer(I4P)              :: v             !< Counter.
-   !$acc routine seq
-   !$omp declare target
-
-   ! the gas constant only sets the temperature, which the flux does not use
-   call conservative_to_auxiliary(gamma=gamma, R=1._R8P, q=qL, qa=qaL)
-   call conservative_to_auxiliary(gamma=gamma, R=1._R8P, q=qR, qa=qaR)
-   call compute_flux(d=d, q=qL, qa=qaL, f=fL)
-   call compute_flux(d=d, q=qR, qa=qaR, f=fR)
-   call compute_roe_average(gamma=gamma, qaL=qaL, qaR=qaR, roe=roe)
-   sL = min(qaL(IA_U+d-1) - qaL(IA_A), roe(IA_U+d-1) - roe(IA_A))
-   sR = max(qaR(IA_U+d-1) + qaR(IA_A), roe(IA_U+d-1) + roe(IA_A))
-   if (sL >= 0._R8P) then
-      f = fL
-   elseif (sR <= 0._R8P) then
-      f = fR
-   else
-      do v=1, NV_K
-         f(v) = (sR * fL(v) - sL * fR(v) + sL * sR * (qR(v) - qL(v))) / (sR - sL)
-      enddo
-   endif
-   f(IQ_RE) = 0._R8P
-   endsubroutine hll_flux
-
    pure subroutine compute_state_magnitudes(q, qa, qm)
    !< Return the reference magnitude of each conservative variable of a cell, the WENO descaler scale (the Euler body's
    !< definition: `|rho|`, the inert slot `|q_5|`, every momentum component `|rho u|_1 + sqrt(rho p)`).

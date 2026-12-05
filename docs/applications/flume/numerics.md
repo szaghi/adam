@@ -219,8 +219,10 @@ $s \in \{0, 1\}$ a per-face sensor:
    conversions, physical flux, Roe average and eigensystem the projection uses, are
    [RUTH](https://github.com/szaghi/RUTH)'s ([#167](https://github.com/szaghi/adam/issues/167)): each model's library
    imports RUTH's instance of its width (5, 6, 9, 10) under ADAM's name, bitwise ADAM's former kernels
-   ([RUTH's verification](https://szaghi.github.io/RUTH/verification/adam)). The barotropic, isothermal and MHD solvers
-   are still ADAM's.
+   ([RUTH's verification](https://szaghi.github.io/RUTH/verification/adam)). The isothermal and barotropic Euler
+   solvers and every MHD solver (LLF, HLL, HLLD, with and without GLM or EGLM, the positivity backbones) are RUTH's too:
+   the adiabatic MHD routines under ADAM's names, the barotropic ones through thin bindings that evaluate the equation of
+   state with FLUME's hooks and pass the pressures and sound speeds to RUTH (RUTH keeps no equation of state).
 3. **Correction** (`flux_correction`), coefficients derived with sympy so that the flux difference approximates the
    derivative of point values:
 
@@ -234,7 +236,7 @@ $s \in \{0, 1\}$ a per-face sensor:
    weights close to the linear ones, $\min_k \omega_k/d_k \ge 0.2$ on both sides of the face, and $s = 0$ elsewhere: the
    correction, which amplifies jumps by $64/45$, is switched off at discontinuities. `none` keeps it everywhere.
 
-For MHD (`riemann_solver = llf | hll | hlld`) the solvers of `adam_flume_mhd_riemann_library` work in the frame of the
+For MHD (`riemann_solver = llf | hll | hlld`) the solvers (RUTH's, imported by `adam_flume_mhd_riemann_library`) work in the frame of the
 direction, so the x, y and z runs of a rotated problem stay bitwise equal. HLLD (Miyoshi & Kusano 2005) handles its
 degenerate cases and falls back to HLL per face when a star state is not admissible or the wave speeds are out of order;
 the log counts the fallbacks per stage (`HLLD fallbacks to HLL: N faces`). With GLM the $(B_n, \psi)$ subsystem is

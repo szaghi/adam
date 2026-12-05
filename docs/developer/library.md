@@ -259,6 +259,24 @@ ADAM's kernels at every width (`ruth_test_adam`), the eigensystem and solver pro
 fetched from its `main` (no pin): the `sod-hll` and `sod-hllc-de-ps` regression cases keep HLL and width 10 under the
 regression, and `src/tests/regression-ab-riemann.sh` runs every model with every solver A against B.
 
+The barotropic Euler and the MHD libraries followed (#167): FLUME keeps no Riemann solver of its own.
+
+| Library | RUTH's module | How |
+|---|---|---|
+| `adam_flume_euler_iso_library`, `adam_flume_euler_baro_library` | `ruth_euler_baro` (width 5) | `compute_eigenvalues`, `compute_flux` renamed; the other seven bound in `adam_flume_euler_iso_library_body.INC` |
+| `adam_flume_mhd_library` | `ruth_mhd` | the 15 system routines and `EPS_BT`, `EPS_FS` renamed |
+| `adam_flume_mhd_riemann_library` | `ruth_mhd_solvers` | the 11 solvers and backbones and `EPS_HLLD` renamed |
+| `adam_flume_mhd_iso_library`, `adam_flume_mhd_baro_library` | `ruth_mhd_baro` | five routines renamed; the other twelve bound in `adam_flume_mhd_iso_library_body.INC` |
+
+RUTH holds no equation of state (its decision D5): its barotropic kernels take each state's pressure and sound speed
+(and the Roe sound speed, or those of the face-average density) from the caller. A binding keeps ADAM's name and
+dummies, evaluates the module's EOS hooks (`eos_pressure`, `eos_sound_speed`, `eos_temperature`,
+`eos_roe_sound_speed`) as ADAM's former body did and calls RUTH, so the isothermal and the barotropic library share one
+body as before. RUTH proved these kernels bitwise against frozen copies of ADAM's (`ruth_test_adam_baro`,
+`ruth_test_adam_mhd`, `ruth_test_adam_glm`, `ruth_test_adam_mhd_baro`) through exactly these bindings. The face
+routines, the descaler magnitudes, the face-state admissibility tests and, in the barotropic MHD body,
+`mhd_frame_indexes` and `mhd_sum3` (RUTH keeps its barotropic copies private) stay ADAM's.
+
 ### `adam_riemann_euler_library`
 
 Euler Riemann solvers on left/right primitive states, with the optional maximum wave speed `lmax`. No maintained

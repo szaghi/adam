@@ -5,7 +5,7 @@ module adam_flume_euler_baro_library
 !< The body of adam_flume_euler_iso_library on a piecewise polytrope, `[eos] type = barotropic`: the energy slot is
 !< inert (D-M13-1) and the EOS argument named `gamma` carries the id of the realm's table in
 !< adam_flume_eos_tables_library (as a real). Only the four EOS hooks below differ from the isothermal library; the
-!< eigensystem, the Roe average and the LLF/HLL/HLLC fluxes are the body's, with c = sqrt(dP/drho) of each state.
+!< eigensystem, the Roe average and the LLF/HLL/HLLC fluxes are RUTH's (bound in the body), with c = sqrt(dP/drho) of each state.
 
 ! FLUME modules
 use :: adam_flume_eos_tables_library, only : barotropic_c2, barotropic_pressure
@@ -14,6 +14,11 @@ use :: adam_flume_parameters, only : IA_A, IA_H, IA_P, IA_R, IA_S, IA_T, IA_U, I
                                      NV_POSITIVE=>NV_EULER, S_MAX
 ! third party modules
 use :: penf,                  only : I4P, R8P
+! RUTH's barotropic Euler system layer and solvers (issue #167): two under ADAM's names, the rest bound in the body
+use :: ruth,                  only : compute_eigenvalues=>ruth_euler_baro_eigenvalues, compute_flux=>ruth_euler_baro_flux, &
+                                     ruth_euler_baro_conservative_to_auxiliary, ruth_euler_baro_eigenvectors,               &
+                                     ruth_euler_baro_hll, ruth_euler_baro_hllc, ruth_euler_baro_llf,                         &
+                                     ruth_euler_baro_primitive_to_conservative, ruth_euler_baro_roe_average
 
 implicit none
 private

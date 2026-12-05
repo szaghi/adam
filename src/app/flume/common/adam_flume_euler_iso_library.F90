@@ -5,7 +5,7 @@ module adam_flume_euler_iso_library
 !< Every routine is `pure`, takes explicit-size dummies and is tagged `!$acc routine seq` + `!$omp declare target`,
 !< like adam_flume_euler_library, whose public interface it repeats routine by routine (the model-agnostic kernel
 !< bodies call either one). Isothermal gas, `p = c0^2 rho`, `a = c0`: the energy slot is inert (D-M13-1), and the EOS
-!< argument named `gamma` carries c0^2. The eigensystem, the Roe average and the HLLC flux are documented in the body.
+!< argument named `gamma` carries c0^2. The eigensystem, the Roe average and the fluxes are RUTH's (bound in the body).
 
 ! FLUME modules
 use :: adam_flume_parameters, only : IA_A, IA_H, IA_P, IA_R, IA_S, IA_T, IA_U, IA_V, IA_W, IQ_R, IQ_RE, IQ_RU, IQ_RV, &
@@ -13,6 +13,11 @@ use :: adam_flume_parameters, only : IA_A, IA_H, IA_P, IA_R, IA_S, IA_T, IA_U, I
                                      NV_POSITIVE=>NV_EULER, S_MAX
 ! third party modules
 use :: penf,                  only : I4P, R8P
+! RUTH's barotropic Euler system layer and solvers (issue #167): two under ADAM's names, the rest bound in the body
+use :: ruth,                  only : compute_eigenvalues=>ruth_euler_baro_eigenvalues, compute_flux=>ruth_euler_baro_flux, &
+                                     ruth_euler_baro_conservative_to_auxiliary, ruth_euler_baro_eigenvectors,               &
+                                     ruth_euler_baro_hll, ruth_euler_baro_hllc, ruth_euler_baro_llf,                         &
+                                     ruth_euler_baro_primitive_to_conservative, ruth_euler_baro_roe_average
 
 implicit none
 private
