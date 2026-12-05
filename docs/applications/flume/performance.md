@@ -363,6 +363,21 @@ uniform 320.3 s against 325.4 s (1.016), `sod-hllc` 3-D 512 blocks of 16³ 18.22
 build has no link-time optimisation: gfortran inlined ADAM's `compute_flux` and `compute_eigenvalues` into
 `compute_face_split_fluxes` (the same module), and calls RUTH's (another module); the 1–2 % is those calls.
 
+**The barotropic, isothermal and MHD solvers on RUTH** (the remaining wiring of #167; one A30, the same method, 512
+blocks of the regression input made 3-D, 4 rounds, spreads at most 0.34 %; jobs 1371654, 1371655, 1371658):
+
+| Kernel | Case | RUTH / develop |
+|---|---|---|
+| MHD-GLM flux splitting | `orszag-tang`, 32³ | 1.0011 |
+| isothermal MHD flux splitting | `iso-mhd-tube2`, 24³ | 0.9993 / 1.0002 |
+| barotropic Euler HLLC | `baro-collide-hllc`, 32³ | 0.9724 |
+| barotropic MHD-GLM HLLD | `baro-mhd-glm-hlld`, 24³ | 1.0042 |
+| ideal MHD HLLD | `rj2a-hlld`, 24³ | **1.0347 / 1.0349** (forest loop 1.023) |
+
+The ideal-MHD HLLD face kernel is the one that moved, and the only kernel of its run that did: the same floating-point
+operations, local loads and stores and calls in both executables (registers 255, stack 4688 against 4672 bytes), about a
+fifth of the instructions scheduled in another order. Writing RUTH's zero ties as one compare per term changed nothing.
+
 **RUTH's run-time dispatcher** (`ruth_euler_riemann(id, nv, ...)`, RUTH's D4) in the fused HLLC kernel instead of the
 named instance, the id a run-time value: 0.980 of the named instance at width 5 and 0.989 at width 10 (4 rounds,
 spreads ≤ 0.4 %, results bitwise; job 1371576). FLUME keeps the named instances (D2 R); the dispatcher costs nothing
