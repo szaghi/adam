@@ -2,16 +2,22 @@
 module adam_prism_riemann_library
 !< ADAM, PRISM Riemann Problem for Maxwell equations solvers and convective fluxes computations library.
 !< @NOTE see `adam_prism_physics_object` for the field variables arrangment.
+!< The Riemann solvers are RUTH's (issue #167): `compute_riemann_maxwell_llf`, `compute_riemann_maxwell_hll` are
+!< `ruth_maxwell_llf(eps, mu, c, d, qL, qR, f)`, `ruth_maxwell_hll(...)` on PRISM's state (D, B). ADAM's former copies
+!< (uncalled) were deleted: their HLL dissipated the flux difference instead of the state difference.
 
 ! PRISM modules
 use :: adam_prism_parameters
 use :: adam_prism_physics_object
 ! third party modules
 use :: penf, only : I4P, R8P
+! RUTH's Maxwell Riemann solvers under ADAM's names (issue #167): the light speed, eps and mu are the caller's
+use :: ruth, only : compute_riemann_maxwell_hll=>ruth_maxwell_hll, compute_riemann_maxwell_llf=>ruth_maxwell_llf
 
 implicit none
 private
 public :: compute_convective_fluxes_interface
+public :: compute_riemann_maxwell_hll
 public :: compute_riemann_maxwell_llf
 public :: compute_convective_fluxes_maxwell
 public :: compute_convective_fluxes_maxwell_adim
@@ -34,53 +40,7 @@ interface
 endinterface
 
 contains
-   subroutine compute_riemann_maxwell_llf(sir, nv, q1, q4, chi, f, lmax)
-   !< Solve the Riemann problem between the state 1 (left) and 4 (right) using the Local-Lax-Friedrichs (LLF, Rusanov) solver.
-   real(R8P),    intent(in)            :: sir(3)   !< Directional (1=x,2=y,3=z) increment.
-   integer(I4P), intent(in)            :: nv       !< Number of conservative varibales.
-   real(R8P),    intent(in)            :: q1(1:)   !< Left state.
-   real(R8P),    intent(in)            :: q4(1:)   !< Right state.
-   real(R8P),    intent(in)            :: chi      !< Coefficiente velocità trasporto errori divergenza campi (non usato)
-   real(R8P),    intent(inout)         :: f(1:)    !< Resulting fluxes.
-   real(R8P),    intent(out), optional :: lmax     !< Maximum wave speed estimation.
-   real(R8P)                           :: F1(1:nv) !< State 1 fluxes.
-   real(R8P)                           :: F4(1:nv) !< State 4 fluxes.
 
-   lmax = sqrt(1._R8P/(EPS0*MU0))
-   call compute_convective_fluxes_maxwell(sir=sir,q=q1,f=F1,chi=chi)
-   call compute_convective_fluxes_maxwell(sir=sir,q=q4,f=F4,chi=chi)
-   f(1) = 0.5_R8P*(F1(1)+F4(1)-lmax*(q4(1)-q1(1)))
-   f(2) = 0.5_R8P*(F1(2)+F4(2)-lmax*(q4(2)-q1(2)))
-   f(3) = 0.5_R8P*(F1(3)+F4(3)-lmax*(q4(3)-q1(3)))
-   f(4) = 0.5_R8P*(F1(4)+F4(4)-lmax*(q4(4)-q1(4)))
-   f(5) = 0.5_R8P*(F1(5)+F4(5)-lmax*(q4(5)-q1(5)))
-   f(6) = 0.5_R8P*(F1(6)+F4(6)-lmax*(q4(6)-q1(6)))
-   endsubroutine compute_riemann_maxwell_llf
-
-   subroutine compute_riemann_maxwell_hll(sir, nv, q1, q4, chi, f, lmax, lmin)
-   !< Solve the Riemann problem between the state 1 (left) and 4 (right) using the Harten, Lax and van Leer (HLL) solver.
-   real(R8P),    intent(in)            :: sir(3)   !< Directional (1=x,2=y,3=z) increment.
-   integer(I4P), intent(in)            :: nv       !< Number of conservative varibales.
-   real(R8P),    intent(in)            :: q1(1:)   !< Left state.
-   real(R8P),    intent(in)            :: q4(1:)   !< Right state.
-   real(R8P),    intent(in)            :: chi      !< Coefficiente velocità trasporto errori divergenza campi (non usato)
-   real(R8P),    intent(inout)         :: f(1:)    !< Resulting fluxes.
-   real(R8P),    intent(out), optional :: lmax     !< Maximum wave speed estimation.
-   real(R8P),    intent(out), optional :: lmin     !< Maximum wave speed estimation.
-   real(R8P)                           :: F1(1:nv) !< State 1 fluxes.
-   real(R8P)                           :: F4(1:nv) !< State 4 fluxes.
-
-   lmax = sqrt(1._R8P/(EPS0*MU0))
-   lmin = -lmax
-   call compute_convective_fluxes_maxwell(sir=sir,q=q1,f=F1,chi=chi)
-   call compute_convective_fluxes_maxwell(sir=sir,q=q4,f=F4,chi=chi)
-   f(1) = (lmax*F1(1)-lmin*F4(1)+lmax*lmin*(F4(1)-F1(1)))/(lmax-lmin)
-   f(2) = (lmax*F1(2)-lmin*F4(2)+lmax*lmin*(F4(2)-F1(2)))/(lmax-lmin)
-   f(3) = (lmax*F1(3)-lmin*F4(3)+lmax*lmin*(F4(3)-F1(3)))/(lmax-lmin)
-   f(4) = (lmax*F1(4)-lmin*F4(4)+lmax*lmin*(F4(4)-F1(4)))/(lmax-lmin)
-   f(5) = (lmax*F1(5)-lmin*F4(5)+lmax*lmin*(F4(5)-F1(5)))/(lmax-lmin)
-   f(6) = (lmax*F1(6)-lmin*F4(6)+lmax*lmin*(F4(6)-F1(6)))/(lmax-lmin)
-   endsubroutine compute_riemann_maxwell_hll
 
    subroutine compute_convective_fluxes_maxwell(sir,q,f,chi)
    !< Compute convective fluxes.
