@@ -23,7 +23,6 @@ use :: adam_turbulence_kernels
 use :: adam_turbulence_library
 use :: adam_turbulence_object
 use :: adam_seam_exchange
-use :: adam_riemann_euler_library
 use :: adam_slices_object
 use :: adam_time_object
 use :: adam_tree_node_object

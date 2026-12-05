@@ -47,7 +47,6 @@ use :: adam_io_object
 use :: adam_maps_object
 use :: adam_parameters
 use :: adam_stepper_object, only : stepper_object, LAYOUT_V_FIRST
-use :: adam_riemann_euler_library
 use :: adam_slices_object
 use :: adam_tree_node_object
 use :: adam_tree_bucket_object
