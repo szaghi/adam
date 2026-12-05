@@ -128,6 +128,14 @@ Riemann solvers at width 5 only (HLLC in `sod-hllc`, the LLF of the positivity b
 src/tests/regression-ab-riemann.sh --backend cpu --exe-a exe-develop --exe-b exe --jobs 4
 ```
 
+`--family` widens it to the other models whose solvers are RUTH's: `baro` (the isothermal and barotropic Euler cases
+`iso-collide-hllc`, `baro-collide-hllc`, each with `llf`, `hll`, `hllc`: 6 variants), `mhd` (ideal MHD on `rj2a-hlld` without
+divergence control, with GLM and with EGLM, each with `llf`, `hll`, `hlld`; isothermal MHD on `iso-mhd-tube2` moved to
+`weno-riemann`, without and with GLM, and its positivity backbone; barotropic MHD on `baro-mhd-glm-hlld` with and without
+GLM: 22 variants) and `all` (44). A model may carry an environment token, `env:NAME=VALUE`: the barotropic MHD case
+without GLM keeps its `glm_*` keys, so its runs read them as unused-key warnings (`ADAM_UNUSED_KEYS=warn`, that variant
+only).
+
 `exe-develop` and `exe` hold `adam_flume_<backend>` and `adam_flume_<backend>_fft`. Each variant prints
 `RIEMANN-AB <case>-<model>-<solver> rc <rc>` with the width and the solver its run reported; the exit status is 0 when
 every variant is bitwise. A planted sign error in ADAM's former HLL (`+ S_L S_R (q_R - q_L)` made `-`) fails exactly
