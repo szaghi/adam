@@ -323,6 +323,8 @@ for case_dir in "$REGRESSION_DIR"/*/; do
    rm -rf "$workdir"
    mkdir -p "$workdir"
    cp "$case_dir"/*.ini "$workdir/"
+   # a FOSSIL solid's geometry (issue #170): an STL surface or a FOSSIL curve (.loop) next to the input
+   for g in "$case_dir"/*.stl "$case_dir"/*.loop; do if [[ -f "$g" ]]; then cp "$g" "$workdir/"; fi; done
 
    echo
    echo "============================================================"

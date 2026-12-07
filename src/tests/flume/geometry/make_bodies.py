@@ -138,8 +138,20 @@ def ogive_volume(radius, length, rho, samples=200001):
     return float(h / 3.0 * (f[0] + f[-1] + 4.0 * f[1:-1:2].sum() + 2.0 * f[2:-1:2].sum()))
 
 
-def write_stl(tri, path, name):
-    """Write facets as ASCII STL, full precision."""
+def write_stl(tri, path, name, binary=False):
+    """Write facets as ASCII STL, full precision, or as binary STL (single precision: the vertices are rounded to
+    float32, so a binary body is inscribed only to that precision; meant for committed regression geometry)."""
+    if binary:
+        import struct  # noqa: PLC0415
+
+        with open(path, "wb") as f:
+            f.write(name.encode("ascii")[:80].ljust(80, b" "))
+            f.write(struct.pack("<I", len(tri)))
+            for t in tri:
+                n = np.cross(t[1] - t[0], t[2] - t[0])
+                n /= np.linalg.norm(n)
+                f.write(struct.pack("<12fH", *n, *t[0], *t[1], *t[2], 0))
+        return
     with open(path, "w", encoding="ascii") as f:
         f.write(f"solid {name}\n")
         for t in tri:
@@ -338,7 +350,7 @@ def emit(body, args, out, manifest):
     kind, data, exact, sagitta, rref = BODIES[body](args)
     out.parent.mkdir(parents=True, exist_ok=True)
     if kind == "stl":
-        write_stl(data, out, body)
+        write_stl(data, out, body, binary=getattr(args, "binary", False))
         count = len(data)
         measured = signed_volume(data)
     else:
@@ -376,6 +388,7 @@ def parser():
     p.add_argument("--out", help="output file (default <body>.stl or <body>.dat)")
     p.add_argument("--manifest", help="append the manifest line to this file")
     p.add_argument("--sagitta", type=float, default=2.0e-3, help="absolute sagitta target (default 2e-3)")
+    p.add_argument("--binary", action="store_true", help="STL bodies: binary STL (float32 vertices) instead of ASCII")
     p.add_argument("--segments", type=int, default=0, help="circle: exact number of segments (overrides --sagitta)")
     p.add_argument("--x0", type=float, default=0.0)
     p.add_argument("--y0", type=float, default=0.0)

@@ -24,8 +24,14 @@
 #   marker  (2.4) the FOSSIL AMR marker (ib_object%mark_fossil, test_ib_fossil_phi): band 0 marks every block where phi
 #           changes sign (also checked by leg phi on the sphere and the circle), and feature_band 0.05 every block
 #           holding a sharp feature: the base edge of a cone STL, the three corners of a wedge curve.
+#   circle  (G2) the shock over the cylinder (to t = 0.1, 2 ranks) with the cylinder an N-gon curve, N = 64, 256, 1024,
+#           against N = 4096 (fossil_flow_oracle.py): the L1 density difference falls >= 3x per 4x segments, every run
+#           mirror-symmetric within 1e-10 and positive; the analytic circle's difference is reported (normals, D3).
+#   sphere  (G2) the same in 3-D (32^3, to t = 0.15, 2 ranks) with an icosphere of 1280, 5120, 20480 facets against
+#           81920, mirror symmetry about y and z.
 #
-# Usage: ./check.sh [--build] [--legs LIST]   LIST: bodies, load, phi, normals, marker or all (default all)
+# Usage: ./check.sh [--build] [--legs LIST]   LIST: bodies, load, phi, normals, marker, circle, sphere or all
+#                                             (default: bodies load phi normals marker; the flow legs take minutes)
 set -euo pipefail
 
 CASE_DIR="$(cd "$(dirname "$0")" && pwd)"
@@ -33,9 +39,11 @@ VERIF_DIR="$(cd "$CASE_DIR/.." && pwd)"
 REPO_ROOT="$(cd "$CASE_DIR/../../../../.." && pwd)"
 GEOM_DIR="$REPO_ROOT/src/tests/flume/geometry"
 BODIES_EXE="$REPO_ROOT/exe/test_ib_fossil_bodies"
+EXE="${FLUME_EXE:-$REPO_ROOT/exe/adam_flume_cpu}"
+NP=2
 BUILD=0
 source "$VERIF_DIR/legs.sh"
-legs_declare "bodies load phi normals marker"
+legs_declare "bodies load phi normals marker circle sphere" "bodies load phi normals marker"
 
 while [[ $# -gt 0 ]]; do
    case "$1" in
@@ -222,4 +230,35 @@ EOF2
    done
    rm -rf "$work"
    echo "fossil-geometry leg marker PASSED"
+fi
+
+flow_leg() { # flow_leg <circle|sphere> <end time> <levels> <reference> <oracle options>
+   local kind=$1 tend=$2 levels=$3 ref=$4 ; shift 4
+   local work="$CASE_DIR/work-$kind-$(basename "$EXE")" run r
+   [[ -x "$EXE" ]] || { echo "check.sh: executable '$EXE' not found (build it or set FLUME_EXE)" >&2 ; exit 2 ; }
+   rm -rf "$work" && mkdir -p "$work"
+   python3 "$CASE_DIR/make_flow_inputs.py" "$kind" "$work" "$tend" $levels $ref
+   for run in "$work"/*.ini; do
+      r="${run%.ini}" ; mkdir -p "$r" ; mv "$run" "$r/" ; for g in "$r".stl "$r".loop; do [[ -f $g ]] && mv "$g" "$r/" ; done
+      echo ">> $kind: $(basename "$r") (mpirun -np $NP $(basename "$EXE"))"
+      (cd "$r" && mpirun -np "$NP" "$EXE" "$(basename "$run")" > log.txt 2>&1) || { echo "check.sh: run $r failed" >&2 ; exit 1 ; }
+      echo "   steps $(tail -1 "$r"/*-residuals.dat | awk '{print $1+0}'), time $(tail -1 "$r"/*-residuals.dat | awk '{print $2+0}')"
+   done
+   local runs=() pre=curve
+   [[ $kind == sphere ]] && pre=stl
+   for r in $levels; do runs+=("$work/$pre-$r"); done
+   "$VENV_PY" "$CASE_DIR/fossil_flow_oracle.py" --reference "$work/$pre-$ref" --runs "${runs[@]}" \
+      --analytic "$work/analytic" "$@"
+   [[ ${KEEP:-0} == 1 ]] || rm -rf "$work"
+   echo "fossil-geometry leg $kind PASSED"
+}
+if has_leg circle || has_leg sphere; then
+   VENV_PY="$REPO_ROOT/exe/.regression-venv/bin/python"
+   "$VENV_PY" -c 'import h5py, numpy' 2>/dev/null || { echo "check.sh: the oracle venv $VENV_PY lacks h5py/numpy" >&2 ; exit 2 ; }
+fi
+if has_leg circle; then
+   flow_leg circle 0.1 "64 256 1024" 4096 --center 0.5 0.5 --radius 0.13
+fi
+if has_leg sphere; then
+   flow_leg sphere 0.15 "1e-3 2.5e-4 6.25e-5" 1.6e-5 --center 0.5 0.5 0.5 --radius 0.13 --mirror-z
 fi

@@ -82,6 +82,7 @@ overlay() { # $1 = run directory, $2 = SECTION.KEY=VALUE: set the key in every I
 
 prepare() { # $1 = run directory: the case inputs, the scheme overlay, the --set overlays
    rm -rf "$1" && mkdir -p "$1" && cp "$CASE"/*.ini "$1/" || return 1
+   for g in "$CASE"/*.stl "$CASE"/*.loop; do if [[ -f "$g" ]]; then cp "$g" "$1/"; fi; done # FOSSIL geometry (issue #170)
    local s
    for s in "${SETS[@]}"; do overlay "$1" "$s" || return 1; done
    [[ -z "$SCHEME" ]] && return 0

@@ -2,7 +2,7 @@
 
 | ID | Group | Milestone | Type | Backends | Figure | Regression |
 |---|---|---|---|---|---|---|
-| FG | Euler | [#170](https://github.com/szaghi/adam/issues/170) | G (geometry, no flow) | host | yes | — |
+| FG | Euler | [#170](https://github.com/szaghi/adam/issues/170) | G (geometry), P (flows) | CPU | yes | `shock-cylinder-curve`, `shock-sphere-stl` |
 
 ## Case and scope
 
@@ -129,12 +129,43 @@ where $\phi$ changes sign, and with `feature_band = 0.05` every block holding a 
 A flow check: the shock over the cylinder with the cylinder a FOSSIL 256-gon, the marker `geo_type = stl` and a
 regrid every 10 steps, runs 200 steps to a finite state on 2 ranks (176 blocks, the analytic case's layout).
 
+## FOSSIL solids in a flow (legs `circle`, `sphere`)
+
+The same flow with a body faceted more and more finely, against the finest faceting, on the last checkpoint: the L1
+density difference over the fluid cells farther than 2 cells from the body (`fossil_flow_oracle.py`). Every run must be
+mirror-symmetric (within $10^{-10}$, relative) and positive. The runs stop at a time, not after a number of steps: the
+time step reads the solid cells too (#170 risk R-4), whose extended states depend on the wall normals, so the runs take
+slightly different steps.
+
+**circle** (`check.sh --legs circle`): the shock over the cylinder to $t = 0.1$ (90 steps), the cylinder an N-gon:
+
+| N | L1 vs N = 4096 | L1 vs the analytic circle | asymmetry |
+|---|---|---|---|
+| 64 | $5.35\times10^{-5}$ | $5.39\times10^{-5}$ | $4.8\times10^{-15}$ |
+| 256 | $8.98\times10^{-6}$ | $9.11\times10^{-6}$ | $1.3\times10^{-14}$ |
+| 1024 | $3.98\times10^{-6}$ | $3.84\times10^{-6}$ | $2.1\times10^{-14}$ |
+| 4096 | — | $7.90\times10^{-7}$ | $2.3\times10^{-13}$ |
+
+Against the analytic circle the error falls 68 times over 64 times the segments: first order (fitted order 0.98), per
+step 5.9, 2.4, 4.9. First order is what the stored normals give: the normal of an inscribed faceting errs by
+$O(\ell/R)$ (facet size $\ell$), while its distance errs by $O(\ell^2)$. The step 256 → 1024 falls short of the
+plan's per-step bound (3 per 4 times the segments): **G2 of #170 is not met as written**, the criterion is left to the
+owner.
+
+**sphere** (`check.sh --legs sphere`): the same flow in 3-D (32³ cells, to $t = 0.15$), the sphere an icosphere of
+1280, 5120, 20480 facets against 81920: L1 $4.73\times10^{-5}$, $3.23\times10^{-5}$, $9.41\times10^{-6}$ (ratios 1.47,
+3.43), asymmetry below $4\times10^{-14}$ about both mirror planes. The sphere spans 4 cells of radius: the faceting
+error is already below the error of the normals' representation, the analytic sphere (central differences of $\phi$)
+lying $1.55\times10^{-5}$ from the finest icosphere; a convergence study needs the sphere resolved by ≥ 16 cells
+(a medooza run).
+
 ## Reproduce
 
 ```bash
 fobis build --mode test-ib-fossil-bodies-gnu && fobis build --mode test-ib-fossil-load-gnu && fobis build --mode test-ib-fossil-phi-gnu
 fobis build --mode test-ib-fossil-wedge-gnu && fobis build --mode test-ib-invert-guard-gnu
-src/tests/flume/verification/fossil-geometry/check.sh --legs bodies,load,phi,normals
+src/tests/flume/verification/fossil-geometry/check.sh --legs bodies,load,phi,normals,marker
+src/tests/flume/verification/fossil-geometry/check.sh --legs circle,sphere          # flows, ~6 min on 2 ranks
 python3 src/tests/flume/geometry/make_bodies.py --help                   # every body and parameter
 src/tests/flume/verification/make_doc_figures.py --out docs/public/flume --only fossil-bodies --theme both
 ```
