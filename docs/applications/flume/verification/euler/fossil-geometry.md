@@ -111,6 +111,24 @@ A flow check of the same rule: the small shock–sphere case (32³ cells, sphere
 runs 100 steps with the analytic sphere bitwise equal before and after 2.3, and with a FOSSIL icosphere (5120 facets,
 sagitta $1.5\times10^{-4}$) to a finite state whose mass integral is within $5\times10^{-5}$ of the analytic run's.
 
+## The FOSSIL AMR marker (leg `marker`)
+
+`[amr_marker_N] mode = 1, geo_type = stl, solid = N` marks by the geometry of a FOSSIL solid
+(`ib_object%mark_fossil`): a block is refined when the wall passes within `band` of its cell centres (ghosts included),
+or a sharp feature within `feature_band`; it reads no $\phi$, so its vote holds at every regrid.
+`check.sh --legs marker` (and leg `phi`) run `test_ib_fossil_phi`'s marker checks: with `band = 0` it marks every block
+where $\phi$ changes sign, and with `feature_band = 0.05` every block holding a known sharp feature.
+
+| Body | Blocks marked | holding a feature | missed |
+|---|---|---|---|
+| icosphere (no feature above 30°), band 0 | 167 | 0 | 0 |
+| 256-gon, band 0 | 28 | 0 | 0 |
+| cone STL (12.5°): its base edge, 720 sampled points | 72 | 40 | 0 |
+| wedge curve (27.2°): its three corners | 36 | 24 | 0 |
+
+A flow check: the shock over the cylinder with the cylinder a FOSSIL 256-gon, the marker `geo_type = stl` and a
+regrid every 10 steps, runs 200 steps to a finite state on 2 ranks (176 blocks, the analytic case's layout).
+
 ## Reproduce
 
 ```bash

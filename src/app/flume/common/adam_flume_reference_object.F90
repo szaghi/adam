@@ -379,11 +379,12 @@ contains
    endif
    if (index(section_name, 'amr_marker_') == 1) then
       select case(option_name)
-      case('mode', 'delta_type', 'geo_type', 'solid', 'target_level', 'stl_filename', 'field', 'var', &
+      case('mode', 'delta_type', 'geo_type', 'solid', 'target_level', 'feature_angle', 'field', 'var', &
            'refine_tol', 'derefine_tol', 'epsilon', 'buffer', & ! Loehner: a normalised estimator, a relative filter
            'jeans_cells', 'jeans_cells_derefine')               ! Jeans: cells per Jeans length (issue #91)
          kind = KIND_NONE
-      case('delta_fine', 'delta_coarse', 'box_xmin', 'box_ymin', 'box_zmin', 'box_xmax', 'box_ymax', 'box_zmax')
+      case('delta_fine', 'delta_coarse', 'box_xmin', 'box_ymin', 'box_zmin', 'box_xmax', 'box_ymax', 'box_zmax', &
+           'band', 'feature_band')
          kind = KIND_SCALED ; dim = DIM_LENGTH
       case('tol', 'floor')
          call self%classify_marker(file_parameters=file_parameters, section_name=section_name, option_name=option_name, &
@@ -393,12 +394,13 @@ contains
    endif
    if (index(section_name, 'solid_') == 1) then
       select case(option_name)
-      case('name', 'definition', 'bc_type', 'circle_axis', 'rectangle_axis')
+      case('name', 'definition', 'bc_type', 'circle_axis', 'rectangle_axis', 'file', 'normal_axis')
          kind = KIND_NONE
       case('sphere_center_x', 'sphere_center_y', 'sphere_center_z', 'sphere_radius',             &
            'circle_center_x', 'circle_center_y', 'circle_center_z', 'circle_radius',             &
            'rectangle_center_x', 'rectangle_center_y', 'rectangle_center_z', 'rectangle_edge_1', &
-           'rectangle_edge_2')
+           'rectangle_edge_2',                                                                    &
+           'scale', 'translate_x', 'translate_y', 'translate_z') ! FOSSIL solids (#170): scale = the body unit, a length
          kind = KIND_SCALED ; dim = DIM_LENGTH
       endselect
       return

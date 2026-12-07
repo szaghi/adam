@@ -61,12 +61,14 @@ type :: amr_marker_object
    integer(I4P)              :: field=1_I4P            !< Field array containing the marker variable, 1=q, 2=q_aux.
    integer(I4P)              :: ivar=1_I4P             !< Array index of variable used by refinement criterion.
    real(R8P)                 :: tol=0.5_R8P            !< Tolerance.
-   integer(I4P)              :: solid=1_I4P            !< Solid number (AMR_GEO + AMR_GEO_SOLID).
+   integer(I4P)              :: solid=1_I4P            !< Solid number (AMR_GEO + AMR_GEO_SOLID, AMR_GEO_STL).
    integer(I4P)              :: geo_type=AMR_GEO_SOLID !< AMR_GEO geometry kind: solid|primitive|stl (default solid => legacy).
    real(R8P)                 :: box_emin(3)=0._R8P     !< Primitive box minimum corner (AMR_GEO + AMR_GEO_PRIMITIVE_BOX).
    real(R8P)                 :: box_emax(3)=0._R8P     !< Primitive box maximum corner (AMR_GEO + AMR_GEO_PRIMITIVE_BOX).
    integer(I4P)              :: target_level=1_I4P     !< Refine blocks below this level (AMR_GEO + AMR_GEO_PRIMITIVE_BOX).
-   character(:), allocatable :: stl_filename           !< STL surface file (AMR_GEO + AMR_GEO_STL).
+   real(R8P)                 :: band=0._R8P            !< Wall band: blocks within it of the wall (AMR_GEO + AMR_GEO_STL).
+   real(R8P)                 :: feature_band=0._R8P    !< Feature band: blocks within it of a sharp feature (AMR_GEO_STL).
+   real(R8P)                 :: feature_angle=30._R8P  !< Sharp-feature threshold, degrees (AMR_GEO + AMR_GEO_STL).
    real(R8P)                 :: refine_tol=0.8_R8P     !< Refine above this estimator value (AMR_LOHNER, AMR_KOLMOGOROV).
    real(R8P)                 :: derefine_tol=0.2_R8P   !< Derefine below this estimator value (AMR_LOHNER, AMR_KOLMOGOROV).
    real(R8P)                 :: epsilon=0.01_R8P       !< Noise filter of the estimator (AMR_LOHNER).
@@ -183,10 +185,10 @@ contains
          select case(trim(adjustl(buff_c)))
          case('solid')         ; self%markers(i_marker)%geo_type = AMR_GEO_SOLID
          case('primitive-box') ; self%markers(i_marker)%geo_type = AMR_GEO_PRIMITIVE_BOX
-         case('stl')           ; self%markers(i_marker)%geo_type = AMR_GEO_STL
+         case('stl', 'fossil') ; self%markers(i_marker)%geo_type = AMR_GEO_STL
          case default
             call mpih%error_stop(msg=': unknown AMR_GEO geo_type "'//trim(adjustl(buff_c))// &
-                                     '" in ['//sname//'] (expected: solid | primitive-box | stl)')
+                                     '" in ['//sname//'] (expected: solid | primitive-box | stl (fossil))')
          endselect
          select case(self%markers(i_marker)%geo_type)
          case(AMR_GEO_SOLID)
@@ -201,10 +203,14 @@ contains
             call ini_get(file_parameters, sname, 'box_zmax', self%markers(i_marker)%box_emax(3))
             call ini_get(file_parameters, sname, 'target_level', self%markers(i_marker)%target_level)
             call ini_check()
-         case(AMR_GEO_STL)
-            call ini_get(file_parameters, sname, 'stl_filename', buff_c)
-            self%markers(i_marker)%stl_filename = trim(adjustl(buff_c))
+         case(AMR_GEO_STL) ! the geometry of a FOSSIL solid (issue #170): its wall band and its sharp features
+            call ini_get(file_parameters, sname, 'solid', self%markers(i_marker)%solid)
+            call ini_get(file_parameters, sname, 'band', self%markers(i_marker)%band, default=0._R8P)
+            call ini_get(file_parameters, sname, 'feature_band', self%markers(i_marker)%feature_band, default=0._R8P)
+            call ini_get(file_parameters, sname, 'feature_angle', self%markers(i_marker)%feature_angle, default=30._R8P)
             call ini_check()
+            if (self%markers(i_marker)%band < 0._R8P .or. self%markers(i_marker)%feature_band < 0._R8P) &
+               call mpih%error_stop(msg=': ['//sname//'].(band) and (feature_band) must not be negative')
          endselect
       case(AMR_GRAD,AMR_TV)
          call ini_get(file_parameters, sname, 'field', self%markers(i_marker)%field)

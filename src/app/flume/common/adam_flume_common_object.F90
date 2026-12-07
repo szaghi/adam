@@ -285,6 +285,12 @@ type, extends(flume_sweep_marker) :: flume_solid_marker
       procedure, pass(self) :: mark => solid_mark
 endtype flume_solid_marker
 
+type, extends(flume_sweep_marker) :: flume_fossil_marker
+   !< The geometry of a FOSSIL solid (`mode = 1`, `geo_type = stl`, issue #170): its wall band and its sharp features.
+   contains
+      procedure, pass(self) :: mark => fossil_mark
+endtype flume_fossil_marker
+
 type, extends(flume_sweep_marker) :: flume_gradient_marker
    !< Field gradient (`mode = 2`).
    contains
@@ -828,6 +834,34 @@ contains
                             'per-block vote (block '//trim(str(b, .true.))//' of a realm of '//                     &
                             trim(str(realm%adam%field%blocks_number, .true.))//')')
    endfunction sweep_vote
+
+   subroutine fossil_mark(self, realm, votes, initial)
+   !< The FOSSIL marker (issue #170): a block is refined towards `delta_fine` when the wall of the solid passes within
+   !< `band` of its cells, or a sharp feature within `feature_band` (`ib_object%mark_fossil`), towards `delta_coarse`
+   !< otherwise, by the refine/derefine rule of the solid marker. It reads no phi: its vote holds at every regrid.
+   class(flume_fossil_marker), intent(inout) :: self     !< The marker.
+   class(realm_object),        intent(inout) :: realm    !< The realm.
+   integer(I4P),               intent(out)   :: votes(:) !< One vote per local block.
+   logical,                    intent(in)    :: initial  !< The AMR of the initial condition (unused: no phi read).
+   logical, allocatable                      :: near(:)  !< Blocks near the wall or a feature.
+   real(R8P)                                 :: delta    !< Admissible spacing.
+   integer(I4P)                              :: b        !< Counter.
+
+   select type(realm)
+   class is(flume_common_object)
+      allocate(near(realm%blocks_number))
+      call realm%ib%mark_fossil(field=realm%adam%field, grid=realm%adam%grid, solid=self%m%solid, band=self%m%band, &
+                                feature_band=self%m%feature_band, feature_angle=self%m%feature_angle, near=near)
+      realm%adam%field%refinements_needed = [(TO_NOT_TOUCH, b=1, realm%blocks_number)]
+      do b=1, realm%blocks_number
+         delta = self%m%delta_coarse
+         if (near(b)) delta = self%m%delta_fine
+         realm%adam%field%refinements_needed(b) = refinement_by_spacing(dc=realm%block_spacing(b=b, &
+                                                                        delta_type=self%m%delta_type), delta=delta)
+      enddo
+   endselect
+   votes = realm%adam%field%refinements_needed(1:size(votes))
+   endsubroutine fossil_mark
 
    subroutine solid_mark(self, realm, votes, initial)
    !< The solid marker (`mark_by_solid`); at the initial AMR the distance function is computed first.
@@ -3777,7 +3811,10 @@ contains
          case(AMR_GEO_SOLID)
             allocate(flume_solid_marker :: criterion)
          case(AMR_GEO_STL)
-            call mpih%error_stop(msg=': ['//sname//'] geo_type STL is not supported by FLUME')
+            if (.not. self%ib%is_fossil(m%solid)) &
+               call mpih%error_stop(msg=': ['//sname//'] geo_type = stl marks a FOSSIL solid: [solid_'// &
+                                        trim(str(m%solid, .true.))//'] is not one (definition = stl or curve)')
+            allocate(flume_fossil_marker :: criterion)
          case default
             call mpih%error_stop(msg=': ['//sname//'] unknown geo_type '//trim(str(m%geo_type)))
          endselect

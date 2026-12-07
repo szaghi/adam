@@ -21,8 +21,11 @@
 #           within 1e-14, exact face normals, the bisector normal on the medial-axis tie of its symmetry line, a capped
 #           block with zero normals left unchanged by the inversion; and the inversion on a vanishing gradient of an
 #           analytic circle stays finite (test_ib_invert_guard: NaN before 2.3).
+#   marker  (2.4) the FOSSIL AMR marker (ib_object%mark_fossil, test_ib_fossil_phi): band 0 marks every block where phi
+#           changes sign (also checked by leg phi on the sphere and the circle), and feature_band 0.05 every block
+#           holding a sharp feature: the base edge of a cone STL, the three corners of a wedge curve.
 #
-# Usage: ./check.sh [--build] [--legs LIST]   LIST: bodies, load, phi, normals or all (default all)
+# Usage: ./check.sh [--build] [--legs LIST]   LIST: bodies, load, phi, normals, marker or all (default all)
 set -euo pipefail
 
 CASE_DIR="$(cd "$(dirname "$0")" && pwd)"
@@ -32,7 +35,7 @@ GEOM_DIR="$REPO_ROOT/src/tests/flume/geometry"
 BODIES_EXE="$REPO_ROOT/exe/test_ib_fossil_bodies"
 BUILD=0
 source "$VERIF_DIR/legs.sh"
-legs_declare "bodies load phi normals"
+legs_declare "bodies load phi normals marker"
 
 while [[ $# -gt 0 ]]; do
    case "$1" in
@@ -134,7 +137,7 @@ circle_axis = z
 EOF2
    for c in sphere circle; do
       echo ">> phi: $c"
-      "$REPO_ROOT/exe/test_ib_fossil_phi" "$work/$c.ini" | grep -E 'compute_phi|blocks:|max |FAILED|test_ib'
+      "$REPO_ROOT/exe/test_ib_fossil_phi" "$work/$c.ini" | grep -E 'compute_phi|blocks:|max |marker|FAILED|test_ib'
    done
    rm -rf "$work"
    echo "fossil-geometry leg phi PASSED"
@@ -164,4 +167,59 @@ EOF2
    "$REPO_ROOT/exe/test_ib_invert_guard" | grep -E 'FAILED|test_ib'
    rm -rf "$work"
    echo "fossil-geometry leg normals PASSED"
+fi
+
+if has_leg marker; then
+   work="$CASE_DIR/work-marker"
+   rm -rf "$work" && mkdir -p "$work"
+   python3 "$GEOM_DIR/make_bodies.py" cone --semi-angle 12.5 --length 1.0 --x0 -0.5 --out "$work/cone.stl" > /dev/null
+   python3 "$GEOM_DIR/make_bodies.py" wedge --x0 -0.5 --y0 0 --half-angle 27.2 --chord 1.0 --out "$work/wedge.dat" > /dev/null
+   rr=$(python3 -c "import math; print(math.tan(math.radians(12.5)))")
+   cat > "$work/cone.ini" << EOF2
+[test]
+ngc = 3
+cells = 8
+blocks0 = 4
+sagitta = 2e-3
+feature_band = 0.05
+feature = ring
+ring_x = 0.5
+ring_y = 0.0
+ring_z = 0.0
+ring_radius = $rr
+[solids]
+n_eikonal = 2
+[solid_1]
+name = cone
+bc_type = 2
+definition = stl
+file = $work/cone.stl
+EOF2
+   cat > "$work/wedge.ini" << EOF2
+[test]
+null_z = .true.
+ngc = 3
+cells = 16
+blocks0 = 4
+sagitta = 0.0
+feature_band = 0.05
+feature = wedge
+apex_x = -0.5
+apex_y = 0.0
+half_angle = 27.2
+chord = 1.0
+[solids]
+n_eikonal = 2
+[solid_1]
+name = wedge
+bc_type = 2
+definition = curve
+file = $work/wedge.dat
+EOF2
+   for c in cone wedge; do
+      echo ">> marker: $c"
+      "$REPO_ROOT/exe/test_ib_fossil_phi" "$work/$c.ini" | grep -E 'compute_phi|marker|FAILED|test_ib'
+   done
+   rm -rf "$work"
+   echo "fossil-geometry leg marker PASSED"
 fi

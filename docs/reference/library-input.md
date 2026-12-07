@@ -179,11 +179,13 @@ An unknown mode reads no further keys and stops nothing in the library; FLUME st
 | `delta_type` | string | yes (all modes) | `x`, `y`, `z`, `max` (the maximum over the active directions); other values are fatal at marking in FLUME, and in PRISM's mode-3 marker leave the compared spacing undefined (no check) | 1 (solid), 2, 3, 5 (read, unused, by 4, 6, 7) | Which block spacing is compared with `delta_fine`/`delta_coarse`. |
 | `delta_fine` | real | yes (all modes) | no check | 1 (solid), 2, 3 | Admissible spacing where the criterion fires. |
 | `delta_coarse` | real | yes (all modes) | no check | 1 (solid), 2, 3 | Admissible spacing elsewhere. |
-| `geo_type` | string | mode 1 | `solid`, `primitive-box`, `stl`; other values are fatal at load | 1 | Geometric marker kind. |
-| `solid` | int | mode 1 + `solid` | `1..[solids] number`, otherwise fatal at marking | 1 | Refine the blocks crossed by that solid's surface. |
+| `geo_type` | string | mode 1 | `solid`, `primitive-box`, `stl` (alias `fossil`); other values are fatal at load | 1 | Geometric marker kind. |
+| `solid` | int | mode 1 + `solid` or `stl` | `solid`: `1..[solids] number`, otherwise fatal at marking; `stl`: a FOSSIL solid (`definition = stl` or `curve`), otherwise fatal at initialization | 1 | `solid`: refine the blocks crossed by that solid's surface (a sign change of its $\phi$). `stl`: the FOSSIL solid whose geometry marks (FLUME; PRISM refuses `stl`). |
 | `box_xmin`, `box_ymin`, `box_zmin`, `box_xmax`, `box_ymax`, `box_zmax` | real | mode 1 + `primitive-box` | no check | 1 | Box: the blocks whose centroid lies inside it are refined. |
 | `target_level` | int | mode 1 + `primitive-box` | no check (capped by `max_level`) | 1 | Refine the in-box blocks until they reach this level. |
-| `stl_filename` | string | mode 1 + `stl` | — | 1 | STL surface (both applications refuse `stl`). |
+| `band` | real | no (mode 1 + `stl`) | `>= 0`, default 0 | 1 | FLUME, [#170](https://github.com/szaghi/adam/issues/170): a block gets `delta_fine` when the FOSSIL solid's wall passes within `band` of its cell centres, ghosts included (FOSSIL's block classification); 0: the blocks the wall cuts, a superset of those where $\phi$ changes sign. No $\phi$ is read: the vote holds at every regrid. Replaces `stl_filename` (the geometry is the solid's). |
+| `feature_band` | real | no (mode 1 + `stl`) | `>= 0`, default 0 (off) | 1 | FLUME: a block also gets `delta_fine` when a sharp feature lies within `feature_band` of it: an STL feature edge (dihedral angle above `feature_angle`, FOSSIL `box_feature_many`) or a curve corner turning by more (`feature_corners`). A cone's apex is a vertex, not a feature edge: the wall band covers it. |
+| `feature_angle` | real | no (mode 1 + `stl`) | default 30 (degrees) | 1 | FLUME: sharp-feature threshold. |
 | `field` | int | modes 2, 3, 4 | `1` = conservative state, `2` = auxiliary fields; other values are fatal at marking | 2, 4 | Array holding the marker variable (PRISM's mode 3 reads it, unused). |
 | `var` | int | modes 2, 3, 4 | a variable index of that array, otherwise fatal at marking | 2, 4 | Marker variable. |
 | `tol` | real | modes 2, 3 | no check | 2, 3 | Threshold: the gradient magnitude (mode 2) or the total variation (mode 3) above which the block gets `delta_fine`. |

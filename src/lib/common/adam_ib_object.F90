@@ -67,6 +67,8 @@ type :: fossil_solid_object
    integer(I4P)             :: normal_axis=3_I4P           !< Curve: normal axis of its plane (1, 2, 3 = x, y, z).
    type(surface_stl_object) :: surface                     !< STL surface.
    type(curve_object)       :: curve                       !< Curve.
+   real(R8P)                :: features_angle=-1._R8P      !< Angle the sharp features were built with (-1: not built).
+   real(R8P), allocatable   :: corners(:,:)                !< Curve: sharp corners [2, n], body frame.
 endtype fossil_solid_object
 
 type :: ib_object
@@ -99,6 +101,8 @@ type :: ib_object
       procedure, pass(self) :: move_phi               !< Move phi and the actual ptree representation.
       procedure, pass(self) :: sphere_to_array        !< Convert analytical sphere class data to array data.
       procedure, pass(self) :: check_fossil_dimensions !< Stop on a FOSSIL solid that does not fit the grid's dimensions.
+      procedure, pass(self) :: is_fossil               !< True if a solid is a FOSSIL solid.
+      procedure, pass(self) :: mark_fossil             !< Blocks near the wall or a sharp feature of a FOSSIL solid.
       ! private methods
       procedure, pass(self), private :: compute_phi_analytical_sphere    !< Compute distance for analytical sphere solids.
       procedure, pass(self), private :: compute_phi_analytical_circle    !< Compute distance for analytical circle solids.
@@ -401,6 +405,94 @@ contains
       endselect
    enddo
    endsubroutine check_fossil_dimensions
+
+   elemental function is_fossil(self, solid) result(yes)
+   !< True if solid `solid` is a FOSSIL solid (stl or curve).
+   class(ib_object), intent(in) :: self  !< IB.
+   integer(I4P),     intent(in) :: solid !< Solid index.
+   logical                      :: yes   !< Result.
+
+   yes = .false.
+   if (solid >= 1 .and. solid <= self%solids_number) &
+      yes = trim(adjustl(self%definition(solid))) == trim(IB_STL) .or. trim(adjustl(self%definition(solid))) == trim(IB_CURVE)
+   endfunction is_fossil
+
+   subroutine mark_fossil(self, field, grid, solid, band, feature_band, feature_angle, near)
+   !< Blocks near the wall or a sharp feature of the FOSSIL solid `solid` (issue #170, step 2.4): the AMR marker's vote.
+   !<
+   !< A block's box is that of its cell centres, ghosts included (the cells the solid marker on phi reads). `near(b)` is
+   !< true when FOSSIL finds the wall within `band` of the box (`box_classify_many`: cut, or near with radius `band`;
+   !< band 0: the blocks the wall cuts, a superset of those where phi changes sign) or, with `feature_band > 0`, a
+   !< sharp feature within `feature_band` (the box inflated by it touches a feature edge of an STL, `box_feature_many`,
+   !< whose dihedral angle exceeds `feature_angle`, or contains a corner of a curve turning by more, `feature_corners`).
+   !< No phi is read: the vote holds at every regrid. The features are built once per angle.
+   class(ib_object),   intent(inout)      :: self          !< IB.
+   type(field_object), intent(in)         :: field         !< Field (realm component).
+   type(grid_object),  intent(in), target :: grid          !< Grid (realm component).
+   integer(I4P),       intent(in)         :: solid         !< Solid index (a FOSSIL solid).
+   real(R8P),          intent(in)         :: band          !< Wall band, world frame.
+   real(R8P),          intent(in)         :: feature_band  !< Feature band, world frame (0: no feature marking).
+   real(R8P),          intent(in)         :: feature_angle !< Sharp-feature threshold, degrees.
+   logical,            intent(out)        :: near(:)       !< Marked blocks [blocks in use].
+   real(R8P),    allocatable              :: lo(:,:), hi(:,:) !< Block boxes, body frame.
+   integer(I4P), allocatable              :: codes(:)      !< Box classes.
+   integer(I4P), allocatable              :: cv(:)         !< Curve corner vertices.
+   logical,      allocatable              :: touched(:)    !< Boxes touching a feature edge.
+   real(R8P)                              :: x3(3)         !< Work.
+   integer(I4P)                           :: ax(2), na, nbu, b, c !< Plane axes, axes queried, blocks, counters.
+
+   nbu = field%blocks_number
+   near = .false.
+   if (nbu < 1) return
+   associate(fs=>self%fossil(solid), ngc=>grid%ngc, ni=>grid%ni, nj=>grid%nj, nk=>grid%nk)
+   if (trim(adjustl(self%definition(solid))) == trim(IB_CURVE)) then
+      na = 2 ; ax = PLANE_AXES(:,fs%normal_axis)
+   else
+      na = 3 ; ax = [1_I4P, 2_I4P]
+   endif
+   allocate(lo(na,nbu), hi(na,nbu), codes(nbu))
+   do b=1, nbu
+      x3 = ([field%x_cell(1-ngc,b), field%y_cell(1-ngc,b), field%z_cell(1-ngc,b)] - fs%translate) / fs%scale
+      if (na == 3) then ; lo(:,b) = x3 ; else ; lo(:,b) = x3(ax) ; endif
+      x3 = ([field%x_cell(ni+ngc,b), field%y_cell(nj+ngc,b), field%z_cell(nk+ngc,b)] - fs%translate) / fs%scale
+      if (na == 3) then ; hi(:,b) = x3 ; else ; hi(:,b) = x3(ax) ; endif
+   enddo
+   if (na == 3) then
+      call fs%surface%box_classify_many(lo=lo, hi=hi, codes=codes, radius=band/fs%scale)
+   else
+      call fs%curve%box_classify_many(lo=lo, hi=hi, codes=codes, radius=band/fs%scale)
+   endif
+   near = codes(1:nbu) == BOX_CUT .or. codes(1:nbu) == BOX_NEAR
+   if (feature_band > 0._R8P) then
+      if (fs%features_angle /= feature_angle) then
+         if (na == 3) then
+            call fs%surface%build_features(angle=feature_angle)
+         else
+            call fs%curve%feature_corners(corners=cv, angle=feature_angle)
+            if (allocated(fs%corners)) deallocate(fs%corners)
+            allocate(fs%corners(2,size(cv)))
+            do c=1, size(cv)
+               fs%corners(:,c) = fs%curve%get_vertex(cv(c))
+            enddo
+         endif
+         fs%features_angle = feature_angle
+      endif
+      lo = lo - feature_band / fs%scale
+      hi = hi + feature_band / fs%scale
+      if (na == 3) then
+         allocate(touched(nbu))
+         call fs%surface%box_feature_many(lo=lo, hi=hi, touched=touched)
+         near = near .or. touched
+      else
+         do b=1, nbu
+            do c=1, size(fs%corners, dim=2)
+               if (all(fs%corners(:,c) >= lo(:,b) .and. fs%corners(:,c) <= hi(:,b))) near(b) = .true.
+            enddo
+         enddo
+      endif
+   endif
+   endassociate
+   endsubroutine mark_fossil
 
    subroutine move_phi(self, velocity, s)
    !< Move phi.
@@ -791,11 +883,15 @@ contains
       enddo
       if (na == 3) then
          call fs%surface%query_many(points=p, distances=d, closest_points=foot, normals=nrm, is_signed=.true., &
-                                    sign_algorithm=SIGN_PSEUDO_NORMAL, ambiguous=tie, second_foot_points=foot2)
+                                    sign_algorithm=SIGN_PSEUDO_NORMAL)
       else
          call fs%curve%query_many(points=uv, distances=d, closest_points=foot, normals=nrm, is_signed=.true., &
-                                  sign_algorithm=SIGN_PSEUDO_NORMAL, ambiguous=tie, second_foot_points=foot2)
+                                  sign_algorithm=SIGN_PSEUDO_NORMAL)
       endif
+      ! medial-axis ties, a second query on the solid cells the extension reaches only (0 < phi <= (ngc + n_eikonal + 1)
+      ! cells): FOSSIL's tie search costs ~2x a plain query, and elsewhere the normal is never read
+      call find_ties
+
       n = 0
       do c=c0, c1
          b = near(c)
@@ -855,6 +951,51 @@ contains
    enddo
    endassociate
    contains
+      subroutine find_ties
+      !< Flag the medial-axis ties (`tie`, `foot2`) of the solid cells of the current chunk within reach of the extension.
+      type(vector_R8P), allocatable :: ps(:)          !< Subset points (STL).
+      real(R8P),        allocatable :: uvs(:,:)       !< Subset points (curve).
+      real(R8P),        allocatable :: ds(:), f2s(:,:) !< Subset distances, second feet.
+      logical,          allocatable :: ts(:)          !< Subset ties.
+      integer(I4P),     allocatable :: idx(:)         !< Subset indexes.
+      real(R8P)                     :: reach          !< Reach of the extension, world frame.
+      integer(I4P)                  :: cc, bb, ii, jj, kk, nn_, ns !< Counters.
+
+      tie = .false.
+      allocate(idx(size(d)))
+      ns = 0 ; nn_ = 0
+      do cc=c0, c1
+         bb = near(cc)
+         reach = radius(bb) * real(grid%ngc + self%n_eikonal + 1, R8P) / &
+                 real(grid%ngc + self%n_eikonal + 2, R8P)
+         do kk=lb(3), ub(3)
+            do jj=lb(2), ub(2)
+               do ii=lb(1), ub(1)
+                  nn_ = nn_ + 1
+                  if (d(nn_) < 0._R8P .and. - self%fossil(solid)%scale * d(nn_) <= reach) then
+                     ns = ns + 1 ; idx(ns) = nn_
+                  endif
+               enddo
+            enddo
+         enddo
+      enddo
+      if (ns == 0) return
+      allocate(ds(ns), ts(ns), f2s(na,ns))
+      if (na == 3) then
+         allocate(ps(ns))
+         ps = p(idx(1:ns))
+         call self%fossil(solid)%surface%query_many(points=ps, distances=ds, is_signed=.true., sign_algorithm=SIGN_PSEUDO_NORMAL, &
+                                    ambiguous=ts, second_foot_points=f2s)
+      else
+         allocate(uvs(2,ns))
+         uvs = uv(:,idx(1:ns))
+         call self%fossil(solid)%curve%query_many(points=uvs, distances=ds, is_signed=.true., sign_algorithm=SIGN_PSEUDO_NORMAL, &
+                                  ambiguous=ts, second_foot_points=f2s)
+      endif
+      tie(idx(1:ns)) = ts
+      foot2(:,idx(1:ns)) = f2s
+      endsubroutine find_ties
+
       pure function body_point(xw, all_axes) result(xb)
       !< A world point in the body frame: all three coordinates (`all_axes`), else those FOSSIL queries (3, or the curve's 2).
       real(R8P), intent(in)           :: xw(3)     !< World point.

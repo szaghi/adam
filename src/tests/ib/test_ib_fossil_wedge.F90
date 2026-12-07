@@ -11,8 +11,9 @@ program test_ib_fossil_wedge
 !< - off the axis: phi and the normals mirror-symmetric within 1e-14 (n_y odd, phi and n_x even);
 !< - every solid cell whose nearest wall point lies inside the upper (lower) face has the face's normal into the solid,
 !<   (sin a, -cos a) ((sin a, cos a)), within 1e-12; every band normal is a unit vector within 1e-12;
-!< - on the axis: every solid cell of the bisector row nearer the two faces than the base has the normal (1, 0) within
-!<   1e-14 (the bisector of the two feet's directions: without it, the normal of one face, n_y = -+cos a);
+!< - on the axis: every solid cell of the bisector row nearer the two faces than the base, within the reach of the
+!<   extension (phi <= (ngc + n_eikonal + 1) dx: deeper normals are never read by a fluid cell), has the normal (1, 0)
+!<   within 1e-14 (the bisector of the two feet's directions: without it, the normal of one face, n_y = -+cos a);
 !< - block 2: phi = +r_b and zero normals; the inversion leaves every state finite and the capped cells unchanged.
 !< Exit status 0 when every check passes, 1 otherwise.
 use :: adam_field_object, only : field_object
@@ -105,7 +106,8 @@ do j=1-NGC, NC+NGC
          n_face = [sin(alpha), cos(alpha)]
          err_face = max(err_face, norm2(nrm(1:2,1,i,j,1,1) - n_face)) ; n_face_cells = n_face_cells + 1
       endif
-      if (on_axis .and. y == 0._R8P .and. d_up < d_base - 1.e-9_R8P) then
+      if (on_axis .and. y == 0._R8P .and. d_up < d_base - 1.e-9_R8P .and. &
+          phi(1,i,j,1,1) <= real(NGC + ib%n_eikonal + 1, R8P) * dx) then
          err_axis = max(err_axis, norm2(nrm(1:2,1,i,j,1,1) - [1._R8P, 0._R8P])) ; n_axis_cells = n_axis_cells + 1
       endif
    enddo
