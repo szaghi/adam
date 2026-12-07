@@ -69,6 +69,7 @@ contains
    procedure, pass(self) :: destroy
    procedure, pass(self) :: initialize
    procedure, pass(self) :: migrate_particles_dev
+   procedure, pass(self) :: sort_particles_dev
    procedure, pass(self) :: particle_cartesian_grid_index_dev_impl
    procedure, pass(self) :: wrap_periodic_positions_dev
    procedure, pass(self) :: remove_absorbed_dev
@@ -573,6 +574,78 @@ contains
    pic%particle_number  = self%particle_number
    call self%particle_cartesian_grid_index_dev(field_fnl=field_fnl, field=field, grid=grid, q_pic_gpu=self%q_pic_gpu)
    endsubroutine migrate_particles_dev
+
+   subroutine sort_particles_dev(self, scratch, ni, nj, nk, ngc)
+   !< Order the particles by block and cell (issue #112 A2): the particles of a cell, and the cells of a block, contiguous in
+   !< q_pic_gpu, so that neighbouring device threads gather and deposit on neighbouring cells. The key comes from the
+   !< particle-cell map (current: the caller refreshes it before and after); the order is a stable radix sort on the host
+   !< (16-bit digits), deterministic, so that a restart orders as the uninterrupted run. q_pic_gpu is the only particle
+   !< state kept between steps: the stage registers start from it, the map and the fields at the particles are rebuilt.
+   !< scratch: a free device array [capacity, PIC_VARIABLES_NUMBER] (the conserving stage target, unused between steps);
+   !< the permutation travels in the first column of the particle-cell map, which the caller rebuilds afterwards.
+   class(prism_fnl_pic_object), intent(inout) :: self             !< PIC object on device.
+   real(R8P),    pointer,       intent(inout) :: scratch(:,:)     !< Free device array [capacity, PIC_VARIABLES_NUMBER].
+   integer(I4P),                intent(in)    :: ni, nj, nk, ngc  !< Block cells and ghost cells.
+   integer(I4P), allocatable                  :: map(:,:), perm(:), tmp(:)
+   integer(I8P), allocatable                  :: key(:)
+   integer(I8P)                               :: si, sj, sk, kmax
+   integer(I4P)                               :: np, n, v, d, shift, run, cnt, pos(0:65535)
+   integer(I4P), pointer                      :: nl(:,:)
+   real(R8P),    pointer                      :: qp(:,:), sc(:,:)
+
+   np = self%particle_number
+   if (np < 2_I4P) return
+   if (size(scratch, dim=1) < np .or. size(scratch, dim=2) < PIC_VARIABLES_NUMBER) &
+      call mpih%error_stop(msg=': sort_particles_dev: the scratch array is smaller than the particles')
+   ! the whole map array (no section of a device array: a section may be copied through a host temporary)
+   allocate(map(size(self%neighbour_list_gpu, dim=1), size(self%neighbour_list_gpu, dim=2)), key(np), perm(np), tmp(np))
+   call dev_memcpy_from_device(dst=map, src=self%neighbour_list_gpu)
+   ! block, then k, j, i (ghost cells included, so that the key is non-negative and one-to-one for any cell index)
+   si = int(ni + 2*ngc + 1, I8P) ; sj = int(nj + 2*ngc + 1, I8P) ; sk = int(nk + 2*ngc + 1, I8P)
+   do n=1, np
+      key(n) = ((int(max(map(n,1), 0_I4P), I8P)*sk + int(min(max(map(n,4)+ngc, 0_I4P), nk+2*ngc), I8P))*sj + &
+                int(min(max(map(n,3)+ngc, 0_I4P), nj+2*ngc), I8P))*si + int(min(max(map(n,2)+ngc, 0_I4P), ni+2*ngc), I8P)
+      perm(n) = n
+   enddo
+   kmax = maxval(key)
+   shift = 0_I4P
+   do while (shift < 63_I4P .and. ishft(kmax, -shift) > 0_I8P)
+      pos = 0_I4P
+      do n=1, np
+         d = int(iand(ishft(key(perm(n)), -shift), 65535_I8P), I4P)
+         pos(d) = pos(d) + 1_I4P
+      enddo
+      ! exclusive prefix sum: pos(d) = particles with a smaller digit
+      run = 0_I4P
+      do d=0, 65535
+         cnt = pos(d) ; pos(d) = run ; run = run + cnt
+      enddo
+      do n=1, np
+         d = int(iand(ishft(key(perm(n)), -shift), 65535_I8P), I4P)
+         pos(d) = pos(d) + 1_I4P
+         tmp(pos(d)) = perm(n)
+      enddo
+      perm = tmp
+      shift = shift + 16_I4P
+   enddo
+   map(1:np,1) = perm
+   call dev_memcpy_to_device(dst=self%neighbour_list_gpu, src=map)
+   nl => self%neighbour_list_gpu ; qp => self%q_pic_gpu ; sc => scratch
+   !$acc parallel loop independent gang vector collapse(2) DEVICEVAR(nl,qp,sc)
+   !$omp OMPLOOP collapse(2) DEVICEPTR(nl,qp,sc)
+   do v=1, PIC_VARIABLES_NUMBER
+      do n=1, np
+         sc(n,v) = qp(nl(n,1),v)
+      enddo
+   enddo
+   !$acc parallel loop independent gang vector collapse(2) DEVICEVAR(qp,sc)
+   !$omp OMPLOOP collapse(2) DEVICEPTR(qp,sc)
+   do v=1, PIC_VARIABLES_NUMBER
+      do n=1, np
+         qp(n,v) = sc(n,v)
+      enddo
+   enddo
+   endsubroutine sort_particles_dev
 
    subroutine particle_cartesian_grid_index_dev_impl(self, field_fnl, field, grid, q_pic_gpu, owned_only)
    !< Compute the grid index corresponding to a particle position. Good for cartesian grids only.

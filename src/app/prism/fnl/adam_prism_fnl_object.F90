@@ -6778,8 +6778,23 @@ contains
    !< The particle-cell map of the final positions, after the end-of-step wrap and migration (issue #129, R7): the
    !< omega_p limit of the next step reads it, and the restart rebuilds the same. Only when they moved or reordered the
    !< particles: more than one rank or a periodic face.
+   !< Every PIC_SORT_EVERY steps (of the run, so that a restart sorts at the same steps) the particles are ordered by block
+   !< and cell first (issue #112 A2): the gather and the deposits of the next steps read and write neighbouring cells from
+   !< neighbouring threads. With the conserving current only (its stage target is the scratch), never for a single-particle
+   !< problem (its history follows the particle stored first).
    class(prism_fnl_object), intent(inout) :: self !< The equation.
+   integer(I4P), parameter                :: PIC_SORT_EVERY = 20_I4P !< Steps between two orderings of the particles.
 
+   if (self%conserving_fnl%enabled .and. trim(self%pic%problem_type) /= 'single_particle' .and. &
+       mod(self%time%it, PIC_SORT_EVERY) == 0_I4P) then
+      call self%pic_fnl%particle_cartesian_grid_index_dev(field_fnl=self%field_fnl, field=self%adam%field, &
+                                                          grid=self%adam%grid, q_pic_gpu=self%pic_fnl%q_pic_gpu)
+      call self%pic_fnl%sort_particles_dev(scratch=self%conserving_fnl%q_next_gpu, ni=self%adam%grid%ni, &
+                                           nj=self%adam%grid%nj, nk=self%adam%grid%nk, ngc=self%adam%grid%ngc)
+      call self%pic_fnl%particle_cartesian_grid_index_dev(field_fnl=self%field_fnl, field=self%adam%field, &
+                                                          grid=self%adam%grid, q_pic_gpu=self%pic_fnl%q_pic_gpu)
+      return
+   endif
    if (mpih%procs_number == 1_I4P .and. .not.any(self%pic%bc%is_periodic)) return
    call self%pic_fnl%particle_cartesian_grid_index_dev(field_fnl=self%field_fnl, field=self%adam%field, &
                                                        grid=self%adam%grid, q_pic_gpu=self%pic_fnl%q_pic_gpu)
