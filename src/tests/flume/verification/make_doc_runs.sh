@@ -47,6 +47,8 @@
 #   quadtree ot-octree, ot-quad-nk1: MV-15, Orszag-Tang 32^2 + [0.25, 0.75]^2 refined, t = 0.2 (2 runs, about 3 min)
 #   regrid  regrid-vortex-{conservative,linear}: the rg3 vortex regridding every 5 steps, a checkpoint every 5 steps
 #           (2 runs, about 2 min)
+#   wedge-oblique wedge-L{2,3,4}: the oblique shock on a FOSSIL wedge of wedge-oblique/check.sh (#170 4.1), the last
+#           checkpoint of each level (3 runs, about 12 min on 2 ranks)
 #   collapse-regrid sv15-{conservative-state,conservative}: the runtime-AMR collapse of selfgravity/star.sh SV-15
 #           (#88); sv16-{jeans,control}: SV-16, the smaller star with and without the Jeans marker (#91); a
 #           checkpoint every 2 steps, with the FFT executable (JEANS_EXE); the conservative and control runs go
@@ -133,11 +135,11 @@ mkdir -p "$1"
 RUNS="$(cd "$1" && pwd)" ; shift
 GROUPS_="${*:-blast vacuum rj2a order gravity rt rt-sym ranks selfgravity jeans isolated amr mhd rotated quadtree regrid multirealm multirealm-amr seams blast77 divb rj2a-shock collapse-regrid dualenergy scalars cooling sinks eos eosgrav eosmhd vortex shock-cylinder}"
 for g in $GROUPS_; do
-   if [[ ! $g =~ ^(blast|vacuum|rj2a|order|gravity|rt|rt-sym|ranks|selfgravity|jeans|isolated|amr|mhd|rotated|quadtree|regrid|multirealm|multirealm-amr|seams|blast77|divb|rj2a-shock|collapse-regrid|dualenergy|scalars|cooling|sinks|eos|eosgrav|eosmhd|vortex|shock-cylinder|step-3d)$ ]]; then
+   if [[ ! $g =~ ^(blast|vacuum|rj2a|order|gravity|rt|rt-sym|ranks|selfgravity|jeans|isolated|amr|mhd|rotated|quadtree|regrid|multirealm|multirealm-amr|seams|blast77|divb|rj2a-shock|collapse-regrid|dualenergy|scalars|cooling|sinks|eos|eosgrav|eosmhd|vortex|shock-cylinder|step-3d|wedge-oblique)$ ]]; then
       echo "make_doc_runs.sh: unknown group '$g' (accepted: blast, vacuum, rj2a, order, gravity, rt, rt-sym, ranks," \
            "selfgravity, jeans, isolated, amr, mhd, rotated, quadtree, regrid, multirealm, multirealm-amr, seams, blast77," \
            "divb, rj2a-shock, collapse-regrid, dualenergy, scalars, cooling, sinks, eos, eosgrav, eosmhd, vortex," \
-           "shock-cylinder, step-3d)" >&2
+           "shock-cylinder, step-3d, wedge-oblique)" >&2
       exit 2
    fi
 done
@@ -558,6 +560,16 @@ for g in $GROUPS_; do
             "$VENV_PY" "$VERIF_DIR/mhd/orszag-tang/make_orszag_tang.py" "$VERIF_DIR/vortex/vortex-n064.ini" \
                "$W/orszag-tang.ini" --cells 32 --time-max 0.2 --refine-box 0.25 0.25 0.75 0.75 --ratio "$ratio"
             run orszag-tang.ini
+         done ;;
+      wedge-oblique)
+         # 4.1 of #170: the oblique shock on a FOSSIL wedge at the three levels of wedge-oblique/check.sh
+         for L in 2 3 4; do
+            fresh "wedge-L$L"
+            sed -e "s/^max_level      = .*/max_level      = $L/" -e "s/^iu_ref_levels  = .*/iu_ref_levels  = $L/" \
+                "$VERIF_DIR/wedge-oblique/wedge-oblique.ini" > "$W/wedge-oblique.ini"
+            python3 "$REPO_ROOT/src/tests/flume/geometry/make_bodies.py" wedge --x0 0.1 --y0 0.0 --half-angle 10 \
+               --chord 2.0 --out "$W/wedge.loop" > /dev/null
+            run wedge-oblique.ini
          done ;;
       regrid)
          for prol in conservative linear; do

@@ -13,6 +13,7 @@ correction), are described in [numerics](../../numerics).
 | [Isentropic vortex: order of accuracy](./isentropic-vortex) | P | the design order on a smooth exact solution, periodic blocks across ranks |
 | [Shock over a cylinder](./shock-cylinder) | P | the immersed boundary with solid AMR: refinement, mirror symmetry, positivity |
 | [FOSSIL geometry of the immersed solids](./fossil-geometry) | G | the FOSSIL bodies (STL, curves): watertight, valid, inscribed within the sagitta, mirror-symmetric meshes |
+| [Oblique shock on a FOSSIL wedge](./oblique-shock-wedge) | E | the attached shock of a 10° wedge at Mach 1.96 against the exact relations: angle and pressure ratio, converging |
 | [Conservation across AMR seams](./amr-conservation) | C | the reflux at 2:1 faces: the volume integrals constant to round-off |
 | [Restart round trip and output channels](./restart) | C | a restarted run equals the uninterrupted one bit for bit on four integration paths, an empty rank included; slices and auxiliary fields |
 | [Forest seams: the inter-realm contract](./multi-realm) | C | mirror, misaligned and 2:1 inter-realm seams, across ranks: bitwise equal to one realm |

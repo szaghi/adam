@@ -788,6 +788,48 @@ def fig_order(out: Path, runs: Path) -> None:
     plt.close(fig)
 
 
+def fig_wedge_oblique(out: Path, runs: Path) -> None:
+    """The oblique shock on a FOSSIL wedge (#170 4.1; make_doc_runs.sh wedge-oblique): the pressure of the finest level
+    with the exact shock, and the errors of the shock angle and of p2/p1 against the cell size."""
+    sys.path.insert(0, str(HERE / "wedge-oblique"))
+    import wedge_oblique_oracle as wo  # noqa: PLC0415
+
+    levels = [runs / f"wedge-L{lv}" for lv in (2, 3, 4)]
+    ini = wo.read_ini(levels[0])
+    gamma = float(ini["physics"]["cp"]) / float(ini["physics"]["cv"])
+    beta_ex, p2_ex = wo.exact(1.96, 10.0, gamma)
+    a = argparse.Namespace(apex=[0.1, 0.0], theta=10.0, window=[0.15, 0.45], margin=5.0)
+    res = [wo.measure(r, a, beta_ex, p2_ex, 1.0, gamma) for r in levels]
+    xs, ys, p, _, _ = wo.pressure_rows(wo.last_blocks(levels[-1]), gamma)
+    fig, (ax0, ax1) = plt.subplots(1, 2, figsize=(13.0, 4.6), constrained_layout=True,
+                                   gridspec_kw={"width_ratios": [1.6, 1.0]})
+    im = ax0.imshow(p.T, origin="lower", extent=(xs[0], xs[-1], ys[0], ys[-1]), cmap="viridis", vmin=1.0, vmax=1.75)
+    xw = np.array([0.1, 1.0])
+    ax0.fill_between(xw, 0.0, np.tan(np.radians(10.0)) * (xw - 0.1), color="0.3", zorder=3)
+    ax0.plot([0.1, 0.1 + 0.5 / np.tan(np.radians(beta_ex))], [0.0, 0.5], "w--", lw=1.0, label=f"exact shock {beta_ex:.2f}°")
+    th = np.linspace(np.radians(10.0 + 5.0), np.radians(beta_ex - 5.0), 30)
+    for r0 in (0.15, 0.45):
+        ax0.plot(0.1 + r0 * np.cos(th), r0 * np.sin(th), "w:", lw=0.8)
+    ax0.set_xlabel("x")
+    ax0.set_ylabel("y")
+    ax0.set_title("p / p1, finest level (dx = 1/512); dotted: the plateau window")
+    ax0.legend(loc="upper left", fontsize=8)
+    fig.colorbar(im, ax=ax0, shrink=0.8)
+    dx = np.array([r["dx"] for r in res])
+    eb = np.array([abs(r["beta"] - beta_ex) for r in res])
+    ep = np.array([abs(r["p2"] - p2_ex) / p2_ex for r in res])
+    ax1.loglog(dx, eb, "o-", label="|β − β_exact| (degrees)")
+    ax1.loglog(dx, 100.0 * ep, "s-", label="|p2/p1 − exact| (%)")
+    ax1.axhline(0.3, color="C0", ls=":", lw=0.8)
+    ax1.axhline(1.0, color="C1", ls=":", lw=0.8)
+    ax1.set_xlabel("dx")
+    ax1.set_title("errors (dotted: the gates at the finest level)")
+    ax1.legend(fontsize=8)
+    fig.suptitle("Oblique shock on a FOSSIL wedge: Mach 1.96, 10° (exact β 40.145°, p2/p1 1.6963)")
+    fig.savefig(out / "wedge-oblique.png", dpi=DPI)
+    plt.close(fig)
+
+
 def fig_fossil_bodies(out: Path, runs: Path) -> None:  # noqa: ARG001
     """The FOSSIL bodies of #170 (src/tests/flume/geometry/make_bodies.py, default set at sagitta 2e-3): the 2-D curves
     and the 3-D STL facets, with their element counts. No run needed: the bodies are generated on the fly."""
@@ -5277,7 +5319,7 @@ def fig_mhd_conservation(out: Path, runs: Path) -> None:  # noqa: ARG001
 
 FIGURES = {"sod": fig_sod, "lax": fig_lax, "shu-osher": fig_shu_osher, "vortex": fig_vortex,
            "shock-cylinder": fig_cylinder, "step": fig_step, "step-trees": fig_step_trees, "ghosts": fig_ghosts,
-           "fossil-bodies": fig_fossil_bodies,
+           "fossil-bodies": fig_fossil_bodies, "wedge-oblique": fig_wedge_oblique,
            "conservation": fig_conservation,
            "orszag-tang": fig_orszag_tang,
            "rotor": fig_rotor, "field-loop": fig_field_loop, "mhd-riemann": fig_mhd_riemann, "glm-pulse": fig_glm_pulse,

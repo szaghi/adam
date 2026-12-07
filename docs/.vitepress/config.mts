@@ -212,6 +212,7 @@ export default withMermaid({
                           { text: 'Isentropic vortex: order of accuracy', link: '/applications/flume/verification/euler/isentropic-vortex' },
                           { text: 'Shock over a cylinder', link: '/applications/flume/verification/euler/shock-cylinder' },
                           { text: 'FOSSIL geometry of the immersed solids', link: '/applications/flume/verification/euler/fossil-geometry' },
+                          { text: 'Oblique shock on a FOSSIL wedge', link: '/applications/flume/verification/euler/oblique-shock-wedge' },
                           { text: 'Conservation across AMR seams', link: '/applications/flume/verification/euler/amr-conservation' },
                           { text: 'Restart round trip and output channels', link: '/applications/flume/verification/euler/restart' },
                           { text: 'Forest seams: the inter-realm contract', link: '/applications/flume/verification/euler/multi-realm' },
