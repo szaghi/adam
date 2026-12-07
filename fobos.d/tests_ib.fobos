@@ -1,5 +1,5 @@
 [modes]
-modes = test-ib-rectangle-phi-gnu test-ib-rectangle-phi-gnu-debug
+modes = test-ib-rectangle-phi-gnu test-ib-rectangle-phi-gnu-debug test-ib-fossil-query-gnu test-ib-fossil-query-fnl-nvf
 
 # ib_object%compute_phi on an analytical_rectangle against the exact signed distance (issue #143): inside near each face,
 # at the centre, beside each face, past each corner, on the boundary, for the three rectangle axes. No MPI run.
@@ -12,3 +12,21 @@ target   = test_ib_rectangle_phi.F90
 template = template-gnu-debug
 preproc  = -D_MPI_ -w
 target   = test_ib_rectangle_phi.F90
+
+# FOSSIL links into ADAM (issue #170, step 0.1): an icosphere STL loaded by FOSSIL, its signed distance against the
+# analytic sphere within the sagitta, on the host; on the OpenACC build also the device query, bitwise equal to the host's.
+[test-ib-fossil-query-gnu]
+template = template-gnu
+preproc  = -w
+target   = test_ib_fossil_query.F90
+
+# -Mnofma on the host too (FOSSIL's rule for host/device bit equality; ADAM's -fast contracts host code to FMA, so with
+# the template's flags the host and the device differ by one ulp at 662 of the 1000 points): own obj/mod directories.
+[test-ib-fossil-query-fnl-nvf]
+template = template-nvf
+mod_dir  = ./mod/nvf/nofma/
+obj_dir  = ./obj/nvf/nofma/
+cflags   = -cpp -c -acc -gpu=$NVF_CC$NVF_LTO -fast -Mnofma -Minfo=all
+lflags   =         -acc -gpu=$NVF_CC$NVF_LTO -fast -Mnofma -Minfo=all $NVF_SPLIT
+preproc  = -DDEV_OAC -DHERALD_OAC -DCOMPILER_NVF -w
+target   = test_ib_fossil_query.F90
