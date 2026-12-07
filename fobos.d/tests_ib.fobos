@@ -1,5 +1,5 @@
 [modes]
-modes = test-ib-rectangle-phi-gnu test-ib-rectangle-phi-gnu-debug test-ib-fossil-query-gnu test-ib-fossil-query-fnl-nvf test-ib-fossil-bodies-gnu test-ib-fossil-load-gnu test-ib-fossil-phi-gnu test-ib-invert-guard-gnu test-ib-fossil-wedge-gnu
+modes = test-ib-rectangle-phi-gnu test-ib-rectangle-phi-gnu-debug test-ib-fossil-query-gnu test-ib-fossil-query-fnl-nvf test-ib-fossil-bodies-gnu test-ib-fossil-load-gnu test-ib-fossil-phi-gnu test-ib-invert-guard-gnu test-ib-fossil-wedge-gnu test-ib-fossil-phi-fnl-nvf test-ib-fossil-phi-fnl-nvf-nofma
 
 # ib_object%compute_phi on an analytical_rectangle against the exact signed distance (issue #143): inside near each face,
 # at the centre, beside each face, past each corner, on the boundary, for the three rectangle axes. No MPI run.
@@ -65,3 +65,19 @@ target   = test_ib_invert_guard.F90
 template = template-gnu
 preproc  = -D_MPI_ -w
 target   = test_ib_fossil_wedge.F90
+
+# The device FOSSIL queries of compute_phi (issue #170, step 3.2) against the host's: the template's flags (host FMA)
+# and, in its own object directories, -Mnofma on the host too (bitwise expected).
+[test-ib-fossil-phi-fnl-nvf]
+template = template-nvf
+preproc  = -D_MPI_ -DDEV_OAC -DHERALD_OAC -DCOMPILER_NVF -w
+target   = test_ib_fossil_phi.F90
+
+[test-ib-fossil-phi-fnl-nvf-nofma]
+template = template-nvf
+mod_dir  = ./mod/nvf/nofma/
+obj_dir  = ./obj/nvf/nofma/
+cflags   = -cpp -c -acc -gpu=$NVF_CC$NVF_LTO -fast -Mnofma -Minfo=all
+lflags   =         -acc -gpu=$NVF_CC$NVF_LTO -fast -Mnofma -Minfo=all $NVF_SPLIT
+preproc  = -D_MPI_ -DDEV_OAC -DHERALD_OAC -DCOMPILER_NVF -w
+target   = test_ib_fossil_phi.F90

@@ -317,6 +317,7 @@ their distance function to its Runge-Kutta stages, and no committed PRISM input 
 |-----|------|------|---------|---------|
 | `number` | int | no | the number of `[solid_N]` sections | Number of `[solid_N]` sections: omit it, the sections are counted ([#80](https://github.com/szaghi/adam/issues/80) F5). `0`: no immersed boundary. |
 | `n_eikonal` | int | no | 2 | Eikonal extrapolation sweeps per residual evaluation, filling the solid cells. Read only when there are solids ([#80](https://github.com/szaghi/adam/issues/80)). |
+| `fossil_device` | logical | no | `.false.` | FOSSIL solids ([#170](https://github.com/szaghi/adam/issues/170)): run the distance queries of `compute_phi` on the device (FOSSIL's `query_many_device`; the geometry is mapped once). The tie search of the medial-axis cells stays on the host. On a CPU build FOSSIL runs the same loop on the host. |
 
 ### [solid_N] (N = 1..number)
 

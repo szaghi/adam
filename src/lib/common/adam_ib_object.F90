@@ -82,6 +82,8 @@ type :: ib_object
    type(analytical_rectangle_object), allocatable :: rectangle(:)    !< Analytical rectangle solid.
    type(fossil_solid_object),         allocatable :: fossil(:)       !< FOSSIL solid (STL or curve, issue #170).
    integer(I4P)                                   :: n_eikonal=2     !< Number of eikonal integration steps.
+   logical                                        :: fossil_device=.false. !< FOSSIL's distance queries on the device
+                                                                           !< (`[solids] fossil_device`, issue #170 3.2).
    ! (field is accessed via the adam_field_global module-level singleton)
    ! Large arrays.
    real(R8P), allocatable ::  phi(:,:,:,:,:) !< IB distance function.
@@ -264,8 +266,10 @@ contains
    call ini_get(file_parameters, INI_SECTION_NAME//'s', 'number', self%solids_number, &
                default=ini_count_sections(file_parameters, INI_SECTION_NAME//'_'))
    ! the eikonal sweeps act only on solids (issue #80: read on demand)
-   if (self%solids_number >= 1_I4P) &
+   if (self%solids_number >= 1_I4P) then
       call ini_get(file_parameters, INI_SECTION_NAME//'s', 'n_eikonal', self%n_eikonal, default=2_I4P)
+      call ini_get(file_parameters, INI_SECTION_NAME//'s', 'fossil_device', self%fossil_device, default=.false.)
+   endif
 
    call ini_check()
    if (self%solids_number>=1) then
@@ -883,7 +887,17 @@ contains
             enddo
          enddo
       enddo
-      if (na == 3) then
+      if (self%fossil_device) then ! the traversal on the device (issue #170, 3.2): the geometry is mapped once
+         if (na == 3) then
+            call fs%surface%enter_device
+            call fs%surface%query_many_device(points=p, distances=d, closest_points=foot, normals=nrm, is_signed=.true., &
+                                              sign_algorithm=SIGN_PSEUDO_NORMAL)
+         else
+            call fs%curve%enter_device
+            call fs%curve%query_many_device(points=uv, distances=d, closest_points=foot, normals=nrm, is_signed=.true., &
+                                            sign_algorithm=SIGN_PSEUDO_NORMAL)
+         endif
+      elseif (na == 3) then
          call fs%surface%query_many(points=p, distances=d, closest_points=foot, normals=nrm, is_signed=.true., &
                                     sign_algorithm=SIGN_PSEUDO_NORMAL)
       else

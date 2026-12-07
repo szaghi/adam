@@ -20,6 +20,9 @@ program test_ib_fossil_phi
 !< `ring_radius` in the plane x = `ring_x`, centred on (x, `ring_y`, `ring_z`), sampled at 720 points) or `wedge` (the
 !< three corners of the wedge with apex (`apex_x`, `apex_y`), half-angle `half_angle` degrees, chord `chord`).
 !< With one solid only (no analytic twin) the twin checks are skipped.
+!< `[test].device_compare = .true.` (step 3.2): compute_phi again with the FOSSIL queries on the device
+!< (`fossil_device`), timed, and compare phi and the normals of the two paths cell by cell (mismatches, largest
+!< difference); with `[test].device_bitwise = .true.` any mismatch fails (a build without FMA on the host).
 !< Prints the blocks per class and the wall time of compute_phi. Exit status 0 when every check passes, 1 otherwise.
 use :: adam_field_object, only : field_object
 use :: adam_grid_object,  only : grid_object
@@ -48,6 +51,9 @@ real(R8P)              :: feature_band              !< Feature band (0: no featu
 character(16)          :: feature                   !< Known feature kind: ring, wedge, none.
 integer(I4P)           :: n_marked, n_missed, n_feature !< Marker counts.
 logical                :: twin                      !< An analytic twin is present.
+logical                :: device_compare, device_bitwise !< Compare the device queries with the host's (3.2).
+real(R8P), allocatable :: phi_h(:,:,:,:,:), nrm_h(:,:,:,:,:) !< Host path's phi and normals.
+real(R8P)              :: t_host, t_dev             !< compute_phi wall times.
 
 failed = 0
 if (command_argument_count() /= 1) then
@@ -63,6 +69,8 @@ call ini_get(ini, 'test', 'blocks0', nb0, default=4_I4P)
 call ini_get(ini, 'test', 'sagitta', sagitta)
 call ini_get(ini, 'test', 'feature_band', feature_band, default=0._R8P)
 call ini_get(ini, 'test', 'feature', feature, default='none')
+call ini_get(ini, 'test', 'device_compare', device_compare, default=.false.)
+call ini_get(ini, 'test', 'device_bitwise', device_bitwise, default=.false.)
 dims = merge(2_I4P, 3_I4P, grid%null_xyz(3))
 call make_grid
 call ib%initialize(field=field, grid=grid, file_parameters=ini)
@@ -71,6 +79,25 @@ call system_clock(t0, rate)
 call ib%compute_phi(field=field, grid=grid)
 call system_clock(t1)
 print '(A,F10.4,A,I0,A)', 'compute_phi: ', real(t1 - t0, R8P) / real(rate, R8P), ' s, ', field%blocks_number, ' blocks'
+if (device_compare) then
+   t_host = real(t1 - t0, R8P) / real(rate, R8P)
+   phi_h = ib%phi
+   nrm_h = ib%normal
+   ib%fossil_device = .true.
+   call ib%compute_phi(field=field, grid=grid) ! the first call maps the geometry: time the second
+   call system_clock(t0, rate)
+   call ib%compute_phi(field=field, grid=grid)
+   call system_clock(t1)
+   t_dev = real(t1 - t0, R8P) / real(rate, R8P)
+   print '(A,F10.4,A,F10.4,A,F8.2)', 'device queries: compute_phi ', t_dev, ' s (host ', t_host, ' s), speed-up ', &
+         t_host / t_dev
+   print '(A,I0,A,ES10.3,A,I0,A,ES10.3)', 'device vs host: phi mismatches ', count(ib%phi /= phi_h), ' max ', &
+         maxval(abs(ib%phi - phi_h)), ', normal mismatches ', count(ib%normal /= nrm_h), ' max ', &
+         maxval(abs(ib%normal - nrm_h))
+   call check(maxval(abs(ib%phi - phi_h)) <= 1.e-14_R8P .and. maxval(abs(ib%normal - nrm_h)) <= 1.e-13_R8P, &
+              'device queries within 1e-14 (phi), 1e-13 (normals) of the host''s')
+   if (device_bitwise) call check(all(ib%phi == phi_h) .and. all(ib%normal == nrm_h), 'device queries bitwise')
+endif
 
 err_max = 0._R8P
 n_band = 0 ; n_capped = 0 ; n_vote = 0 ; n_mismatch = 0 ; n_excused = 0

@@ -749,6 +749,14 @@ eikonal and inversion kernels of a FOSSIL solid read the stored normal (`compute
 kernel per solid, so no kernel branches on the solid's kind. The analytic inversion kernel has the same zero-modulus
 guard as the host.
 
+`[solids] fossil_device = .true.` (step 3.2, off by default) runs the distance queries of `compute_phi` on the device
+through FOSSIL's `query_many_device` (the geometry is mapped once; the cell centres are staged from the host, the tie
+search of the medial-axis cells stays on the host). The two paths are bitwise equal only when the host code is built
+without FMA contraction (`test-ib-fossil-phi-fnl-nvf-nofma`): with the template's `-fast` the host's distances differ
+from the device's by 1 ulp (4.4e-16 on the sphere of `test_ib_fossil_phi`), the normals are equal, and a FLUME run
+differs from the host-query run at round-off (`shock-sphere-stl` and `shock-cylinder-curve` FNL within their goldens'
+tolerance).
+
 ## Multi-realm runs
 
 A forest manifest glues several realms, each with its own input file, through inter-realm seams (mirror coupling of
