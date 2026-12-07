@@ -9,7 +9,9 @@ use :: adam_ini_library, only : ini_check, ini_count_sections, ini_get
 use :: adam_mpih_global,  only : mpih
 ! third party modules
 use :: finer
-use :: fossil,            only : curve_object, surface_stl_object, CURVE_VALID
+use :: fossil,            only : curve_object, surface_stl_object, BOX_CUT, BOX_INSIDE, BOX_NEAR, CURVE_VALID, &
+                                 SIGN_PSEUDO_NORMAL
+use :: vecfor,            only : vector_R8P
 use :: penf
 
 implicit none
@@ -35,6 +37,8 @@ character(len=20), parameter :: IB_DEFINITIONS(5)=[IB_ANALYTICAL_SPHERE,    &
                                                    IB_CURVE] !< Available solid definitions (file.off: refused at load, #57;
                                                              !< an OFF surface is converted to STL and loaded as `stl`).
 
+integer(I4P), parameter :: PLANE_AXES(2,3) = reshape([2_I4P, 3_I4P, 3_I4P, 1_I4P, 1_I4P, 2_I4P], [2,3]) !< (u, v) axes
+                                                                                                    !< of a curve's plane.
 integer(I4P), parameter :: BCS_VISCOUS = 1_I4P !< Visous wall.
 integer(I4P), parameter :: BCS_EULER   = 2_I4P !< Inviscid wall.
 
@@ -95,6 +99,7 @@ type :: ib_object
       procedure, pass(self), private :: compute_phi_analytical_sphere    !< Compute distance for analytical sphere solids.
       procedure, pass(self), private :: compute_phi_analytical_circle    !< Compute distance for analytical circle solids.
       procedure, pass(self), private :: compute_phi_analytical_rectangle !< Compute distance for analytical rectangle solids.
+      procedure, pass(self), private :: compute_phi_fossil               !< Compute distance for FOSSIL solids.
 endtype ib_object
 contains
    ! public methods
@@ -119,7 +124,7 @@ contains
          case(trim(IB_ANALYTICAL_RECTANGLE))
             call self%compute_phi_analytical_rectangle(field=field, grid=grid, solid=ib, rectangle=self%rectangle(ib))
          case(trim(IB_STL), trim(IB_CURVE))
-            call mpih%error_stop(msg=': the distance function of FOSSIL solids is not implemented yet (issue #170, 2.2)')
+            call self%compute_phi_fossil(field=field, grid=grid, solid=ib)
          endselect
       enddo
       call self%compute_phi_all_solids(field=field, grid=grid, verbose=verbose)
@@ -617,6 +622,185 @@ contains
    endselect
    endassociate
    endsubroutine compute_phi_analytical_circle
+
+   subroutine compute_phi_fossil(self, field, grid, solid)
+   !< Compute the distance function of a FOSSIL solid (STL or curve, issue #170): exact in a band around the wall, a
+   !< signed cap beyond it (decision D4).
+   !<
+   !< Every block in use is classified by FOSSIL (`box_classify_many`) on its box of cell centres, ghosts included,
+   !< inflated by the band radius `r_b = (ngc + n_eikonal + 2) * max cell spacing` of the block:
+   !< - a block cut by the wall or within `r_b` of it (`BOX_CUT`, `BOX_NEAR`) gets the exact signed distance to the faceted
+   !<   wall on every cell, ghosts included (`query_many`, OpenMP over the points), sign flipped: FOSSIL is negative inside,
+   !<   phi positive inside;
+   !< - any other block lies wholly on one side, farther than `r_b` from the wall: phi = +r_b inside, -r_b outside.
+   !< Every reader of phi needs only its sign there (the RK masks, the solid AMR marker) or reads it only near the wall
+   !< (the cut spacing, the eikonal extension, the inversion: within ngc + n_eikonal cells of a fluid cell).
+   !< The points are mapped into the body frame, `(x - translate) / scale`, and the distance back, `scale * d`. A curve is
+   !< queried on one plane of cells normal to its axis, then copied along the null axis. Points are queried in chunks of
+   !< blocks, so the scratch memory is bounded whatever the number of blocks.
+   class(ib_object),   intent(inout)      :: self                !< IB.
+   type(field_object), intent(in)         :: field               !< Field (realm component).
+   type(grid_object),  intent(in), target :: grid                !< Grid (realm component).
+   integer(I4P),       intent(in)         :: solid               !< Solid index.
+   integer(I4P), parameter                :: CHUNK_BLOCKS=64_I4P !< Blocks per query chunk.
+   real(R8P),    allocatable              :: lo(:,:), hi(:,:)    !< Block boxes, body frame.
+   real(R8P),    allocatable              :: radius(:)           !< Band radius of each block, world frame.
+   integer(I4P), allocatable              :: codes(:), group(:)  !< Box classes, blocks of one radius.
+   integer(I4P), allocatable              :: gcodes(:)           !< Box classes of a group.
+   integer(I4P), allocatable              :: near(:)             !< Blocks cut or near the wall.
+   real(R8P),    allocatable              :: uv(:,:), d(:)       !< Curve query points (body frame), distances.
+   type(vector_R8P), allocatable          :: p(:)                !< STL query points (body frame).
+   logical,      allocatable              :: done(:)             !< Block classified.
+   real(R8P)                              :: x(3), r             !< Cell centre, radius of a group.
+   integer(I4P)                           :: lb(3), ub(3)        !< Cell index ranges of a query (null axis: one plane).
+   integer(I4P)                           :: ax(2), na           !< Curve plane axes (u, v), number of axes queried.
+   integer(I4P)                           :: nbu, ng, nn, c0, c1 !< Blocks in use, group size, near blocks, chunk range.
+   integer(I4P)                           :: b, i, j, k, n, m, c !< Counters.
+
+   nbu = field%blocks_number
+   if (nbu < 1) return
+   associate(fs=>self%fossil(solid), ngc=>grid%ngc, ni=>grid%ni, nj=>grid%nj, nk=>grid%nk)
+   if (trim(adjustl(self%definition(solid))) == trim(IB_CURVE)) then
+      na = 2
+      ax = PLANE_AXES(:,fs%normal_axis)
+   else
+      na = 3
+   endif
+   ! band radius of each block, from its own cell spacing (non-null axes)
+   allocate(radius(nbu))
+   do b=1, nbu
+      r = 0._R8P
+      if (.not. grid%null_xyz(1)) r = max(r, field%x_cell(2,b) - field%x_cell(1,b))
+      if (.not. grid%null_xyz(2)) r = max(r, field%y_cell(2,b) - field%y_cell(1,b))
+      if (.not. grid%null_xyz(3)) r = max(r, field%z_cell(2,b) - field%z_cell(1,b))
+      radius(b) = real(ngc + self%n_eikonal + 2, R8P) * r
+   enddo
+   ! classify the blocks, one FOSSIL call per distinct radius (one per refinement level)
+   allocate(codes(nbu), done(nbu), group(nbu))
+   done = .false.
+   do b=1, nbu
+      if (done(b)) cycle
+      r = radius(b)
+      ng = 0
+      do c=b, nbu
+         if ((.not. done(c)) .and. radius(c) == r) then
+            ng = ng + 1 ; group(ng) = c ; done(c) = .true.
+         endif
+      enddo
+      allocate(lo(na,ng), hi(na,ng))
+      do c=1, ng
+         lo(:,c) = body_point([field%x_cell(1-ngc,group(c)), field%y_cell(1-ngc,group(c)), field%z_cell(1-ngc,group(c))])
+         hi(:,c) = body_point([field%x_cell(ni+ngc,group(c)), field%y_cell(nj+ngc,group(c)), field%z_cell(nk+ngc,group(c))])
+      enddo
+      allocate(gcodes(ng))
+      if (na == 3) then
+         call fs%surface%box_classify_many(lo=lo, hi=hi, codes=gcodes, radius=r/fs%scale)
+      else
+         call fs%curve%box_classify_many(lo=lo, hi=hi, codes=gcodes, radius=r/fs%scale)
+      endif
+      codes(group(1:ng)) = gcodes
+      deallocate(lo, hi, gcodes)
+   enddo
+   ! far blocks: the signed cap; near blocks: listed for the queries
+   allocate(near(nbu))
+   nn = 0
+   do b=1, nbu
+      if (codes(b) == BOX_CUT .or. codes(b) == BOX_NEAR) then
+         nn = nn + 1 ; near(nn) = b
+      elseif (codes(b) == BOX_INSIDE) then
+         self%phi(solid,:,:,:,b) = radius(b)
+      else
+         self%phi(solid,:,:,:,b) = -radius(b)
+      endif
+   enddo
+   ! the cell ranges of a query: every cell, ghosts included; along a curve's null axis, the first plane only
+   lb = 1 - ngc ; ub = [ni, nj, nk] + ngc
+   if (na == 2) then
+      lb(fs%normal_axis) = 1 ; ub(fs%normal_axis) = 1
+   endif
+   m = product(ub - lb + 1) ! points per block
+   do c0=1, nn, CHUNK_BLOCKS
+      c1 = min(nn, c0 + CHUNK_BLOCKS - 1)
+      n = (c1 - c0 + 1) * m
+      if (na == 3) then
+         allocate(p(n))
+      else
+         allocate(uv(2,n))
+      endif
+      allocate(d(n))
+      n = 0
+      do c=c0, c1
+         b = near(c)
+         do k=lb(3), ub(3)
+            do j=lb(2), ub(2)
+               do i=lb(1), ub(1)
+                  n = n + 1
+                  x = body_point([field%x_cell(i,b), field%y_cell(j,b), field%z_cell(k,b)], all_axes=.true.)
+                  if (na == 3) then
+                     p(n)%x = x(1) ; p(n)%y = x(2) ; p(n)%z = x(3)
+                  else
+                     uv(:,n) = x(ax)
+                  endif
+               enddo
+            enddo
+         enddo
+      enddo
+      if (na == 3) then
+         call fs%surface%query_many(points=p, distances=d, is_signed=.true., sign_algorithm=SIGN_PSEUDO_NORMAL)
+      else
+         call fs%curve%query_many(points=uv, distances=d, is_signed=.true., sign_algorithm=SIGN_PSEUDO_NORMAL)
+      endif
+      n = 0
+      do c=c0, c1
+         b = near(c)
+         do k=lb(3), ub(3)
+            do j=lb(2), ub(2)
+               do i=lb(1), ub(1)
+                  n = n + 1
+                  self%phi(solid,i,j,k,b) = - fs%scale * d(n)
+               enddo
+            enddo
+         enddo
+         if (na == 2) then ! copy the plane along the curve's null axis
+            select case(fs%normal_axis)
+            case(1)
+               do i=1-ngc, ni+ngc
+                  self%phi(solid,i,:,:,b) = self%phi(solid,1,:,:,b)
+               enddo
+            case(2)
+               do j=1-ngc, nj+ngc
+                  self%phi(solid,:,j,:,b) = self%phi(solid,:,1,:,b)
+               enddo
+            case(3)
+               do k=1-ngc, nk+ngc
+                  self%phi(solid,:,:,k,b) = self%phi(solid,:,:,1,b)
+               enddo
+            endselect
+         endif
+      enddo
+      if (allocated(p)) deallocate(p)
+      if (allocated(uv)) deallocate(uv)
+      deallocate(d)
+   enddo
+   endassociate
+   contains
+      pure function body_point(xw, all_axes) result(xb)
+      !< A world point in the body frame: all three coordinates (`all_axes`), else those FOSSIL queries (3, or the curve's 2).
+      real(R8P), intent(in)           :: xw(3)     !< World point.
+      logical,   intent(in), optional :: all_axes  !< Return the three coordinates.
+      real(R8P), allocatable          :: xb(:)     !< Body point.
+      real(R8P)                       :: x3(3)     !< Body point, three coordinates.
+
+      x3 = (xw - self%fossil(solid)%translate) / self%fossil(solid)%scale
+      if (present(all_axes)) then
+         xb = x3
+      elseif (trim(adjustl(self%definition(solid))) == trim(IB_CURVE)) then
+         xb = x3(PLANE_AXES(:,self%fossil(solid)%normal_axis))
+      else
+         xb = x3
+      endif
+      endfunction body_point
+   endsubroutine compute_phi_fossil
 
    subroutine compute_phi_analytical_rectangle(self, field, grid, solid, rectangle)
    !< Compute distance function for analytical rectangle (2D) solid: the exact signed distance from its boundary, positive

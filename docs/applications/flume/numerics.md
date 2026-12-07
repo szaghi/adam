@@ -710,6 +710,27 @@ Static rigid solids (`[solids]`, `[solid_N]`, e.g. `definition = analytical_circ
 The solid surface can drive the AMR (the refined ring of the [shock-over-a-cylinder example](./verification/euler/shock-cylinder)).
 `mhd-ideal` with solids is refused.
 
+### FOSSIL solids
+
+A solid can be an STL surface (3-D) or a curve (2-D) loaded by [FOSSIL](https://github.com/szaghi/FOSSIL)
+(`definition = stl` / `curve`, [#170](https://github.com/szaghi/adam/issues/170)). Its $\phi$ is the exact signed
+distance to the faceted wall, positive inside (FOSSIL's sign flipped), computed where it is read (decision D4):
+
+- every block is classified by FOSSIL on its box of cell centres, ghosts included, inflated by the band radius
+  $r_b = (n_{gc} + n_{eikonal} + 2)\,\Delta_b$ ($\Delta_b$ the block's largest cell spacing);
+- a block cut by the wall, or within $r_b$ of it, gets the exact distance on every cell, ghosts included (one batched
+  FOSSIL query per chunk of 64 blocks); a curve is queried on one plane of cells and copied along the null axis;
+- every other block lies wholly on one side, at least $r_b$ from the wall: $\phi = \pm r_b$. The readers of $\phi$
+  need only its sign there (the RK masks, the solid AMR marker) or read it only near the wall (the cut spacing, the
+  eikonal extension, the inversion).
+
+The queries map the cell centres into the body frame ($\mathbf{x}_{body} = (\mathbf{x} - \mathbf{t})/s$, keys
+`translate_*` and `scale`) and scale the distance back; the surface is never moved. $\phi$ differs from the analytic
+body's by at most the sagitta of the faceting (measured: $5.67\times10^{-4}$ against a sagitta of $5.69\times10^{-4}$ on
+an icosphere, [FOSSIL geometry](./verification/euler/fossil-geometry), leg `phi`). The cost is that of the band: one
+query is ~3.6 µs on one core (icosphere of 20480 facets), and $\phi$ is recomputed at the initial state, at a restart
+and after every regrid.
+
 ## Multi-realm runs
 
 A forest manifest glues several realms, each with its own input file, through inter-realm seams (mirror coupling of

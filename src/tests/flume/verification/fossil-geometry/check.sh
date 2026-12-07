@@ -13,8 +13,12 @@
 #   load    (2.1) the [solid_N] input of FOSSIL solids: an STL and a curve load, eight refused inputs stop with their
 #           message (load.sh: missing file, open STL, clockwise curve, curve axis, STL on a
 #           2-D grid, curve on a 3-D grid, zero scale, file.off).
+#   phi     (2.2) the distance function of a FOSSIL solid against its analytic twin on two levels of blocks
+#           (test_ib_fossil_phi): an icosphere STL (radius 0.25, scale 2, translated) against the analytic sphere, and an
+#           N-gon curve (translated) against the analytic circle on a 2-D grid: band cells within the sagitta, capped
+#           blocks on the right side and beyond the band, signs and solid-marker votes equal away from the surface.
 #
-# Usage: ./check.sh [--build] [--legs LIST]   LIST: bodies, load or all (default all)
+# Usage: ./check.sh [--build] [--legs LIST]   LIST: bodies, load, phi or all (default all)
 set -euo pipefail
 
 CASE_DIR="$(cd "$(dirname "$0")" && pwd)"
@@ -24,7 +28,7 @@ GEOM_DIR="$REPO_ROOT/src/tests/flume/geometry"
 BODIES_EXE="$REPO_ROOT/exe/test_ib_fossil_bodies"
 BUILD=0
 source "$VERIF_DIR/legs.sh"
-legs_declare "bodies load"
+legs_declare "bodies load phi"
 
 while [[ $# -gt 0 ]]; do
    case "$1" in
@@ -36,7 +40,8 @@ done
 legs_resolve check.sh
 
 if [[ $BUILD -eq 1 ]]; then
-   (cd "$REPO_ROOT" && fobis build --mode test-ib-fossil-bodies-gnu && fobis build --mode test-ib-fossil-load-gnu)
+   (cd "$REPO_ROOT" && fobis build --mode test-ib-fossil-bodies-gnu && fobis build --mode test-ib-fossil-load-gnu && \
+                     fobis build --mode test-ib-fossil-phi-gnu)
 fi
 
 if has_leg bodies; then
@@ -58,4 +63,74 @@ fi
 if has_leg load; then
    "$CASE_DIR/load.sh" "$REPO_ROOT/exe/test_ib_fossil_load"
    echo "fossil-geometry leg load PASSED"
+fi
+
+if has_leg phi; then
+   work="$CASE_DIR/work-phi"
+   rm -rf "$work" && mkdir -p "$work"
+   # 3-D: an icosphere of radius 0.25 at the origin, scaled by 2 and translated onto the analytic sphere
+   sp=$(python3 "$GEOM_DIR/make_bodies.py" sphere --radius 0.25 --sagitta 5e-4 --out "$work/sphere.stl" | \
+        sed -E 's/.*sagitta ([^,]+),.*/\1/')
+   s3=$(python3 -c "print(2.0 * $sp)")
+   cat > "$work/sphere.ini" << EOF2
+[test]
+ngc = 3
+cells = 8
+blocks0 = 4
+sagitta = $s3
+[solids]
+n_eikonal = 2
+[solid_1]
+name = fossil-sphere
+bc_type = 2
+definition = stl
+file = $work/sphere.stl
+scale = 2.0
+translate_x = 0.1
+translate_y = -0.2
+translate_z = 0.3
+[solid_2]
+name = analytic-sphere
+bc_type = 2
+definition = analytical_sphere
+sphere_center_x = 0.1
+sphere_center_y = -0.2
+sphere_center_z = 0.3
+sphere_radius = 0.5
+EOF2
+   # 2-D: a 256-gon of radius 0.5 at the origin, translated onto the analytic circle
+   sc=$(python3 "$GEOM_DIR/make_bodies.py" circle --radius 0.5 --segments 256 --out "$work/circle.dat" | \
+        sed -E 's/.*sagitta ([^,]+),.*/\1/')
+   cat > "$work/circle.ini" << EOF2
+[test]
+null_z = .true.
+ngc = 3
+cells = 16
+blocks0 = 4
+sagitta = $sc
+[solids]
+n_eikonal = 2
+[solid_1]
+name = fossil-circle
+bc_type = 2
+definition = curve
+file = $work/circle.dat
+translate_x = 0.1
+translate_y = -0.2
+[solid_2]
+name = analytic-circle
+bc_type = 2
+definition = analytical_circle
+circle_center_x = 0.1
+circle_center_y = -0.2
+circle_center_z = 0.0
+circle_radius = 0.5
+circle_axis = z
+EOF2
+   for c in sphere circle; do
+      echo ">> phi: $c"
+      "$REPO_ROOT/exe/test_ib_fossil_phi" "$work/$c.ini" | grep -E 'compute_phi|blocks:|max |FAILED|test_ib'
+   done
+   rm -rf "$work"
+   echo "fossil-geometry leg phi PASSED"
 fi

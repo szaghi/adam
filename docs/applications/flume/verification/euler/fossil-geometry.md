@@ -78,11 +78,26 @@ through `ib_object` (the `[solid_N]` keys `definition = stl | curve`, `file`, `s
 eight inputs are refused at load with their message: a missing file, an open STL, a clockwise curve, a curve whose
 normal axis is not the grid's null axis, an STL on a 2-D grid, a curve on a 3-D grid, a zero scale, `file.off`.
 
+## The distance function of a FOSSIL solid (leg `phi`)
+
+`check.sh --legs phi` runs `test_ib_fossil_phi` on a FOSSIL solid and its analytic twin in one input, on two whole
+levels of blocks (`compute_phi` works block by block): an icosphere STL of radius 0.25 scaled by 2 and translated, against
+the analytic sphere of radius 0.5; a 256-gon curve translated, against the analytic circle, on a 2-D grid. Measured:
+
+| Body | Blocks (band / capped) | max $\lvert\phi_{FOSSIL} - \phi\rvert$ on band cells | sagitta | marker votes (mismatches) |
+|---|---|---|---|---|
+| icosphere, 20480 facets | 345 / 231 | $5.669\times10^{-4}$ | $5.690\times10^{-4}$ | 167 (0) |
+| 256-gon | 45 / 35 | $3.765\times10^{-5}$ | $3.765\times10^{-5}$ | 28 (0) |
+
+Every capped block holds $\pm r_b$ with the analytic sign and lies at least $r_b - s$ from the analytic surface; the sign of
+$\phi$ is the analytic one on every cell farther than the sagitta from the surface (a cell between the faceted and the
+analytic wall may have either sign); the curve's plane is copied exactly along the null axis.
+
 ## Reproduce
 
 ```bash
-fobis build --mode test-ib-fossil-bodies-gnu && fobis build --mode test-ib-fossil-load-gnu
-src/tests/flume/verification/fossil-geometry/check.sh --legs bodies,load
+fobis build --mode test-ib-fossil-bodies-gnu && fobis build --mode test-ib-fossil-load-gnu && fobis build --mode test-ib-fossil-phi-gnu
+src/tests/flume/verification/fossil-geometry/check.sh --legs bodies,load,phi
 python3 src/tests/flume/geometry/make_bodies.py --help                   # every body and parameter
 src/tests/flume/verification/make_doc_figures.py --out docs/public/flume --only fossil-bodies --theme both
 ```
