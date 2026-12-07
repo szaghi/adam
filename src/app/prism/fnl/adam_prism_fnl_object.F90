@@ -5339,6 +5339,7 @@ contains
    if (self%pic%matched_gather() .and. self%conserving_fnl%blocks) then
       ! issue #112, M3 F3d: P^T on the blocks of this rank
       call self%conserving_fnl%coherent_field_weighting_blocks(field_fnl=self%field_fnl, maps=self%adam%maps,      &
+                                                               tree=self%adam%tree,&
                                                                pic_fnl=self%pic_fnl, field=self%adam%field,        &
                                                                grid=self%adam%grid,                                &
                                                                pic_fields_gpu=self%pic_fnl%pic_fields_gpu, q=q_gpu, &
@@ -5416,7 +5417,7 @@ contains
    ! issue #112 A1: the blocks within reach of a particle (particle-cell map of the end of the previous step), on which
    ! alone the per-block filters, their exchanges and the gather maps run during this step
    call cc%update_active_blocks(pic_fnl=self%pic_fnl, np=cc%particle_number)
-   call cc%prepare_blocks(maps=self%adam%maps)
+   call cc%prepare_blocks(maps=self%adam%maps, tree=self%adam%tree, grid=self%adam%grid)
    call ts_begin_step(self)
    call pic_begin_step(self)
    call pml_begin_step(self)
@@ -5459,7 +5460,8 @@ contains
       if (cleanup) call cc%copy_particles(src=cc%q_next_gpu, dst=cc%q_hist_gpu(:,:,s))
       if (cc%blocks) then
          ! issue #112, M3 F3: the matched current on the blocks of this rank, its stage combination and its ghosts
-         call cc%deposit_matched_current_blocks(field_fnl=self%field_fnl, maps=self%adam%maps, q=u, var_jx=var_jx, &
+         call cc%deposit_matched_current_blocks(field_fnl=self%field_fnl, maps=self%adam%maps, &
+                                                tree=self%adam%tree, grid=self%adam%grid, q=u, var_jx=var_jx, &
                                                 q_ref=self%pic_fnl%q_pic_gpu, q_to=cc%q_next_gpu,                  &
                                                 owner=self%pic_fnl%neighbour_list_gpu, p_first=1_I4P,             &
                                                 p_last=cc%particle_number, dt=self%time%dt, stage=s)
@@ -5518,7 +5520,8 @@ contains
    call self%pic_fnl%particle_cartesian_grid_index_dev(field_fnl=self%field_fnl, field=self%adam%field, &
                                                        grid=self%adam%grid, q_pic_gpu=self%pic_fnl%q_pic_gpu)
    if (cc%blocks) then
-      call cc%deposit_matched_charge_blocks(field_fnl=self%field_fnl, maps=self%adam%maps, pic_fnl=self%pic_fnl, &
+      call cc%deposit_matched_charge_blocks(field_fnl=self%field_fnl, maps=self%adam%maps, &
+                                            tree=self%adam%tree, grid=self%adam%grid, pic_fnl=self%pic_fnl, &
                                             q=self%q_gpu, nv=self%nv)
    elseif (cc%solver == CONSERVING_SOLVER_MODIFIED) then
       call cc%deposit_modified_charge(pic_fnl=self%pic_fnl, field_fnl=self%field_fnl, field=self%adam%field, &
@@ -5575,8 +5578,9 @@ contains
    call self%pic_fnl%particle_cartesian_grid_index_dev(field_fnl=self%field_fnl, field=self%adam%field, &
                                                        grid=self%adam%grid, q_pic_gpu=self%pic_fnl%q_pic_gpu)
    if (cc%blocks) then
-      call cc%prepare_blocks(maps=self%adam%maps)
-      call cc%deposit_matched_charge_blocks(field_fnl=self%field_fnl, maps=self%adam%maps, pic_fnl=self%pic_fnl, &
+      call cc%prepare_blocks(maps=self%adam%maps, tree=self%adam%tree, grid=self%adam%grid)
+      call cc%deposit_matched_charge_blocks(field_fnl=self%field_fnl, maps=self%adam%maps, &
+                                            tree=self%adam%tree, grid=self%adam%grid, pic_fnl=self%pic_fnl, &
                                             q=self%q_gpu, nv=self%nv)
    elseif (cc%solver == CONSERVING_SOLVER_MODIFIED) then
       call cc%deposit_modified_charge(pic_fnl=self%pic_fnl, field_fnl=self%field_fnl, field=self%adam%field, &
@@ -5590,8 +5594,9 @@ contains
    call cc%build_centered_trajectory(q_pic=self%pic_fnl%q_pic_gpu, dt=self%time%dt)
    if (cc%blocks) then
       ! issue #112, M3 F3: the matched current on the blocks of this rank
-      call cc%prepare_blocks(maps=self%adam%maps)
-      call cc%deposit_matched_current_blocks(field_fnl=self%field_fnl, maps=self%adam%maps, q=self%q_gpu, &
+      call cc%prepare_blocks(maps=self%adam%maps, tree=self%adam%tree, grid=self%adam%grid)
+      call cc%deposit_matched_current_blocks(field_fnl=self%field_fnl, maps=self%adam%maps, &
+                                             tree=self%adam%tree, grid=self%adam%grid, q=self%q_gpu, &
                                              var_jx=self%physics%var_jx, q_ref=cc%q_ref_gpu, q_to=cc%q_next_gpu, &
                                              owner=self%pic_fnl%neighbour_list_gpu, p_first=1_I4P,              &
                                              p_last=cc%particle_number, dt=self%time%dt, stage=1_I4P)

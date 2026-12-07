@@ -95,6 +95,12 @@ integer(I4P), parameter :: ERR_BLOCK    = 9_I4P !< Per-block path: trajectory bo
 
 ! per-block path (issue #112, M3 F3)
 integer(I4P), parameter :: MAX_PASS_WIDTH = 3_I4P   !< Ghost cells a filter pass reads on either side (matched_factors).
+! the variables the exchanges of the filter passes move (issue #112 B1): their own ghost maps, built for that many variables
+integer(I4P), parameter :: PASS_SET_J   = 1_I4P     !< The current J (3 variables, P and Q).
+integer(I4P), parameter :: PASS_SET_RHO = 2_I4P     !< The charge rho (1 variable, P).
+integer(I4P), parameter :: PASS_SET_GQ  = 3_I4P     !< The gathered E, B (6 variables, P^T).
+integer(I4P), parameter :: PASS_SETS    = 3_I4P     !< Pass sets.
+integer(I4P), parameter :: PASS_SET_NV(PASS_SETS) = [3_I4P, 1_I4P, 6_I4P] !< Variables of each pass set.
 integer(I4P), parameter :: CLOSE_FACES    = 1_I4P   !< Pass closure: face fluxes (Q), even mirror of the faces or zero.
 integer(I4P), parameter :: CLOSE_EVEN     = 2_I4P   !< Pass closure: centers (Q), even mirror or zero.
 integer(I4P), parameter :: CLOSE_ODD      = 3_I4P   !< Pass closure: centers (P, P^T), odd mirror or zero.
@@ -179,10 +185,11 @@ type :: prism_fnl_pic_conserving_object
    logical      :: vbox_empty = .true.   !< No rank holds particles: a boxed reduce_virtual has nothing to sum.
    type(conserving_layout) :: layout     !< The device arrays outside the block slots (issue #130).
    logical      :: blocks = .false.      !< Matched current, charge and gather on the blocks of the rank (#112 M3 F3).
-   type(maps_object)     :: pmaps(3,MAX_PASS_WIDTH)     !< Per-block path: ghost maps of the face ghosts (axis, width).
-   type(maps_fnl_object) :: pmaps_fnl(3,MAX_PASS_WIDTH) !< Device copies of pmaps.
+   type(maps_object)     :: pmaps(3,MAX_PASS_WIDTH,PASS_SETS)     !< Per-block path: ghost maps of the face ghosts
+                                                                   !< (axis, width, pass set).
+   type(maps_fnl_object) :: pmaps_fnl(3,MAX_PASS_WIDTH,PASS_SETS) !< Device copies of pmaps.
    integer(I4P)          :: gdepth = 0_I4P               !< Per-block path: ghost depth the gather reads (0: every ghost).
-   type(maps_object)     :: gmaps                        !< Per-block path: ghost maps restricted to gdepth (the gather).
+   type(maps_object)     :: gmaps                        !< Per-block path: the ghosts of gq the gather reads (6 variables).
    type(maps_fnl_object) :: gmaps_fnl                    !< Device copy of gmaps.
    ! issue #112 A1: the active blocks of the per-block path, those within reach of a particle: the filter passes, their
    ! exchanges and the gather maps run on them only (update_active_blocks, once per step; every block until then)
@@ -268,6 +275,7 @@ type :: prism_fnl_pic_conserving_object
       procedure, pass(self) :: set_particle_box            !< Global box of the virtual cells the particles reach.
       procedure, pass(self) :: prepare_blocks              !< Per-block path: the restricted ghost maps of the passes.
       procedure, pass(self) :: update_active_blocks        !< Per-block path: the blocks within reach of a particle.
+      procedure, pass(self), private :: build_pass_set     !< Per-block path: the restricted ghost maps of a pass set.
       procedure, pass(self) :: active_reach                !< Per-block path: cells a particle's current and gather reach.
       procedure, pass(self) :: deposit_matched_current_blocks !< Per-block path: matched current, folded and filtered.
       procedure, pass(self) :: combine_block_current       !< Per-block path: the stage current.
@@ -336,7 +344,7 @@ contains
    integer(I4P)                         :: fields !< Block fields.
 
    fields = 0_I4P
-   if (self%coherent)        fields = fields + merge(self%nv, 6_I4P, self%blocks)
+   if (self%coherent)        fields = fields + 6_I4P
    if (self%external_gather) fields = fields + self%nv
    endfunction slot_fields
 
@@ -471,7 +479,7 @@ contains
    subroutine destroy(self)
    !< Free device data owned by this object.
    class(prism_fnl_pic_conserving_object), intent(inout) :: self !< Conserving current object.
-   integer(I4P)                                          :: a, w !< Counters.
+   integer(I4P)                                          :: a, w, k !< Counters.
 
    call free_r1(self%p_gpu)
    call free_r1(self%qw_gpu)
@@ -512,10 +520,12 @@ contains
    call free_r6(self%jh_gpu)
    call free_r4(self%wb_gpu)
    call free_r5(self%jhs_gpu)
-   do w=1, MAX_PASS_WIDTH
-      do a=1, 3
-         call self%pmaps_fnl(a,w)%destroy
-         self%pmaps(a,w)%parent_build = -1_I4P
+   do k=1, PASS_SETS
+      do w=1, MAX_PASS_WIDTH
+         do a=1, 3
+            call self%pmaps_fnl(a,w,k)%destroy
+            self%pmaps(a,w,k)%parent_build = -1_I4P
+         enddo
       enddo
    enddo
    call self%gmaps_fnl%destroy
@@ -893,9 +903,8 @@ contains
       enddo
       call dev_assign_to_device(src=reshape(self%fw, [63]), dst=self%fw_gpu)
    endif
-   ! the per-block path exchanges the ghosts of gq: the shape of q (issue #112, M3 F3d)
-   call dev_alloc(fptr_dev=self%gq_gpu, ubounds=[self%bnb,self%bni+self%ngc,self%bnj+self%ngc,self%bnk+self%ngc,    &
-                                                 merge(self%nv, 6_I4P, self%layout%blocks)],                           &
+   ! the per-block path exchanges the ghosts of gq through ghost maps of 6 variables (issue #112 B1)
+   call dev_alloc(fptr_dev=self%gq_gpu, ubounds=[self%bnb,self%bni+self%ngc,self%bnj+self%ngc,self%bnk+self%ngc,6], &
                   lbounds=[1,1-self%ngc,1-self%ngc,1-self%ngc,1], init_value=0._R8P, ierr=ierr)
    if (ierr /= 0_I4P) call mpih%error_stop(msg=': failed to allocate gq_gpu in prism_fnl_pic_conserving_object')
    if (self%particle_capacity > 0_I4P .and. self%layout%dual) then
@@ -3261,20 +3270,22 @@ contains
    endsubroutine transposed_filter_axis
 
    ! per-block path (issue #112, M3 F3)
-   subroutine prepare_blocks(self, maps)
+   subroutine prepare_blocks(self, maps, tree, grid)
    !< Build the ghost maps of the filter passes of the per-block path: for every axis and pass width w, the realm's ghost
    !< maps restricted to the face ghosts of that axis within w cells of the block (transverse interior only: a pass is
    !< one-dimensional), and the active list the passes run on. Only the ghosts of the active blocks are kept (issue #112
    !< A1, update_active_blocks; every block before the first active set). Rebuilt after every change of the realm's ghost
    !< maps, of the local blocks or of the active set. Collective: every rank takes the same decision (the maps build, the
-   !< geometry and the active lattice are the same on all of them).
+   !< geometry and the active lattice are the same on all of them). Each pass set (the current, the charge, the gathered
+   !< field) has its own maps, restricted from ghost maps built for its variables alone (issue #112 B1): an exchange
+   !< moves 3, 1 or 6 variables, not every variable of q.
    class(prism_fnl_pic_conserving_object), intent(inout) :: self !< Conserving current object.
    type(maps_object),                      intent(in)    :: maps !< The realm's ghost maps.
-   logical, allocatable                                  :: keep(:,:,:,:)
+   type(tree_object),                      intent(in)    :: tree !< The realm's tree (the ghost maps of the pass sets).
+   type(grid_object),                      intent(in)    :: grid !< The realm's grid.
    logical, allocatable                                  :: active(:)
    integer(I4P), allocatable                             :: act(:)
-   logical                                               :: need(MAX_PASS_WIDTH)
-   integer(I4P)                                          :: a, b, w, k, f, ni, nj, nk, ngc, nbl
+   integer(I4P)                                          :: b, k, ni, nj, nk, ngc, nbl
 
    if (.not.self%blocks) return
    ni = self%bni ; nj = self%bnj ; nk = self%bnk ; ngc = self%ngc ; nbl = self%bblocks
@@ -3303,8 +3314,49 @@ contains
                               ' local blocks active ('//trim(str(count(self%lat_active),.true.))//' of '//      &
                               trim(str(size(self%lat_active),.true.))//' in the domain, reach '//              &
                               trim(str(self%active_reach(),.true.))//' cells)')
+   do k=1, PASS_SETS
+      if (k == PASS_SET_GQ .and. .not.self%coherent) cycle
+      call self%build_pass_set(maps=maps, tree=tree, grid=grid, set=k, active=active)
+   enddo
+   self%act_build = maps%ghost_maps_build
+   self%act_stale = .false.
+   endsubroutine prepare_blocks
+
+   subroutine build_pass_set(self, maps, tree, grid, set, active)
+   !< The restricted ghost maps of one pass set (issue #112 B1): ghost maps of the realm's blocks built for the set's
+   !< variables alone (PASS_SET_NV, a local maps object freed on return), restricted for every axis and width the set's
+   !< passes read to the face ghosts of the active blocks (and, for the gathered field, to the ghosts the gather reads).
+   !< Collective.
+   class(prism_fnl_pic_conserving_object), intent(inout) :: self      !< Conserving current object.
+   type(maps_object),                      intent(in)    :: maps      !< The realm's ghost maps (seam settings).
+   type(tree_object),                      intent(in)    :: tree      !< The realm's tree.
+   type(grid_object),                      intent(in)    :: grid      !< The realm's grid.
+   integer(I4P),                           intent(in)    :: set       !< Pass set.
+   logical,                                intent(in)    :: active(1:) !< Active local blocks.
+   type(maps_object)                                     :: sub       !< Ghost maps of the set's variables.
+   logical, allocatable                                  :: keep(:,:,:,:)
+   logical                                               :: need(MAX_PASS_WIDTH)
+   integer(I4P)                                          :: a, b, w, k, f, p, ni, nj, nk, ngc, nbl
+
+   ni = self%bni ; nj = self%bnj ; nk = self%bnk ; ngc = self%ngc ; nbl = self%bblocks
+   ! the arrays of maps_object%initialize the ghost maps need, not its block-migration maps (make_comm_local_maps reads
+   ! node%myrank_new, which a restart does not restore: the heap was corrupted on the first step after a restart)
+   p = mpih%procs_number
+   allocate(sub%comm_map_n_send_ghost(0:p-1), sub%comm_map_n_recv_ghost(0:p-1))
+   allocate(sub%comm_map_send_ptr_ghost(0:p), sub%comm_map_recv_ptr_ghost(0:p))
+   sub%comm_map_n_send_ghost = 0_I4P ; sub%comm_map_n_recv_ghost = 0_I4P
+   sub%comm_map_send_ptr_ghost = 0_I4P ; sub%comm_map_recv_ptr_ghost = 0_I4P
+   sub%refine_ratio     = maps%refine_ratio
+   sub%seam_ghost_fill  = maps%seam_ghost_fill
+   sub%seam_restriction = maps%seam_restriction
+   sub%seam_density_var = 0_I4P ! no density among the set's variables (and no 2:1 face on this path)
+   call sub%make_comm_local_maps_ghost(tree=tree, grid=grid, nv=PASS_SET_NV(set))
+   ! the widths the set's passes read: P and Q (current), P (charge), P^T (gathered field)
    need = .false.
    do k=1, 3
+      if (set == PASS_SET_J   .and. k == 3_I4P) cycle
+      if (set == PASS_SET_RHO .and. k /= 1_I4P) cycle
+      if (set == PASS_SET_GQ  .and. k /= 3_I4P) cycle
       do f=1, self%fnf(k)
          need(self%pass_width(kernel=k, f=f)) = .true.
       enddo
@@ -3324,26 +3376,25 @@ contains
          do b=1, nbl
             if (.not.active(b)) keep(b,:,:,:) = .false.
          enddo
-         call self%pmaps(a,w)%make_restricted_ghost_maps(parent=maps, ngc=ngc, keep=keep)
-         call self%pmaps_fnl(a,w)%copy_cpu_gpu(maps=self%pmaps(a,w))
+         call self%pmaps(a,w,set)%make_restricted_ghost_maps(parent=sub, ngc=ngc, keep=keep)
+         call self%pmaps_fnl(a,w,set)%copy_cpu_gpu(maps=self%pmaps(a,w,set))
          deallocate(keep)
       enddo
    enddo
-   if (self%coherent .and. self%gdepth > 0_I4P) then
-      w = self%gdepth
+   ! the ghosts of gq the gather reads: gdepth deep (faces, edges and corners), every ghost when gdepth = 0
+   if (set == PASS_SET_GQ) then
+      w = self%gdepth ; if (w == 0_I4P) w = ngc
       allocate(keep(1:max(1_I4P,nbl), 1-ngc:ni+ngc, 1-ngc:nj+ngc, 1-ngc:nk+ngc), source=.false.)
       keep(1:nbl,1-w:ni+w,1-w:nj+w,1-w:nk+w) = .true.
       keep(1:nbl,1:ni,1:nj,1:nk) = .false.
       do b=1, nbl
          if (.not.active(b)) keep(b,:,:,:) = .false.
       enddo
-      call self%gmaps%make_restricted_ghost_maps(parent=maps, ngc=ngc, keep=keep)
+      call self%gmaps%make_restricted_ghost_maps(parent=sub, ngc=ngc, keep=keep)
       call self%gmaps_fnl%copy_cpu_gpu(maps=self%gmaps)
       deallocate(keep)
    endif
-   self%act_build = maps%ghost_maps_build
-   self%act_stale = .false.
-   endsubroutine prepare_blocks
+   endsubroutine build_pass_set
 
    subroutine update_active_blocks(self, pic_fnl, np)
    !< The active set of the per-block path (issue #112 A1): the blocks within active_reach cells of a block that holds a
@@ -3472,18 +3523,21 @@ contains
    w = max(1_I4P, -self%ffirst(f,kernel), self%ffirst(f,kernel) + self%fntaps(f,kernel) - 1_I4P)
    endfunction pass_width
 
-   subroutine block_exchange(self, field_fnl, q, axis, w)
-   !< Refresh the face ghosts of one axis, w cells deep, of every variable of q (the restricted maps of prepare_blocks).
+   subroutine block_exchange(self, field_fnl, q, axis, w, set)
+   !< Refresh the face ghosts of one axis, w cells deep, of the variables of a pass set (the restricted maps of
+   !< prepare_blocks): q holds those variables alone (a contiguous section of the field, 3, 1 or 6 variables).
    class(prism_fnl_pic_conserving_object), intent(inout) :: self      !< Conserving current object.
    type(field_fnl_object),                 intent(inout) :: field_fnl !< Device field helper.
-   real(R8P),                              intent(inout) :: q(1:,1-self%ngc:,1-self%ngc:,1-self%ngc:,1:) !< Field.
+   real(R8P),                              intent(inout) :: q(1:,1-self%ngc:,1-self%ngc:,1-self%ngc:,1:) !< The set's
+                                                                                                         !< variables.
    integer(I4P),                           intent(in)    :: axis      !< Axis.
    integer(I4P),                           intent(in)    :: w         !< Width.
+   integer(I4P),                           intent(in)    :: set       !< Pass set.
 
-   call field_fnl%update_ghost_local_gpu_maps(maps=self%pmaps_fnl(axis,w), q_gpu=q)
-   call field_fnl%update_ghost_mpi_gpu_maps(maps=self%pmaps_fnl(axis,w),                                   &
-                                            comm_map_send_ptr_ghost=self%pmaps(axis,w)%comm_map_send_ptr_ghost, &
-                                            comm_map_recv_ptr_ghost=self%pmaps(axis,w)%comm_map_recv_ptr_ghost, &
+   call field_fnl%update_ghost_local_gpu_maps(maps=self%pmaps_fnl(axis,w,set), q_gpu=q)
+   call field_fnl%update_ghost_mpi_gpu_maps(maps=self%pmaps_fnl(axis,w,set),                                   &
+                                            comm_map_send_ptr_ghost=self%pmaps(axis,w,set)%comm_map_send_ptr_ghost, &
+                                            comm_map_recv_ptr_ghost=self%pmaps(axis,w,set)%comm_map_recv_ptr_ghost, &
                                             q_gpu=q)
    endsubroutine block_exchange
 
@@ -3663,7 +3717,7 @@ contains
          w = 0_I4P
          if (f <= self%fnf(2)) w = max(w, self%pass_width(kernel=2_I4P, f=f))
          if (f <= self%fnf(1)) w = max(w, self%pass_width(kernel=1_I4P, f=f))
-         call self%block_exchange(field_fnl=field_fnl, q=q, axis=a, w=w)
+         call self%block_exchange(field_fnl=field_fnl, q=q(:,:,:,:,var_jx:var_jx+2), axis=a, w=w, set=PASS_SET_J)
          if (f <= self%fnf(2)) then
             closure = CLOSE_EVEN ; if (faces) closure = CLOSE_FACES
             call self%block_pass(q=q, nc=1_I4P, v1=var_jx+a-1_I4P, v2=0_I4P, axis=a, kernel=2_I4P, f=f, &
@@ -3741,8 +3795,8 @@ contains
    enddo
    endsubroutine zero_block_variables
 
-   subroutine deposit_matched_current_blocks(self, field_fnl, maps, q, var_jx, q_ref, q_to, owner, p_first, p_last, dt, &
-                                             stage)
+   subroutine deposit_matched_current_blocks(self, field_fnl, maps, tree, grid, q, var_jx, q_ref, q_to, owner, p_first, &
+                                             p_last, dt, stage)
    !< Matched current (totorica, even esirkepov_Q<N>) of the trajectories q_ref -> q_to on the blocks of this rank (issue
    !< #112, M3 F3): each particle deposits its Esirkepov current F_d^E (the per-particle prefix sum of
    !< deposit_matched_current_box) in q(J) of the block that holds it (owner, the particle-cell map), ghosts included, in
@@ -3754,6 +3808,8 @@ contains
    class(prism_fnl_pic_conserving_object), intent(inout) :: self              !< Conserving current object.
    type(field_fnl_object),                 intent(inout) :: field_fnl         !< Device field helper.
    type(maps_object),                      intent(in)    :: maps              !< The realm's ghost maps.
+   type(tree_object),                      intent(in)    :: tree              !< The realm's tree.
+   type(grid_object),                      intent(in)    :: grid              !< The realm's grid.
    real(R8P),                              intent(inout) :: q(1:,1-self%ngc:,1-self%ngc:,1-self%ngc:,1:) !< Field.
    integer(I4P),                           intent(in)    :: var_jx            !< Jx slot in q.
    real(R8P),                              intent(in)    :: q_ref(1:,1:)      !< Trajectory start [np,8].
@@ -3772,7 +3828,7 @@ contains
    logical                                               :: al1, al2, al3, ah1, ah2, ah3
 
    vj = var_jx
-   call self%prepare_blocks(maps=maps)
+   call self%prepare_blocks(maps=maps, tree=tree, grid=grid)
    call self%zero_block_variables(q=q, v_first=vj, v_last=vj+2_I4P)
    absorbing = self%absorbing
    if (absorbing) call self%zero_slots(stage=stage)
@@ -4143,7 +4199,7 @@ contains
    enddo
    endsubroutine store_block_current
 
-   subroutine deposit_matched_charge_blocks(self, field_fnl, maps, pic_fnl, q, nv)
+   subroutine deposit_matched_charge_blocks(self, field_fnl, maps, tree, grid, pic_fnl, q, nv)
    !< Matched charge rho = P S rho^P on the blocks of this rank (issue #112, M3 F3c): each particle deposits its base shape
    !< in q(rho) of the block that holds it (the particle-cell map, current), ghosts included; the ghosts are folded onto
    !< their owners (periodic images included), P runs along every axis as the passes of matched_factors (odd mirror across
@@ -4152,6 +4208,8 @@ contains
    class(prism_fnl_pic_conserving_object), intent(inout) :: self      !< Conserving current object.
    type(field_fnl_object),                 intent(inout) :: field_fnl !< Device field helper.
    type(maps_object),                      intent(in)    :: maps      !< The realm's ghost maps.
+   type(tree_object),                      intent(in)    :: tree      !< The realm's tree.
+   type(grid_object),                      intent(in)    :: grid      !< The realm's grid.
    type(prism_fnl_pic_object),             intent(inout) :: pic_fnl   !< Device PIC helper.
    real(R8P),                              intent(inout) :: q(1:,1-self%ngc:,1-self%ngc:,1-self%ngc:,1:) !< Field.
    integer(I4P),                           intent(in)    :: nv        !< Charge density slot.
@@ -4161,7 +4219,7 @@ contains
    integer(I4P)                                          :: ierr, np, a, f, rad, radius, shp, ngc
 
    np = self%particle_number ; ngc = self%ngc
-   call self%prepare_blocks(maps=maps)
+   call self%prepare_blocks(maps=maps, tree=tree, grid=grid)
    call self%zero_block_variables(q=q, v_first=nv, v_last=nv)
    e1 = self%vemin(1) ; e2 = self%vemin(2) ; e3 = self%vemin(3)
    d1 = self%vdx(1)   ; d2 = self%vdx(2)   ; d3 = self%vdx(3)
@@ -4180,7 +4238,8 @@ contains
    call self%block_fold(field_fnl=field_fnl, maps=maps, q=q, v_first=nv, v_last=nv)
    do a=1, 3
       do f=1, self%fnf(1)
-         call self%block_exchange(field_fnl=field_fnl, q=q, axis=a, w=self%pass_width(kernel=1_I4P, f=f))
+         call self%block_exchange(field_fnl=field_fnl, q=q(:,:,:,:,nv:nv), axis=a, w=self%pass_width(kernel=1_I4P, f=f), &
+                                  set=PASS_SET_RHO)
          call self%block_pass(q=q, nc=1_I4P, v1=nv, v2=0_I4P, axis=a, kernel=1_I4P, f=f, closure=CLOSE_ODD, face0=.false.)
       enddo
    enddo
@@ -4308,7 +4367,8 @@ contains
    integer(I4P)                                          :: b, i, j, k, c, vl, ni, nj, nk, ngc, nbl, nx, ny, nz
    logical                                               :: px, py, pz, out, shallow_
 
-   shallow_ = .false. ; if (present(shallow)) shallow_ = shallow .and. self%gdepth > 0_I4P
+   ! shallow: the gathered field gq (6 variables) through gmaps (its ghosts the gather reads, every ghost when gdepth = 0)
+   shallow_ = .false. ; if (present(shallow)) shallow_ = shallow
    if (shallow_) then
       call field_fnl%update_ghost_local_gpu_maps(maps=self%gmaps_fnl, q_gpu=q)
       call field_fnl%update_ghost_mpi_gpu_maps(maps=self%gmaps_fnl, comm_map_send_ptr_ghost=self%gmaps%comm_map_send_ptr_ghost, &
@@ -4342,7 +4402,8 @@ contains
    enddo
    endsubroutine store_block_ghosts
 
-   subroutine coherent_field_weighting_blocks(self, field_fnl, maps, pic_fnl, field, grid, pic_fields_gpu, q, q_pic_gpu, nv)
+   subroutine coherent_field_weighting_blocks(self, field_fnl, maps, tree, pic_fnl, field, grid, pic_fields_gpu, q, &
+                                              q_pic_gpu, nv)
    !< Coherent matched gather on the blocks of this rank (issue #112, M3 F3d): E, B of the block interiors copied into gq,
    !< P^T along every axis as the passes of matched_factors (odd mirror across an absorbing face, zero across the other
    !< physical faces), the ghosts of gq written as coherent_field_weighting writes them (exchanged, physical ghosts 0), then
@@ -4350,6 +4411,7 @@ contains
    class(prism_fnl_pic_conserving_object), intent(inout) :: self              !< Conserving current object.
    type(field_fnl_object),                 intent(inout) :: field_fnl         !< Device field helper.
    type(maps_object),                      intent(in)    :: maps              !< The realm's ghost maps.
+   type(tree_object),                      intent(in)    :: tree              !< The realm's tree.
    type(prism_fnl_pic_object),             intent(inout) :: pic_fnl           !< Device PIC helper.
    type(field_object),                     intent(in)    :: field             !< Host field.
    type(grid_object),                      intent(in)    :: grid              !< Grid.
@@ -4363,7 +4425,7 @@ contains
 
    if (.not.self%coherent) call mpih%error_stop(msg=': coherent gather kernels not initialized in conserving_fnl')
    ni = self%bni ; nj = self%bnj ; nk = self%bnk ; nbl = self%bblocks
-   call self%prepare_blocks(maps=maps)
+   call self%prepare_blocks(maps=maps, tree=tree, grid=grid)
    gq => self%gq_gpu
    !$acc parallel loop independent gang vector collapse(5) DEVICEVAR(q,gq)
    !$omp OMPLOOP collapse(5) DEVICEPTR(q,gq)
@@ -4380,7 +4442,8 @@ contains
    enddo
    do a=1, 3
       do f=1, self%fnf(3)
-         call self%block_exchange(field_fnl=field_fnl, q=self%gq_gpu, axis=a, w=self%pass_width(kernel=3_I4P, f=f))
+         call self%block_exchange(field_fnl=field_fnl, q=self%gq_gpu, axis=a, w=self%pass_width(kernel=3_I4P, f=f), &
+                                  set=PASS_SET_GQ)
          call self%block_pass(q=self%gq_gpu, nc=6_I4P, v1=1_I4P, v2=0_I4P, axis=a, kernel=3_I4P, f=f, closure=CLOSE_ODD, &
                               face0=.false.)
       enddo
