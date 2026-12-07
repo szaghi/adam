@@ -3830,7 +3830,8 @@ contains
    integer(I4P)                         :: cr(3), ct(3), lo(3), hi(3), rr(3), nn(3), last(3), blo(3), bhi(3)
    logical                              :: per(3), lowo(3), higho(3)
 
-   !$acc parallel loop gang DEVICEVAR(q_ref,q_to,owner,qf,hb,off) &
+   !$acc parallel loop gang vector DEVICEVAR(q_ref,q_to,owner,qf,hb,off) &
+   !$acc& private(value,w0,dw,ci,cj,ck,ii,jj,kk,wi,wj,wk,kind,t1,t2,l1,l2,l3,vv,bb) &
    !$acc& firstprivate(ni,nj,nk,bni,bnj,bnk,ngc,vj,rad,radius,shp,sigma,cutoff_limit,e1,e2,e3,d1,d2,d3,s1,s2,s3,px,py,pz,dt) &
    !$acc& firstprivate(al1,al2,al3,ah1,ah2,ah3,absorbing,stage) &
    !$acc& private(nn,per,wref,wto,xc,g,dxyz,xr,xt,emin,cr,ct,lo,hi,rr,last,perr,charge_density,lowo,higho,blk,blo,bhi) &
@@ -3931,7 +3932,7 @@ contains
             a = 1_I4P + merge(1_I4P, 0_I4P, d == 1_I4P)
             b = 3_I4P - merge(1_I4P, 0_I4P, d == 3_I4P)
             nli = max(0_I4P, last(d) - 1_I4P) ; nlj = rr(a) ; nlk = rr(b)
-            !$acc loop vector collapse(3) private(value,w0,dw,ci,cj,ck,ii,jj,kk,wi,wj,wk,kind,t1,t2,l1,l2,l3,vv,bb)
+            !$acc loop seq
             do lk=1, nlk
             do lj=1, nlj
             do li=1, nli
@@ -4206,7 +4207,8 @@ contains
    px = per(1) ; py = per(2) ; pz = per(3)
    al1 = absorbing(1) ; ah1 = absorbing(2) ; al2 = absorbing(3) ; ah2 = absorbing(4)
    al3 = absorbing(5) ; ah3 = absorbing(6)
-   !$acc parallel loop gang DEVICEVAR(qf,off,q_pic,owner) &
+   !$acc parallel loop gang vector DEVICEVAR(qf,off,q_pic,owner) &
+   !$acc& private(value,ii,jj,kk,wi,wj,wk,bb,l1,l2,l3) &
    !$acc& firstprivate(ngc,np,nv,ni,nj,nk,bni,bnj,bnk,rad,radius,shp,sigma,cutoff_limit,e1,e2,e3,d1,d2,d3,px,py,pz) &
    !$acc& firstprivate(al1,al2,al3,ah1,ah2,ah3) &
    !$acc& private(w,xc,dxyz,x,emin,ic,lo,rr,nn,o,blo,bhi,lowo,higho,per_,perr,charge_density) &
@@ -4266,7 +4268,7 @@ contains
          ierr = max(ierr, perr)
       else
          charge_density = q_pic(part,7) / (d1*d2*d3)
-         !$acc loop vector collapse(3) private(value,ii,jj,kk,wi,wj,wk,bb,l1,l2,l3)
+         !$acc loop seq
          do lk=1, rr(3)
          do lj=1, rr(2)
          do li=1, rr(1)
