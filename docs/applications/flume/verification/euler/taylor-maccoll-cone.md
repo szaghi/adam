@@ -2,7 +2,7 @@
 
 | ID | Group | Milestone | Type | Backends | Figure | Regression |
 |---|---|---|---|---|---|---|
-| TM | Euler | [#170](https://github.com/szaghi/adam/issues/170) 4.2, 4.3 | E (exact solution) | CPU (FNL: below) | yes | — |
+| TM | Euler | [#170](https://github.com/szaghi/adam/issues/170) 4.2, 4.3 | E (exact solution) | CPU, FNL | yes | — |
 
 ## Case and scope
 
@@ -49,8 +49,38 @@ Fig. 257 condition, sagitta $10^{-3}$ (WSL CPU):
 | 1 | 1/64 | 41.349° | 0.694° | 2.0661 | 0.58 % | 0.25 % |
 | 2 | 1/128 | 40.896° | 0.241° | 2.0682 | 0.37 % | 0.093 % |
 
-The level × sagitta matrix and the fig. 259 condition (levels 1–3, medooza) are in the night log of #170 and go
-here with their run.
+**The level × sagitta matrix** (fig. 257 condition; FNL on 4 A30, medooza job 1371908; the CPU runs at sagitta
+$10^{-3}$, levels 1 and 2, give the same values to every printed digit):
+
+| Sagitta | Level | $dx$ | Shock | error | Surface $p/p_\infty$ | mean error | field L1 |
+|---|---|---|---|---|---|---|---|
+| 4e-3 | 1 | 1/64 | 41.344° | 0.6890° | 2.0615 | 0.638 % | 0.219 % |
+| 4e-3 | 2 | 1/128 | 40.856° | 0.2013° | 2.0640 | 0.509 % | 0.106 % |
+| 4e-3 | 3 | 1/256 | 40.623° | 0.0313° | 2.0669 | 0.401 % | 0.084 % |
+| 1e-3 | 1 | 1/64 | 41.349° | 0.6939° | 2.0661 | 0.582 % | 0.248 % |
+| 1e-3 | 2 | 1/128 | 40.896° | 0.2414° | 2.0682 | 0.369 % | 0.093 % |
+| 1e-3 | 3 | 1/256 | 40.657° | 0.0026° | 2.0708 | 0.234 % | 0.046 % |
+| 2.5e-4 | 1 | 1/64 | 41.345° | 0.6904° | 2.0670 | 0.585 % | 0.271 % |
+| 2.5e-4 | 2 | 1/128 | 40.902° | 0.2476° | 2.0691 | 0.344 % | 0.082 % |
+| 2.5e-4 | 3 | 1/256 | 40.671° | 0.0158° | 2.0718 | 0.199 % | 0.041 % |
+
+At the finest level the surface error falls with the facets (0.40 %, 0.23 %, 0.20 %); with the coarsest facets it falls
+slowly with $dx$ (0.64 %, 0.51 %, 0.40 %): the facet floor, so the geometry error and the grid error are separated.
+The shock angle is within 0.03° from level 3 on.
+The CPU matrix (32 ranks, medooza job 1371852; the 3.1 tree's executable and the unsplit cone, the same surface
+triangulated without the rings) agrees with it within 0.0013° in the shock angle and $10^{-5}$ in the surface pressure
+at every point; finest point 40.6718°, 0.198 %.
+
+**The fig. 259 condition** (12.5°, Mach 1.84, sagitta $2.5\times10^{-4}$, FNL job 1371909):
+
+| Level | $dx$ | Shock | error | Surface $p/p_\infty$ | mean error |
+|---|---|---|---|---|---|
+| 1 | 1/64 | 36.510° | 1.4285° | 1.3755 | 0.762 % |
+| 2 | 1/128 | 35.762° | 0.6803° | 1.3700 | 0.222 % |
+| 3 | 1/256 | 35.438° | 0.3568° | 1.3705 | 0.107 % |
+
+The shock error halves with each level (first order): 0.36° at level 3, within the 0.5° gate. The wall loads at the
+finest level of each condition: $C_D$ within 0.38 % (fig. 257) and 0.32 % (fig. 259) of Taylor–Maccoll.
 
 ## Wall loads (4.3)
 

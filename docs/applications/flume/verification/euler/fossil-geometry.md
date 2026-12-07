@@ -185,6 +185,13 @@ step 120 (102 400 cells, every field).
 **The device queries** (`[solids] fossil_device`, [numerics](../../numerics#immersed-boundary-euler)): bitwise with the
 host queries when the host code is built without FMA; the timing table is in the numerics page.
 
+**Unchanged elsewhere** (medooza, 2026-12-06): the FOSSIL wiring (the 3.1 tree) against its base `58eb73a4`, every
+regression case run by both executables and compared bit for bit (`src/tests/regression-ab.sh`): CPU 95 bitwise; FNL
+(A30) FLUME 69 and PRISM 23 bitwise. The cases left: the two FOSSIL cases (the base cannot run them), the PIC cases
+(the base stops at np 2 on the CPU, bitwise at np 1; on the FNL they differ between two runs of the base itself), and
+`rmf-weno` (a CPU-only case). The regression suite of the 4.3 tree against the goldens: FLUME 71/71 and PRISM 18/18 on
+the CPU, FLUME 71/71 and PRISM 18/18 on the FNL (A30).
+
 ## Reproduce
 
 ```bash
