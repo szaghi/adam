@@ -198,6 +198,14 @@ export default withMermaid({
                 { text: 'Boundary Conditions', link: '/applications/flume/boundary-conditions' },
                 { text: 'Input Reference',     link: '/applications/flume/input' },
                 { text: 'Performance',         link: '/applications/flume/performance' },
+                {
+                  text: 'Album of Fluid Motion',
+                  collapsed: true,
+                  items: [
+                    { text: 'Overview and shadowgraphs', link: '/applications/flume/album/' },
+                    { text: 'Fig. 241: shock diffraction by a wedge', link: '/applications/flume/album/fig-241' },
+                  ],
+                },
                   {
                     text: 'Verification',
                     collapsed: true,
@@ -213,6 +221,7 @@ export default withMermaid({
                           { text: 'Shock over a cylinder', link: '/applications/flume/verification/euler/shock-cylinder' },
                           { text: 'FOSSIL geometry of the immersed solids', link: '/applications/flume/verification/euler/fossil-geometry' },
                           { text: 'Oblique shock on a FOSSIL wedge', link: '/applications/flume/verification/euler/oblique-shock-wedge' },
+                          { text: 'Taylor–Maccoll cone on a FOSSIL STL', link: '/applications/flume/verification/euler/taylor-maccoll-cone' },
                           { text: 'Conservation across AMR seams', link: '/applications/flume/verification/euler/amr-conservation' },
                           { text: 'Restart round trip and output channels', link: '/applications/flume/verification/euler/restart' },
                           { text: 'Forest seams: the inter-realm contract', link: '/applications/flume/verification/euler/multi-realm' },
