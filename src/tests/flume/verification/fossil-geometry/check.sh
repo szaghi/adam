@@ -29,8 +29,12 @@
 #           mirror-symmetric within 1e-10 and positive; the analytic circle's difference is reported (normals, D3).
 #   sphere  (G2) the same in 3-D (32^3, to t = 0.15, 2 ranks) with an icosphere of 1280, 5120, 20480 facets against
 #           81920, mirror symmetry about y and z.
+#   loads   (4.3) the wall loads of a closed FOSSIL body in a gas at rest (fossil_loads_oracle.py): the regression cases
+#           shock-sphere-stl (icosphere STL) and shock-cylinder-curve (256-gon curve) with every state at rest (rho 1.4,
+#           p 1), `loads = .true.`, two steps saved: every sample found, its pressure p_inf to 1e-12, and the total
+#           force |F| <= 1e-10 p_inf A (the facet areas times their normals close).
 #
-# Usage: ./check.sh [--build] [--legs LIST]   LIST: bodies, load, phi, normals, marker, circle, sphere or all
+# Usage: ./check.sh [--build] [--legs LIST]   LIST: bodies, load, phi, normals, marker, circle, sphere, loads or all
 #                                             (default: bodies load phi normals marker; the flow legs take minutes)
 set -euo pipefail
 
@@ -43,7 +47,7 @@ EXE="${FLUME_EXE:-$REPO_ROOT/exe/adam_flume_cpu}"
 NP=2
 BUILD=0
 source "$VERIF_DIR/legs.sh"
-legs_declare "bodies load phi normals marker circle sphere" "bodies load phi normals marker"
+legs_declare "bodies load phi normals marker circle sphere loads" "bodies load phi normals marker"
 
 while [[ $# -gt 0 ]]; do
    case "$1" in
@@ -252,7 +256,7 @@ flow_leg() { # flow_leg <circle|sphere> <end time> <levels> <reference> <oracle 
    [[ ${KEEP:-0} == 1 ]] || rm -rf "$work"
    echo "fossil-geometry leg $kind PASSED"
 }
-if has_leg circle || has_leg sphere; then
+if has_leg circle || has_leg sphere || has_leg loads; then
    VENV_PY="$REPO_ROOT/exe/.regression-venv/bin/python"
    "$VENV_PY" -c 'import h5py, numpy' 2>/dev/null || { echo "check.sh: the oracle venv $VENV_PY lacks h5py/numpy" >&2 ; exit 2 ; }
 fi
@@ -261,4 +265,38 @@ if has_leg circle; then
 fi
 if has_leg sphere; then
    flow_leg sphere 0.15 "1e-3 2.5e-4 6.25e-5" 1.6e-5 --center 0.5 0.5 0.5 --radius 0.13 --mirror-z
+fi
+if has_leg loads; then
+   [[ -x "$EXE" ]] || { echo "check.sh: executable '$EXE' not found (build it or set FLUME_EXE)" >&2 ; exit 2 ; }
+   for c in shock-sphere-stl shock-cylinder-curve; do
+      work="$CASE_DIR/work-loads-$c-$(basename "$EXE")"
+      rm -rf "$work" && mkdir -p "$work"
+      cp "$REPO_ROOT/src/tests/flume/regression/$c/input.ini" "$work/"
+      for g in "$REPO_ROOT/src/tests/flume/regression/$c"/*.stl "$REPO_ROOT/src/tests/flume/regression/$c"/*.loop; do
+         if [[ -f $g ]]; then cp "$g" "$work/"; fi
+      done
+      # every state at rest (inflow, both regions), two steps, both saved, the loads on
+      python3 - "$work/input.ini" <<'PY'
+import re, sys
+p = sys.argv[1]
+s = open(p).read()
+def sect(name, f):
+    global s
+    m = re.search(r"(\[" + re.escape(name) + r"\][^\[]*)", s)
+    s = s[:m.start()] + f(m.group(1)) + s[m.end():]
+rest = lambda t: re.sub(r"(?m)^(r\s*=).*$", r"\1 1.4", re.sub(r"(?m)^(u\s*=).*$", r"\1 0.0", re.sub(r"(?m)^(p\s*=).*$", r"\1 1.0", t)))
+for name in ("bc_x_min", "initial_conditions_region_1", "initial_conditions_region_2"):
+    sect(name, rest)
+s = re.sub(r"(?m)^it_max\s*=.*$", "it_max   = 2", s)
+s = re.sub(r"(?m)^time_max\s*=.*$", "time_max = 10.0", s)
+s = re.sub(r"(?m)^it_save\s*=.*$", "it_save                = 1", s)
+s = re.sub(r"(\[solid_1\]\n)", r"\1loads = .true.\n", s)
+open(p, "w").write(s)
+PY
+      echo ">> loads: $c at rest (mpirun -np $NP $(basename "$EXE"))"
+      (cd "$work" && mpirun -np "$NP" "$EXE" input.ini > log.txt 2>&1) || { echo "check.sh: run $work failed" >&2 ; exit 1 ; }
+      "$VENV_PY" "$CASE_DIR/fossil_loads_oracle.py" "$work" --p-inf 1.0
+      [[ ${KEEP:-0} == 1 ]] || rm -rf "$work"
+   done
+   echo "fossil-geometry leg loads PASSED"
 fi

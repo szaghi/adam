@@ -394,8 +394,10 @@ contains
    endif
    if (index(section_name, 'solid_') == 1) then
       select case(option_name)
-      case('name', 'definition', 'bc_type', 'circle_axis', 'rectangle_axis', 'file', 'normal_axis')
+      case('name', 'definition', 'bc_type', 'circle_axis', 'rectangle_axis', 'file', 'normal_axis', 'loads')
          kind = KIND_NONE
+      case('loads_p_ref') ! FOSSIL wall loads (#170 4.3): the gauge's reference pressure
+         kind = KIND_SCALED ; dim = DIM_PRESSURE
       case('sphere_center_x', 'sphere_center_y', 'sphere_center_z', 'sphere_radius',             &
            'circle_center_x', 'circle_center_y', 'circle_center_z', 'circle_radius',             &
            'rectangle_center_x', 'rectangle_center_y', 'rectangle_center_z', 'rectangle_edge_1', &

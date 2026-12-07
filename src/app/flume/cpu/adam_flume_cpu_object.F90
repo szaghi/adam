@@ -2027,6 +2027,7 @@ contains
       if (present(realm)) call seam_fill_all(self=self, realm=realm)
       call self%update_ghost(q=self%q)
       if (self%time%is_to_save(cadence=self%io%it_save)) call self%save_xh5f(with_ghost=.true.)
+      if (self%time%is_to_save(cadence=self%io%it_save)) call self%save_solid_loads ! issue #170, 4.3 (nothing without the key)
       if (self%time%is_to_save(cadence=self%io%restart_save)) call self%save_restart_files
       if (is_slices) call self%save_slices
    endif

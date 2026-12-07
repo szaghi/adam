@@ -20,6 +20,11 @@
 #   split      the mhd-eglm input with the static balancing on (issue #123, [amr] balance_static, the default): the
 #              family is cut by block count, so at np N <= 4 every rank owns blocks and the children of one parent sit on
 #              different ranks through the whole run (the other cases set balance_static = .false. to keep their layout)
+#   fossil     a FOSSIL solid (issue #170, G3): the regression case shock-cylinder-curve (the cylinder as a 256-gon curve,
+#              the solid marker, the stored wall normals) with runtime regrids every 10 steps driven by a second marker on the density (the shock moves the
+#              grid, so phi and the normals are recomputed on new blocks); the static balancing
+#              splits the blocks over every rank, so phi, the normals and the marker are computed on each rank's own
+#              blocks, at the start and after every regrid. Run with --np 2 and --np 4 for the plan's np 1/2/4 gate
 #   partition  the library unit test tests/amr/test_tree_balance (a host program, np 1, any EXE): the contiguous split of the
 #              Morton-ordered units (complete sibling sets kept whole) that tree%mpi_redistribute uses at runtime regrids, on
 #              S4c's tree, a uniform tree and 2000 random ones against the exact optimum (issue #123)
@@ -60,7 +65,7 @@ EXE="${FLUME_EXE:-$REPO_ROOT/exe/adam_flume_cpu}"
 GEN="$CASE_DIR/../gravity/make_atmosphere.py"
 NP=2
 source "$VERIF_DIR/legs.sh"
-DV1_LEGS="repro euler mhd-none mhd-glm mhd-eglm limiter balanced hlld amr split partition"
+DV1_LEGS="repro euler mhd-none mhd-glm mhd-eglm limiter balanced hlld amr split fossil partition"
 legs_declare "$DV1_LEGS repart-uniform repart-refined repart-forest" "$DV1_LEGS"
 KEEP=0
 IT_SAVE=""
@@ -99,6 +104,16 @@ fi
 
 case_ini() { # case_ini <name> <ini>: write the input of a case
    local name=$1 ini=$2 gen
+   if [[ $name == fossil ]]; then # the regression input, regrids every 10 steps (issue #170, G3)
+      local src="$VERIF_DIR/../regression/shock-cylinder-curve"
+      cp "$src/input.ini" "$ini" && cp "$src"/*.loop "$(dirname "$ini")/"
+      ini_put "$ini" amr frequency 10
+      ini_put "$ini" amr markers_number 2
+      printf '%s\n' "[amr_marker_2]" "mode = 4" "delta_type = max" "delta_fine = 0.0" "delta_coarse = 0.0" \
+                    "field = 1" "var = 1" "refine_tol = 0.1" "derefine_tol = 0.02" "buffer = 2" >> "$ini"
+      ini_put "$ini" IO it_save 60
+      return
+   fi
    gen=(python3 -I "$GEN" "$ini")
    case $name in
       repro)    "${gen[@]}" iso2d-mhd --steps 20 --cfl 0.4 ;;
@@ -261,7 +276,7 @@ for name in $LEGS; do
    done
    one="$CASE_DIR/work-$TAG-$name-np1" ; many="$CASE_DIR/work-$TAG-$name-np$NP"
    own=(--empty-at-start) ; [[ $name == amr ]] && own+=(--filled-at-end)
-   [[ $name == split ]] && own=(--split-at-start)
+   [[ $name == split || $name == fossil ]] && own=(--split-at-start)
    "$VENV_PY" "$CASE_DIR/ranks_oracle.py" ownership "$many" "${own[@]}" || FAILED=1
    "$VENV_PY" "$CASE_DIR/ranks_oracle.py" same "$one" "$many" || FAILED=1
    if [[ $KEEP -eq 0 ]]; then

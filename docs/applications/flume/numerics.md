@@ -757,6 +757,19 @@ from the device's by 1 ulp (4.4e-16 on the sphere of `test_ib_fossil_phi`), the 
 differs from the host-query run at round-off (`shock-sphere-stl` and `shock-cylinder-curve` FNL within their goldens'
 tolerance).
 
+`compute_phi` of `test_ib_fossil_phi` (two whole block levels; the sphere: an icosphere STL, 345 band blocks of 8³ cells
+and 231 capped; the circle: a 256-gon curve, 45 band blocks), host queries against device queries, one rank, three runs
+each (medooza job 1371848):
+
+| GPU | Build | Sphere: host → device | Circle: host → device | Device vs host |
+|---|---|---|---|---|
+| A30 | template (`-fast`) | 11.7 s → 1.87 s (6.2×) | 0.014 s → 0.0075 s (1.9×) | φ 1 ulp (4.4e-16), normals equal |
+| A30 | host `-Mnofma` | 13.5 s → 2.05 s (6.6×) | 0.015 s → 0.0076 s (1.9×) | bitwise |
+| RTX 4070 (WSL, not a benchmark) | template | 6.9 s → 1.3 s (5.2×) | 1.4× | φ 1 ulp, normals equal |
+
+The device traversal pays where the queries dominate (a 3-D surface); on a curve the staging of the points takes as long
+as the queries. The default stays the host path until a runtime-AMR case measures the regrid itself.
+
 ## Multi-realm runs
 
 A forest manifest glues several realms, each with its own input file, through inter-realm seams (mirror coupling of

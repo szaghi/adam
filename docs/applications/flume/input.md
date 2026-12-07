@@ -88,6 +88,7 @@ FLUME adds these rules:
 | `[weno]` | `weno-c-*` is fatal. `weights = si` makes the scheme independent of the units of the data and, on low-β MHD, much less sensitive to round-off ([numerics](./numerics#weno-reconstruction)); `si` with `weno-riemann` and `reconstruction_variables = primitive` is fatal. With `scheme_space = weno-riemann` the same `scheme` sets the order of the WENO interpolation tables. ROR is not implemented: its keys are no longer read. |
 | `[fdv]` | Read only by an MHD model; an Euler input reports its keys unread. `fdv_scheme` is read and unused (the div(B) diagnostic is always centred FD); `fdv_order` sets the order of that diagnostic. |
 | `[solids]` | Euler only: `number > 0` with `mhd-ideal` is fatal. |
+| `[solid_N]` | FOSSIL solids (`stl`, `curve`): `loads = .true.` writes the wall pressure per facet and the force and moment at every field output, gamma-law gases only (fatal otherwise; [library input](/reference/library-input), [#170](https://github.com/szaghi/adam/issues/170) 4.3). |
 | `[slices]` | Only the conservative variables are sliced. |
 
 Variable indices for the gradient marker:

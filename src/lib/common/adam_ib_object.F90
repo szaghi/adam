@@ -10,7 +10,8 @@ use :: adam_mpih_global,  only : mpih
 ! third party modules
 use :: finer
 use :: fossil,            only : curve_object, surface_stl_object, BOX_CUT, BOX_INSIDE, BOX_NEAR, CURVE_VALID, &
-                                 SIGN_PSEUDO_NORMAL
+                                 SIGN_PSEUDO_NORMAL, integrate_loads, load_samples_2d, load_samples_3d, load_samples_t
+use :: mpi
 use :: vecfor,            only : vector_R8P
 use :: penf
 
@@ -69,6 +70,9 @@ type :: fossil_solid_object
    type(curve_object)       :: curve                       !< Curve.
    real(R8P)                :: features_angle=-1._R8P      !< Angle the sharp features were built with (-1: not built).
    real(R8P), allocatable   :: corners(:,:)                !< Curve: sharp corners [2, n], body frame.
+   logical                  :: loads=.false.               !< Wall pressure and loads at the output (`loads`, #170 4.3).
+   real(R8P)                :: loads_p_ref=0._R8P          !< Reference pressure of the loads' gauge (`loads_p_ref`).
+   type(load_samples_t)     :: samples                     !< FOSSIL load samples (one per facet / segment), body frame.
 endtype fossil_solid_object
 
 type :: ib_object
@@ -107,6 +111,7 @@ type :: ib_object
       procedure, pass(self) :: check_fossil_dimensions !< Stop on a FOSSIL solid that does not fit the grid's dimensions.
       procedure, pass(self) :: is_fossil               !< True if a solid is a FOSSIL solid.
       procedure, pass(self) :: mark_fossil             !< Blocks near the wall or a sharp feature of a FOSSIL solid.
+      procedure, pass(self) :: fossil_loads            !< Wall pressure, force and moment of a FOSSIL solid.
       ! private methods
       procedure, pass(self), private :: compute_phi_analytical_sphere    !< Compute distance for analytical sphere solids.
       procedure, pass(self), private :: compute_phi_analytical_circle    !< Compute distance for analytical circle solids.
@@ -338,6 +343,8 @@ contains
       call ini_get(file_parameters, sname, 'translate_x', fossil%translate(1), default=0._R8P)
       call ini_get(file_parameters, sname, 'translate_y', fossil%translate(2), default=0._R8P)
       call ini_get(file_parameters, sname, 'translate_z', fossil%translate(3), default=0._R8P)
+      call ini_get(file_parameters, sname, 'loads', fossil%loads, default=.false.)
+      call ini_get(file_parameters, sname, 'loads_p_ref', fossil%loads_p_ref, default=0._R8P)
       if (definition == trim(IB_CURVE)) then
          call ini_get(file_parameters, sname, 'normal_axis', axis, default='z')
          call check_axis(axis=axis, option='normal_axis')
@@ -422,6 +429,124 @@ contains
    if (solid >= 1 .and. solid <= self%solids_number) &
       yes = trim(adjustl(self%definition(solid))) == trim(IB_STL) .or. trim(adjustl(self%definition(solid))) == trim(IB_CURVE)
    endfunction is_fossil
+
+   subroutine fossil_loads(self, field, grid, solid, pressure, p_ref, force, moment, area, wall_p, points, normal, found)
+   !< Wall pressure, force and moment of the FOSSIL solid `solid` (issue #170, step 4.3), from the cell pressure.
+   !<
+   !< The wall is sampled by FOSSIL's load samples of order 1 (`load_samples_3d/2d`): one point per facet (segment), its
+   !< centroid, with the facet's outward normal and area (length) as weight, built once in the body frame. Each rank
+   !< interpolates `pressure` (cell centres, ghosts included, the state as saved) at the samples that lie in its blocks,
+   !< multilinearly over the fluid cells of the stencil only (phi <= 0), the weights renormalised: the committed state
+   !< of the solid cells is not the extension (it holds what they started with), so the wall value is extrapolated from
+   !< the fluid side, constant along the normal (an inviscid wall: dp/dn = rho u_t^2 kappa, O(h) here). A stencil with
+   !< no fluid cell gives nothing. A sample on a face shared by blocks is averaged over them; one in no block (outside the domain, e.g. the
+   !< part of a body beyond a symmetry plane, decision D5) is not `found` and carries no load. The samples' gauge
+   !< pressure `p - p_ref` (zero where not found) goes to FOSSIL's `integrate_loads`: force `F = -sum w (p - p_ref) n`,
+   !< moment about the world origin, wetted area of the found samples; mapped to the world frame (scale^(d-1) for the
+   !< force and the area, scale^d for the moment; a curve's (u, v) plane on its axes, per unit depth, its moment along the
+   !< normal axis). Collective: every rank returns the same values.
+   class(ib_object),       intent(inout) :: self                   !< IB.
+   type(field_object),     intent(in)    :: field                  !< Field (realm component).
+   type(grid_object),      intent(in)    :: grid                   !< Grid (realm component).
+   integer(I4P),           intent(in)    :: solid                  !< Solid index (a FOSSIL solid).
+   real(R8P),              intent(in)    :: pressure(1-grid%ngc:,1-grid%ngc:,1-grid%ngc:,1:) !< Cell pressure.
+   real(R8P),              intent(in)    :: p_ref                  !< Reference pressure of the gauge.
+   real(R8P),              intent(out)   :: force(3)               !< Force, world frame.
+   real(R8P),              intent(out)   :: moment(3)              !< Moment about the world origin.
+   real(R8P),              intent(out)   :: area                   !< Wetted area (length per unit depth) of the found samples.
+   real(R8P), allocatable, intent(out)   :: wall_p(:)              !< Pressure at the samples [n] (0 where not found).
+   real(R8P), allocatable, intent(out)   :: points(:,:)            !< Sample points, world frame [3, n].
+   real(R8P), allocatable, intent(out)   :: normal(:,:)            !< Outward unit normals, world frame [3, n].
+   logical,   allocatable, intent(out)   :: found(:)               !< The sample lies in the domain.
+   real(R8P), allocatable                :: acc(:,:)               !< Sum of the interpolated values, count [2, n].
+   real(R8P), allocatable                :: gauge(:)               !< Gauge pressure at the samples.
+   real(R8P)                             :: lo(3), hi(3), d(3), t(3), w, m2, f2(2), xb(3) !< Block box, spacing, weights.
+   real(R8P)                             :: wc, wsum               !< Weight of a fluid cell, their sum.
+   integer(I4P)                          :: c0(3), c(3), nn(3), dims, ax(2), n, s, b, a, i, j, k !< Cells, counters.
+   logical                               :: active(3)              !< Non-null axes.
+
+   associate(fs=>self%fossil(solid), ngc=>grid%ngc)
+   dims = merge(2_I4P, 3_I4P, trim(adjustl(self%definition(solid))) == trim(IB_CURVE))
+   if (fs%samples%n == 0_I4P) then
+      if (dims == 3_I4P) then
+         call load_samples_3d(fs%surface, samples=fs%samples, order=1_I4P)
+      else
+         call load_samples_2d(fs%curve, samples=fs%samples, order=1_I4P)
+      endif
+   endif
+   n = fs%samples%n
+   allocate(points(3,n), normal(3,n), found(n), wall_p(n), acc(2,n), gauge(n))
+   points = 0._R8P ; normal = 0._R8P
+   if (dims == 3_I4P) then
+      do s=1, n
+         points(:,s) = fs%translate + fs%scale * fs%samples%points(:,s)
+         normal(:,s) = fs%samples%normal(:,s)
+      enddo
+   else
+      ax = PLANE_AXES(:,fs%normal_axis)
+      do s=1, n
+         points(ax,s) = fs%translate(ax) + fs%scale * fs%samples%points(:,s)
+         normal(ax,s) = fs%samples%normal(:,s)
+      enddo
+   endif
+   active = .not. grid%null_xyz
+   nn = [grid%ni, grid%nj, grid%nk]
+   ! each rank: multilinear interpolation of the cell pressure at the samples inside its blocks (box of the cells)
+   acc = 0._R8P
+   do b=1, field%blocks_number
+      lo = [field%x_cell(1,b), field%y_cell(1,b), field%z_cell(1,b)]
+      d  = [field%x_cell(2,b) - field%x_cell(1,b), field%y_cell(2,b) - field%y_cell(1,b), &
+            field%z_cell(2,b) - field%z_cell(1,b)]
+      hi = [field%x_cell(grid%ni,b), field%y_cell(grid%nj,b), field%z_cell(grid%nk,b)] + 0.5_R8P * d
+      lo = lo - 0.5_R8P * d
+      do s=1, n
+         if (any(active .and. (points(:,s) < lo .or. points(:,s) > hi))) cycle
+         c0 = 1_I4P ; t = 0._R8P
+         do a=1, 3
+            if (.not. active(a)) cycle
+            xb(a) = (points(a,s) - (lo(a) + 0.5_R8P * d(a))) / d(a)          ! in cells from the first cell centre
+            c0(a) = min(max(floor(xb(a)) + 1_I4P, 1_I4P - ngc), nn(a) + ngc - 1_I4P)
+            t(a) = xb(a) - real(c0(a) - 1_I4P, R8P)
+         enddo
+         w = 0._R8P
+         wsum = 0._R8P
+         do k=0, merge(1, 0, active(3))
+            do j=0, merge(1, 0, active(2))
+               do i=0, merge(1, 0, active(1))
+                  c = c0 + [i, j, k]
+                  if (self%phi(solid,c(1),c(2),c(3),b) > 0._R8P) cycle ! a solid cell: not the flow
+                  wc = merge(t(1), 1._R8P - t(1), i == 1) * merge(t(2), 1._R8P - t(2), j == 1) * &
+                       merge(t(3), 1._R8P - t(3), k == 1)
+                  w = w + pressure(c(1),c(2),c(3),b) * wc
+                  wsum = wsum + wc
+               enddo
+            enddo
+         enddo
+         if (.not. (wsum > 0._R8P)) cycle
+         acc(1,s) = acc(1,s) + w / wsum
+         acc(2,s) = acc(2,s) + 1._R8P
+      enddo
+   enddo
+   call MPI_ALLREDUCE(MPI_IN_PLACE, acc, size(acc), MPI_REAL8, MPI_SUM, MPI_COMM_WORLD, mpih%error)
+   found = acc(2,:) > 0._R8P
+   wall_p = 0._R8P
+   where (found) wall_p = acc(1,:) / acc(2,:)
+   gauge = merge(wall_p - p_ref, 0._R8P, found)
+   ! FOSSIL's sums in the body frame, about the world origin mapped there; then to the world frame
+   force = 0._R8P ; moment = 0._R8P
+   if (dims == 3_I4P) then
+      call integrate_loads(fs%samples, force, moment, pressure=gauge, about=-fs%translate / fs%scale)
+      force = force * fs%scale**2
+      moment = moment * fs%scale**3
+      area = sum(fs%samples%weight, mask=found) * fs%scale**2
+   else
+      call integrate_loads(fs%samples, f2, m2, pressure=gauge, about=-fs%translate(ax) / fs%scale)
+      force(ax) = f2 * fs%scale
+      moment(fs%normal_axis) = m2 * fs%scale**2
+      area = sum(fs%samples%weight, mask=found) * fs%scale
+   endif
+   endassociate
+   endsubroutine fossil_loads
 
    subroutine mark_fossil(self, field, grid, solid, band, feature_band, feature_angle, near)
    !< Blocks near the wall or a sharp feature of the FOSSIL solid `solid` (issue #170, step 2.4): the AMR marker's vote.

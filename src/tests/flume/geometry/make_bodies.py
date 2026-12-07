@@ -62,6 +62,19 @@ def polygon_sagitta(radius, m):
     return radius * (1.0 - math.cos(math.pi / m))
 
 
+def split_straight(profile, ds):
+    """The profile with every segment longer than ds (> 0) split into equal pieces: the points lie on the segment, so a
+    straight generator keeps its exact surface (the quads between two rings of one segment are coplanar with the
+    unsplit facets), and the load samples (one per facet, #170 4.3) follow the body. ds <= 0: unchanged."""
+    if ds <= 0.0:
+        return list(profile)
+    out = [profile[0]]
+    for (xa, ra), (xb, rb) in zip(profile[:-1], profile[1:]):
+        n = max(1, math.ceil(math.hypot(xb - xa, rb - ra) / ds))
+        out += [(xa + (xb - xa) * k / n, ra + (rb - ra) * k / n) for k in range(1, n + 1)]
+    return out
+
+
 def revolve(profile, m, y0, z0):
     """Triangulate the body of revolution of `profile` (list of (x, r), r = 0 at both ends) about the x axis.
 
@@ -234,7 +247,7 @@ def body_cone(a):
     """3-D cone: tip at x0, semi-vertex angle, length, flat base."""
     r = a.length * math.tan(math.radians(a.semi_angle))
     m = segments_for_sagitta(r, a.sagitta)
-    prof = [(a.x0, 0.0), (a.x0 + a.length, r), (a.x0 + a.length, 0.0)]
+    prof = split_straight([(a.x0, 0.0), (a.x0 + a.length, r), (a.x0 + a.length, 0.0)], a.max_segment)
     tri = revolve(prof, m, a.y0, a.z0)
     return "stl", tri, math.pi * r**2 * a.length / 3.0, polygon_sagitta(r, m), r
 
@@ -245,7 +258,7 @@ def body_cone_cylinder(a):
     lc = r / math.tan(math.radians(a.semi_angle))
     ly = 2.0 * r * a.cylinder
     m = segments_for_sagitta(r, a.sagitta)
-    prof = [(a.x0, 0.0), (a.x0 + lc, r), (a.x0 + lc + ly, r), (a.x0 + lc + ly, 0.0)]
+    prof = split_straight([(a.x0, 0.0), (a.x0 + lc, r), (a.x0 + lc + ly, r), (a.x0 + lc + ly, 0.0)], a.max_segment)
     tri = revolve(prof, m, a.y0, a.z0)
     vol = math.pi * r**2 * lc / 3.0 + math.pi * r**2 * ly
     return "stl", tri, vol, polygon_sagitta(r, m), r
@@ -260,7 +273,8 @@ def body_ogive_cylinder(a):
         sys.exit("make_bodies: the boattail closes the base (radius <= 0)")
     stations, rho = tangent_ogive_profile(r, ln, 0.5 * a.sagitta)  # half to the profile, half to the azimuth
     prof = [(a.x0 + x, rr) for x, rr in stations]
-    prof += [(a.x0 + ln + ly, r), (a.x0 + ln + ly + lb, rb), (a.x0 + ln + ly + lb, 0.0)]
+    prof += split_straight([prof[-1], (a.x0 + ln + ly, r), (a.x0 + ln + ly + lb, rb), (a.x0 + ln + ly + lb, 0.0)],
+                           a.max_segment)[1:]  # the straight part only: the ogive's chords are its sagitta's
     m = segments_for_sagitta(r, 0.5 * a.sagitta)
     tri = revolve(prof, m, a.y0, a.z0)
     vol = ogive_volume(r, ln, rho) + math.pi * r**2 * ly + math.pi * lb / 3.0 * (r**2 + r * rb + rb**2)
@@ -402,6 +416,9 @@ def parser():
     p.add_argument("--nose", type=float, default=3.0, help="ogive length, calibres")
     p.add_argument("--boattail", type=float, default=1.0, help="boattail length, calibres")
     p.add_argument("--boattail-angle", type=float, default=2.0, help="boattail half-angle, degrees")
+    p.add_argument("--max-segment", type=float, default=0.0,
+                   help="bodies of revolution: split the straight profile segments (generators, cylinder, boattail, base)"
+                        " into pieces no longer than this (0: unsplit); the surface is unchanged, the facets are more")
     return p
 
 

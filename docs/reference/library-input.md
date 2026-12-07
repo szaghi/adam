@@ -330,6 +330,8 @@ their distance function to its Runge-Kutta stages, and no committed PRISM input 
 | `scale` | real | no (1) | `> 0`, fatal otherwise | `stl`, `curve`: uniform scale, body to world: `x = scale * x_body + translate`. |
 | `translate_x`, `translate_y`, `translate_z` | real | no (0) | no check | `stl`, `curve`: translation, body to world. The queries map the cell centres into the body frame; the surface is never moved. |
 | `normal_axis` | char | no (`z`) | `x`, `y`, `z`; fatal at load if it is not the grid's null axis | `curve`: normal of the curve's plane; its (u, v) are (y, z) for `x`, (z, x) for `y`, (x, y) for `z`. |
+| `loads` | logical | no (`.false.`) | `stl`, `curve`; FLUME only, gamma-law gases (fatal at initialization otherwise) | Wall pressure and loads at every field output ([#170](https://github.com/szaghi/adam/issues/170) 4.3): the pressure interpolated at FOSSIL's load samples (one per facet or segment), the force and the moment about the origin of `p - loads_p_ref` over the samples inside the domain, to `<output_basename>-solid_<N>_loads.dat` and `<output_basename>-solid_<N>-<it>.csv`. |
+| `loads_p_ref` | real | no (0) | no check | Reference pressure of the loads' gauge (a pressure, scaled by `[reference]`). On a body cut by a symmetry plane or by the domain, the free-stream pressure makes the force the pressure drag. |
 | `sphere_center_x`, `sphere_center_y`, `sphere_center_z`, `sphere_radius` | real | `analytical_sphere` | no check | Sphere. |
 | `circle_center_x`, `circle_center_y`, `circle_center_z`, `circle_radius` | real | `analytical_circle` | no check | Infinite cylinder. |
 | `circle_axis` | char | `analytical_circle` | `x`, `y`, `z`; other values are fatal at load | Cylinder axis. |

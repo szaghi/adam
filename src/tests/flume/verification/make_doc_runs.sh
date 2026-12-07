@@ -49,6 +49,8 @@
 #           (2 runs, about 2 min)
 #   wedge-oblique wedge-L{2,3,4}: the oblique shock on a FOSSIL wedge of wedge-oblique/check.sh (#170 4.1), the last
 #           checkpoint of each level (3 runs, about 12 min on 2 ranks)
+#   cone-tm cone-L2: the Taylor-Maccoll cone of cone-tm/check.sh at level 2 with the wall loads (#170 4.2-4.3; 1 run,
+#           about 40 min on 2 ranks)
 #   collapse-regrid sv15-{conservative-state,conservative}: the runtime-AMR collapse of selfgravity/star.sh SV-15
 #           (#88); sv16-{jeans,control}: SV-16, the smaller star with and without the Jeans marker (#91); a
 #           checkpoint every 2 steps, with the FFT executable (JEANS_EXE); the conservative and control runs go
@@ -135,11 +137,11 @@ mkdir -p "$1"
 RUNS="$(cd "$1" && pwd)" ; shift
 GROUPS_="${*:-blast vacuum rj2a order gravity rt rt-sym ranks selfgravity jeans isolated amr mhd rotated quadtree regrid multirealm multirealm-amr seams blast77 divb rj2a-shock collapse-regrid dualenergy scalars cooling sinks eos eosgrav eosmhd vortex shock-cylinder}"
 for g in $GROUPS_; do
-   if [[ ! $g =~ ^(blast|vacuum|rj2a|order|gravity|rt|rt-sym|ranks|selfgravity|jeans|isolated|amr|mhd|rotated|quadtree|regrid|multirealm|multirealm-amr|seams|blast77|divb|rj2a-shock|collapse-regrid|dualenergy|scalars|cooling|sinks|eos|eosgrav|eosmhd|vortex|shock-cylinder|step-3d|wedge-oblique)$ ]]; then
+   if [[ ! $g =~ ^(blast|vacuum|rj2a|order|gravity|rt|rt-sym|ranks|selfgravity|jeans|isolated|amr|mhd|rotated|quadtree|regrid|multirealm|multirealm-amr|seams|blast77|divb|rj2a-shock|collapse-regrid|dualenergy|scalars|cooling|sinks|eos|eosgrav|eosmhd|vortex|shock-cylinder|step-3d|wedge-oblique|cone-tm)$ ]]; then
       echo "make_doc_runs.sh: unknown group '$g' (accepted: blast, vacuum, rj2a, order, gravity, rt, rt-sym, ranks," \
            "selfgravity, jeans, isolated, amr, mhd, rotated, quadtree, regrid, multirealm, multirealm-amr, seams, blast77," \
            "divb, rj2a-shock, collapse-regrid, dualenergy, scalars, cooling, sinks, eos, eosgrav, eosmhd, vortex," \
-           "shock-cylinder, step-3d, wedge-oblique)" >&2
+           "shock-cylinder, step-3d, wedge-oblique, cone-tm)" >&2
       exit 2
    fi
 done
@@ -571,6 +573,14 @@ for g in $GROUPS_; do
                --chord 2.0 --out "$W/wedge.loop" > /dev/null
             run wedge-oblique.ini
          done ;;
+      cone-tm)
+         # 4.2-4.3 of #170: the Taylor-Maccoll cone of cone-tm/check.sh at level 2, sagitta 1e-3, with the wall loads
+         fresh "cone-L2"
+         sed -e "s/^max_level      = .*/max_level      = 2/" -e "s/^iu_ref_levels  = .*/iu_ref_levels  = 2/" \
+             "$VERIF_DIR/cone-tm/cone-tm.ini" > "$W/cone-tm.ini"
+         python3 "$REPO_ROOT/src/tests/flume/geometry/make_bodies.py" cone --x0 0.1 --y0 0 --z0 0 --semi-angle 22.5 \
+            --length 2.0 --sagitta 1e-3 --max-segment 0.02 --binary --out "$W/cone.stl" > /dev/null
+         run cone-tm.ini ;;
       regrid)
          for prol in conservative linear; do
             fresh "regrid-vortex-$prol"

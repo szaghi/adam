@@ -214,6 +214,7 @@ type, extends(realm_object) :: flume_common_object
       procedure, pass(self) :: inflow_rr_gather      !< Gather the recycling plane's cells of this rank on the host (FNL: from the device).
       procedure, pass(self) :: inflow_rr_to_device   !< Send the recycling inflow's ghost rows where the backend reads them (FNL: the device).
       procedure, pass(self) :: save_wall_history     !< Save the wall-model history on its cadence (issue #119, T3.7).
+      procedure, pass(self) :: save_solid_loads      !< Save the wall pressure and loads of FOSSIL solids (issue #170, 4.3).
       procedure, pass(self) :: wall_history_to_host  !< Bring the state to the host for the wall-model history (FNL: from the device).
       procedure, pass(self) :: save_slices           !< Save the slices on their cadence.
       procedure, pass(self) :: save_xh5f             !< Save fields in XH5F format.
@@ -1445,6 +1446,11 @@ contains
    if (.not.is_hydrodynamic(self%physics%model) .and. self%ib%solids_number > 0_I4P) &
       call mpih%error_stop(msg=': immersed solids are not supported with [physics].(physical_model) = '// &
                                self%physics%physical_model)
+   if (allocated(self%ib%fossil)) then ! the wall loads read a gamma-law pressure (issue #170, 4.3)
+      if (any(self%ib%fossil%loads) .and. has_inert_energy(self%physics%model)) &
+         call mpih%error_stop(msg=': [solid_N].(loads) needs a gamma-law gas, not [physics].(physical_model) = '// &
+                                  self%physics%physical_model)
+   endif
    call self%bc%initialize(file_parameters=file_parameters, physics=self%physics)
    call self%adam%grid%set_bc_type(bc_type=self%bc%bc_type)
    ! issue #103: realm_object%initialize built the tree and the maps before the BC types were known; rebuild them, or a
@@ -1884,6 +1890,68 @@ contains
    !< fill (FNL overrides it).
    class(flume_common_object), intent(inout) :: self !< The equation.
    endsubroutine inflow_df_to_device
+
+   subroutine save_solid_loads(self)
+   !< Save the wall pressure and the loads of every FOSSIL solid with `[solid_N] loads = .true.` (issue #170, step 4.3),
+   !< at the field output (`[IO] it_save`), from the saved state (ghosts and boundary conditions filled): the pressure at
+   !< FOSSIL's load samples (one per facet or segment, `ib_object%fossil_loads`), the force and the moment (about the
+   !< origin) of the gauge pressure `p - loads_p_ref` over the samples inside the domain. Rank 0 appends a row to
+   !< `<output_basename>-solid_<N>_loads.dat` (`it`, `time`, `Fx Fy Fz`, `Mx My Mz`, the wetted area; 2-D: per unit
+   !< depth) and writes `<output_basename>-solid_<N>-<it>.csv`, one line per sample: `x, y, z, nx, ny, nz` (outward),
+   !< the area weight, `p`, `found` (1 inside the domain). Code units. Gamma-law hydrodynamic models only (checked at
+   !< initialization): `p = (gamma - 1) (E - rho |u|^2 / 2)`.
+   class(flume_common_object), intent(inout) :: self              !< The equation.
+   real(R8P),    allocatable                 :: p(:,:,:,:)        !< Cell pressure, ghosts included.
+   real(R8P),    allocatable                 :: wall_p(:), points(:,:), normal(:,:) !< Samples.
+   logical,      allocatable                 :: found(:)          !< Samples inside the domain.
+   real(R8P)                                 :: force(3), moment(3), area, wscale !< Loads, weight scale.
+   character(:), allocatable                 :: base              !< File basename.
+   integer(I4P)                              :: s, b, i, j, k, n, u !< Counters, unit.
+   logical                                   :: is_present        !< File presence.
+
+   if (.not. allocated(self%ib%fossil)) return
+   if (.not. any(self%ib%fossil%loads)) return
+   associate(ngc=>self%ngc, ni=>self%ni, nj=>self%nj, nk=>self%nk, q=>self%q, g=>self%physics%gamma)
+   allocate(p(1-ngc:ni+ngc, 1-ngc:nj+ngc, 1-ngc:nk+ngc, max(1_I4P, self%blocks_number)))
+   do b=1, self%blocks_number
+      do k=1-ngc, nk+ngc
+         do j=1-ngc, nj+ngc
+            do i=1-ngc, ni+ngc
+               p(i,j,k,b) = (g - 1._R8P) * (q(IQ_RE,i,j,k,b) - 0.5_R8P * (q(IQ_RU,i,j,k,b)**2 + q(IQ_RV,i,j,k,b)**2 + &
+                                                                       q(IQ_RW,i,j,k,b)**2) / q(IQ_R,i,j,k,b))
+            enddo
+         enddo
+      enddo
+   enddo
+   endassociate
+   do s=1, size(self%ib%fossil)
+      if (.not. self%ib%fossil(s)%loads) cycle
+      call self%ib%fossil_loads(field=self%adam%field, grid=self%adam%grid, solid=s, pressure=p,                     &
+                                p_ref=self%ib%fossil(s)%loads_p_ref, force=force, moment=moment, area=area,          &
+                                wall_p=wall_p, points=points, normal=normal, found=found)
+      if (mpih%myrank /= 0) cycle
+      base = trim(self%io%output_basename)//'-solid_'//trim(str(s, .true.))
+      inquire(file=base//'_loads.dat', exist=is_present)
+      if (is_present .and. self%time%it > 0_I4P) then
+         open(newunit=u, file=base//'_loads.dat', status='old', position='append', action='write')
+      else
+         open(newunit=u, file=base//'_loads.dat', status='replace', action='write')
+         write(u, '(A,ES24.16)') '# FOSSIL solid '//trim(str(s, .true.))//' loads (issue #170): gauge pressure p - ', &
+                                 self%ib%fossil(s)%loads_p_ref
+         write(u, '(A)') 'VARIABLES="it" "time" "Fx" "Fy" "Fz" "Mx" "My" "Mz" "area"'
+      endif
+      write(u, '(I0,*(1X,ES24.16))') self%time%it, self%time%time, force, moment, area
+      close(u)
+      wscale = self%ib%fossil(s)%scale**merge(1, 2, trim(adjustl(self%ib%definition(s))) == 'curve')
+      open(newunit=u, file=base//'-'//trim(strz(self%time%it, 9))//'.csv', status='replace', action='write')
+      write(u, '(A)') 'x,y,z,nx,ny,nz,weight,p,found'
+      do n=1, size(wall_p)
+         write(u, '(8(ES24.16,","),I1)') points(:,n), normal(:,n), self%ib%fossil(s)%samples%weight(n) * wscale, &
+                                         wall_p(n), merge(1, 0, found(n))
+      enddo
+      close(u)
+   enddo
+   endsubroutine save_solid_loads
 
    subroutine save_wall_history(self)
    !< Save the wall-model history on its cadence (`[diagnostics] wall_history_save`, issue #119, T3.7): for every modelled face, the wall shear stress along

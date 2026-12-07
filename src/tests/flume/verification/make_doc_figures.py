@@ -830,6 +830,90 @@ def fig_wedge_oblique(out: Path, runs: Path) -> None:
     plt.close(fig)
 
 
+def fig_taylor_maccoll_cone(out: Path, runs: Path) -> None:
+    """The conical flow over a FOSSIL cone against Taylor-Maccoll (#170 4.2-4.3; make_doc_runs.sh cone-tm): the pressure
+    on the cell layer next to the symmetry plane z = 0 with the TM shock, and the pressure along the generator: the
+    near-wall cells, FLUME's wall loads (one sample per facet) and the TM value."""
+    sys.path.insert(0, str(HERE / "cone-tm"))
+    import cone_tm_oracle as co  # noqa: PLC0415
+    from taylor_maccoll import solve  # noqa: PLC0415
+
+    run = runs / "cone-L2"
+    tm = solve(1.96, 22.5, 1.4)
+    (xs, ys, zs), p, _, d = co.image(co.last_blocks(run), 1.4)
+    th = np.radians(22.5)
+    fig, (ax0, ax1) = plt.subplots(1, 2, figsize=(13.0, 4.8), constrained_layout=True)
+    im = ax0.imshow(p[:, :, 0].T, origin="lower", extent=(xs[0], xs[-1], ys[0], ys[-1]), cmap="viridis", vmin=1.0,
+                    vmax=2.2)
+    xc = np.array([0.1, 1.0])
+    ax0.fill_between(xc, 0.0, np.tan(th) * (xc - 0.1), color="0.3", zorder=3)
+    ax0.plot([0.1, 0.1 + 0.5 / np.tan(np.radians(tm.beta))], [0.0, 0.5], "w--", lw=1.0,
+             label=f"Taylor-Maccoll shock {tm.beta:.2f}°")
+    ax0.set_xlabel("x")
+    ax0.set_ylabel("y")
+    ax0.set_title("p / p_inf next to the symmetry plane z = 0 (dx = 1/128)")
+    ax0.legend(loc="upper left", fontsize=8)
+    fig.colorbar(im, ax=ax0, shrink=0.8)
+    xx, yy, zz = np.meshgrid(xs, ys, zs, indexing="ij")
+    rr = np.hypot(yy, zz)
+    big = np.hypot(xx - 0.1, rr)
+    dist = big * np.sin(np.arctan2(rr, xx - 0.1) - th)
+    foot = big * np.cos(np.arctan2(rr, xx - 0.1) - th)
+    near = (dist > 0.5 * d[0]) & (dist <= 1.5 * d[0])
+    ax1.plot(foot[near], p[near], ".", ms=1.5, color="C0", alpha=0.4, label="near-wall cells")
+    csv = sorted(run.glob("*-solid_1-*.csv"))[-1]
+    w = np.genfromtxt(csv, delimiter=",", names=True)
+    sel = (w["found"] == 1) & (w["nx"] < 0.0)
+    ax1.plot(np.hypot(w["x"][sel] - 0.1, np.hypot(w["y"][sel], w["z"][sel])), w["p"][sel], "s", ms=2.5, color="C1",
+             label="wall loads: p per facet")
+    ax1.axhline(tm.p_surface, color="k", ls="--", lw=1.0, label=f"Taylor-Maccoll {tm.p_surface:.4f}")
+    gl = min((xs[-1] + 0.5 * d[0] - 0.1) / np.cos(th), min(ys[-1], zs[-1]) / np.sin(th))
+    for f in (0.2, 0.8):
+        ax1.axvline(f * gl, color="0.5", ls=":", lw=0.8)
+    ax1.set_xlim(0.0, gl)
+    ax1.set_ylim(1.8, 2.2)
+    ax1.set_xlabel("distance from the tip along the generator")
+    ax1.set_ylabel("p / p_inf")
+    ax1.set_title("surface pressure (dotted: the middle 60 % checked)")
+    ax1.legend(fontsize=8, loc="lower right")
+    fig.suptitle("Taylor-Maccoll cone on a FOSSIL STL: 22.5°, Mach 1.96 (Album fig. 257)")
+    fig.savefig(out / "taylor-maccoll-cone.png", dpi=DPI)
+    plt.close(fig)
+
+
+def fig_album_fig241(out: Path, runs: Path) -> None:
+    """Album fig. 241 on a FOSSIL wedge (#170 5.2; the kept runs of album/fig241/check.sh as runs/fig241-ms<Ms>):
+    numerical shadowgraphs (album/shadowgraph.py) of the three Mach numbers of D6 at three moments each: the shock on
+    the face (Mach reflection), past the base, the base vortices grown."""
+    from matplotlib.patches import Polygon  # noqa: PLC0415
+
+    sys.path.insert(0, str(HERE.parent / "album"))
+    import shadowgraph as sg  # noqa: PLC0415
+
+    machs = ("1.3", "1.5", "2.0")
+    fig, axes = plt.subplots(3, 3, figsize=(13.0, 9.2), constrained_layout=True)
+    for row, ms in enumerate(machs):
+        run = runs / f"fig241-ms{ms}"
+        steps = sg.steps(run)
+        poly = sg.body_polygons(run / "wedge.loop", [0, 1], [])[0]
+        for col, frac in enumerate((0.4, 0.7, 1.0)):
+            st = steps[min(len(steps) - 1, round(frac * (len(steps) - 1)))]
+            img, ext, _ = sg.image_of_run(run, st, "shadowgraph", "z", [])
+            shown = -img
+            m = float(np.percentile(np.abs(shown), 99.0))
+            ax = axes[row, col]
+            ax.imshow(shown.T, origin="lower", extent=ext, cmap="gray", vmin=-m, vmax=m, interpolation="nearest")
+            ax.add_patch(Polygon(poly, closed=True, fc="0.15", ec="0.15"))
+            ax.set_xlim(-0.6, 2.6)
+            ax.set_ylim(-1.5, 1.5)
+            ax.set_xticks([])
+            ax.set_yticks([])
+            ax.set_title(f"Ms {ms}, step {st}", fontsize=9)
+    fig.suptitle("Album fig. 241 on a FOSSIL wedge (54.4°): numerical shadowgraphs, level 6 (dx = 1/256)")
+    fig.savefig(out / "album-fig241.png", dpi=DPI)
+    plt.close(fig)
+
+
 def fig_fossil_bodies(out: Path, runs: Path) -> None:  # noqa: ARG001
     """The FOSSIL bodies of #170 (src/tests/flume/geometry/make_bodies.py, default set at sagitta 2e-3): the 2-D curves
     and the 3-D STL facets, with their element counts. No run needed: the bodies are generated on the fly."""
@@ -5320,6 +5404,8 @@ def fig_mhd_conservation(out: Path, runs: Path) -> None:  # noqa: ARG001
 FIGURES = {"sod": fig_sod, "lax": fig_lax, "shu-osher": fig_shu_osher, "vortex": fig_vortex,
            "shock-cylinder": fig_cylinder, "step": fig_step, "step-trees": fig_step_trees, "ghosts": fig_ghosts,
            "fossil-bodies": fig_fossil_bodies, "wedge-oblique": fig_wedge_oblique,
+           "taylor-maccoll-cone": fig_taylor_maccoll_cone,
+           "album-fig241": fig_album_fig241,
            "conservation": fig_conservation,
            "orszag-tang": fig_orszag_tang,
            "rotor": fig_rotor, "field-loop": fig_field_loop, "mhd-riemann": fig_mhd_riemann, "glm-pulse": fig_glm_pulse,

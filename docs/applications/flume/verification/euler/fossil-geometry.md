@@ -159,6 +159,32 @@ error is already below the error of the normals' representation, the analytic sp
 lying $1.55\times10^{-5}$ from the finest icosphere; a convergence study needs the sphere resolved by ≥ 16 cells
 (a medooza run).
 
+## Wall loads (leg `loads`)
+
+`[solid_N] loads = .true.` ([#170](https://github.com/szaghi/adam/issues/170) 4.3) writes, at every field output, the
+pressure at FOSSIL's load samples (one per facet or segment, interpolated from the cell pressure, ghosts included) and the
+force and moment of the gauge pressure `p - loads_p_ref` (FOSSIL's `integrate_loads`). In a gas at rest the force on a
+closed faceted body vanishes, since its facet areas times their normals close:
+
+| Body | Samples found | max \|p − p∞\| / p∞ | max \|F\| / (p∞ A) |
+|---|---|---|---|
+| icosphere, 1280 facets (`shock-sphere-stl` at rest) | 1280 of 1280 | $\le 2.2\times10^{-16}$ | $2.1\times10^{-18}$ |
+| 256-gon curve (`shock-cylinder-curve` at rest) | 256 of 256 | $\le 2.2\times10^{-16}$ | $9.4\times10^{-19}$ |
+
+The bound of the plan is $10^{-10}$. The loads in a flow are checked on the cone against Taylor–Maccoll
+([Taylor–Maccoll cone](./taylor-maccoll-cone)).
+
+## Backends and ranks (G3)
+
+**Ranks** (`verification/ranks/check.sh --legs fossil`): the regression case `shock-cylinder-curve` (the cylinder a
+256-gon curve, the solid marker) with a second marker on the density and regrids every 10 steps, so the grid follows the
+shock (176 blocks at the start, 400 at step 120) and $\phi$, the normals and the marker are recomputed on new blocks;
+the static balancing splits the blocks over every rank. The np 2 and np 4 runs equal the np 1 run **bit for bit** at
+step 120 (102 400 cells, every field).
+
+**The device queries** (`[solids] fossil_device`, [numerics](../../numerics#immersed-boundary-euler)): bitwise with the
+host queries when the host code is built without FMA; the timing table is in the numerics page.
+
 ## Reproduce
 
 ```bash
@@ -166,6 +192,8 @@ fobis build --mode test-ib-fossil-bodies-gnu && fobis build --mode test-ib-fossi
 fobis build --mode test-ib-fossil-wedge-gnu && fobis build --mode test-ib-invert-guard-gnu
 src/tests/flume/verification/fossil-geometry/check.sh --legs bodies,load,phi,normals,marker
 src/tests/flume/verification/fossil-geometry/check.sh --legs circle,sphere          # flows, ~6 min on 2 ranks
+src/tests/flume/verification/fossil-geometry/check.sh --legs loads                  # wall loads at rest, 1 min
+src/tests/flume/verification/ranks/check.sh --legs fossil --np 4                    # np 1 vs np 4, bitwise
 python3 src/tests/flume/geometry/make_bodies.py --help                   # every body and parameter
 src/tests/flume/verification/make_doc_figures.py --out docs/public/flume --only fossil-bodies --theme both
 ```
