@@ -741,6 +741,14 @@ by the extension and the inversion. The inversion skips every cell whose normal 
 a medial axis of an analytic body (a circle centred on a cell centre of an exactly representable grid) the central
 difference of $\phi$ is exactly zero, and the division wrote NaN into the momentum (#170, 2.3).
 
+**FNL backend.** The FOSSIL queries run on the host (decision D8, step 3.1): after `compute_phi` (initial state,
+restart, every regrid) $\phi$ and the normals are copied to the device by the same transposed copy, the normals stored
+as `normal(3 s - 2 : 3 s, i, j, k, b)` on the host and `normal_gpu(b, i, j, k, 3 s - 2 : 3 s)` on the device. The
+eikonal and inversion kernels of a FOSSIL solid read the stored normal (`compute_eikonal_dq_normal_dev`,
+`invert_eikonal_q_normal_dev`), those of an analytic solid the central differences of $\phi$: the host selects the
+kernel per solid, so no kernel branches on the solid's kind. The analytic inversion kernel has the same zero-modulus
+guard as the host.
+
 ## Multi-realm runs
 
 A forest manifest glues several realms, each with its own input file, through inter-realm seams (mirror coupling of

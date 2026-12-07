@@ -85,9 +85,11 @@ type :: ib_object
    ! (field is accessed via the adam_field_global module-level singleton)
    ! Large arrays.
    real(R8P), allocatable ::  phi(:,:,:,:,:) !< IB distance function.
-   real(R8P), allocatable ::  normal(:,:,:,:,:,:) !< Wall normal of the FOSSIL solids [3, solids, i, j, k, b] (issue #170):
-                                                  !< the unit gradient of phi (into the solid) at the cell's foot point,
-                                                  !< 0 on the capped blocks; allocated when a FOSSIL solid exists.
+   real(R8P), allocatable ::  normal(:,:,:,:,:) !< Wall normal of the FOSSIL solids [3 solids, i, j, k, b] (issue #170):
+                                                !< components 3 s - 2 .. 3 s of solid s, the unit gradient of phi (into
+                                                !< the solid) at the cell's foot point, 0 on the capped blocks; allocated
+                                                !< when a FOSSIL solid exists. The layout of phi (one leading index), so
+                                                !< the FNL backend mirrors it with the same transposed copy.
    logical,   allocatable ::  has_normal(:)       !< The solid's normals are stored (FOSSIL), not differenced from phi.
    contains
       ! public methods
@@ -240,8 +242,8 @@ contains
                               trim(adjustl(self%definition(s))) == trim(IB_CURVE)
       enddo
       if (any(self%has_normal)) then
-         allocate(self%normal(1:3, 1:solids_number, 1-ngc:ni+ngc, 1-ngc:nj+ngc, 1-ngc:nk+ngc, 1:nb))
-         self%normal(:,:,:,:,:,1:field%blocks_number) = 0._R8P
+         allocate(self%normal(1:3*solids_number, 1-ngc:ni+ngc, 1-ngc:nj+ngc, 1-ngc:nk+ngc, 1:nb))
+         self%normal(:,:,:,:,1:field%blocks_number) = 0._R8P
       endif
    endif
    endassociate
@@ -556,9 +558,9 @@ contains
                do i=1, ni
                   if (self%phi(s,i,j,k,b) > 0._R8P) then
                      if (use_normal(s)) then ! FOSSIL solid: the exact wall normal (issue #170, D3)
-                        n_phi_x = self%normal(1,s,i,j,k,b)
-                        n_phi_y = self%normal(2,s,i,j,k,b)
-                        n_phi_z = self%normal(3,s,i,j,k,b)
+                        n_phi_x = self%normal(3*s-2,i,j,k,b)
+                        n_phi_y = self%normal(3*s-1,i,j,k,b)
+                        n_phi_z = self%normal(3*s,i,j,k,b)
                      else
                         n_phi_x = (self%phi(s,i+1,j,k,b) - self%phi(s,i-1,j,k,b))
                         n_phi_y = (self%phi(s,i,j+1,k,b) - self%phi(s,i,j-1,k,b))
@@ -640,9 +642,9 @@ contains
                   elseif (self%bc_type(s) == BCS_EULER  ) then
                      if (self%phi(s,i,j,k,b) > 0) then
                         if (use_normal(s)) then ! FOSSIL solid: the exact wall normal (issue #170, D3)
-                           n_phi_x = self%normal(1,s,i,j,k,b)
-                           n_phi_y = self%normal(2,s,i,j,k,b)
-                           n_phi_z = self%normal(3,s,i,j,k,b)
+                           n_phi_x = self%normal(3*s-2,i,j,k,b)
+                           n_phi_y = self%normal(3*s-1,i,j,k,b)
+                           n_phi_z = self%normal(3*s,i,j,k,b)
                         else
                            n_phi_x = self%phi(s,i+1,j,k,b) - self%phi(s,i-1,j,k,b)
                            n_phi_y = self%phi(s,i,j+1,k,b) - self%phi(s,i,j-1,k,b)
@@ -843,10 +845,10 @@ contains
          nn = nn + 1 ; near(nn) = b
       elseif (codes(b) == BOX_INSIDE) then
          self%phi(solid,:,:,:,b) = radius(b)
-         self%normal(:,solid,:,:,:,b) = 0._R8P
+         self%normal(3*solid-2:3*solid,:,:,:,b) = 0._R8P
       else
          self%phi(solid,:,:,:,b) = -radius(b)
-         self%normal(:,solid,:,:,:,b) = 0._R8P
+         self%normal(3*solid-2:3*solid,:,:,:,b) = 0._R8P
       endif
    enddo
    ! the cell ranges of a query: every cell, ghosts included; along a curve's null axis, the first plane only
@@ -921,7 +923,7 @@ contains
                         if (norm2(u1) > 0._R8P) nb3 = - u1 / norm2(u1)
                      endif
                   endif
-                  self%normal(:,solid,i,j,k,b) = nb3
+                  self%normal(3*solid-2:3*solid,i,j,k,b) = nb3
                enddo
             enddo
          enddo
@@ -930,17 +932,17 @@ contains
             case(1)
                do i=1-ngc, ni+ngc
                   self%phi(solid,i,:,:,b) = self%phi(solid,1,:,:,b)
-                  self%normal(:,solid,i,:,:,b) = self%normal(:,solid,1,:,:,b)
+                  self%normal(3*solid-2:3*solid,i,:,:,b) = self%normal(3*solid-2:3*solid,1,:,:,b)
                enddo
             case(2)
                do j=1-ngc, nj+ngc
                   self%phi(solid,:,j,:,b) = self%phi(solid,:,1,:,b)
-                  self%normal(:,solid,:,j,:,b) = self%normal(:,solid,:,1,:,b)
+                  self%normal(3*solid-2:3*solid,:,j,:,b) = self%normal(3*solid-2:3*solid,:,1,:,b)
                enddo
             case(3)
                do k=1-ngc, nk+ngc
                   self%phi(solid,:,:,k,b) = self%phi(solid,:,:,1,b)
-                  self%normal(:,solid,:,:,k,b) = self%normal(:,solid,:,:,1,b)
+                  self%normal(3*solid-2:3*solid,:,:,k,b) = self%normal(3*solid-2:3*solid,:,:,1,b)
                enddo
             endselect
          endif

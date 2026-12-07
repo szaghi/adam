@@ -27,6 +27,7 @@ type :: ib_fnl_object
    ! traps it as "Null pointer").
    real(R8P), pointer :: q_bcs_vars_gpu(:,:) => null() !< Variables array for immersed boundary on GPU.
    real(R8P), pointer :: phi_gpu(:,:,:,:,:)  => null() !< Distance function on GPU.
+   real(R8P), pointer :: normal_gpu(:,:,:,:,:) => null() !< FOSSIL wall normals on GPU [b, i, j, k, 3 solids] (#170).
    contains
       ! public methods
       procedure, pass(self) :: destroy        !< Free device data owned by the helper.
@@ -47,6 +48,10 @@ contains
    if (associated(self%phi_gpu)) then
       call dev_free(self%phi_gpu, mydev)
       nullify(self%phi_gpu)
+   endif
+   if (associated(self%normal_gpu)) then
+      call dev_free(self%normal_gpu, mydev)
+      nullify(self%normal_gpu)
    endif
    endsubroutine destroy
 
@@ -73,9 +78,15 @@ contains
              dx_gpu=>dxyz_gpu(:,1), dy_gpu=>dxyz_gpu(:,2), dz_gpu=>dxyz_gpu(:,3),                                    &
              solids_number=>ib%solids_number, phi_gpu=>self%phi_gpu)
       do iib=1, solids_number
-         call compute_eikonal_dq_phi_dev(ib=iib, ni=ni, nj=nj, nk=nk, ngc=ngc, nv=nv, blocks_number=blocks_number, &
-                                         dx_gpu=dx_gpu, dy_gpu=dy_gpu, dz_gpu=dz_gpu,                              &
-                                         phi_gpu=phi_gpu, dq_gpu=dq_gpu, q_gpu=q_gpu)
+         if (stored_normal(ib, iib)) then ! FOSSIL solid: its stored wall normal (issue #170, D3)
+            call compute_eikonal_dq_normal_dev(ib=iib, ni=ni, nj=nj, nk=nk, ngc=ngc, nv=nv, blocks_number=blocks_number, &
+                                               dx_gpu=dx_gpu, dy_gpu=dy_gpu, dz_gpu=dz_gpu,                              &
+                                               phi_gpu=phi_gpu, normal_gpu=self%normal_gpu, dq_gpu=dq_gpu, q_gpu=q_gpu)
+         else
+            call compute_eikonal_dq_phi_dev(ib=iib, ni=ni, nj=nj, nk=nk, ngc=ngc, nv=nv, blocks_number=blocks_number, &
+                                            dx_gpu=dx_gpu, dy_gpu=dy_gpu, dz_gpu=dz_gpu,                              &
+                                            phi_gpu=phi_gpu, dq_gpu=dq_gpu, q_gpu=q_gpu)
+         endif
          call evolve_eikonal_q_phi_dev(ib=iib, ni=ni, nj=nj, nk=nk, ngc=ngc, nv=nv, blocks_number=blocks_number, &
                                        phi_gpu=phi_gpu, dq_gpu=dq_gpu, q_gpu=q_gpu)
       enddo
@@ -105,6 +116,13 @@ contains
                      lbounds=[1, 1-ngc, 1-ngc, 1-ngc, 1              ], &
                      ierr=ierr, init_value=-1._R8P)
       if (ierr /= 0_I4P) call mpih%error_stop(msg=': failed to allocate phi_gpu in ib_fnl_object%initialize')
+      if (allocated(ib%normal)) then ! the FOSSIL solids' wall normals (issue #170), the host's leading index last
+         call dev_alloc(fptr_dev=self%normal_gpu,                             &
+                        ubounds=[nb,ni+ngc,nj+ngc,nk+ngc,3*solids_number], &
+                        lbounds=[1, 1-ngc, 1-ngc, 1-ngc, 1               ], &
+                        ierr=ierr, init_value=0._R8P)
+         if (ierr /= 0_I4P) call mpih%error_stop(msg=': failed to allocate normal_gpu in ib_fnl_object%initialize')
+      endif
    endif
    endassociate
    endsubroutine initialize
@@ -126,11 +144,29 @@ contains
              blocks_number=>field%blocks_number,                                   &
              bcs_type=>ib%bc_type, solids_number=>ib%solids_number, phi_gpu=>self%phi_gpu)
       do iib=1, solids_number
-         call invert_eikonal_q_phi_dev(BCS_VISCOUS=BCS_VISCOUS, BCS_EULER=BCS_EULER,               &
-                                       ib=iib, ni=ni, nj=nj, nk=nk, ngc=ngc, nv=nv,               &
-                                       blocks_number=blocks_number, bcs_type=bcs_type(iib),         &
-                                       phi_gpu=phi_gpu, q_gpu=q_gpu)
+         if (stored_normal(ib, iib)) then ! FOSSIL solid: its stored wall normal (issue #170, D3)
+            call invert_eikonal_q_normal_dev(BCS_VISCOUS=BCS_VISCOUS, BCS_EULER=BCS_EULER,               &
+                                             ib=iib, ni=ni, nj=nj, nk=nk, ngc=ngc, nv=nv,               &
+                                             blocks_number=blocks_number, bcs_type=bcs_type(iib),         &
+                                             phi_gpu=phi_gpu, normal_gpu=self%normal_gpu, q_gpu=q_gpu)
+         else
+            call invert_eikonal_q_phi_dev(BCS_VISCOUS=BCS_VISCOUS, BCS_EULER=BCS_EULER,               &
+                                          ib=iib, ni=ni, nj=nj, nk=nk, ngc=ngc, nv=nv,               &
+                                          blocks_number=blocks_number, bcs_type=bcs_type(iib),         &
+                                          phi_gpu=phi_gpu, q_gpu=q_gpu)
+         endif
       enddo
    endassociate
    endsubroutine invert_eikonal
+
+   ! private procedures
+   pure function stored_normal(ib, solid) result(yes)
+   !< True if solid `solid` carries stored wall normals (a FOSSIL solid, issue #170): the host selects the kernel.
+   type(ib_object), intent(in) :: ib    !< Host IB.
+   integer(I4P),    intent(in) :: solid !< Solid index.
+   logical                     :: yes   !< Result.
+
+   yes = .false.
+   if (allocated(ib%has_normal)) yes = ib%has_normal(solid)
+   endfunction stored_normal
 endmodule adam_fnl_ib_object

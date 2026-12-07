@@ -1653,6 +1653,11 @@ contains
    if (self%ib%solids_number == 0_I4P) return
    call copy_blocks_transposed(blocks_number=self%blocks_number, ni=self%ni, nj=self%nj, nk=self%nk, ngc=self%ngc, &
                                nv=self%ib%solids_number+1, a=self%ib%phi, a_gpu=self%ib_fnl%phi_gpu, to_device=.true.)
+   ! the FOSSIL solids' wall normals (issue #170), computed with phi, the same transposed copy
+   if (allocated(self%ib%normal)) &
+      call copy_blocks_transposed(blocks_number=self%blocks_number, ni=self%ni, nj=self%nj, nk=self%nk, ngc=self%ngc, &
+                                  nv=3*self%ib%solids_number, a=self%ib%normal, a_gpu=self%ib_fnl%normal_gpu,          &
+                                  to_device=.true.)
    endsubroutine copy_phi_gpu
 
    subroutine refresh_potential(self)

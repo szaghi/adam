@@ -77,8 +77,8 @@ asym = 0._R8P
 if (.not. on_axis) then
    do j=1-NGC, NC+NGC
       do i=1-NGC, NC+NGC
-         asym = max(asym, abs(phi(1,i,j,1,1) - phi(1,i,NC+1-j,1,1)), abs(nrm(1,1,i,j,1,1) - nrm(1,1,i,NC+1-j,1,1)), &
-                          abs(nrm(2,1,i,j,1,1) + nrm(2,1,i,NC+1-j,1,1)))
+         asym = max(asym, abs(phi(1,i,j,1,1) - phi(1,i,NC+1-j,1,1)), abs(nrm(1,i,j,1,1) - nrm(1,i,NC+1-j,1,1)), &
+                          abs(nrm(2,i,j,1,1) + nrm(2,i,NC+1-j,1,1)))
       enddo
    enddo
    call check(asym <= 1.e-14_R8P, 'phi and normals mirror-symmetric about y = 0')
@@ -89,7 +89,7 @@ err_face = 0._R8P ; err_axis = 0._R8P ; n_face_cells = 0 ; n_axis_cells = 0
 do j=1-NGC, NC+NGC
    do i=1-NGC, NC+NGC
       if (phi(1,i,j,1,1) <= 0._R8P) cycle
-      if (abs(norm2(nrm(:,1,i,j,1,1)) - 1._R8P) > 1.e-12_R8P) call check(.false., 'unit normal in a solid band cell')
+      if (abs(norm2(nrm(1:3,i,j,1,1)) - 1._R8P) > 1.e-12_R8P) call check(.false., 'unit normal in a solid band cell')
       x = field%x_cell(i,1) ; y = field%y_cell(j,1)
       ! distances to the two faces (lines through the apex) and to the base; s_* the abscissa along a face
       d_up = (x - apex_x) * sin(alpha) - y * cos(alpha)
@@ -100,15 +100,15 @@ do j=1-NGC, NC+NGC
       if (d_up < d_lo - 1.e-9_R8P .and. d_up < d_base - 1.e-9_R8P .and. s_up > 0._R8P .and. &
           s_up < chord / cos(alpha)) then
          n_face = [sin(alpha), -cos(alpha)]
-         err_face = max(err_face, norm2(nrm(1:2,1,i,j,1,1) - n_face)) ; n_face_cells = n_face_cells + 1
+         err_face = max(err_face, norm2(nrm(1:2,i,j,1,1) - n_face)) ; n_face_cells = n_face_cells + 1
       elseif (d_lo < d_up - 1.e-9_R8P .and. d_lo < d_base - 1.e-9_R8P .and. s_lo > 0._R8P .and. &
               s_lo < chord / cos(alpha)) then
          n_face = [sin(alpha), cos(alpha)]
-         err_face = max(err_face, norm2(nrm(1:2,1,i,j,1,1) - n_face)) ; n_face_cells = n_face_cells + 1
+         err_face = max(err_face, norm2(nrm(1:2,i,j,1,1) - n_face)) ; n_face_cells = n_face_cells + 1
       endif
       if (on_axis .and. y == 0._R8P .and. d_up < d_base - 1.e-9_R8P .and. &
           phi(1,i,j,1,1) <= real(NGC + ib%n_eikonal + 1, R8P) * dx) then
-         err_axis = max(err_axis, norm2(nrm(1:2,1,i,j,1,1) - [1._R8P, 0._R8P])) ; n_axis_cells = n_axis_cells + 1
+         err_axis = max(err_axis, norm2(nrm(1:2,i,j,1,1) - [1._R8P, 0._R8P])) ; n_axis_cells = n_axis_cells + 1
       endif
    enddo
 enddo
@@ -118,7 +118,7 @@ if (on_axis) call check(n_axis_cells > 0 .and. err_axis <= 1.e-14_R8P, 'bisector
 ! block 2: capped inside, zero normals; the inversion keeps every state finite, the capped cells unchanged
 rb = real(NGC + ib%n_eikonal + 2, R8P) * (field%x_cell(2,2) - field%x_cell(1,2))
 call check(all(phi(1,:,:,:,2) == rb), 'block 2 capped inside at +r_b')
-call check(all(nrm(:,1,:,:,:,2) == 0._R8P), 'block 2 normals zero')
+call check(all(nrm(1:3,:,:,:,2) == 0._R8P), 'block 2 normals zero')
 allocate(q(5, 1-NGC:NC+NGC, 1-NGC:NC+NGC, 1-NGC:1+NGC, 1:2))
 q(1,:,:,:,:) = 1.4_R8P ; q(2,:,:,:,:) = 0.3_R8P ; q(3,:,:,:,:) = -0.2_R8P ; q(4,:,:,:,:) = 0._R8P
 q(5,:,:,:,:) = 2.5_R8P
