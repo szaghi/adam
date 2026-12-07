@@ -27,7 +27,8 @@ p 1 (sound speed 1), u = Mach: supersonic inflow at x = -1, extrapolation at x =
 n_eikonal 4 (#170 4.1). Impulsive start from the free stream; runs to --tmax (default two flow-throughs of the domain),
 --frames outputs.
 
-Usage: make_album3d.py OUTDIR CASE [--level 5] [--sagitta 1e-3] [--tmax T] [--frames 6] [--loads]
+Usage: make_album3d.py OUTDIR CASE [--level 5] [--sagitta 1e-3] [--tmax T] [--frames 6 | --it-save N] [--loads]
+                       [--fossil-device]   (the GPU runs of 5.3/5.4: --it-save 500 --fossil-device)
 """
 
 from __future__ import annotations
@@ -113,7 +114,7 @@ scheme              = weno-u-5
 
 [solids]
 number    = 1
-n_eikonal = {neik}                ; 4 covers the WENO-5 stencil in the solid (#170 4.1); see --n-eikonal
+{fdev}n_eikonal = {neik}                ; 4 covers the WENO-5 stencil in the solid (#170 4.1); see --n-eikonal
 
 [solid_1]
 name       = body
@@ -186,6 +187,9 @@ def main() -> int:
     ap.add_argument("--frames", type=int, default=6)
     ap.add_argument("--cfl", type=float, default=0.5)
     ap.add_argument("--loads", action="store_true", help="the wall loads (#170 4.3) at every output")
+    ap.add_argument("--it-save", type=int, default=None, help="output cadence in steps (default: from --frames)")
+    ap.add_argument("--fossil-device", action="store_true",
+                    help="[solids] fossil_device: compute_phi's distance queries on the GPU (#170 3.2)")
     ap.add_argument("--n-eikonal", type=int, default=None,
                     help="extension sweeps (default 4; fig261 2: with 4 its flat base's 90 deg corner gives NaN)")
     a = ap.parse_args()
@@ -195,12 +199,14 @@ def main() -> int:
     a.out.mkdir(parents=True, exist_ok=True)
     tmax = a.tmax if a.tmax is not None else 20.0 / c["mach"]
     dmin = 0.25 / 2**a.level
-    steps = tmax / (a.cfl * dmin / (c["mach"] + 1.0))
-    it_save = max(1, int(steps / a.frames))
+    steps = tmax / (a.cfl * dmin / (c["mach"] + 3.0))  # the 3-D CFL sums (|u| + c) / dx over the three axes
+    it_save = a.it_save if a.it_save is not None else max(1, int(steps / a.frames))
+    fdev = "fossil_device = .true.   ; compute_phi's distance queries on the device (#170 3.2)\n" if a.fossil_device else ""
     loads = "loads       = .true.\nloads_p_ref = 1.0\n" if a.loads else ""
     (a.out / f"{a.case}.ini").write_text(INI.format(case=a.case, mach=c["mach"], it_save=it_save, level=a.level,
                                                     band=2.0 * dmin, fband=8.0 * dmin, dmin=dmin, loads=loads,
-                                                    it_max=a.it_max, tmax=tmax, cfl=a.cfl, neik=neik, **grid))
+                                                    it_max=a.it_max, tmax=tmax, cfl=a.cfl, neik=neik, fdev=fdev,
+                                                    **grid))
     subprocess.run([sys.executable, str(BODIES), *c["body"], "--x0", "0.0", "--y0", "0.0", "--z0", "0.0", "--sagitta",
                     str(a.sagitta), "--binary", "--out", str(a.out / "body.stl")], check=True, capture_output=True)
     print(f"{a.case}: Mach {c['mach']}, level {a.level} (dx_min {dmin:.5f}), t_max {tmax:.4f}, ~{steps:.0f} steps, "

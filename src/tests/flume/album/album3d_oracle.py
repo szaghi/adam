@@ -13,12 +13,17 @@ fig259 (cone-cylinder, 12.5 deg, Mach 1.84):
     generator: mean Cp within --cp-tol (2 %) of Taylor-Maccoll's 0.1568;
   * the shoulder expansion: the surface pressure 0.3 calibre past the shoulder below 0.9 times the cone's.
 fig261 (tangent ogive-cylinder, 2 deg boattail, Mach 1.7):
-  * the bow wave attached at the tip: the crossings at distances 0.05 to 0.25 from the tip, fitted by a line: its angle
-    within --beta-tol of Taylor-Maccoll's for the ogive's tip half-angle (reported with the tip resolution in cells);
+  * the bow wave attached at the tip: the crossings at distances 0.05 to 0.25 from the tip, fitted by a line. The
+    ogive turns away from the flow along the window, so the attached shock weakens and bends there: its angle lies
+    between Taylor-Maccoll's for the tip half-angle (the limit at the tip) and Taylor-Maccoll's for the surface angle
+    at the axial station of the window's far end (the tangent cone there); checked against that band widened by
+    --beta-tol (reported with the tip resolution in cells);
   * the expansions at the boattail's start and at the base edge: the surface pressure past each corner (0.15 calibre)
     below that before it;
   * the wake's recompression shocks: on the axis-parallel line r = 0.3 behind the base, a pressure rise of at least
     10 % of p_inf within 0.2 calibre, between 0.5 and 3 calibres behind the base.
+  The base-edge and wake checks are reported as SKIP when the domain ends at or before the base ([grid] emax_x): the
+  setup that leaves the base out (the flat base's convex corner, #170 5.4) has no point to check there.
 Both: positivity and finiteness of every fluid cell. --compare RUN2 reports the shock angle of a second run (the other
 backend) and checks the difference against --backend-tol (0.1 deg).
 
@@ -168,11 +173,20 @@ def main() -> int:
             return rr - (x - lb0) * math.tan(math.radians(2.0))
     p_mid = 0.5 * (1.0 + tm.p[0])
     beta, n = shock_angle(leaves, h, p_mid, r0, r1)
-    ok = abs(beta - tm.beta) <= a.beta_tol
-    status |= 0 if ok else 1
-    print(f"{'conical shock' if a.case == 'fig259' else 'tip bow wave'}: {beta:.3f} deg ({n} lines, r {r0}..{r1}, "
-          f"{r0 / h:.0f}..{r1 / h:.0f} cells) vs Taylor-Maccoll {tm.beta:.3f} deg (cone {cone:.2f} deg)  "
-          f"{'PASS' if ok else 'FAIL'} (<= {a.beta_tol} deg)")
+    if a.case == "fig259":
+        ok = abs(beta - tm.beta) <= a.beta_tol
+        status |= 0 if ok else 1
+        print(f"conical shock: {beta:.3f} deg ({n} lines, r {r0}..{r1}, {r0 / h:.0f}..{r1 / h:.0f} cells) vs "
+              f"Taylor-Maccoll {tm.beta:.3f} deg (cone {cone:.2f} deg)  {'PASS' if ok else 'FAIL'} (<= {a.beta_tol} deg)")
+    else:
+        x_far = r1 * math.cos(math.radians(tm.beta))  # the axial station of the window's far end on the shock
+        th_far = math.degrees(math.atan((ln - x_far) / math.sqrt(rho_o**2 - (ln - x_far) ** 2)))
+        lo = solve(mach, th_far, GAMMA).beta
+        ok = lo - a.beta_tol <= beta <= tm.beta + a.beta_tol
+        status |= 0 if ok else 1
+        print(f"tip bow wave: {beta:.3f} deg ({n} lines, r {r0}..{r1}, {r0 / h:.0f}..{r1 / h:.0f} cells) in "
+              f"[Taylor-Maccoll at the surface angle {th_far:.2f} deg of x = {x_far:.3f}: {lo:.3f}, at the tip "
+              f"{cone:.2f} deg: {tm.beta:.3f}] +- {a.beta_tol} deg  {'PASS' if ok else 'FAIL'}")
     if a.case == "fig259":
         pc = surface_p(leaves, h, radius_of, 0.2 * lc, 0.8 * lc)
         cp = (pc - 1.0) / q_inf
@@ -185,7 +199,12 @@ def main() -> int:
         status |= 0 if ok else 1
         print(f"shoulder expansion: p 0.3 calibre past the shoulder {ps:.4f} vs cone {pc:.4f}  {'PASS' if ok else 'FAIL'}")
     else:
+        x_end = float(ini["grid"]["emax_x"])
         for name, xc in (("boattail start", lb0), ("base edge", lb1)):
+            if name == "base edge" and xc + 0.05 >= x_end:
+                print(f"expansion at the base edge: not in the domain (it ends at x = {x_end}, the base at {xc:.2f})  "
+                      "SKIP")
+                continue
             before = surface_p(leaves, h, radius_of, xc - 0.25, xc - 0.1)
             if name == "base edge":  # past the base edge: the corner's turning, on r = R_base just behind the base
                 xs = np.arange(xc + 0.05, xc + 0.2, 0.5 * h)
@@ -197,15 +216,20 @@ def main() -> int:
             ok = after < before
             status |= 0 if ok else 1
             print(f"expansion at the {name}: p before {before:.4f}, after {after:.4f}  {'PASS' if ok else 'FAIL'}")
-        xs = np.arange(lb1 + 0.5, min(lb1 + 3.0, 8.9), 0.5 * h)
+        if lb1 + 0.5 >= x_end:
+            print(f"wake recompression: not in the domain (it ends at x = {x_end}, the base at {lb1:.2f})  SKIP")
+            xs = np.zeros(0)
+        else:
+            xs = np.arange(lb1 + 0.5, min(lb1 + 3.0, x_end - h), 0.5 * h)
         c = 0.3 / math.sqrt(2.0)
         v = sample(leaves, np.column_stack([xs, np.full(xs.shape, c), np.full(xs.shape, c)]))
         k = max(1, int(round(0.2 / (0.5 * h))))
-        rise = float(np.nanmax(v[k:] - v[:-k])) if v.size > k else math.nan
-        ok = rise >= 0.1
-        status |= 0 if ok else 1
-        print(f"wake recompression: largest rise over 0.2 calibre on r = 0.3, 0.5..3 calibres behind the base: "
-              f"{rise:.4f} p_inf  {'PASS' if ok else 'FAIL'} (>= 0.1)")
+        if xs.size:
+            rise = float(np.nanmax(v[k:] - v[:-k])) if v.size > k else math.nan
+            ok = rise >= 0.1
+            status |= 0 if ok else 1
+            print(f"wake recompression: largest rise over 0.2 calibre on r = 0.3, 0.5..3 calibres behind the base: "
+                  f"{rise:.4f} p_inf  {'PASS' if ok else 'FAIL'} (>= 0.1)")
     if a.compare is not None:
         lv2, st2, h2 = leaves_of(a.compare)
         beta2, _ = shock_angle(lv2, h2, p_mid, r0, r1)
