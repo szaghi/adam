@@ -5413,6 +5413,9 @@ contains
    var_jx = self%physics%var_jx
    cleanup = cc%tail_cleanup
    call cc%prepare(field=self%adam%field, grid=self%adam%grid)
+   ! issue #112 A1: the blocks within reach of a particle (particle-cell map of the end of the previous step), on which
+   ! alone the per-block filters, their exchanges and the gather maps run during this step
+   call cc%update_active_blocks(pic_fnl=self%pic_fnl, np=cc%particle_number)
    call cc%prepare_blocks(maps=self%adam%maps)
    call ts_begin_step(self)
    call pic_begin_step(self)

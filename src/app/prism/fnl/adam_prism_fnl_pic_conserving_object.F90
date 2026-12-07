@@ -184,7 +184,17 @@ type :: prism_fnl_pic_conserving_object
    integer(I4P)          :: gdepth = 0_I4P               !< Per-block path: ghost depth the gather reads (0: every ghost).
    type(maps_object)     :: gmaps                        !< Per-block path: ghost maps restricted to gdepth (the gather).
    type(maps_fnl_object) :: gmaps_fnl                    !< Device copy of gmaps.
+   ! issue #112 A1: the active blocks of the per-block path, those within reach of a particle: the filter passes, their
+   ! exchanges and the gather maps run on them only (update_active_blocks, once per step; every block until then)
+   integer(I4P)              :: nbs(3) = 0_I4P         !< Block lattice of the virtual block, blocks per axis.
+   integer(I4P), allocatable :: off_host(:,:)          !< Real block origin in the virtual block, cells [bnb,3] (host).
+   logical,      allocatable :: lat_active(:,:,:)      !< Active lattice slots (unallocated: every block active).
+   logical                   :: act_stale = .true.     !< The active list and the restricted maps miss the active set.
+   integer(I4P)              :: act_build = -1_I4P     !< The maps build the active list and the restricted maps follow.
+   integer(I4P)              :: nact = 0_I4P           !< Active local blocks.
    ! device data
+   integer(I4P), pointer :: act_gpu(:)                => null() !< Active local blocks [nact].
+   integer(I4P), pointer :: bflag_gpu(:)              => null() !< Blocks holding a particle, scratch [bnb].
    integer(I4P), pointer :: off_gpu(:,:)              => null() !< Real block origin in the virtual block, cells [bnb,3].
    real(R8P),    pointer :: vx_gpu(:)                 => null() !< Virtual x cell centers [NX].
    real(R8P),    pointer :: vy_gpu(:)                 => null() !< Virtual y cell centers [NY].
@@ -257,6 +267,8 @@ type :: prism_fnl_pic_conserving_object
       generic               :: reduce_virtual => reduce_virtual4, reduce_virtual5 !< Sum a virtual-block array over the ranks.
       procedure, pass(self) :: set_particle_box            !< Global box of the virtual cells the particles reach.
       procedure, pass(self) :: prepare_blocks              !< Per-block path: the restricted ghost maps of the passes.
+      procedure, pass(self) :: update_active_blocks        !< Per-block path: the blocks within reach of a particle.
+      procedure, pass(self) :: active_reach                !< Per-block path: cells a particle's current and gather reach.
       procedure, pass(self) :: deposit_matched_current_blocks !< Per-block path: matched current, folded and filtered.
       procedure, pass(self) :: combine_block_current       !< Per-block path: the stage current.
       procedure, pass(self) :: store_block_current         !< Per-block path: the current ghosts.
@@ -508,6 +520,14 @@ contains
    enddo
    call self%gmaps_fnl%destroy
    self%gmaps%parent_build = -1_I4P
+   call free_i1(self%act_gpu)
+   call free_i1(self%bflag_gpu)
+   if (allocated(self%off_host))   deallocate(self%off_host)
+   if (allocated(self%lat_active)) deallocate(self%lat_active)
+   self%nbs       = 0_I4P
+   self%act_stale = .true.
+   self%act_build = -1_I4P
+   self%nact      = 0_I4P
    self%gdepth   = 0_I4P
    self%blocks   = .false.
    self%enabled  = .false.
@@ -538,6 +558,10 @@ contains
       real(R8P), pointer, intent(inout) :: a(:,:,:,:,:,:)
       if (associated(a)) then ; call dev_free(a, mydev) ; nullify(a) ; endif
       endsubroutine free_r6
+      subroutine free_i1(a)
+      integer(I4P), pointer, intent(inout) :: a(:)
+      if (associated(a)) then ; call dev_free(a, mydev) ; nullify(a) ; endif
+      endsubroutine free_i1
       subroutine free_i2(a)
       integer(I4P), pointer, intent(inout) :: a(:,:)
       if (associated(a)) then ; call dev_free(a, mydev) ; nullify(a) ; endif
@@ -2676,6 +2700,10 @@ contains
       call mpih%error_stop(msg=': the FNL conserving PIC current: virtual cell centers not covered by the blocks')
    self%ni = nvirt(1) ; self%nj = nvirt(2) ; self%nk = nvirt(3)
    self%bblocks = nbl
+   ! the block lattice and the host origins of the active set (issue #112 A1): the local blocks changed, so did the list
+   self%nbs = nbs
+   self%off_host = off
+   self%act_stale = .true.
    call dev_assign_to_device(src=off, dst=self%off_gpu)
    call dev_assign_to_device(src=vx,  dst=self%vx_gpu)
    call dev_assign_to_device(src=vy,  dst=self%vy_gpu)
@@ -3236,15 +3264,45 @@ contains
    subroutine prepare_blocks(self, maps)
    !< Build the ghost maps of the filter passes of the per-block path: for every axis and pass width w, the realm's ghost
    !< maps restricted to the face ghosts of that axis within w cells of the block (transverse interior only: a pass is
-   !< one-dimensional). Rebuilt after every change of the realm's ghost maps. Collective.
+   !< one-dimensional), and the active list the passes run on. Only the ghosts of the active blocks are kept (issue #112
+   !< A1, update_active_blocks; every block before the first active set). Rebuilt after every change of the realm's ghost
+   !< maps, of the local blocks or of the active set. Collective: every rank takes the same decision (the maps build, the
+   !< geometry and the active lattice are the same on all of them).
    class(prism_fnl_pic_conserving_object), intent(inout) :: self !< Conserving current object.
    type(maps_object),                      intent(in)    :: maps !< The realm's ghost maps.
    logical, allocatable                                  :: keep(:,:,:,:)
+   logical, allocatable                                  :: active(:)
+   integer(I4P), allocatable                             :: act(:)
    logical                                               :: need(MAX_PASS_WIDTH)
-   integer(I4P)                                          :: a, w, k, f, ni, nj, nk, ngc, nbl
+   integer(I4P)                                          :: a, b, w, k, f, ni, nj, nk, ngc, nbl
 
    if (.not.self%blocks) return
    ni = self%bni ; nj = self%bnj ; nk = self%bnk ; ngc = self%ngc ; nbl = self%bblocks
+   ! the ghosts the coherent gather reads: the base shape (support radius) of a particle up to one cell outside its block
+   ! (faces, edges and corners); every ghost when that is all of them
+   if (self%coherent) then
+      self%gdepth = support_radius(self) + 1_I4P
+      if (self%gdepth >= ngc) self%gdepth = 0_I4P
+   endif
+   if ((.not.self%act_stale) .and. self%act_build == maps%ghost_maps_build) return
+   ! the active local blocks
+   allocate(active(1:max(1_I4P,nbl)), act(1:max(1_I4P,nbl)))
+   active = .false. ; act = 0_I4P ; self%nact = 0_I4P
+   do b=1, nbl
+      active(b) = .true.
+      if (allocated(self%lat_active)) active(b) = self%lat_active(self%off_host(b,1)/ni, self%off_host(b,2)/nj, &
+                                                                  self%off_host(b,3)/nk)
+      if (active(b)) then
+         self%nact = self%nact + 1_I4P
+         act(self%nact) = b
+      endif
+   enddo
+   call dev_assign_to_device(src=act, dst=self%act_gpu)
+   if (allocated(self%lat_active)) &
+      call mpih%print_message('per-block PIC path: '//trim(str(self%nact,.true.))//' of '//trim(str(nbl,.true.))// &
+                              ' local blocks active ('//trim(str(count(self%lat_active),.true.))//' of '//      &
+                              trim(str(size(self%lat_active),.true.))//' in the domain, reach '//              &
+                              trim(str(self%active_reach(),.true.))//' cells)')
    need = .false.
    do k=1, 3
       do f=1, self%fnf(k)
@@ -3254,7 +3312,6 @@ contains
    do w=1, MAX_PASS_WIDTH
       if (.not.need(w)) cycle
       do a=1, 3
-         if (self%pmaps(a,w)%parent_build == maps%ghost_maps_build) cycle
          allocate(keep(1:max(1_I4P,nbl), 1-ngc:ni+ngc, 1-ngc:nj+ngc, 1-ngc:nk+ngc), source=.false.)
          select case(a)
          case(1)
@@ -3264,27 +3321,146 @@ contains
          case default
             keep(1:nbl,1:ni,1:nj,1-w:0) = .true. ; keep(1:nbl,1:ni,1:nj,nk+1:nk+w) = .true.
          endselect
+         do b=1, nbl
+            if (.not.active(b)) keep(b,:,:,:) = .false.
+         enddo
          call self%pmaps(a,w)%make_restricted_ghost_maps(parent=maps, ngc=ngc, keep=keep)
          call self%pmaps_fnl(a,w)%copy_cpu_gpu(maps=self%pmaps(a,w))
          deallocate(keep)
       enddo
    enddo
-   ! the ghosts the coherent gather reads: the base shape (support radius) of a particle up to one cell outside its block
-   ! (faces, edges and corners); every ghost when that is all of them
-   if (self%coherent) then
-      self%gdepth = support_radius(self) + 1_I4P
-      if (self%gdepth >= ngc) self%gdepth = 0_I4P
-      if (self%gdepth > 0_I4P .and. self%gmaps%parent_build /= maps%ghost_maps_build) then
-         w = self%gdepth
-         allocate(keep(1:max(1_I4P,nbl), 1-ngc:ni+ngc, 1-ngc:nj+ngc, 1-ngc:nk+ngc), source=.false.)
-         keep(1:nbl,1-w:ni+w,1-w:nj+w,1-w:nk+w) = .true.
-         keep(1:nbl,1:ni,1:nj,1:nk) = .false.
-         call self%gmaps%make_restricted_ghost_maps(parent=maps, ngc=ngc, keep=keep)
-         call self%gmaps_fnl%copy_cpu_gpu(maps=self%gmaps)
-         deallocate(keep)
-      endif
+   if (self%coherent .and. self%gdepth > 0_I4P) then
+      w = self%gdepth
+      allocate(keep(1:max(1_I4P,nbl), 1-ngc:ni+ngc, 1-ngc:nj+ngc, 1-ngc:nk+ngc), source=.false.)
+      keep(1:nbl,1-w:ni+w,1-w:nj+w,1-w:nk+w) = .true.
+      keep(1:nbl,1:ni,1:nj,1:nk) = .false.
+      do b=1, nbl
+         if (.not.active(b)) keep(b,:,:,:) = .false.
+      enddo
+      call self%gmaps%make_restricted_ghost_maps(parent=maps, ngc=ngc, keep=keep)
+      call self%gmaps_fnl%copy_cpu_gpu(maps=self%gmaps)
+      deallocate(keep)
    endif
+   self%act_build = maps%ghost_maps_build
+   self%act_stale = .false.
    endsubroutine prepare_blocks
+
+   subroutine update_active_blocks(self, pic_fnl, np)
+   !< The active set of the per-block path (issue #112 A1): the blocks within active_reach cells of a block that holds a
+   !< particle, on the block lattice of the virtual block (periodic axes wrapped), over all the ranks. Outside it the
+   !< matched current and charge are zero (the deposit spills ngc cells beyond the particle's block, every pass spreads
+   !< by its width) and the gather does not read the filtered field (a pass fed by an unfiltered inactive neighbour is
+   !< wrong at most its width inside the active set, the passes together at most the reach): the passes and their
+   !< exchanges on the active blocks alone give the same values, bit for bit. Called once per step, before the first
+   !< gather, with the particle-cell map of the step start; the restricted maps are rebuilt (prepare_blocks) only when the
+   !< set changes. Collective.
+   class(prism_fnl_pic_conserving_object), intent(inout) :: self    !< Conserving current object.
+   type(prism_fnl_pic_object),             intent(in)    :: pic_fnl !< Device PIC helper (the particle-cell map).
+   integer(I4P),                           intent(in)    :: np      !< Particles.
+   integer(I4P), allocatable                             :: flag(:)
+   logical,      allocatable                             :: occ(:,:,:), need(:,:,:)
+   integer(I4P), pointer                                 :: bf(:), owner(:,:)
+   integer(I4P)                                          :: b, p, nbl, d, r(3), nblk(3), bad
+
+   if (.not.self%blocks) return
+   nbl = self%bblocks ; nblk = [self%bni, self%bnj, self%bnk]
+   if (.not.associated(self%bflag_gpu)) then
+      allocate(flag(1:max(1_I4P,self%bnb))) ; flag = 0_I4P
+      call dev_assign_to_device(src=flag, dst=self%bflag_gpu)
+      deallocate(flag)
+   endif
+   bf => self%bflag_gpu ; owner => pic_fnl%neighbour_list_gpu
+   !$acc parallel loop independent gang vector DEVICEVAR(bf)
+   !$omp OMPLOOP DEVICEPTR(bf)
+   do b=1, nbl
+      bf(b) = 0_I4P
+   enddo
+   bad = 0_I4P
+   if (np > 0_I4P) then
+      ! a race of equal values: every writer stores 1
+      !$acc parallel loop independent gang vector DEVICEVAR(bf,owner) reduction(+:bad)
+      !$omp OMPLOOP DEVICEPTR(bf,owner) reduction(+:bad)
+      do p=1, np
+         b = owner(p,1)
+         if (b >= 1_I4P .and. b <= nbl) then
+            bf(b) = 1_I4P
+         else
+            bad = bad + 1_I4P
+         endif
+      enddo
+   endif
+   if (bad > 0_I4P) call mpih%error_stop(msg=': update_active_blocks: '//trim(str(bad,.true.))//' particles without a '// &
+                                             'local block in the particle-cell map')
+   allocate(flag(1:max(1_I4P,nbl))) ; flag = 0_I4P
+   if (nbl > 0_I4P) call dev_memcpy_from_device(dst=flag(1:nbl), src=self%bflag_gpu(1:nbl))
+   allocate(occ(0:self%nbs(1)-1,0:self%nbs(2)-1,0:self%nbs(3)-1)) ; occ = .false.
+   do b=1, nbl
+      if (flag(b) /= 0_I4P) occ(self%off_host(b,1)/nblk(1),self%off_host(b,2)/nblk(2),self%off_host(b,3)/nblk(3)) = .true.
+   enddo
+   call MPI_ALLREDUCE(MPI_IN_PLACE, occ, size(occ), MPI_LOGICAL, MPI_LOR, MPI_COMM_WORLD, mpih%error)
+   ! the reach in blocks along each axis, then the separable box dilation of the occupied slots
+   do d=1, 3
+      r(d) = (self%active_reach() + nblk(d) - 1_I4P) / nblk(d)
+   enddo
+   do d=1, 3
+      call dilate_axis(occ, d, r(d), self%is_periodic(d), need)
+      call move_alloc(need, occ)
+   enddo
+   if (allocated(self%lat_active)) then
+      if (all(occ .eqv. self%lat_active)) return
+   endif
+   call move_alloc(occ, self%lat_active)
+   self%act_stale = .true.
+   contains
+      subroutine dilate_axis(a, axis, rad, periodic, o)
+      !< o = a dilated by rad slots along axis (wrapped if periodic, clipped otherwise).
+      logical,              intent(in)  :: a(0:,0:,0:)  !< Slots.
+      integer(I4P),         intent(in)  :: axis         !< Axis.
+      integer(I4P),         intent(in)  :: rad          !< Dilation, slots.
+      logical,              intent(in)  :: periodic     !< Wrapped axis.
+      logical, allocatable, intent(out) :: o(:,:,:)     !< Dilated slots.
+      integer(I4P)                      :: i, j, k, t, n, c(3)
+
+      allocate(o(0:ubound(a,1),0:ubound(a,2),0:ubound(a,3))) ; o = .false.
+      n = size(a, dim=axis)
+      do k=0, ubound(a,3)
+      do j=0, ubound(a,2)
+      do i=0, ubound(a,1)
+         if (.not.a(i,j,k)) cycle
+         do t=-min(rad, n-1_I4P), min(rad, n-1_I4P)
+            c = [i, j, k]
+            c(axis) = c(axis) + t
+            if (periodic) then
+               c(axis) = modulo(c(axis), n)
+            elseif (c(axis) < 0_I4P .or. c(axis) >= n) then
+               cycle
+            endif
+            o(c(1),c(2),c(3)) = .true.
+         enddo
+      enddo
+      enddo
+      enddo
+      endsubroutine dilate_axis
+   endsubroutine update_active_blocks
+
+   function active_reach(self) result(reach)
+   !< Cells beyond the block of a particle that its filtered current and charge, and the gather of its fields, reach (issue
+   !< #112 A1): the spill of its deposit into the ghosts (ngc), its motion in a step plus the cell outside its block during
+   !< the stages (2), and the passes of the filters along an axis (the larger of P, Q and P^T plus the ghosts the gather
+   !< reads).
+   class(prism_fnl_pic_conserving_object), intent(in) :: self  !< Conserving current object.
+   integer(I4P)                                       :: reach !< Cells.
+   integer(I4P)                                       :: k, f, s(3)
+
+   s = 0_I4P
+   do k=1, 3
+      do f=1, self%fnf(k)
+         s(k) = s(k) + self%pass_width(kernel=k, f=f)
+      enddo
+   enddo
+   if (self%coherent) s(3) = s(3) + support_radius(self) + 1_I4P
+   reach = self%ngc + 2_I4P + maxval(s)
+   endfunction active_reach
 
    pure function pass_width(self, kernel, f) result(w)
    !< Ghost cells a pass reads on either side of a block: pass f of kernel (1 = P, 2 = Q, 3 = the gather P^T).
@@ -3351,13 +3527,16 @@ contains
    integer(I4P),                           intent(in)    :: closure !< Closure across a physical face (CLOSE_*).
    logical,                                intent(in)    :: face0   !< Filter the low-wall face 0 too.
    real(R8P), pointer                                    :: fw(:)
-   integer(I4P), pointer                                 :: off(:,:)
+   integer(I4P), pointer                                 :: off(:,:), act(:)
    real(R8P)                                             :: win(0:7), lo_s(0:7), hi_s(0:7), acc, sg, val
-   integer(I4P)                                          :: b, c, t1, t2, m, t, v, n, n1, n2, ng, ngc, nbl, woff, first
-   integer(I4P)                                          :: ntaps, ii, jj, kk, clo, mm, jin, jsrc
+   integer(I4P)                                          :: b, c, t1, t2, m, t, v, n, n1, n2, ng, ngc, nact, woff, first
+   integer(I4P)                                          :: ntaps, ii, jj, kk, clo, mm, jin, jsrc, ib
    logical                                               :: per, alo, ahi, lowp, highp
 
-   ngc = self%ngc ; nbl = self%bblocks
+   ! the active blocks only (issue #112 A1): on the others the pass would leave zeros (current, charge) or values the
+   ! gather does not read
+   ngc = self%ngc ; nact = self%nact
+   if (nact <= 0_I4P) return
    select case(axis)
    case(1) ; n = self%bni ; n1 = self%bnj ; n2 = self%bnk ; ng = self%ni
    case(2) ; n = self%bnj ; n1 = self%bni ; n2 = self%bnk ; ng = self%nj
@@ -3367,17 +3546,18 @@ contains
    woff = 7_I4P*(f-1_I4P) + 21_I4P*(kernel-1_I4P) + 1_I4P
    first = self%ffirst(f,kernel) ; ntaps = self%fntaps(f,kernel)
    sg = 1._R8P ; if (closure == CLOSE_ODD) sg = -1._R8P
-   fw => self%fw_gpu ; off => self%off_gpu
-   !$acc parallel loop independent gang vector collapse(4) DEVICEVAR(q,fw,off) &
+   fw => self%fw_gpu ; off => self%off_gpu ; act => self%act_gpu
+   !$acc parallel loop independent gang vector collapse(4) DEVICEVAR(q,fw,off,act) &
    !$acc& firstprivate(nc,v1,v2,axis,n,n1,n2,ng,ngc,woff,first,ntaps,per,alo,ahi,closure,face0,sg) &
-   !$acc& private(win,lo_s,hi_s,acc,val,v,m,t,ii,jj,kk,clo,mm,jin,jsrc,lowp,highp)
-   !$omp OMPLOOP collapse(4) DEVICEPTR(q,fw,off) &
+   !$acc& private(win,lo_s,hi_s,acc,val,v,m,t,ii,jj,kk,clo,mm,jin,jsrc,lowp,highp,b)
+   !$omp OMPLOOP collapse(4) DEVICEPTR(q,fw,off,act) &
    !$omp& firstprivate(nc,v1,v2,axis,n,n1,n2,ng,ngc,woff,first,ntaps,per,alo,ahi,closure,face0,sg) &
-   !$omp& private(win,lo_s,hi_s,acc,val,v,m,t,ii,jj,kk,clo,mm,jin,jsrc,lowp,highp)
+   !$omp& private(win,lo_s,hi_s,acc,val,v,m,t,ii,jj,kk,clo,mm,jin,jsrc,lowp,highp,b)
    do c=1, nc
    do t2=1, n2
    do t1=1, n1
-   do b=1, nbl
+   do ib=1, nact
+      b = act(ib)
       ! two variables v1, v2, or nc > 2 contiguous ones from v1
       v = v1 ; if (c == 2 .and. nc == 2) v = v2 ; if (nc > 2) v = v1 + c - 1
       lowp  = (.not.per) .and. off(b,axis) == 0_I4P
