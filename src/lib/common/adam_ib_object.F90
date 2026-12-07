@@ -9,6 +9,7 @@ use :: adam_ini_library, only : ini_check, ini_count_sections, ini_get
 use :: adam_mpih_global,  only : mpih
 ! third party modules
 use :: finer
+use :: fossil,            only : curve_object, surface_stl_object, CURVE_VALID
 use :: penf
 
 implicit none
@@ -17,16 +18,22 @@ public :: ib_object
 public :: BCS_VISCOUS
 public :: BCS_EULER
 public :: IB_ANALYTICAL_SPHERE
+public :: IB_STL
+public :: IB_CURVE
 
 character(len=5), parameter :: INI_SECTION_NAME="solid" !< INI (config) file section name containing IB configs.
 
 character(len=20), parameter :: IB_ANALYTICAL_SPHERE   = 'analytical_sphere   ' !< Analytical sphere solid.
 character(len=20), parameter :: IB_ANALYTICAL_CIRCLE   = 'analytical_circle   ' !< Analytical circle solid.
 character(len=20), parameter :: IB_ANALYTICAL_RECTANGLE= 'analytical_rectangle' !< Analytical rectangle solid.
-character(len=20), parameter :: IB_DEFINITIONS(3)=[IB_ANALYTICAL_SPHERE,    &
+character(len=20), parameter :: IB_STL                 = 'stl                 ' !< FOSSIL STL surface (3-D, issue #170).
+character(len=20), parameter :: IB_CURVE               = 'curve               ' !< FOSSIL curve (2-D, issue #170).
+character(len=20), parameter :: IB_DEFINITIONS(5)=[IB_ANALYTICAL_SPHERE,    &
                                                    IB_ANALYTICAL_CIRCLE,    &
-                                                   IB_ANALYTICAL_RECTANGLE] !< Available solid definitions (file.off: no
-                                                                            !< implementation, refused at load, issue #57).
+                                                   IB_ANALYTICAL_RECTANGLE, &
+                                                   IB_STL,                  &
+                                                   IB_CURVE] !< Available solid definitions (file.off: refused at load, #57;
+                                                             !< an OFF surface is converted to STL and loaded as `stl`).
 
 integer(I4P), parameter :: BCS_VISCOUS = 1_I4P !< Visous wall.
 integer(I4P), parameter :: BCS_EULER   = 2_I4P !< Inviscid wall.
@@ -45,6 +52,19 @@ type :: analytical_rectangle_object
    character(1) :: axis      =  ' '                   !< Axis (x,y,z) normal.
 endtype analytical_rectangle_object
 
+type :: fossil_solid_object
+   !< FOSSIL solid (issue #170): an STL surface (3-D grids) or a curve (2-D grids, in the plane normal to the null axis),
+   !< loaded on every rank. The body frame of the file is placed in the world frame by a uniform scale and a translation,
+   !< `x_world = scale * x_body + translate`: the queries map the points into the body frame instead of moving the
+   !< surface (FOSSIL's translate/resize leave its tree stale, the old #64 defect F-1).
+   character(999)           :: file=''                     !< Geometry file.
+   real(R8P)                :: scale=1._R8P                !< Scale, body to world.
+   real(R8P)                :: translate(3)=0._R8P         !< Translation, body to world.
+   integer(I4P)             :: normal_axis=3_I4P           !< Curve: normal axis of its plane (1, 2, 3 = x, y, z).
+   type(surface_stl_object) :: surface                     !< STL surface.
+   type(curve_object)       :: curve                       !< Curve.
+endtype fossil_solid_object
+
 type :: ib_object
    !< IB class definition, CPU backend.
    integer(I4P)                                   :: solids_number=0 !< Number of solids (only 1 supported now).
@@ -54,6 +74,7 @@ type :: ib_object
    character(99),                     allocatable :: definition(:)   !< (Type of) Solid definition.
    type(analytical_sphere_object),    allocatable :: sphere(:)       !< Analytical sphere/circle solid.
    type(analytical_rectangle_object), allocatable :: rectangle(:)    !< Analytical rectangle solid.
+   type(fossil_solid_object),         allocatable :: fossil(:)       !< FOSSIL solid (STL or curve, issue #170).
    integer(I4P)                                   :: n_eikonal=2     !< Number of eikonal integration steps.
    ! (field is accessed via the adam_field_global module-level singleton)
    ! Large arrays.
@@ -69,6 +90,7 @@ type :: ib_object
       procedure, pass(self) :: load_from_file         !< Load config from file.
       procedure, pass(self) :: move_phi               !< Move phi and the actual ptree representation.
       procedure, pass(self) :: sphere_to_array        !< Convert analytical sphere class data to array data.
+      procedure, pass(self) :: check_fossil_dimensions !< Stop on a FOSSIL solid that does not fit the grid's dimensions.
       ! private methods
       procedure, pass(self), private :: compute_phi_analytical_sphere    !< Compute distance for analytical sphere solids.
       procedure, pass(self), private :: compute_phi_analytical_circle    !< Compute distance for analytical circle solids.
@@ -96,6 +118,8 @@ contains
             call self%compute_phi_analytical_circle(field=field, grid=grid, solid=ib, sphere=self%sphere(ib))
          case(trim(IB_ANALYTICAL_RECTANGLE))
             call self%compute_phi_analytical_rectangle(field=field, grid=grid, solid=ib, rectangle=self%rectangle(ib))
+         case(trim(IB_STL), trim(IB_CURVE))
+            call mpih%error_stop(msg=': the distance function of FOSSIL solids is not implemented yet (issue #170, 2.2)')
          endselect
       enddo
       call self%compute_phi_all_solids(field=field, grid=grid, verbose=verbose)
@@ -156,6 +180,17 @@ contains
       desc = desc//NL//mpih%myrankstr//'    sphere_radius  : '//trim(str(self%sphere(s)%radius   ))
       case(trim(IB_ANALYTICAL_CIRCLE))
       case(trim(IB_ANALYTICAL_RECTANGLE))
+      case(trim(IB_STL))
+      desc = desc//NL//mpih%myrankstr//'    file:      '//trim(self%fossil(s)%file)
+      desc = desc//NL//mpih%myrankstr//'    facets:    '//trim(str(self%fossil(s)%surface%get_facets_number()))
+      desc = desc//NL//mpih%myrankstr//'    scale:     '//trim(str(self%fossil(s)%scale))
+      desc = desc//NL//mpih%myrankstr//'    translate: '//trim(str(self%fossil(s)%translate))
+      case(trim(IB_CURVE))
+      desc = desc//NL//mpih%myrankstr//'    file:        '//trim(self%fossil(s)%file)
+      desc = desc//NL//mpih%myrankstr//'    segments:    '//trim(str(self%fossil(s)%curve%get_vertices_number()))
+      desc = desc//NL//mpih%myrankstr//'    normal axis: '//'xyz'(self%fossil(s)%normal_axis:self%fossil(s)%normal_axis)
+      desc = desc//NL//mpih%myrankstr//'    scale:       '//trim(str(self%fossil(s)%scale))
+      desc = desc//NL//mpih%myrankstr//'    translate:   '//trim(str(self%fossil(s)%translate))
       endselect
    enddo
    endfunction description
@@ -170,6 +205,7 @@ contains
    call mpih%print_message('ib_object%initialize start')
 
    call self%load_from_file(file_parameters=file_parameters)
+   call self%check_fossil_dimensions(grid=grid)
 
    ! allocate large arrays
    associate(ngc=>grid%ngc, ni=>grid%ni, nj=>grid%nj, nk=>grid%nk, nb=>field%nb, &
@@ -212,6 +248,7 @@ contains
       allocate(self%definition(self%solids_number))
       allocate(self%sphere(self%solids_number))
       allocate(self%rectangle(self%solids_number))
+      allocate(self%fossil(self%solids_number))
       do i=1, self%solids_number
          sname = INI_SECTION_NAME//'_'//trim(str(i,.true.))
          call ini_get(file_parameters, sname, 'name', self%s_name(i))
@@ -245,15 +282,63 @@ contains
             call ini_get(file_parameters, sname, 'rectangle_axis', self%rectangle(i)%axis)
             call ini_check()
             call check_axis(axis=self%rectangle(i)%axis, option='rectangle_axis')
+         case(trim(IB_STL), trim(IB_CURVE))
+            call load_fossil(fossil=self%fossil(i), definition=trim(adjustl(self%definition(i))))
          case default ! issue #57: compute_phi has no case for any other definition, so the solid got no phi, silently
             call mpih%error_stop(msg=': unknown ['//sname//'].(definition) "'//trim(adjustl(self%definition(i)))// &
                                      '"; accepted: '//trim(IB_ANALYTICAL_SPHERE)//', '//trim(IB_ANALYTICAL_CIRCLE)//', '// &
-                                     trim(IB_ANALYTICAL_RECTANGLE))
+                                     trim(IB_ANALYTICAL_RECTANGLE)//', '//trim(IB_STL)//', '//trim(IB_CURVE)// &
+                                     ' (an OFF surface: convert it to STL)')
          endselect
       enddo
    endif
    call ini_check() ! report every option of this parser that failed to load (#80 P2)
    contains
+      subroutine load_fossil(fossil, definition)
+      !< Read the keys of a FOSSIL solid and load its geometry (issue #170); stop on a file that cannot be used.
+      type(fossil_solid_object), intent(inout) :: fossil     !< FOSSIL solid.
+      character(*),              intent(in)    :: definition !< IB_STL or IB_CURVE.
+      character(1)                             :: axis       !< Curve normal axis.
+      logical                                  :: exists     !< The file exists.
+      integer(I4P)                             :: st         !< Load status.
+
+      call ini_get(file_parameters, sname, 'file', fossil%file)
+      call ini_get(file_parameters, sname, 'scale', fossil%scale, default=1._R8P)
+      call ini_get(file_parameters, sname, 'translate_x', fossil%translate(1), default=0._R8P)
+      call ini_get(file_parameters, sname, 'translate_y', fossil%translate(2), default=0._R8P)
+      call ini_get(file_parameters, sname, 'translate_z', fossil%translate(3), default=0._R8P)
+      if (definition == trim(IB_CURVE)) then
+         call ini_get(file_parameters, sname, 'normal_axis', axis, default='z')
+         call check_axis(axis=axis, option='normal_axis')
+         fossil%normal_axis = index('xyz', axis)
+      endif
+      call ini_check()
+      if (.not. (fossil%scale > 0._R8P)) &
+         call mpih%error_stop(msg=': ['//sname//'].(scale) must be positive, got '//trim(str(fossil%scale)))
+      inquire(file=trim(fossil%file), exist=exists)
+      if (.not. exists) call mpih%error_stop(msg=': ['//sname//'].(file) "'//trim(fossil%file)//'" not found')
+      if (definition == trim(IB_STL)) then
+         call fossil%surface%load_from_file(file_name=trim(fossil%file), guess_format=.true., status=st)
+         if (st /= 0) call mpih%error_stop(msg=': ['//sname//'] cannot load the STL "'//trim(fossil%file)//'", status '// &
+                                               trim(str(st)))
+         if (.not. (fossil%surface%is_watertight() .and. fossil%surface%is_manifold() .and. &
+                    fossil%surface%is_volume())) &
+            call mpih%error_stop(msg=': ['//sname//'] the STL "'//trim(fossil%file)//'" is not a closed volume '// &
+                                     '(watertight '//merge('T', 'F', fossil%surface%is_watertight())//', manifold '// &
+                                     merge('T', 'F', fossil%surface%is_manifold())//', volume '// &
+                                     merge('T', 'F', fossil%surface%is_volume())//'): its inside is undefined')
+      else
+         call fossil%curve%load_from_file(file_name=trim(fossil%file), normal_axis=fossil%normal_axis, status=st)
+         if (st /= 0) call mpih%error_stop(msg=': ['//sname//'] cannot load the curve "'//trim(fossil%file)// &
+                                               '", status '//trim(str(st)))
+         st = fossil%curve%check_validity(check_self_intersections=.true.)
+         if (st /= CURVE_VALID) &
+            call mpih%error_stop(msg=': ['//sname//'] the curve "'//trim(fossil%file)//'" is not a valid solid '// &
+                                     '(FOSSIL CURVE_* defect '//trim(str(st))//': closed, counter-clockwise loops '// &
+                                     'with the solid on their left, no self-intersection)')
+      endif
+      endsubroutine load_fossil
+
       subroutine check_axis(axis, option)
       !< Stop on an axis the phi kernels do not select: they would leave the solid without phi (issue #57).
       character(*), intent(in) :: axis   !< Axis value.
@@ -267,6 +352,34 @@ contains
       endselect
       endsubroutine check_axis
    endsubroutine load_from_file
+
+   subroutine check_fossil_dimensions(self, grid)
+   !< Stop on a FOSSIL solid that does not fit the grid (issue #170): an STL needs a 3-D grid (no null axis), a curve a
+   !< 2-D grid (one null axis) whose null axis is the curve's normal axis.
+   class(ib_object),  intent(in) :: self  !< IB.
+   type(grid_object), intent(in) :: grid  !< Grid.
+   character(:), allocatable     :: sname !< Section name.
+   integer(I4P)                  :: s     !< Counter.
+
+   do s=1, self%solids_number
+      sname = INI_SECTION_NAME//'_'//trim(str(s,.true.))
+      select case(trim(adjustl(self%definition(s))))
+      case(trim(IB_STL))
+         if (any(grid%null_xyz)) &
+            call mpih%error_stop(msg=': ['//sname//'] definition = stl needs a 3-D grid, this one has a null axis; '// &
+                                     'a 2-D solid is a FOSSIL curve (definition = curve)')
+      case(trim(IB_CURVE))
+         if (count(grid%null_xyz) /= 1) &
+            call mpih%error_stop(msg=': ['//sname//'] definition = curve needs a 2-D grid (exactly one null axis), '// &
+                                     'this one has '//trim(str(count(grid%null_xyz)))//'; a 3-D solid is an STL '// &
+                                     '(definition = stl)')
+         if (.not. grid%null_xyz(self%fossil(s)%normal_axis)) &
+            call mpih%error_stop(msg=': ['//sname//'].(normal_axis) = '// &
+                                     'xyz'(self%fossil(s)%normal_axis:self%fossil(s)%normal_axis)// &
+                                     ' is not the grid''s null axis: the curve must lie in the plane of the 2-D grid')
+      endselect
+   enddo
+   endsubroutine check_fossil_dimensions
 
    subroutine move_phi(self, velocity, s)
    !< Move phi.

@@ -305,8 +305,9 @@ keys.
 
 ## [solids] and [solid_N]
 
-`ib_object`: analytical immersed solids. FLUME applies them (Euler only); PRISM loads them and passes their distance
-function to its Runge-Kutta stages, and no committed PRISM input uses them.
+`ib_object`: immersed solids, analytical or [FOSSIL](https://github.com/szaghi/FOSSIL) geometry (STL surfaces and
+curves, [#170](https://github.com/szaghi/adam/issues/170)). FLUME applies them (Euler only); PRISM loads them and passes
+their distance function to its Runge-Kutta stages, and no committed PRISM input uses them.
 
 ### [solids]
 
@@ -321,7 +322,11 @@ function to its Runge-Kutta stages, and no committed PRISM input uses them.
 |-----|------|------|--------------------|---------|
 | `name` | string | yes | any | Label (printed only). |
 | `bc_type` | int | yes | `1` viscous (all momentum negated inside the solid), `2` inviscid (normal momentum reflected); **any other value applies no inversion, silently** | Wall treatment of the solid-cell state. |
-| `definition` | string | yes | `analytical_sphere`, `analytical_circle`, `analytical_rectangle`; any other value (`file.off` included, never implemented) is fatal at load | Geometry kind. |
+| `definition` | string | yes | `analytical_sphere`, `analytical_circle`, `analytical_rectangle`, `stl`, `curve`; any other value (`file.off` included: convert an OFF surface to STL) is fatal at load | Geometry kind. `stl`: a FOSSIL STL surface, 3-D grids only (no null axis). `curve`: a FOSSIL curve (2-D loops), 2-D grids only (one null axis, the curve's `normal_axis`). |
+| `file` | string | `stl`, `curve` | the file must exist; an STL must be a closed volume (FOSSIL: watertight, manifold, a volume), a curve a valid solid (closed counter-clockwise loops with the solid on their left, no self-intersection): fatal otherwise | Geometry file, ASCII or binary STL, or FOSSIL's ASCII loop format (one `u v` vertex per line, loops separated by blank lines). Bodies for the FLUME cases: `src/tests/flume/geometry/make_bodies.py`. Loaded on every rank. |
+| `scale` | real | no (1) | `> 0`, fatal otherwise | `stl`, `curve`: uniform scale, body to world: `x = scale * x_body + translate`. |
+| `translate_x`, `translate_y`, `translate_z` | real | no (0) | no check | `stl`, `curve`: translation, body to world. The queries map the cell centres into the body frame; the surface is never moved. |
+| `normal_axis` | char | no (`z`) | `x`, `y`, `z`; fatal at load if it is not the grid's null axis | `curve`: normal of the curve's plane; its (u, v) are (y, z) for `x`, (z, x) for `y`, (x, y) for `z`. |
 | `sphere_center_x`, `sphere_center_y`, `sphere_center_z`, `sphere_radius` | real | `analytical_sphere` | no check | Sphere. |
 | `circle_center_x`, `circle_center_y`, `circle_center_z`, `circle_radius` | real | `analytical_circle` | no check | Infinite cylinder. |
 | `circle_axis` | char | `analytical_circle` | `x`, `y`, `z`; other values are fatal at load | Cylinder axis. |

@@ -10,8 +10,11 @@
 #   bodies  (G1) the default set of make_bodies.py at three sagittae (2e-3, 5e-4, 1.25e-4): every STL watertight,
 #           manifold and a volume, every curve valid (closed, counter-clockwise, not self-intersecting), the faceted
 #           volume (area) V_h within 0 <= (V - V_h) / V <= 2 s / R of the exact one.
+#   load    (2.1) the [solid_N] input of FOSSIL solids: an STL and a curve load, eight refused inputs stop with their
+#           message (load.sh: missing file, open STL, clockwise curve, curve axis, STL on a
+#           2-D grid, curve on a 3-D grid, zero scale, file.off).
 #
-# Usage: ./check.sh [--build] [--legs LIST]   LIST: bodies or all (default bodies)
+# Usage: ./check.sh [--build] [--legs LIST]   LIST: bodies, load or all (default all)
 set -euo pipefail
 
 CASE_DIR="$(cd "$(dirname "$0")" && pwd)"
@@ -21,7 +24,7 @@ GEOM_DIR="$REPO_ROOT/src/tests/flume/geometry"
 BODIES_EXE="$REPO_ROOT/exe/test_ib_fossil_bodies"
 BUILD=0
 source "$VERIF_DIR/legs.sh"
-legs_declare "bodies"
+legs_declare "bodies load"
 
 while [[ $# -gt 0 ]]; do
    case "$1" in
@@ -33,7 +36,7 @@ done
 legs_resolve check.sh
 
 if [[ $BUILD -eq 1 ]]; then
-   (cd "$REPO_ROOT" && fobis build --mode test-ib-fossil-bodies-gnu)
+   (cd "$REPO_ROOT" && fobis build --mode test-ib-fossil-bodies-gnu && fobis build --mode test-ib-fossil-load-gnu)
 fi
 
 if has_leg bodies; then
@@ -50,4 +53,9 @@ if has_leg bodies; then
       rm -rf "$work"
    done
    echo "fossil-geometry leg bodies PASSED"
+fi
+
+if has_leg load; then
+   "$CASE_DIR/load.sh" "$REPO_ROOT/exe/test_ib_fossil_load"
+   echo "fossil-geometry leg load PASSED"
 fi

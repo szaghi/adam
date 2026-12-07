@@ -1,5 +1,5 @@
 [modes]
-modes = test-ib-rectangle-phi-gnu test-ib-rectangle-phi-gnu-debug test-ib-fossil-query-gnu test-ib-fossil-query-fnl-nvf test-ib-fossil-bodies-gnu
+modes = test-ib-rectangle-phi-gnu test-ib-rectangle-phi-gnu-debug test-ib-fossil-query-gnu test-ib-fossil-query-fnl-nvf test-ib-fossil-bodies-gnu test-ib-fossil-load-gnu
 
 # ib_object%compute_phi on an analytical_rectangle against the exact signed distance (issue #143): inside near each face,
 # at the centre, beside each face, past each corner, on the boundary, for the three rectangle axes. No MPI run.
@@ -37,3 +37,10 @@ target   = test_ib_fossil_query.F90
 template = template-gnu
 preproc  = -w
 target   = test_ib_fossil_bodies.F90
+
+# The [solid_N] input of FOSSIL solids (issue #170, step 2.1): the load driver of src/tests/flume/verification/fossil-geometry/load.sh
+# (two valid inputs, eight refusals with their messages).
+[test-ib-fossil-load-gnu]
+template = template-gnu
+preproc  = -D_MPI_ -w
+target   = test_ib_fossil_load.F90

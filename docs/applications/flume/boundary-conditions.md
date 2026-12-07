@@ -245,7 +245,11 @@ and blends inadmissible ghosts ([numerics](./numerics#coarse-fine-ghosts)).
 ### Immersed solids
 
 Immersed solids are not a `[bc_*]` kind. They enter through a level set and the cut spacing of the flux difference
-([numerics](./numerics#immersed-boundary-euler)).
+([numerics](./numerics#immersed-boundary-euler)). A solid is analytical (sphere, circle, rectangle) or a
+[FOSSIL](https://github.com/szaghi/FOSSIL) geometry: an STL surface on a 3-D grid or a curve on a 2-D grid
+(`definition = stl` / `curve`, `file = ...`, [#170](https://github.com/szaghi/adam/issues/170)); the keys are in the
+[library input reference](../../reference/library-input) (`[solids]`, `[solid_N]`), the bodies of the FOSSIL cases and their
+geometry error in [FOSSIL geometry](./verification/euler/fossil-geometry).
 
 ## Examples
 

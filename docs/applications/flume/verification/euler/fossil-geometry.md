@@ -71,11 +71,18 @@ The deficit falls by 4 for a sagitta 4 times smaller: the geometry error is $O(s
 $\ell$, as for any inscribed faceting. A facet edge is also a corner of the wall seen by the flow: the faceting noise of
 a solution is a separate bound (#170, G4).
 
+## The input of a FOSSIL solid (leg `load`)
+
+`check.sh --legs load` runs `load.sh` (next to it): an STL (scaled and translated) and a curve load
+through `ib_object` (the `[solid_N]` keys `definition = stl | curve`, `file`, `scale`, `translate_*`, `normal_axis`), and
+eight inputs are refused at load with their message: a missing file, an open STL, a clockwise curve, a curve whose
+normal axis is not the grid's null axis, an STL on a 2-D grid, a curve on a 3-D grid, a zero scale, `file.off`.
+
 ## Reproduce
 
 ```bash
-fobis build --mode test-ib-fossil-bodies-gnu
-src/tests/flume/verification/fossil-geometry/check.sh --legs bodies
+fobis build --mode test-ib-fossil-bodies-gnu && fobis build --mode test-ib-fossil-load-gnu
+src/tests/flume/verification/fossil-geometry/check.sh --legs bodies,load
 python3 src/tests/flume/geometry/make_bodies.py --help                   # every body and parameter
 src/tests/flume/verification/make_doc_figures.py --out docs/public/flume --only fossil-bodies --theme both
 ```
