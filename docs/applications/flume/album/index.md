@@ -8,8 +8,8 @@ computation with the photograph in the photograph's own technique, and states wh
 | Figure | Flow | Body | Page |
 |---|---|---|---|
 | 241 | a plane shock diffracted by a finite wedge (shock tube, 2-D) | wedge of total angle 54.4°, a FOSSIL curve | [fig. 241](./fig-241) |
-| 259 | a cone-cylinder in free flight at Mach 1.84 (3-D) | 12.5° cone, cylinder, an STL | (step 5.3) |
-| 261 | an ogive-cylinder with a 2° boattail in free flight at Mach 1.7 (3-D) | tangent ogive, cylinder, boattail, an STL | (step 5.4) |
+| 259 | a cone-cylinder in free flight at Mach 1.84 (3-D) | 12.5° cone, cylinder, an STL | [fig. 259](./fig-259) |
+| 261 | an ogive-cylinder with a 2° boattail in free flight at Mach 1.7 (3-D) | tangent ogive, cylinder, boattail, an STL | [fig. 261](./fig-261) |
 
 The conditions of each figure, what the legend prints and what it leaves out, come from the fluid-motion-album bundle of
 the [llm-wiki](https://szaghi.github.io/llm-wiki/bundles/fluid-motion-album/). The two exact oracles that bound the

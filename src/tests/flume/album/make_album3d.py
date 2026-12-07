@@ -1,0 +1,212 @@
+#!/usr/bin/env python3
+"""Inputs of the 3-D Album cases on FOSSIL STL bodies (issue #170, steps 5.3 and 5.4).
+
+Two bodies of revolution in supersonic free flight at zero incidence, quarter domain (decision D5: the inviscid walls
+y = 0 and z = 0 are the symmetry planes through the axis, the x axis), the calibre D = 1 the length unit, the tip at the
+origin:
+
+  fig259  Van Dyke (1982) fig. 259: cone-cylinder, semi-vertex angle 12.5 deg (printed), Mach 1.84 (printed); the
+          photograph shows the body to its flat base (a cylinder of about 3 calibres on the wiki's trace), but the
+          features the legend lists are on the forebody and the cylinder. A flat base's 90 deg corner gave NaN behind it
+          at step 178 of the level-5 run (medooza job 1371854), so the cylinder (8 calibres) runs through the outflow.
+  fig261  fig. 261: tangent ogive-cylinder at Mach 1.7 (printed) with a 2 deg conical boattail (printed); the ogive and
+          the incidence are missing from the legend: measured on the llm-wiki's trace of the photograph (decision D7,
+          album/fig261/README): a tangent ogive of 2.05 calibres (least-squares fit of the silhouette, rms 0.05 R), an
+          overall length of 6.85 calibres, the boattail over the last 0.6 calibre, zero incidence (the axis tilt in the
+          frame, 0.64 deg, is within the photograph's alignment). n_eikonal 2 (the library default): with 4 the flat
+          base's 90 deg corner gives NaN behind it at t ~ 0.6 at levels 3 and 5 (CFL 0.3 too; medooza 1371855,
+          1371863); with 2 it runs at level 3 but NaNs there at level 5 too (t ~ 0.71, job 1371869): the convex 90 deg
+          corner of a flat base breaks the immersed boundary on fine grids (open, #170). So the domain ends at the base
+          plane (x in [-1.15, 6.85], 32 x 20 x 20 root cells): the forebody, the ogive's bow wave and the boattail
+          expansion are in it, the base-edge expansion and the wake are not.
+
+The bodies are written by src/tests/flume/geometry/make_bodies.py (binary STL, sagitta --sagitta). Free stream rho 1.4,
+p 1 (sound speed 1), u = Mach: supersonic inflow at x = -1, extrapolation at x = 9, y = 5, z = 5. One root block of
+40 x 20 x 20 cells on [-1, 9] x [0, 5] x [0, 5] (dx 0.25), iu_ref_levels 1, runtime regrids every 10 steps up to --level
+(dx = 0.25 / 2^level) on a Loehner density marker and the FOSSIL marker (the wall band, the base edge); reflux on;
+n_eikonal 4 (#170 4.1). Impulsive start from the free stream; runs to --tmax (default two flow-throughs of the domain),
+--frames outputs.
+
+Usage: make_album3d.py OUTDIR CASE [--level 5] [--sagitta 1e-3] [--tmax T] [--frames 6] [--loads]
+"""
+
+from __future__ import annotations
+
+import argparse
+import subprocess
+import sys
+from pathlib import Path
+
+HERE = Path(__file__).resolve().parent
+BODIES = HERE.parents[0] / "geometry" / "make_bodies.py"
+CASES = {
+    "fig259": dict(mach=1.84, body=["cone-cylinder", "--semi-angle", "12.5", "--radius", "0.5", "--cylinder", "8.0"]),
+    "fig261": dict(mach=1.7, body=["ogive-cylinder", "--radius", "0.5", "--nose", "2.05", "--cylinder", "4.2",
+                                   "--boattail", "0.6", "--boattail-angle", "2.0"], n_eikonal=2,
+                   grid=dict(emin_x=-1.15, emax_x=6.85, ni=32)),
+}
+
+INI = """; FLUME, Album {case} on a FOSSIL STL at Mach {mach} (issue #170): written by src/tests/flume/album/make_album3d.py,
+; see its docstring for the setup.
+[IO]
+output_basename        = {case}
+it_save                = {it_save}
+restart                = .false.
+restart_basename       = {case}-restart
+restart_save           = {it_save}
+residuals_save         = 10
+save_residual_fields   = .false.
+save_auxiliary_fields  = .false.
+
+[grid]
+ni     = {ni}
+nj     = 20
+nk     = 20
+ngc    = 3
+emin_x = {emin_x}
+emin_y = 0.0
+emin_z = 0.0
+emax_x = {emax_x}
+emax_y = 5.0
+emax_z = 5.0
+null_x = .false.
+null_y = .false.
+null_z = .false.
+
+[amr]
+max_level           = {level}
+ratio               = 8
+iu_ref_levels       = 1
+frequency           = 10
+regrid_prolongation = conservative
+iters               = 2
+markers_number      = 2
+
+[amr_marker_1]
+mode         = 4             ; Loehner estimator on the density
+delta_type   = max
+delta_fine   = 0.0
+delta_coarse = 0.0
+field        = 1
+var          = 1
+refine_tol   = 0.2
+derefine_tol = 0.05
+floor        = 0.0
+buffer       = 2
+
+[amr_marker_2]
+mode          = 1            ; geometric: the FOSSIL body (issue #170, 2.4)
+geo_type      = fossil
+solid         = 1
+band          = {band}
+feature_band  = {fband}
+feature_angle = 30.0
+delta_type    = max
+delta_fine    = {dmin}
+delta_coarse  = 0.125
+
+[runge_kutta]
+scheme = runge-kutta-ssp-33
+
+[weno]
+scheme              = weno-u-5
+
+[solids]
+number    = 1
+n_eikonal = {neik}                ; 4 covers the WENO-5 stencil in the solid (#170 4.1); see --n-eikonal
+
+[solid_1]
+name       = body
+bc_type    = 2               ; Euler wall
+definition = stl
+file       = body.stl
+{loads}
+[slices]
+slices_number = 0
+
+[physics]
+physical_model = euler
+cp             = 1040.004
+cv             = 742.86
+
+[numerics]
+scheme_space             = weno
+reconstruction_variables = characteristic
+reflux                   = .true.
+
+[bc_x_min]
+type = inflow
+r    = 1.4
+u    = {mach}
+v    = 0.0
+w    = 0.0
+p    = 1.0
+[bc_x_max]
+type = extrapolation
+[bc_y_min]
+type = wall-inviscid
+[bc_y_max]
+type = extrapolation
+[bc_z_min]
+type = wall-inviscid
+[bc_z_max]
+type = extrapolation
+
+[initial_conditions]
+type           = uniform
+amr_iterations = {level}
+s              = 0.0
+
+[initial_conditions_region_1]
+r = 1.4
+u = {mach}
+v = 0.0
+w = 0.0
+p = 1.0
+
+[time]
+it_max   = {it_max}
+time_max = {tmax!r}
+CFL      = {cfl}
+
+[diagnostics]
+conservation_history_save = 0
+"""
+
+
+def main() -> int:
+    """Write the input and the body."""
+    ap = argparse.ArgumentParser(description=__doc__.splitlines()[0])
+    ap.add_argument("out", type=Path)
+    ap.add_argument("case", choices=sorted(CASES))
+    ap.add_argument("--level", type=int, default=5)
+    ap.add_argument("--sagitta", type=float, default=1.0e-3)
+    ap.add_argument("--tmax", type=float, default=None, help="default: two flow-throughs (20 / Mach)")
+    ap.add_argument("--it-max", type=int, default=-1, help="a step limit (timing runs)")
+    ap.add_argument("--frames", type=int, default=6)
+    ap.add_argument("--cfl", type=float, default=0.5)
+    ap.add_argument("--loads", action="store_true", help="the wall loads (#170 4.3) at every output")
+    ap.add_argument("--n-eikonal", type=int, default=None,
+                    help="extension sweeps (default 4; fig261 2: with 4 its flat base's 90 deg corner gives NaN)")
+    a = ap.parse_args()
+    c = CASES[a.case]
+    neik = a.n_eikonal if a.n_eikonal is not None else c.get("n_eikonal", 4)
+    grid = c.get("grid", dict(emin_x=-1.0, emax_x=9.0, ni=40))
+    a.out.mkdir(parents=True, exist_ok=True)
+    tmax = a.tmax if a.tmax is not None else 20.0 / c["mach"]
+    dmin = 0.25 / 2**a.level
+    steps = tmax / (a.cfl * dmin / (c["mach"] + 1.0))
+    it_save = max(1, int(steps / a.frames))
+    loads = "loads       = .true.\nloads_p_ref = 1.0\n" if a.loads else ""
+    (a.out / f"{a.case}.ini").write_text(INI.format(case=a.case, mach=c["mach"], it_save=it_save, level=a.level,
+                                                    band=2.0 * dmin, fband=8.0 * dmin, dmin=dmin, loads=loads,
+                                                    it_max=a.it_max, tmax=tmax, cfl=a.cfl, neik=neik, **grid))
+    subprocess.run([sys.executable, str(BODIES), *c["body"], "--x0", "0.0", "--y0", "0.0", "--z0", "0.0", "--sagitta",
+                    str(a.sagitta), "--binary", "--out", str(a.out / "body.stl")], check=True, capture_output=True)
+    print(f"{a.case}: Mach {c['mach']}, level {a.level} (dx_min {dmin:.5f}), t_max {tmax:.4f}, ~{steps:.0f} steps, "
+          f"it_save {it_save}")
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())
