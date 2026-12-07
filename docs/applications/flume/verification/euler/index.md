@@ -12,6 +12,7 @@ correction), are described in [numerics](../../numerics).
 | [Sod shock tube](./sod) | P | $L_1(\rho)$ against the exact solution; $x$, $y$, $z$ bitwise equal; reflecting walls |
 | [Isentropic vortex: order of accuracy](./isentropic-vortex) | P | the design order on a smooth exact solution, periodic blocks across ranks |
 | [Shock over a cylinder](./shock-cylinder) | P | the immersed boundary with solid AMR: refinement, mirror symmetry, positivity |
+| [FOSSIL geometry of the immersed solids](./fossil-geometry) | G | the FOSSIL bodies (STL, curves): watertight, valid, inscribed within the sagitta, mirror-symmetric meshes |
 | [Conservation across AMR seams](./amr-conservation) | C | the reflux at 2:1 faces: the volume integrals constant to round-off |
 | [Restart round trip and output channels](./restart) | C | a restarted run equals the uninterrupted one bit for bit on four integration paths, an empty rank included; slices and auxiliary fields |
 | [Forest seams: the inter-realm contract](./multi-realm) | C | mirror, misaligned and 2:1 inter-realm seams, across ranks: bitwise equal to one realm |
@@ -53,6 +54,7 @@ Riemann-flux scheme of M3 ([#47](https://github.com/szaghi/adam/issues/47)), the
 | [Sod shock tube](./sod) | V1, RV-3 | M1, M3 |
 | [Isentropic vortex: order of accuracy](./isentropic-vortex) | V2, RV-2 | M1, M3 |
 | [Shock over a cylinder](./shock-cylinder) | V6 | M1, M3 |
+| [FOSSIL geometry of the immersed solids](./fossil-geometry) | FG | [#170](https://github.com/szaghi/adam/issues/170) |
 | [Conservation across AMR seams](./amr-conservation) | V3, RV-4 | M1, M3 |
 | [Restart round trip and output channels](./restart) | V7 | M1 |
 | [Forest seams: the inter-realm contract](./multi-realm) | multirealm legs 1–6, 15; MV-14 | #37 to #71 |

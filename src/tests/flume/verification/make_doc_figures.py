@@ -788,6 +788,48 @@ def fig_order(out: Path, runs: Path) -> None:
     plt.close(fig)
 
 
+def fig_fossil_bodies(out: Path, runs: Path) -> None:  # noqa: ARG001
+    """The FOSSIL bodies of #170 (src/tests/flume/geometry/make_bodies.py, default set at sagitta 2e-3): the 2-D curves
+    and the 3-D STL facets, with their element counts. No run needed: the bodies are generated on the fly."""
+    from mpl_toolkits.mplot3d.art3d import Poly3DCollection  # noqa: PLC0415
+
+    sys.path.insert(0, str(HERE.parents[1] / "flume" / "geometry"))
+    import make_bodies  # noqa: PLC0415
+
+    base = vars(make_bodies.parser().parse_args([]))
+    fig = plt.figure(figsize=(13.0, 7.2), constrained_layout=True)
+    for i, (body, params) in enumerate(make_bodies.DEFAULTS.items()):
+        ns = argparse.Namespace(**{**base, **params})
+        kind, data, _, sagitta, _ = make_bodies.BODIES[body](ns)
+        if kind == "curve":
+            ax = fig.add_subplot(2, 3, i + 1)
+            loop = np.vstack([data, data[:1]])
+            ax.fill(loop[:, 0], loop[:, 1], fc="0.8", ec="k", lw=1.0)
+            ax.plot(data[:, 0], data[:, 1], "k.", ms=4)
+            ax.set_aspect("equal")
+            ax.set_xlabel("x")
+            ax.set_ylabel("y")
+            ax.set_title(f"{body}: {len(data)} segments, sagitta {sagitta:.1e}")
+        else:
+            ax = fig.add_subplot(2, 3, i + 1, projection="3d")
+            nrm = np.cross(data[:, 1] - data[:, 0], data[:, 2] - data[:, 0])
+            nrm /= np.linalg.norm(nrm, axis=1, keepdims=True)
+            shade = 0.45 + 0.5 * np.clip(nrm @ np.array([0.3, -0.5, 0.8]), 0.0, 1.0)
+            ax.add_collection3d(Poly3DCollection(data, facecolors=plt.cm.gray(shade), edgecolors="k", linewidths=0.15))
+            lo, hi = data.reshape(-1, 3).min(axis=0), data.reshape(-1, 3).max(axis=0)
+            ctr, half = 0.5 * (lo + hi), 0.5 * float(np.max(hi - lo))
+            ax.set_xlim(ctr[0] - half, ctr[0] + half)
+            ax.set_ylim(ctr[1] - half, ctr[1] + half)
+            ax.set_zlim(ctr[2] - half, ctr[2] + half)
+            ax.set_box_aspect((1, 1, 1))
+            ax.view_init(elev=22, azim=-62)
+            ax.set_axis_off()
+            ax.set_title(f"{body}: {len(data)} facets, sagitta {sagitta:.1e}")
+    fig.suptitle("FOSSIL bodies of the FLUME immersed-solid cases (make_bodies.py, sagitta target 2e-3)")
+    fig.savefig(out / "fossil-bodies.png", dpi=DPI)
+    plt.close(fig)
+
+
 def fig_ghosts(out: Path, runs: Path) -> None:  # noqa: ARG001
     """GP: every face and edge ghost of the step forest on a linear field, its error before and after #65 P0.
 
@@ -5235,6 +5277,7 @@ def fig_mhd_conservation(out: Path, runs: Path) -> None:  # noqa: ARG001
 
 FIGURES = {"sod": fig_sod, "lax": fig_lax, "shu-osher": fig_shu_osher, "vortex": fig_vortex,
            "shock-cylinder": fig_cylinder, "step": fig_step, "step-trees": fig_step_trees, "ghosts": fig_ghosts,
+           "fossil-bodies": fig_fossil_bodies,
            "conservation": fig_conservation,
            "orszag-tang": fig_orszag_tang,
            "rotor": fig_rotor, "field-loop": fig_field_loop, "mhd-riemann": fig_mhd_riemann, "glm-pulse": fig_glm_pulse,

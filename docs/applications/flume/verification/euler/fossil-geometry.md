@@ -1,0 +1,81 @@
+# FOSSIL geometry of the immersed solids
+
+| ID | Group | Milestone | Type | Backends | Figure | Regression |
+|---|---|---|---|---|---|---|
+| FG | Euler | [#170](https://github.com/szaghi/adam/issues/170) | G (geometry, no flow) | host | yes | — |
+
+## Case and scope
+
+The FOSSIL solids of FLUME ([#170](https://github.com/szaghi/adam/issues/170)) are STL surfaces (3-D) and FOSSIL curves
+(2-D) loaded by [FOSSIL](https://github.com/szaghi/FOSSIL). A faceted body is only as good as its facets: before a flow
+is computed on it, its geometry error must be known. This page fixes the bodies of the FOSSIL cases and bounds their
+error.
+
+The bodies are written by `src/tests/flume/geometry/make_bodies.py` from the parameters of each case (decision D2 of
+#170: parametric and reviewable, with the facet count a parameter):
+
+| Body | Kind | Parameters (default set) | Used by |
+|---|---|---|---|
+| `wedge` | curve | isosceles, half-angle 27.2°, chord 1, flat base, apex towards −x | Album fig. 241; the oblique-shock oracle |
+| `circle` | curve | regular N-gon inscribed in the circle of radius 0.13 at (0.5, 0.5) | the analytic `analytical_circle` control |
+| `sphere` | STL | icosphere inscribed in the sphere of radius 0.5 | the analytic `analytical_sphere` control |
+| `cone` | STL | semi-vertex angle 12.5°, length 1, flat base | the Taylor–Maccoll oracle |
+| `cone-cylinder` | STL | 12.5° cone, radius 0.5, cylinder of 4 calibres, flat base | Album fig. 259 |
+| `ogive-cylinder` | STL | tangent ogive of 3 calibres, cylinder of 3 calibres, 2° conical boattail of 1 calibre, flat base | Album fig. 261 |
+
+![The FOSSIL bodies of the default set](/flume/fossil-bodies.png)
+
+## Construction
+
+Every body is **inscribed** in its analytic surface: each vertex lies on the surface (to round-off, checked by the
+generator: error $\le 10^{-12} R$), so the faceted surface lies inside the analytic one, within the **sagitta** $s$ of
+its chords. The facet count follows from a sagitta target (`--sagitta`, absolute):
+
+- azimuthal segments $M$ of a body of revolution of radius $R$: $R\,(1 - \cos(\pi/M)) \le s$, with $M$ a multiple of 4;
+- the arc of the tangent ogive (radius $\rho$), sampled with $\rho\,(1 - \cos(\Delta\varphi/2)) \le s/2$; the ogive's
+  azimuth then takes the other half, since the two chord errors add up on its facets;
+- the icosphere subdivided until the largest distance from a facet plane to the sphere is below $s$.
+
+**Symmetric meshes.** The planes $y = y_0$ and $z = z_0$ through the axis are mirror planes of the mesh, not only of
+the body: the ring coordinates come from one cosine table read forwards and backwards (so a vertex and its mirror
+image have bitwise opposite offsets), and every quad of a ring is split along the diagonal that the mirrors map onto
+each other (rising in the first and third quadrants, falling in the second and fourth). A mesh that is not symmetric
+gives normals that are not, and a symmetric flow then departs from symmetry at the wall (#170, risk R-2). The
+generator checks both mirrors within $10^{-14}$ of the body's size (a mirror about an offset plane is not bitwise in
+floating point) and stops on a failure: a vertex moved by $10^{-9}$ is caught.
+
+**Orientation.** Outward facet normals (3-D); counter-clockwise loops with the solid on the left (2-D), FOSSIL's
+convention. FOSSIL's signed distance is negative inside, the opposite of ADAM's `phi`.
+
+## Checks (leg `bodies`)
+
+`src/tests/flume/verification/fossil-geometry/check.sh --legs bodies` writes the default set at three sagittae and runs
+`test_ib_fossil_bodies` on each, which loads every body with FOSSIL, the path of the solids:
+
+- every STL is watertight, manifold and a volume (FOSSIL's `is_watertight`, `is_manifold`, `is_volume`);
+- every curve is valid (closed, counter-clockwise, no zero-length segment, no self-intersection: `check_validity`);
+- the faceted volume (area) $V_h$ of an inscribed body lies within $0 \le (V - V_h)/V \le 2 s / R$ of the exact $V$.
+
+Measured relative volume deficit $(V - V_h)/V$ (bound $2s/R$ in brackets):
+
+| Body | $s = 2\times10^{-3}$ | $5\times10^{-4}$ | $1.25\times10^{-4}$ |
+|---|---|---|---|
+| wedge | 0 (exact polygon) | 0 | 0 |
+| circle | $1.64\times10^{-2}$ ($2.46\times10^{-2}$) | $5.07\times10^{-3}$ | $1.27\times10^{-3}$ |
+| sphere | $2.16\times10^{-3}$ ($2.28\times10^{-3}$) | $5.41\times10^{-4}$ | $1.35\times10^{-4}$ |
+| cone | $1.14\times10^{-2}$ ($1.71\times10^{-2}$) | $2.85\times10^{-3}$ | $7.14\times10^{-4}$ |
+| cone-cylinder | $5.07\times10^{-3}$ ($7.61\times10^{-3}$) | $1.27\times10^{-3}$ | $3.17\times10^{-4}$ |
+| ogive-cylinder | $3.29\times10^{-3}$ | $8.91\times10^{-4}$ | $2.25\times10^{-4}$ |
+
+The deficit falls by 4 for a sagitta 4 times smaller: the geometry error is $O(s)$, i.e. $O(\ell^2)$ in the facet size
+$\ell$, as for any inscribed faceting. A facet edge is also a corner of the wall seen by the flow: the faceting noise of
+a solution is a separate bound (#170, G4).
+
+## Reproduce
+
+```bash
+fobis build --mode test-ib-fossil-bodies-gnu
+src/tests/flume/verification/fossil-geometry/check.sh --legs bodies
+python3 src/tests/flume/geometry/make_bodies.py --help                   # every body and parameter
+src/tests/flume/verification/make_doc_figures.py --out docs/public/flume --only fossil-bodies --theme both
+```
