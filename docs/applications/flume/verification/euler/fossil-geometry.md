@@ -93,11 +93,30 @@ Every capped block holds $\pm r_b$ with the analytic sign and lies at least $r_b
 $\phi$ is the analytic one on every cell farther than the sagitta from the surface (a cell between the faceted and the
 analytic wall may have either sign); the curve's plane is copied exactly along the null axis.
 
+## The wall normals (leg `normals`)
+
+`check.sh --legs normals` runs `test_ib_fossil_wedge` on the isosceles wedge (half-angle 27.2°, apex at (−0.5, 0)) on a
+64 × 64 block over $[-1, 1]^2$, and `test_ib_invert_guard`:
+
+| Check | Measured | Bound |
+|---|---|---|
+| $\phi$ and the normals mirror-symmetric about $y = 0$ (centres off the axis) | $3.3\times10^{-16}$ | $10^{-14}$ |
+| normals of the solid cells whose nearest wall point lies on a face: the face's normal | $1.2\times10^{-16}$ (360 cells) | $10^{-12}$ |
+| normals on the bisector row (centres on $y = 0$: two feet at the same distance): $(1, 0)$ | $7.3\times10^{-16}$ (22 cells) | $10^{-14}$ |
+| the same without the bisector rule (negative control): one face's normal | $1.04$ | fails |
+| a capped block inside the wedge: $\phi = +r_b$, zero normals, left unchanged by the inversion | exact | — |
+| an analytic circle centred on a cell centre: the inversion keeps the state finite | finite (3 NaN before 2.3) | — |
+
+A flow check of the same rule: the small shock–sphere case (32³ cells, sphere of radius 0.13 centred on a cell centre)
+runs 100 steps with the analytic sphere bitwise equal before and after 2.3, and with a FOSSIL icosphere (5120 facets,
+sagitta $1.5\times10^{-4}$) to a finite state whose mass integral is within $5\times10^{-5}$ of the analytic run's.
+
 ## Reproduce
 
 ```bash
 fobis build --mode test-ib-fossil-bodies-gnu && fobis build --mode test-ib-fossil-load-gnu && fobis build --mode test-ib-fossil-phi-gnu
-src/tests/flume/verification/fossil-geometry/check.sh --legs bodies,load,phi
+fobis build --mode test-ib-fossil-wedge-gnu && fobis build --mode test-ib-invert-guard-gnu
+src/tests/flume/verification/fossil-geometry/check.sh --legs bodies,load,phi,normals
 python3 src/tests/flume/geometry/make_bodies.py --help                   # every body and parameter
 src/tests/flume/verification/make_doc_figures.py --out docs/public/flume --only fossil-bodies --theme both
 ```

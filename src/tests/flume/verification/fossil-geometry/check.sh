@@ -17,8 +17,12 @@
 #           (test_ib_fossil_phi): an icosphere STL (radius 0.25, scale 2, translated) against the analytic sphere, and an
 #           N-gon curve (translated) against the analytic circle on a 2-D grid: band cells within the sagitta, capped
 #           blocks on the right side and beyond the band, signs and solid-marker votes equal away from the surface.
+#   normals (2.3) the stored wall normals of the FOSSIL solids: a wedge curve (test_ib_fossil_wedge) mirror-symmetric
+#           within 1e-14, exact face normals, the bisector normal on the medial-axis tie of its symmetry line, a capped
+#           block with zero normals left unchanged by the inversion; and the inversion on a vanishing gradient of an
+#           analytic circle stays finite (test_ib_invert_guard: NaN before 2.3).
 #
-# Usage: ./check.sh [--build] [--legs LIST]   LIST: bodies, load, phi or all (default all)
+# Usage: ./check.sh [--build] [--legs LIST]   LIST: bodies, load, phi, normals or all (default all)
 set -euo pipefail
 
 CASE_DIR="$(cd "$(dirname "$0")" && pwd)"
@@ -28,7 +32,7 @@ GEOM_DIR="$REPO_ROOT/src/tests/flume/geometry"
 BODIES_EXE="$REPO_ROOT/exe/test_ib_fossil_bodies"
 BUILD=0
 source "$VERIF_DIR/legs.sh"
-legs_declare "bodies load phi"
+legs_declare "bodies load phi normals"
 
 while [[ $# -gt 0 ]]; do
    case "$1" in
@@ -41,7 +45,8 @@ legs_resolve check.sh
 
 if [[ $BUILD -eq 1 ]]; then
    (cd "$REPO_ROOT" && fobis build --mode test-ib-fossil-bodies-gnu && fobis build --mode test-ib-fossil-load-gnu && \
-                     fobis build --mode test-ib-fossil-phi-gnu)
+                     fobis build --mode test-ib-fossil-phi-gnu && fobis build --mode test-ib-fossil-wedge-gnu && \
+                     fobis build --mode test-ib-invert-guard-gnu)
 fi
 
 if has_leg bodies; then
@@ -133,4 +138,30 @@ EOF2
    done
    rm -rf "$work"
    echo "fossil-geometry leg phi PASSED"
+fi
+
+if has_leg normals; then
+   work="$CASE_DIR/work-normals"
+   rm -rf "$work" && mkdir -p "$work"
+   python3 "$GEOM_DIR/make_bodies.py" wedge --x0 -0.5 --y0 0 --half-angle 27.2 --chord 1.0 --out "$work/wedge.dat" > /dev/null
+   for axis in .false. .true.; do
+      cat > "$work/wedge.ini" << EOF2
+[test]
+on_axis = $axis
+apex_x = -0.5
+half_angle = 27.2
+chord = 1.0
+[solids]
+n_eikonal = 2
+[solid_1]
+name = wedge
+bc_type = 2
+definition = curve
+file = $work/wedge.dat
+EOF2
+      "$REPO_ROOT/exe/test_ib_fossil_wedge" "$work/wedge.ini" | grep -E 'on_axis|FAILED|test_ib'
+   done
+   "$REPO_ROOT/exe/test_ib_invert_guard" | grep -E 'FAILED|test_ib'
+   rm -rf "$work"
+   echo "fossil-geometry leg normals PASSED"
 fi

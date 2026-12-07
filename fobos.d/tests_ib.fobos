@@ -1,5 +1,5 @@
 [modes]
-modes = test-ib-rectangle-phi-gnu test-ib-rectangle-phi-gnu-debug test-ib-fossil-query-gnu test-ib-fossil-query-fnl-nvf test-ib-fossil-bodies-gnu test-ib-fossil-load-gnu test-ib-fossil-phi-gnu
+modes = test-ib-rectangle-phi-gnu test-ib-rectangle-phi-gnu-debug test-ib-fossil-query-gnu test-ib-fossil-query-fnl-nvf test-ib-fossil-bodies-gnu test-ib-fossil-load-gnu test-ib-fossil-phi-gnu test-ib-invert-guard-gnu test-ib-fossil-wedge-gnu
 
 # ib_object%compute_phi on an analytical_rectangle against the exact signed distance (issue #143): inside near each face,
 # at the centre, beside each face, past each corner, on the boundary, for the three rectangle axes. No MPI run.
@@ -51,3 +51,17 @@ target   = test_ib_fossil_load.F90
 template = template-gnu
 preproc  = -D_MPI_ -w
 target   = test_ib_fossil_phi.F90
+
+# The wall inversion on a cell whose distance-function gradient vanishes (issue #170, step 2.3): an analytic circle
+# centred on a cell centre of an exact binary grid; the momentum must stay finite.
+[test-ib-invert-guard-gnu]
+template = template-gnu
+preproc  = -D_MPI_ -w
+target   = test_ib_invert_guard.F90
+
+# The wall normals of a FOSSIL wedge (issue #170, step 2.3): mirror symmetry, the bisector normal on a medial-axis tie,
+# exact face normals, a capped block; run by src/tests/flume/verification/fossil-geometry/check.sh --legs normals.
+[test-ib-fossil-wedge-gnu]
+template = template-gnu
+preproc  = -D_MPI_ -w
+target   = test_ib_fossil_wedge.F90

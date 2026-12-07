@@ -731,6 +731,16 @@ an icosphere, [FOSSIL geometry](./verification/euler/fossil-geometry), leg `phi`
 query is ~3.6 µs on one core (icosphere of 20480 facets), and $\phi$ is recomputed at the initial state, at a restart
 and after every regrid.
 
+**Wall normals.** The extension (step 2) and the inversion (step 3) of a FOSSIL solid use its exact wall normal, not a
+central difference of $\phi$ (decision D3 of #170; the analytic solids keep the differences, so their results are
+unchanged): the normal stored on every band cell is minus FOSSIL's outward pseudo-normal at the cell's foot point (into
+the solid, the direction of $\nabla\phi$). A solid cell on a medial axis, where FOSSIL finds two feet at the same
+distance (the symmetry line of a wedge), takes the bisector of the directions to its two feet, so a symmetric body keeps
+symmetric normals whichever facet FOSSIL reports first. The capped blocks carry no normal (zero): their cells are skipped
+by the extension and the inversion. The inversion skips every cell whose normal vanishes, analytic solids included: on
+a medial axis of an analytic body (a circle centred on a cell centre of an exactly representable grid) the central
+difference of $\phi$ is exactly zero, and the division wrote NaN into the momentum (#170, 2.3).
+
 ## Multi-realm runs
 
 A forest manifest glues several realms, each with its own input file, through inter-realm seams (mirror coupling of

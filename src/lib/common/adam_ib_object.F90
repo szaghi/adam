@@ -83,6 +83,10 @@ type :: ib_object
    ! (field is accessed via the adam_field_global module-level singleton)
    ! Large arrays.
    real(R8P), allocatable ::  phi(:,:,:,:,:) !< IB distance function.
+   real(R8P), allocatable ::  normal(:,:,:,:,:,:) !< Wall normal of the FOSSIL solids [3, solids, i, j, k, b] (issue #170):
+                                                  !< the unit gradient of phi (into the solid) at the cell's foot point,
+                                                  !< 0 on the capped blocks; allocated when a FOSSIL solid exists.
+   logical,   allocatable ::  has_normal(:)       !< The solid's normals are stored (FOSSIL), not differenced from phi.
    contains
       ! public methods
       procedure, pass(self) :: compute_phi            !< Compute distance function.
@@ -206,6 +210,7 @@ contains
    type(field_object), intent(in) :: field !< Field (sibling realm component, threaded in).
    type(grid_object),             intent(in), target :: grid !< Grid (sibling realm component, threaded in).
    type(file_ini),   intent(inout)  :: file_parameters !< INI file handler.
+   integer(I4P)                     :: s               !< Counter.
 
    call mpih%print_message('ib_object%initialize start')
 
@@ -223,6 +228,17 @@ contains
       ! and assigning all of it touched every page; compute_phi fills every cell of the blocks in use (initialization,
       ! restart, every regrid), and no loop reads past `blocks_number`
       self%phi(:,:,:,:,1:field%blocks_number) = -1._R8P
+      ! the FOSSIL solids carry their exact wall normals (issue #170, decision D3): the analytic ones keep the central
+      ! differences of phi
+      allocate(self%has_normal(solids_number))
+      do s=1, solids_number
+         self%has_normal(s) = trim(adjustl(self%definition(s))) == trim(IB_STL) .or. &
+                              trim(adjustl(self%definition(s))) == trim(IB_CURVE)
+      enddo
+      if (any(self%has_normal)) then
+         allocate(self%normal(1:3, 1:solids_number, 1-ngc:ni+ngc, 1-ngc:nj+ngc, 1-ngc:nk+ngc, 1:nb))
+         self%normal(:,:,:,:,:,1:field%blocks_number) = 0._R8P
+      endif
    endif
    endassociate
 
@@ -428,6 +444,7 @@ contains
    real(R8P), pointer                                :: d(:,:,:,:,:)                     !< Work array in use.
    real(R8P)                                         :: n_phi_x, n_phi_y, n_phi_z, n_phi !< Eikonal directions.
    integer(I4P)                                      :: i, j, k, b, s                    !< Counters.
+   logical                                           :: use_normal(self%solids_number)   !< Stored normals per solid.
 
    associate(blocks_number=>field%blocks_number, ni=>grid%ni, nj=>grid%nj, nk=>grid%nk, ngc=>grid%ngc, &
              solids_number=>self%solids_number)
@@ -437,6 +454,8 @@ contains
       allocate(work, mold=q)
       d(1:,1-ngc:,1-ngc:,1-ngc:,1:) => work
    endif
+   use_normal = .false.
+   if (allocated(self%has_normal)) use_normal = self%has_normal
    do s=1, solids_number
       !$omp parallel do collapse(4) default(firstprivate) shared(q,d,self)
       do b=1, blocks_number
@@ -444,9 +463,15 @@ contains
             do j=1, nj
                do i=1, ni
                   if (self%phi(s,i,j,k,b) > 0._R8P) then
-                     n_phi_x = (self%phi(s,i+1,j,k,b) - self%phi(s,i-1,j,k,b))
-                     n_phi_y = (self%phi(s,i,j+1,k,b) - self%phi(s,i,j-1,k,b))
-                     n_phi_z = (self%phi(s,i,j,k+1,b) - self%phi(s,i,j,k-1,b))
+                     if (use_normal(s)) then ! FOSSIL solid: the exact wall normal (issue #170, D3)
+                        n_phi_x = self%normal(1,s,i,j,k,b)
+                        n_phi_y = self%normal(2,s,i,j,k,b)
+                        n_phi_z = self%normal(3,s,i,j,k,b)
+                     else
+                        n_phi_x = (self%phi(s,i+1,j,k,b) - self%phi(s,i-1,j,k,b))
+                        n_phi_y = (self%phi(s,i,j+1,k,b) - self%phi(s,i,j-1,k,b))
+                        n_phi_z = (self%phi(s,i,j,k+1,b) - self%phi(s,i,j,k-1,b))
+                     endif
                      n_phi = abs(n_phi_x) + abs(n_phi_y) + abs(n_phi_z) + 10e-12
                      n_phi = 0.9_R8P / n_phi
                      n_phi_x = n_phi_x * n_phi
@@ -502,9 +527,12 @@ contains
    integer(I4P)                :: i, j, k, b, s             !< Counter.
    real(R8P)                   :: n_phi_x, n_phi_y, n_phi_z !< Distance function normals.
    real(R8P)                   :: n_phi_mod, un_mod         !< Distance abs normal and normal velocity.
+   logical                     :: use_normal(self%solids_number) !< Stored normals per solid.
 
    associate(blocks_number=>field%blocks_number, ni=>grid%ni, nj=>grid%nj, nk=>grid%nk, ngc=>grid%ngc, &
              solids_number=>self%solids_number)
+   use_normal = .false.
+   if (allocated(self%has_normal)) use_normal = self%has_normal
    !$omp parallel do collapse(4) default(firstprivate) shared(q,self)
    do b=1, blocks_number
       do k=1, nk
@@ -519,18 +547,28 @@ contains
                      endif
                   elseif (self%bc_type(s) == BCS_EULER  ) then
                      if (self%phi(s,i,j,k,b) > 0) then
-                        n_phi_x = self%phi(s,i+1,j,k,b) - self%phi(s,i-1,j,k,b)
-                        n_phi_y = self%phi(s,i,j+1,k,b) - self%phi(s,i,j-1,k,b)
-                        n_phi_z = self%phi(s,i,j,k+1,b) - self%phi(s,i,j,k-1,b)
+                        if (use_normal(s)) then ! FOSSIL solid: the exact wall normal (issue #170, D3)
+                           n_phi_x = self%normal(1,s,i,j,k,b)
+                           n_phi_y = self%normal(2,s,i,j,k,b)
+                           n_phi_z = self%normal(3,s,i,j,k,b)
+                        else
+                           n_phi_x = self%phi(s,i+1,j,k,b) - self%phi(s,i-1,j,k,b)
+                           n_phi_y = self%phi(s,i,j+1,k,b) - self%phi(s,i,j-1,k,b)
+                           n_phi_z = self%phi(s,i,j,k+1,b) - self%phi(s,i,j,k-1,b)
+                        endif
                         n_phi_mod = sqrt(n_phi_x**2 + n_phi_y**2 + n_phi_z**2)
-                        n_phi_x = n_phi_x/n_phi_mod
-                        n_phi_y = n_phi_y/n_phi_mod
-                        n_phi_z = n_phi_z/n_phi_mod
-                        un_mod = q(2,i,j,k,b)*n_phi_x + q(3,i,j,k,b)*n_phi_y + q(4,i,j,k,b)*n_phi_z
+                        ! no normal (a capped FOSSIL block, a gradient that vanishes on a medial axis): the cell is left
+                        ! as the extension made it; the division made a NaN (issue #170, 2.3)
+                        if (n_phi_mod > 0._R8P) then
+                           n_phi_x = n_phi_x/n_phi_mod
+                           n_phi_y = n_phi_y/n_phi_mod
+                           n_phi_z = n_phi_z/n_phi_mod
+                           un_mod = q(2,i,j,k,b)*n_phi_x + q(3,i,j,k,b)*n_phi_y + q(4,i,j,k,b)*n_phi_z
 
-                        q(2,i,j,k,b) = q(2,i,j,k,b) - 2*un_mod*n_phi_x
-                        q(3,i,j,k,b) = q(3,i,j,k,b) - 2*un_mod*n_phi_y
-                        q(4,i,j,k,b) = q(4,i,j,k,b) - 2*un_mod*n_phi_z
+                           q(2,i,j,k,b) = q(2,i,j,k,b) - 2*un_mod*n_phi_x
+                           q(3,i,j,k,b) = q(3,i,j,k,b) - 2*un_mod*n_phi_y
+                           q(4,i,j,k,b) = q(4,i,j,k,b) - 2*un_mod*n_phi_z
+                        endif
                      endif
                   endif
                enddo solids_loop
@@ -649,6 +687,10 @@ contains
    integer(I4P), allocatable              :: gcodes(:)           !< Box classes of a group.
    integer(I4P), allocatable              :: near(:)             !< Blocks cut or near the wall.
    real(R8P),    allocatable              :: uv(:,:), d(:)       !< Curve query points (body frame), distances.
+   real(R8P),    allocatable              :: nrm(:,:)            !< FOSSIL pseudo-normals (outward) [3 or 2, n].
+   real(R8P),    allocatable              :: foot(:,:), foot2(:,:) !< Foot points, second foot points [3 or 2, n].
+   logical,      allocatable              :: tie(:)              !< Medial-axis ties (two feet within tolerance).
+   real(R8P)                              :: u1(3), u2(3), nb3(3) !< Directions to the two feet, blended normal.
    type(vector_R8P), allocatable          :: p(:)                !< STL query points (body frame).
    logical,      allocatable              :: done(:)             !< Block classified.
    real(R8P)                              :: x(3), r             !< Cell centre, radius of a group.
@@ -709,8 +751,10 @@ contains
          nn = nn + 1 ; near(nn) = b
       elseif (codes(b) == BOX_INSIDE) then
          self%phi(solid,:,:,:,b) = radius(b)
+         self%normal(:,solid,:,:,:,b) = 0._R8P
       else
          self%phi(solid,:,:,:,b) = -radius(b)
+         self%normal(:,solid,:,:,:,b) = 0._R8P
       endif
    enddo
    ! the cell ranges of a query: every cell, ghosts included; along a curve's null axis, the first plane only
@@ -727,7 +771,7 @@ contains
       else
          allocate(uv(2,n))
       endif
-      allocate(d(n))
+      allocate(d(n), nrm(na,n), foot(na,n), foot2(na,n), tie(n))
       n = 0
       do c=c0, c1
          b = near(c)
@@ -746,9 +790,11 @@ contains
          enddo
       enddo
       if (na == 3) then
-         call fs%surface%query_many(points=p, distances=d, is_signed=.true., sign_algorithm=SIGN_PSEUDO_NORMAL)
+         call fs%surface%query_many(points=p, distances=d, closest_points=foot, normals=nrm, is_signed=.true., &
+                                    sign_algorithm=SIGN_PSEUDO_NORMAL, ambiguous=tie, second_foot_points=foot2)
       else
-         call fs%curve%query_many(points=uv, distances=d, is_signed=.true., sign_algorithm=SIGN_PSEUDO_NORMAL)
+         call fs%curve%query_many(points=uv, distances=d, closest_points=foot, normals=nrm, is_signed=.true., &
+                                  sign_algorithm=SIGN_PSEUDO_NORMAL, ambiguous=tie, second_foot_points=foot2)
       endif
       n = 0
       do c=c0, c1
@@ -758,6 +804,28 @@ contains
                do i=lb(1), ub(1)
                   n = n + 1
                   self%phi(solid,i,j,k,b) = - fs%scale * d(n)
+                  ! ADAM's normal is the gradient of phi, into the solid: minus FOSSIL's outward pseudo-normal. A point
+                  ! inside on a medial-axis tie (two feet, risk R-2 of #170) takes the bisector of the directions to its
+                  ! two feet, so a symmetric body keeps symmetric normals whichever facet FOSSIL reports first.
+                  nb3 = 0._R8P
+                  if (na == 3) then
+                     nb3 = - nrm(:,n)
+                  else
+                     nb3(ax) = - nrm(:,n)
+                  endif
+                  if (tie(n) .and. d(n) < 0._R8P) then
+                     u1 = 0._R8P ; u2 = 0._R8P
+                     if (na == 3) then
+                        u1 = foot(:,n) - [p(n)%x, p(n)%y, p(n)%z] ; u2 = foot2(:,n) - [p(n)%x, p(n)%y, p(n)%z]
+                     else
+                        u1(ax) = foot(:,n) - uv(:,n) ; u2(ax) = foot2(:,n) - uv(:,n)
+                     endif
+                     if (norm2(u1) > 0._R8P .and. norm2(u2) > 0._R8P) then
+                        u1 = u1 / norm2(u1) + u2 / norm2(u2)
+                        if (norm2(u1) > 0._R8P) nb3 = - u1 / norm2(u1)
+                     endif
+                  endif
+                  self%normal(:,solid,i,j,k,b) = nb3
                enddo
             enddo
          enddo
@@ -766,21 +834,24 @@ contains
             case(1)
                do i=1-ngc, ni+ngc
                   self%phi(solid,i,:,:,b) = self%phi(solid,1,:,:,b)
+                  self%normal(:,solid,i,:,:,b) = self%normal(:,solid,1,:,:,b)
                enddo
             case(2)
                do j=1-ngc, nj+ngc
                   self%phi(solid,:,j,:,b) = self%phi(solid,:,1,:,b)
+                  self%normal(:,solid,:,j,:,b) = self%normal(:,solid,:,1,:,b)
                enddo
             case(3)
                do k=1-ngc, nk+ngc
                   self%phi(solid,:,:,k,b) = self%phi(solid,:,:,1,b)
+                  self%normal(:,solid,:,:,k,b) = self%normal(:,solid,:,:,1,b)
                enddo
             endselect
          endif
       enddo
       if (allocated(p)) deallocate(p)
       if (allocated(uv)) deallocate(uv)
-      deallocate(d)
+      deallocate(d, nrm, foot, foot2, tie)
    enddo
    endassociate
    contains

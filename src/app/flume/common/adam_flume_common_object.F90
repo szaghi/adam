@@ -1290,6 +1290,7 @@ contains
    logical                                   :: ev, has_ev      !< A face's wall-model eddy viscosity, any face's.
    integer(I4P)                              :: solids_number   !< Immersed solids (issue #118).
    integer(I4P)                              :: f               !< Face counter.
+   character(99)                             :: definition      !< A solid's definition (FOSSIL solids carry normals).
    integer(I4P)                              :: n(4)            !< [grid] ni, nj, nk, ngc.
    real(R8P)                                 :: face_cells      !< Cells of the three face fluxes of a block.
    real(R8P)                                 :: stored_cells    !< Cells a block-sized field stores, ghosts included.
@@ -1327,6 +1328,14 @@ contains
    ! capacity overcommitted the host by these fields (issue #118)
    call ini_get(file_parameters, 'solids', 'number', solids_number, default=ini_count_sections(file_parameters, 'solid_'))
    if (solids_number > 0_I4P) fields_number = fields_number + solids_number + 1_I4P
+   ! the wall normals of the FOSSIL solids, three fields each (`ib%normal`, issue #170)
+   do f=1, solids_number
+      call file_parameters%get(section_name='solid_'//trim(str(f, .true.)), option_name='definition', val=definition, &
+                               error=error)
+      if (error == 0) then
+         if (any(trim(adjustl(definition)) == ['stl  ', 'curve'])) fields_number = fields_number + 3_I4P
+      endif
+   enddo
    endsubroutine compute_fields_number
 
    subroutine destroy_common(self)
