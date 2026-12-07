@@ -82,6 +82,38 @@ at every point; finest point 40.6718°, 0.198 %.
 The shock error halves with each level (first order): 0.36° at level 3, within the 0.5° gate. The wall loads at the
 finest level of each condition: $C_D$ within 0.38 % (fig. 257) and 0.32 % (fig. 259) of Taylor–Maccoll.
 
+## Facet noise (G4)
+
+A faceted cone turns the flow by a small angle at every edge between two facets, and every edge sends a weak wave into
+the field. Their sum is a ripple on the conical solution. It is measured where the exact pressure is constant: along
+the conical ray $\psi_m = (\theta_c + \beta)/2$ midway between the cone and its shock, over the cells within half a cell
+of the ray at 0.15–0.45 from the tip. `cone_tm_oracle.py` reports two numbers per run:
+
+- the **noise**, std($p / p_{TM}$) along the ray: the facets' waves and the discretisation error together;
+- the **facets' share**, std($(p - p_{ref}) / p_{TM}$) along the same ray, where $p_{ref}$ is the run on the same grid
+  with the finest facets (sagitta $2.5\times10^{-4}$): the discretisation error is nearly the same in both runs and
+  cancels, the facet waves do not (their edges sit elsewhere).
+
+FNL on 4 A30, fig. 257 condition (medooza jobs 1371930, 1371932):
+
+| Level | noise, s 4e-3 | 1e-3 | 2.5e-4 | facets' share, s 4e-3 | 1e-3 |
+|---|---|---|---|---|---|
+| 1 | 1.017 % | 1.025 % | 1.036 % | 0.808 % | 0.337 % |
+| 2 | 0.544 % | 0.572 % | 0.507 % | 0.501 % | 0.452 % |
+| 3 | 0.251 % | 0.225 % | 0.229 % | 0.265 % | 0.108 % |
+
+The noise does not follow the facets: from sagitta $4\times10^{-3}$ to $2.5\times10^{-4}$ (4 times as many facets
+around the cone) it stays within ±10 % at each level, and it halves with each level (first order). The facets' share does follow
+them: at levels 1 and 3 it falls by 2.4–2.5 when the sagitta falls by 4, a little faster than the turning angle at an
+edge ($\propto\sqrt{s}$, a factor 2); level 2 (0.50 %, 0.45 %) is the exception. So the ripple the plan bounds, std $\le$ 0.2 %, is the discretisation error at levels 1–3: 0.23 %
+at level 3, at every sagitta. The facets' share at sagitta $10^{-3}$ is 0.11 % at level 3, an upper bound (it holds the
+reference's own share too).
+
+**Level 4** (sagitta $10^{-3}$, $dx$ = 1/512, 33.5 M cells; CPU, 256 ranks on 8 medooza nodes, jobs 1371935 and
+1371947): noise **0.096 %**, within the 0.2 % gate, and halved again (0.225 % at level 3). The shock is within 0.026°,
+the surface pressure within 0.143 % and $C_D$ within 0.244 % of Taylor–Maccoll. The gate is met where the grid error has
+fallen below it; the facets' share at sagitta $10^{-3}$ was already within it at level 3.
+
 ## Wall loads (4.3)
 
 `[solid_1] loads = .true.`, `loads_p_ref = 1` (the free-stream pressure: the force is the pressure drag) writes at every
@@ -107,6 +139,7 @@ The gates are 2 % and 1 %. A closed body in a gas at rest is the other check of 
 ```bash
 src/tests/flume/verification/cone-tm/check.sh                              # both conditions, levels 1-3 x 3 sagittas
 src/tests/flume/verification/cone-tm/check.sh --legs fig257 --levels "1 2" --sagittas 1e-3 --np 8
+src/tests/flume/verification/cone-tm/check.sh --legs fig257 --levels 4 --sagittas 1e-3 --np 256 --noise-tol 0.002   # G4
 python3 src/tests/flume/verification/cone-tm/taylor_maccoll.py --mach 1.96 --cone 22.5
 src/tests/flume/verification/make_doc_runs.sh RUNS cone-tm
 src/tests/flume/verification/make_doc_figures.py --out docs/public/flume --runs RUNS --only taylor-maccoll-cone --theme both

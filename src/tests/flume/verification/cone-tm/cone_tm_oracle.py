@@ -13,9 +13,14 @@ theta_c with its tip at (x_t, 0, 0) and its axis along x. On the last checkpoint
   Taylor-Maccoll pressure at the cell's polar angle (the profile is nearly flat there): mean and max relative error;
 * the field error: the L1 relative pressure error against Taylor-Maccoll's p(psi) over the fluid cells of the window,
   away from the shock (|psi - beta| > --shock-band degrees);
-* positivity and finiteness of every fluid cell.
+* positivity and finiteness of every fluid cell;
+* the facet noise (#170 G4): std(p / p_TM(psi)) over the cells within half a cell of the conical ray midway between the
+  cone and the shock, at the window's distances (the exact pressure is constant along it). It holds the facets' waves
+  and the discretisation error together; --facet-ref RUN separates the facets' share: the same ray of a run on the
+  same grid with the finest facets, and std((p - p_ref) / p_TM) per run of that grid spacing.
 
-Checked (finest run): |beta - beta_TM| <= --beta-tol (0.5 deg), mean surface pressure error <= --p-tol (2 %). The table
+Checked (finest run): |beta - beta_TM| <= --beta-tol (0.5 deg), mean surface pressure error <= --p-tol (2 %), with
+--noise-tol T the facet noise <= T. The table
 of the errors per run (level x sagitta) is printed; --table FILE writes it as CSV for the docs.
 
 When a run holds FLUME's wall loads (`[solid_1] loads = .true.`, `loads_p_ref` = p_inf: the last
@@ -25,6 +30,7 @@ When a run holds FLUME's wall loads (`[solid_1] loads = .true.`, `loads_p_ref` =
 * the mean facet pressure against the mean near-wall field pressure of the same run: within --facet-tol (1 %).
 
 Usage: cone_tm_oracle.py RUN [RUN ...] [--mach M] [--cone DEG] [--tip X] [--window R0 R1] [--table FILE]
+       [--noise-tol T] [--facet-ref RUN ...]
 """
 
 from __future__ import annotations
@@ -120,9 +126,17 @@ def measure(work: Path, a: argparse.Namespace, tm, gamma: float) -> dict:
         (dist > 0.5 * dx)
     p_win = tm_p(psi[win]) * a.p_inf
     e_field = float(np.sum(np.abs(p[win] - p_win)) / np.sum(p_win))
+    # facet noise (G4): along the conical ray midway between the cone and the shock the exact pressure is constant, so
+    # what varies along it is numerical (the waves the facet edges radiate, the discretisation): the cells within half
+    # a cell of the ray at the window's distances, std of p / p_TM(psi)
+    psi_mid = 0.5 * (tm.cone + tm.beta)
+    ray = fluid & (big_r >= a.window[0]) & (big_r <= a.window[1]) & \
+        (np.abs(np.radians(psi - psi_mid)) * big_r <= 0.5 * dx)
+    ratio = p[ray] / (tm_p(psi[ray]) * a.p_inf)
     out = dict(dx=dx, beta=beta, n_shock=len(xsh), e_surf=float(np.mean(e_surf)), e_surf_max=float(np.max(e_surf)),
                n_surf=int(np.sum(near)), p_surf=float(np.mean(p[near])) / a.p_inf, e_field=e_field, bad=bad,
-               pmin=pmin, rmin=rmin)
+               pmin=pmin, rmin=rmin, noise=float(np.std(ratio)), noise_n=int(ratio.size), psi_mid=psi_mid,
+               ray_ratio=ratio)
     csvs = sorted(work.glob("*-solid_1-*.csv"))
     if csvs:  # FLUME's wall loads (4.3): the last output
         d = np.genfromtxt(csvs[-1], delimiter=",", names=True)
@@ -151,6 +165,10 @@ def main() -> int:
     ap.add_argument("--table", type=Path, default=None, help="write the per-run errors as CSV")
     ap.add_argument("--cd-tol", type=float, default=0.02, help="relative C_D tolerance against TM (finest run)")
     ap.add_argument("--facet-tol", type=float, default=0.01, help="facet vs field surface pressure tolerance")
+    ap.add_argument("--noise-tol", type=float, default=None,
+                    help="G4: check std(p / p_TM) along the mid ray of the finest run against this (e.g. 0.002)")
+    ap.add_argument("--facet-ref", type=Path, nargs="*", default=[],
+                    help="G4: runs with the finest facets, one per grid spacing: std of the ray's difference per run")
     a = ap.parse_args()
 
     ini = read_ini(a.runs[0])
@@ -164,6 +182,10 @@ def main() -> int:
           f"Cp {tm.cp_surface:.5f}, surface Mach {tm.mach_surface:.4f}")
     status = 0
     rows = []
+    refs = {}
+    for run in a.facet_ref:  # the facets' share of the ray's noise: the same grid, finer facets
+        m = measure(run, a, tm, gamma)
+        refs[round(m["dx"], 12)] = (run.resolve(), m["ray_ratio"])
     for run in a.runs:
         m = measure(run, a, tm, gamma)
         m["eb"] = abs(m["beta"] - tm.beta)
@@ -174,6 +196,12 @@ def main() -> int:
               f"surface p/p_inf {m['p_surf']:.5f} (err mean {100 * m['e_surf']:.3f} %, max {100 * m['e_surf_max']:.3f} "
               f"%, {m['n_surf']} cells), field L1 {100 * m['e_field']:.3f} %, min rho {m['rmin']:.4f}, "
               f"min p {m['pmin']:.4f}, non-finite {m['bad']}  {'PASS' if ok else 'FAIL'}")
+        print(f"   facet noise: std(p / p_TM) {100 * m['noise']:.3f} % along the ray psi = {m['psi_mid']:.2f} deg "
+              f"({m['noise_n']} cells)")
+        ref = refs.get(round(m["dx"], 12))
+        if ref is not None and ref[0] != run.resolve() and ref[1].shape == m["ray_ratio"].shape:
+            m["facet_noise"] = float(np.std(m["ray_ratio"] - ref[1]))
+            print(f"   facets' share: std((p - p_ref) / p_TM) {100 * m['facet_noise']:.4f} % against {ref[0].name}")
         if "cd" in m:
             print(f"   loads: C_D {m['cd']:.5f} vs TM {tm.cp_surface:.5f} (err {100 * abs(m['cd'] / tm.cp_surface - 1):.3f} %),"
                   f" facet p/p_inf {m['p_facet']:.5f} vs field {m['p_surf']:.5f} "
@@ -190,6 +218,11 @@ def main() -> int:
         status |= 0 if ok else 1
         print(f"finest {rows[-1][0]} loads: |C_D / C_D,TM - 1| {100 * e_cd:.3f} % <= {100 * a.cd_tol:.1f} %, facet vs "
               f"field pressure {100 * e_fc:.3f} % <= {100 * a.facet_tol:.1f} %  {'PASS' if ok else 'FAIL'}")
+    if a.noise_tol is not None:
+        ok = f["noise"] <= a.noise_tol
+        status |= 0 if ok else 1
+        print(f"finest {rows[-1][0]} facet noise: {100 * f['noise']:.3f} % <= {100 * a.noise_tol:.2f} %  "
+              f"{'PASS' if ok else 'FAIL'}")
     if a.table is not None:
         with a.table.open("w") as fh:
             fh.write("run,dx,shock_deg,shock_err_deg,surface_p,surface_err_mean,surface_err_max,field_l1\n")

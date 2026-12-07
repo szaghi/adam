@@ -11,9 +11,12 @@
 # cone_tm_oracle.py (on the last checkpoint): shock angle from the row-by-row crossings of the mid pressure at 0.15..0.45
 # from the tip, within 0.5 deg of TM; surface pressure on the near-wall cells of the middle 60 % of the generator, mean
 # relative error within 2 % of TM; the field L1 pressure error and the table per run (table-<leg>.csv) are reported.
+# The facet noise (#170 G4, fig257): std(p / p_TM) along the mid conical ray, and the facets' share of it (the same
+# ray against the run of the same level with the smallest sagitta), reported per run; --noise-tol T checks the finest
+# run's std against T (e.g. 0.002).
 #
 # Usage: ./check.sh [--legs "fig257 fig259"] [--levels "1 2 3"] [--sagittas "4e-3 1e-3 2.5e-4"] [--np N] [--keep]
-#                   [--out DIR]   (the tables and the run directories go to DIR, default this directory)
+#                   [--noise-tol T] [--out DIR]   (the tables and the run directories go to DIR, default this directory)
 # FLUME_EXE overrides the executable; MPIRUN_ARGS adds mpirun arguments.
 set -euo pipefail
 
@@ -26,6 +29,7 @@ LEVELS="1 2 3"
 SAGITTAS="4e-3 1e-3 2.5e-4"
 NP=4
 KEEP=0
+NOISE=()
 OUT="$CASE_DIR"
 while [[ $# -gt 0 ]]; do
    case "$1" in
@@ -34,8 +38,9 @@ while [[ $# -gt 0 ]]; do
       --sagittas) SAGITTAS="$2" ; shift 2 ;;
       --np)       NP="$2" ; shift 2 ;;
       --keep)     KEEP=1 ; shift ;;
+      --noise-tol) NOISE=(--noise-tol "$2") ; shift 2 ;;
       --out)      OUT="$2" ; shift 2 ;;
-      *) echo "check.sh: unknown argument '$1' (accepted: --legs, --levels, --sagittas, --np, --keep, --out)" >&2 ; exit 2 ;;
+      *) echo "check.sh: unknown argument '$1' (accepted: --legs, --levels, --sagittas, --np, --keep, --noise-tol, --out)" >&2 ; exit 2 ;;
    esac
 done
 [[ -x "$EXE" ]] || { echo "check.sh: executable '$EXE' not found (build it or set FLUME_EXE)" >&2 ; exit 2 ; }
@@ -66,7 +71,9 @@ for leg in $LEGS; do
    case $leg in
       fig257)
          for s in $(printf '%s\n' $SAGITTAS | sort -gr); do for L in $LEVELS; do run_one fig257 1.96 22.5 "$L" "$s"; done; done
-         "$VENV_PY" "$CASE_DIR/cone_tm_oracle.py" "${RUNS[@]}" --mach 1.96 --cone 22.5 --table "$OUT/table-fig257-$TAG.csv" || status=1 ;;
+         REFS=() ; for L in $LEVELS; do REFS+=("$OUT/work-$TAG-fig257-L$L-s$smallest"); done
+         "$VENV_PY" "$CASE_DIR/cone_tm_oracle.py" "${RUNS[@]}" --mach 1.96 --cone 22.5 --table "$OUT/table-fig257-$TAG.csv" \
+            --facet-ref "${REFS[@]}" "${NOISE[@]}" || status=1 ;;
       fig259)
          for L in $LEVELS; do run_one fig259 1.84 12.5 "$L" "$smallest"; done
          "$VENV_PY" "$CASE_DIR/cone_tm_oracle.py" "${RUNS[@]}" --mach 1.84 --cone 12.5 --table "$OUT/table-fig259-$TAG.csv" || status=1 ;;
