@@ -980,8 +980,9 @@ contains
    if (self%time%is_to_save(cadence=self%io%residuals_save)) then
       call compute_normL2_residuals_dev(ni=self%ni, nj=self%nj, nk=self%nk, ngc=self%ngc, nv=self%nv, &
                                         blocks_number=self%blocks_number, dq_gpu=self%dq_gpu, norm=self%adam%field%residuals)
+      ! one reduction for every variable (issue #112 A4)
+      call MPI_ALLREDUCE(MPI_IN_PLACE, self%adam%field%residuals, self%nv, MPI_REAL8, MPI_SUM, MPI_COMM_WORLD, mpih%error)
       do v=1, self%nv
-         call MPI_ALLREDUCE(MPI_IN_PLACE, self%adam%field%residuals(v), 1, MPI_REAL8, MPI_SUM, MPI_COMM_WORLD, mpih%error)
          self%adam%field%residuals(v) = sqrt(self%adam%field%residuals(v))/sqrt(real(self%ni*self%nj*self%nk, R8P))
       enddo
       if (mpih%myrank==0) call self%io%save_residuals(it=self%time%it, time=self%time%time, &
@@ -1302,22 +1303,28 @@ contains
       endsubroutine apply_j_vec_kernel
    endsubroutine compute_coils_current
 
-   subroutine register_pic_deposition_on_coils_dev(self, q_gpu, stage, check_current, check_charge, context)
+   subroutine register_pic_deposition_on_coils_dev(self, q_gpu, stage, check_current, check_charge, context, active_set)
    !< Device twin of prism_common_object%register_pic_deposition_on_coils: right after a PIC deposit into q_gpu, plasma
    !< current or charge on the coil support is no longer an error. The current is kept (committed or stage slot) and summed
    !< with the coil current by every later coil stamp of that state; the first occurrence is warned and repeated at the
    !< end of the run (report_plasma_on_coils). Collective (with coils): the overlap is reduced over the ranks and, when
    !< found, the ghosts of q_gpu are refreshed before the support (ghost cells included) is kept. Without overlap q_gpu
    !< is untouched.
+   !<
+   !< `active_set` (issue #112 A4): the deposit is the per-block path's of this step, exactly zero outside its active
+   !< slots; when no active slot holds coil support cells (conserving_fnl%coil_overlap_possible, the same on every rank)
+   !< there is no overlap anywhere, and neither the detection nor its reduction run.
    class(prism_fnl_object), intent(inout)        :: self          !< The equation.
    real(R8P),               intent(inout)        :: q_gpu(1:,1-self%ngc:,1-self%ngc:,1-self%ngc:,1:) !< Deposited field.
    logical,                 intent(in)           :: stage         !< q_gpu is a stage state (else the committed one).
    logical,                 intent(in), optional :: check_current !< The J rows hold a fresh deposit.
    logical,                 intent(in), optional :: check_charge  !< The charge row holds a fresh deposit.
    character(*),            intent(in), optional :: context       !< Call-site label.
+   logical,                 intent(in), optional :: active_set    !< Deposit of the per-block path of this step.
    logical                                       :: do_current    !< Check current overlap.
    logical                                       :: do_charge     !< Check charge overlap.
    logical                                       :: overlap(2)    !< Plasma current, charge on the support.
+   logical                                       :: skip_check    !< No active slot holds support cells.
    character(len=:), allocatable                 :: context_      !< Context label, local copy.
    integer(I4P)                                  :: ierr          !< MPI error.
 
@@ -1326,11 +1333,18 @@ contains
    do_charge  = .false. ; if (present(check_charge )) do_charge  = check_charge
    if ((.not. do_current) .and. (.not. do_charge)) return
    context_ = 'PIC deposition' ; if (present(context)) context_ = trim(context)
-   call self%coil_fnl%detect_plasma_dev(ngc=self%ngc, q_gpu=q_gpu, var_jx=self%physics%var_Jx,                   &
-                                        var_jy=self%physics%var_Jy, var_jz=self%physics%var_Jz,                 &
-                                        check_current=do_current, check_charge=do_charge,                       &
-                                        overlap_current=overlap(1), overlap_charge=overlap(2))
-   call MPI_ALLREDUCE(MPI_IN_PLACE, overlap, 2, MPI_LOGICAL, MPI_LOR, MPI_COMM_WORLD, ierr)
+   overlap = .false.
+   skip_check = .false.
+   if (present(active_set)) then
+      if (active_set) skip_check = .not.self%conserving_fnl%coil_overlap_possible()
+   endif
+   if (.not.skip_check) then
+      call self%coil_fnl%detect_plasma_dev(ngc=self%ngc, q_gpu=q_gpu, var_jx=self%physics%var_Jx,                &
+                                           var_jy=self%physics%var_Jy, var_jz=self%physics%var_Jz,              &
+                                           check_current=do_current, check_charge=do_charge,                    &
+                                           overlap_current=overlap(1), overlap_charge=overlap(2))
+      call MPI_ALLREDUCE(MPI_IN_PLACE, overlap, 2, MPI_LOGICAL, MPI_LOR, MPI_COMM_WORLD, ierr)
+   endif
    if (do_current) then
       if (overlap(1)) then
          call self%field_fnl%update_ghost_local_gpu(q_gpu=q_gpu)
@@ -5416,7 +5430,17 @@ contains
    call cc%prepare(field=self%adam%field, grid=self%adam%grid)
    ! issue #112 A1: the blocks within reach of a particle (particle-cell map of the end of the previous step), on which
    ! alone the per-block filters, their exchanges and the gather maps run during this step
-   call cc%update_active_blocks(pic_fnl=self%pic_fnl, np=cc%particle_number)
+   ! (#112 A4: with coils the same reduction gathers the slots of their interior support cells)
+   if (self%coil%total_coils_number > 0_I4P) then
+      if (allocated(self%coil_fnl%support_host) .and. self%coil_fnl%support_interior > 0_I4P) then
+         call cc%update_active_blocks(pic_fnl=self%pic_fnl, np=cc%particle_number, with_coils=.true., &
+                                      coil_cells=self%coil_fnl%support_host(:,1:self%coil_fnl%support_interior))
+      else
+         call cc%update_active_blocks(pic_fnl=self%pic_fnl, np=cc%particle_number, with_coils=.true.)
+      endif
+   else
+      call cc%update_active_blocks(pic_fnl=self%pic_fnl, np=cc%particle_number)
+   endif
    call cc%prepare_blocks(maps=self%adam%maps, tree=self%adam%tree, grid=self%adam%grid)
    call ts_begin_step(self)
    call pic_begin_step(self)
@@ -5497,7 +5521,8 @@ contains
       endif
       call self%accumulate_charge_conservation_current(q_gpu=u, weight=self%ts%stage_weight(s), s=s)
       call self%register_pic_deposition_on_coils_dev(q_gpu=u, stage=.true., check_current=.true., &
-                                                     context='integrate_rk_ssp_pic_charge_conserving(stage current)')
+                                                     context='integrate_rk_ssp_pic_charge_conserving(stage current)', &
+                                                     active_set=cc%blocks)
       call self%compute_coils_current(q_gpu=u, gamm=self%ts%stage_time(s))
       ! the field ghosts were exchanged before the gather and since then only the current changed, which the residual
       ! reads pointwise: skip the residual's exchange (#111), keep its boundary conditions and coil re-stamp
@@ -5546,7 +5571,8 @@ contains
    endif
    call self%register_pic_deposition_on_coils_dev(q_gpu=self%q_gpu, stage=.false., check_current=.true., &
                                                   check_charge=.true., &
-                                                  context='integrate_rk_ssp_pic_charge_conserving(final deposition)')
+                                                  context='integrate_rk_ssp_pic_charge_conserving(final deposition)', &
+                                                  active_set=cc%blocks)
    call self%compute_coils_current(q_gpu=self%q_gpu)
    endassociate
    ! the particle terms of the plasma frequencies, while q_pic, pic_fields and the map are aligned (issue #129, R7)
@@ -7178,6 +7204,7 @@ contains
    real(R8P)                              :: energy_B      !< Energy of B field.
    real(R8P)                              :: coil_power    !< Coil power.
    real(R8P)                              :: poynting_flux !< Total Poynting flux from boundary.
+   real(R8P)                              :: sums(4)       !< The four sums, reduced together.
 
    call compute_e_dev_kernel(ni=self%ni,nj=self%nj,nk=self%nk,ngc=self%ngc,blocks_number=self%blocks_number,&
                              ivar=VAR_DX,dxyz_gpu=self%field_fnl%dxyz_gpu,q_gpu=self%q_gpu,energy=energy_D)
@@ -7199,10 +7226,10 @@ contains
       coil_power = coil_power*EPS0
       poynting_flux = poynting_flux*MU0
    endif
-   call MPI_ALLREDUCE(MPI_IN_PLACE, energy_D,      1, MPI_REAL8, MPI_SUM, MPI_COMM_WORLD, mpih%error)
-   call MPI_ALLREDUCE(MPI_IN_PLACE, energy_B,      1, MPI_REAL8, MPI_SUM, MPI_COMM_WORLD, mpih%error)
-   call MPI_ALLREDUCE(MPI_IN_PLACE, coil_power,    1, MPI_REAL8, MPI_SUM, MPI_COMM_WORLD, mpih%error)
-   call MPI_ALLREDUCE(MPI_IN_PLACE, poynting_flux, 1, MPI_REAL8, MPI_SUM, MPI_COMM_WORLD, mpih%error)
+   ! one reduction for the four sums (issue #112 A4)
+   sums = [energy_D, energy_B, coil_power, poynting_flux]
+   call MPI_ALLREDUCE(MPI_IN_PLACE, sums, 4, MPI_REAL8, MPI_SUM, MPI_COMM_WORLD, mpih%error)
+   energy_D = sums(1) ; energy_B = sums(2) ; coil_power = sums(3) ; poynting_flux = sums(4)
    if (allocated(self%energy_D  ).and.allocated(self%energy_B     ).and. &
        allocated(self%coil_power).and.allocated(self%Poynting_flux)) then
       self%energy_D      = [self%energy_D,      energy_D     ]
@@ -7895,6 +7922,7 @@ contains
    real(R8P),               intent(out) :: max_div_D !< Max |div(D)| (|div(D)-rho| for PIC).
    real(R8P),               intent(out) :: max_div_B !< Max |div(B)|.
    real(R8P),               intent(out) :: max_div_J !< Max |div(J)|.
+   real(R8P)                            :: max_div(3) !< The three maxima, reduced together.
    integer(I4P)                         :: b, lo_i, hi_i, lo_j, hi_j, lo_k, hi_k, rho_ivar
 
    max_div_D = 0._R8P
@@ -7944,12 +7972,11 @@ contains
       max_div_B = max(max_div_B, maxval(abs(self%divergence(2,lo_i:hi_i,lo_j:hi_j,lo_k:hi_k,b:b))))
       max_div_J = max(max_div_J, maxval(abs(self%divergence(3,lo_i:hi_i,lo_j:hi_j,lo_k:hi_k,b:b))))
    enddo
-   call MPI_ALLREDUCE(MPI_IN_PLACE, max_div_D, 1, MPI_REAL8, MPI_MAX, MPI_COMM_WORLD, mpih%error)
-   if (mpih%error /= MPI_SUCCESS) call mpih%error_stop(msg=': failed to reduce D divergence diagnostic')
-   call MPI_ALLREDUCE(MPI_IN_PLACE, max_div_B, 1, MPI_REAL8, MPI_MAX, MPI_COMM_WORLD, mpih%error)
-   if (mpih%error /= MPI_SUCCESS) call mpih%error_stop(msg=': failed to reduce B divergence diagnostic')
-   call MPI_ALLREDUCE(MPI_IN_PLACE, max_div_J, 1, MPI_REAL8, MPI_MAX, MPI_COMM_WORLD, mpih%error)
-   if (mpih%error /= MPI_SUCCESS) call mpih%error_stop(msg=': failed to reduce J divergence diagnostic')
+   ! one reduction for the three maxima (issue #112 A4)
+   max_div = [max_div_D, max_div_B, max_div_J]
+   call MPI_ALLREDUCE(MPI_IN_PLACE, max_div, 3, MPI_REAL8, MPI_MAX, MPI_COMM_WORLD, mpih%error)
+   if (mpih%error /= MPI_SUCCESS) call mpih%error_stop(msg=': failed to reduce the divergence diagnostics')
+   max_div_D = max_div(1) ; max_div_B = max_div(2) ; max_div_J = max_div(3)
    contains
       pure subroutine exclude_face(lo, hi, face_first, face_last, is_minus)
       !< Shrink a 1D window so that no retained cell uses a centered stencil intersecting the layer face.

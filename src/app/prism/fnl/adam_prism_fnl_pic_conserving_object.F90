@@ -199,8 +199,15 @@ type :: prism_fnl_pic_conserving_object
    logical                   :: act_stale = .true.     !< The active list and the restricted maps miss the active set.
    integer(I4P)              :: act_build = -1_I4P     !< The maps build the active list and the restricted maps follow.
    integer(I4P)              :: nact = 0_I4P           !< Active local blocks.
+   ! issue #112 A4: what the active set rules out without a collective of its own
+   logical,      allocatable :: lat_coil(:,:,:)        !< Lattice slots holding interior coil support cells (unallocated:
+                                                       !< unknown, or no coils).
+   integer(I4P)              :: lat_build = 0_I4P      !< Changes of lat_active (the wall list follows it).
+   integer(I4P)              :: wall_build = -1_I4P    !< lat_build the wall list was built on.
+   integer(I4P)              :: wall_nw = 0_I4P        !< Low-wall cells within active slots, summed over the ranks.
    ! device data
    integer(I4P), pointer :: act_gpu(:)                => null() !< Active local blocks [nact].
+   integer(I4P), pointer :: widx_gpu(:,:)             => null() !< Low-wall cells within active slots [3,wall_nw]: d,t1,t2.
    integer(I4P), pointer :: bflag_gpu(:)              => null() !< Blocks holding a particle, scratch [bnb].
    integer(I4P), pointer :: off_gpu(:,:)              => null() !< Real block origin in the virtual block, cells [bnb,3].
    real(R8P),    pointer :: vx_gpu(:)                 => null() !< Virtual x cell centers [NX].
@@ -277,6 +284,7 @@ type :: prism_fnl_pic_conserving_object
       procedure, pass(self) :: update_active_blocks        !< Per-block path: the blocks within reach of a particle.
       procedure, pass(self), private :: build_pass_set     !< Per-block path: the restricted ghost maps of a pass set.
       procedure, pass(self) :: active_reach                !< Per-block path: cells a particle's current and gather reach.
+      procedure, pass(self) :: coil_overlap_possible       !< Per-block path: an active slot holds coil support cells.
       procedure, pass(self) :: deposit_matched_current_blocks !< Per-block path: matched current, folded and filtered.
       procedure, pass(self) :: combine_block_current       !< Per-block path: the stage current.
       procedure, pass(self) :: store_block_current         !< Per-block path: the current ghosts.
@@ -291,6 +299,7 @@ type :: prism_fnl_pic_conserving_object
       procedure, pass(self), private :: load_wall_fluxes   !< Per-block path: low-wall fluxes into ghost 0.
       procedure, pass(self), private :: zero_block_variables !< Per-block path: zero some variables of q.
       procedure, pass(self), private :: reduce_wall_fluxes !< Per-block path: the low-wall fluxes summed over the ranks.
+      procedure, pass(self), private :: wall_cells_active  !< Per-block path: the low-wall cells within active slots.
       ! private methods
       procedure, pass(self), private :: build_virtual_geometry  !< Virtual block of the whole domain.
       procedure, pass(self), private :: scatter_current         !< Real q(J) = virtual J, ghosts included.
@@ -532,8 +541,12 @@ contains
    self%gmaps%parent_build = -1_I4P
    call free_i1(self%act_gpu)
    call free_i1(self%bflag_gpu)
+   call free_i2(self%widx_gpu)
    if (allocated(self%off_host))   deallocate(self%off_host)
    if (allocated(self%lat_active)) deallocate(self%lat_active)
+   if (allocated(self%lat_coil))   deallocate(self%lat_coil)
+   self%wall_build = -1_I4P
+   self%wall_nw    = 0_I4P
    self%nbs       = 0_I4P
    self%act_stale = .true.
    self%act_build = -1_I4P
@@ -3396,7 +3409,7 @@ contains
    endif
    endsubroutine build_pass_set
 
-   subroutine update_active_blocks(self, pic_fnl, np)
+   subroutine update_active_blocks(self, pic_fnl, np, with_coils, coil_cells)
    !< The active set of the per-block path (issue #112 A1): the blocks within active_reach cells of a block that holds a
    !< particle, on the block lattice of the virtual block (periodic axes wrapped), over all the ranks. Outside it the
    !< matched current and charge are zero (the deposit spills ngc cells beyond the particle's block, every pass spreads
@@ -3405,11 +3418,19 @@ contains
    !< exchanges on the active blocks alone give the same values, bit for bit. Called once per step, before the first
    !< gather, with the particle-cell map of the step start; the restricted maps are rebuilt (prepare_blocks) only when the
    !< set changes. Collective.
-   class(prism_fnl_pic_conserving_object), intent(inout) :: self    !< Conserving current object.
-   type(prism_fnl_pic_object),             intent(in)    :: pic_fnl !< Device PIC helper (the particle-cell map).
-   integer(I4P),                           intent(in)    :: np      !< Particles.
+   !<
+   !< Issue #112 A4: with coils (with_coils, the same on every rank) the same reduction also gathers the lattice slots of
+   !< the interior coil support cells of every rank (coil_cells, local (b,i,j,k), empty on a rank without any), so that
+   !< coil_overlap_possible tells without a collective of its own whether a deposit can reach the support.
+   class(prism_fnl_pic_conserving_object), intent(inout)        :: self            !< Conserving current object.
+   type(prism_fnl_pic_object),             intent(in)           :: pic_fnl         !< Device PIC helper (the map).
+   integer(I4P),                           intent(in)           :: np              !< Particles.
+   logical,                                intent(in), optional :: with_coils      !< Coils in the run (every rank).
+   integer(I4P),                           intent(in), optional :: coil_cells(:,:) !< Interior support cells [4,n].
    integer(I4P), allocatable                             :: flag(:)
-   logical,      allocatable                             :: occ(:,:,:), need(:,:,:)
+   logical,      allocatable                             :: occ(:,:,:), need(:,:,:), red(:,:,:,:)
+   logical                                               :: coils
+   integer(I4P)                                          :: c
    integer(I4P), pointer                                 :: bf(:), owner(:,:)
    integer(I4P)                                          :: b, p, nbl, d, r(3), nblk(3), bad
 
@@ -3448,7 +3469,26 @@ contains
    do b=1, nbl
       if (flag(b) /= 0_I4P) occ(self%off_host(b,1)/nblk(1),self%off_host(b,2)/nblk(2),self%off_host(b,3)/nblk(3)) = .true.
    enddo
-   call MPI_ALLREDUCE(MPI_IN_PLACE, occ, size(occ), MPI_LOGICAL, MPI_LOR, MPI_COMM_WORLD, mpih%error)
+   coils = .false. ; if (present(with_coils)) coils = with_coils
+   if (coils) then
+      ! one reduction for both lattices (#112 A4)
+      allocate(red(0:self%nbs(1)-1,0:self%nbs(2)-1,0:self%nbs(3)-1,1:2)) ; red = .false.
+      red(:,:,:,1) = occ
+      if (present(coil_cells)) then
+         do c=1, size(coil_cells, dim=2)
+            b = coil_cells(1,c)
+            if (b < 1_I4P .or. b > nbl) cycle
+            red(self%off_host(b,1)/nblk(1),self%off_host(b,2)/nblk(2),self%off_host(b,3)/nblk(3),2) = .true.
+         enddo
+      endif
+      call MPI_ALLREDUCE(MPI_IN_PLACE, red, size(red), MPI_LOGICAL, MPI_LOR, MPI_COMM_WORLD, mpih%error)
+      occ = red(:,:,:,1)
+      self%lat_coil = red(:,:,:,2)
+      deallocate(red)
+   else
+      call MPI_ALLREDUCE(MPI_IN_PLACE, occ, size(occ), MPI_LOGICAL, MPI_LOR, MPI_COMM_WORLD, mpih%error)
+      if (allocated(self%lat_coil)) deallocate(self%lat_coil)
+   endif
    ! the reach in blocks along each axis, then the separable box dilation of the occupied slots
    do d=1, 3
       r(d) = (self%active_reach() + nblk(d) - 1_I4P) / nblk(d)
@@ -3462,6 +3502,7 @@ contains
    endif
    call move_alloc(occ, self%lat_active)
    self%act_stale = .true.
+   self%lat_build = self%lat_build + 1_I4P
    contains
       subroutine dilate_axis(a, axis, rad, periodic, o)
       !< o = a dilated by rad slots along axis (wrapped if periodic, clipped otherwise).
@@ -3493,6 +3534,20 @@ contains
       enddo
       endsubroutine dilate_axis
    endsubroutine update_active_blocks
+
+   function coil_overlap_possible(self) result(possible)
+   !< Whether a deposit of this step can put current or charge on the interior coil support (issue #112 A4): the deposits
+   !< are exactly zero outside the active slots (update_active_blocks), so only an active slot holding support cells can.
+   !< True when unknown (no active set or no coil lattice). The same on every rank: no collective.
+   class(prism_fnl_pic_conserving_object), intent(in) :: self     !< Conserving current object.
+   logical                                            :: possible !< An active slot holds coil support cells.
+
+   possible = .true.
+   if (.not.self%blocks) return
+   if (.not.(allocated(self%lat_active) .and. allocated(self%lat_coil))) return
+   if (any(shape(self%lat_active) /= shape(self%lat_coil))) return
+   possible = any(self%lat_active .and. self%lat_coil)
+   endfunction coil_overlap_possible
 
    function active_reach(self) result(reach)
    !< Cells beyond the block of a particle that its filtered current and charge, and the gather of its fields, reach (issue
@@ -4458,15 +4513,44 @@ contains
 
    subroutine reduce_wall_fluxes(self, stage)
    !< Sum over the ranks the fluxes through the absorbing low walls of a stage (hb_gpu(:,:,:,1,d,stage)), the only planes
-   !< of hb_gpu the per-block path writes: packed on the device, summed through the host (reduce_virtual4), unpacked.
-   !< Collective; no-op on one rank.
+   !< of hb_gpu the per-block path writes: packed on the device, summed through the host, unpacked. Collective; no-op on
+   !< one rank.
+   !<
+   !< Issue #112 A4: with an active set only the wall cells of the active slots on the wall are summed (wall_cells_active):
+   !< a flux is written by a particle of an occupied block on the wall, and its spill stays within the active slots, so
+   !< elsewhere every rank holds zero and so does the sum. No such cell: no collective at all (the active lattice, hence
+   !< the decision, is the same on every rank).
    class(prism_fnl_pic_conserving_object), intent(inout) :: self  !< Conserving current object.
    integer(I4P),                           intent(in)    :: stage !< Stage slot.
-   real(R8P), pointer                                    :: hb(:,:,:,:,:,:), wb(:,:,:,:)
-   integer(I4P)                                          :: d, t1, t2, n1, n2, base, pass
+   real(R8P), pointer                                    :: hb(:,:,:,:,:,:), wb(:,:,:,:), buf(:,:,:,:)
+   integer(I4P), pointer                                 :: widx(:,:)
+   integer(I4P)                                          :: d, t1, t2, n1, n2, base, pass, m, nw
 
    if (mpih%procs_number == 1_I4P) return
    hb => self%hb_gpu ; wb => self%wb_gpu
+   if (allocated(self%lat_active)) then
+      call self%wall_cells_active
+      nw = self%wall_nw
+      if (nw == 0_I4P) return
+      widx => self%widx_gpu
+      !$acc parallel loop independent gang vector DEVICEVAR(hb,wb,widx) firstprivate(stage)
+      !$omp OMPLOOP DEVICEPTR(hb,wb,widx) firstprivate(stage)
+      do m=1, nw
+         wb(1,m,1,1) = hb(1,widx(2,m),widx(3,m),1,widx(1,m),stage)
+      enddo
+      ! staged through the host as reduce_virtual4, on the first nw packed cells only
+      call grow_virtual_host_buffer(n=int(nw, I8P))
+      buf(1:1,1:nw,1:1,1:1) => virtual_host_buffer(1:nw)
+      call dev_memcpy_from_device(dst=buf, src=self%wb_gpu(:,1:nw,:,:))
+      call MPI_ALLREDUCE(MPI_IN_PLACE, buf, nw, MPI_REAL8, MPI_SUM, MPI_COMM_WORLD, mpih%error)
+      call dev_memcpy_to_device(dst=self%wb_gpu(:,1:nw,:,:), src=buf)
+      !$acc parallel loop independent gang vector DEVICEVAR(hb,wb,widx) firstprivate(stage)
+      !$omp OMPLOOP DEVICEPTR(hb,wb,widx) firstprivate(stage)
+      do m=1, nw
+         hb(1,widx(2,m),widx(3,m),1,widx(1,m),stage) = wb(1,m,1,1)
+      enddo
+      return
+   endif
    do pass=1, 2
       base = 0_I4P
       do d=1, 3
@@ -4498,6 +4582,38 @@ contains
       if (pass == 1) call self%reduce_virtual(a=self%wb_gpu)
    enddo
    endsubroutine reduce_wall_fluxes
+
+   subroutine wall_cells_active(self)
+   !< The cells (d, t1, t2) of the absorbing low walls whose lattice slot (index 0 along d) is active (issue #112 A4), in
+   !< widx_gpu, rebuilt when the active lattice changes. Host only, the same on every rank.
+   class(prism_fnl_pic_conserving_object), intent(inout) :: self !< Conserving current object.
+   integer(I4P), allocatable                             :: idx(:,:)
+   integer(I4P)                                          :: d, t1, t2, n1, n2, a1, a2, nw, nblk(3), s(3)
+
+   if (self%wall_build == self%lat_build) return
+   nblk = [self%bni, self%bnj, self%bnk]
+   allocate(idx(1:3,1:max(1,size(self%wb_gpu)))) ; idx = 0_I4P
+   nw = 0_I4P
+   do d=1, 3
+      if (.not.(self%is_absorbing(2*d-1) .and. (.not.self%is_periodic(d)))) cycle
+      select case(d)
+      case(1) ; a1 = 2 ; a2 = 3 ; n1 = self%nj ; n2 = self%nk
+      case(2) ; a1 = 1 ; a2 = 3 ; n1 = self%ni ; n2 = self%nk
+      case default ; a1 = 1 ; a2 = 2 ; n1 = self%ni ; n2 = self%nj
+      endselect
+      do t2=1, n2
+      do t1=1, n1
+         s(d) = 0_I4P ; s(a1) = (t1 - 1_I4P) / nblk(a1) ; s(a2) = (t2 - 1_I4P) / nblk(a2)
+         if (.not.self%lat_active(s(1),s(2),s(3))) cycle
+         nw = nw + 1_I4P
+         idx(:,nw) = [d, t1, t2]
+      enddo
+      enddo
+   enddo
+   if (nw > 0_I4P) call dev_assign_to_device(src=idx(:,1:nw), dst=self%widx_gpu)
+   self%wall_nw = nw
+   self%wall_build = self%lat_build
+   endsubroutine wall_cells_active
 
    ! device helpers
    pure subroutine odd_mirror_dev(axis, ni, nj, nk, olo, ohi, ii, jj, kk, sgn)
