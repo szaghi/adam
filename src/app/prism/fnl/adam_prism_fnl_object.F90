@@ -450,7 +450,10 @@ contains
    conserving = trim(pic%current_weighting_model) == CONSERVING_CURRENT_WEIGHTING_MODEL
 
    ! the particle arrays of pic_fnl, at the capacity of a rank
-   particles_bytes = pic_fnl_device_bytes(capacity=pic%particle_capacity, ranks=mpih%procs_number)
+   ! (#112 A5: with the conserving current the migration packs into its stage target, no buffer of its own)
+   particles_bytes = pic_fnl_device_bytes(capacity=pic%particle_capacity, ranks=mpih%procs_number, &
+                                          migration_scratch=trim(pic%current_weighting_model) ==  &
+                                                            CONSERVING_CURRENT_WEIGHTING_MODEL)
    ! the particles' SELAH companion: its registers, as many as SELAH allocates for the scheme (#134 D5)
    companion_bytes = 0_I8P
    if (pic%scheme_time == NUM_SCHEME_TIME_PIC_RUNGE_KUTTA) &
@@ -761,7 +764,10 @@ contains
       call self%coil_fnl%initialize(coil=self%coil, field=self%adam%field, grid=self%adam%grid)
    endif
    if (is_pic_model(self%physics%physical_model)) then
-      call self%pic_fnl%initialize(pic=self%pic, q_pic=self%q_pic, pic_fields=self%pic_fields)
+      ! (#112 A5: with the conserving current the migration packs into conserving_fnl%q_next_gpu, free between steps)
+      call self%pic_fnl%initialize(pic=self%pic, q_pic=self%q_pic, pic_fields=self%pic_fields,                      &
+                                   migration_scratch=trim(self%pic%current_weighting_model) == &
+                                                     CONSERVING_CURRENT_WEIGHTING_MODEL)
       ! the particles as a SELAH companion of the field stepper on the device array q_pic_gpu(capacity, 8) (#134 D5)
       call self%pic_st%destroy
       if (self%pic%scheme_time == NUM_SCHEME_TIME_PIC_RUNGE_KUTTA .and. self%ts%is_butcher()) then
@@ -5397,8 +5403,14 @@ contains
    class(prism_fnl_object), intent(inout) :: self !< The equation.
 
    if (mpih%procs_number == 1_I4P) return
-   call self%pic_fnl%migrate_particles_dev(pic=self%pic, field_fnl=self%field_fnl, field=self%adam%field, &
-                                           grid=self%adam%grid)
+   if (self%pic_fnl%mig_scratch) then
+      ! the conserving stage target is free between steps (#112 A5; sort_particles_dev uses it the same way)
+      call self%pic_fnl%migrate_particles_dev(pic=self%pic, field_fnl=self%field_fnl, field=self%adam%field, &
+                                              grid=self%adam%grid, scratch=self%conserving_fnl%q_next_gpu)
+   else
+      call self%pic_fnl%migrate_particles_dev(pic=self%pic, field_fnl=self%field_fnl, field=self%adam%field, &
+                                              grid=self%adam%grid)
+   endif
    call self%sync_particle_number
    endsubroutine migrate_particles
 

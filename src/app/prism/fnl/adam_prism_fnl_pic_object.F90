@@ -13,6 +13,7 @@ use :: adam_fnl_library
 use :: adam_prism_common_library
 ! third party modules
 use :: fundal
+use, intrinsic :: iso_c_binding, only : c_f_pointer, c_loc
 use :: penf
 
 implicit none
@@ -43,6 +44,8 @@ type :: prism_fnl_pic_object
    integer(I4P), allocatable :: buf_neighbour_list_I4P(:,:) !< Host buffer with device layout for neighbour_list copies.
    integer(I4P), pointer :: mig_index_gpu(:) => null()        !< Migration: ownership flags, then indexes [capacity*2].
    real(R8P),    pointer :: mig_buffer_gpu(:) => null()       !< Migration: packed particles [capacity*variables].
+   logical               :: mig_scratch = .false.              !< The packed particles go to the caller's scratch (issue
+                                                               !< #112 A5): mig_buffer_gpu is not allocated.
    real(R8P)             :: sigma        = 0.0_R8P           !< Standard deviation for Gaussian weighting.
    real(R8P)             :: cutoff_sigma = 0.0_R8P           !< Gaussian cutoff radius in sigma units.
    integer(I4P)          :: gaussian_support_cells = -1_I4P  !< Gaussian compact support radius in cells.
@@ -155,19 +158,23 @@ interface
 endinterface
 
 contains
-   pure function pic_fnl_device_bytes(capacity, ranks) result(bytes)
+   pure function pic_fnl_device_bytes(capacity, ranks, migration_scratch) result(bytes)
    !< Device bytes of the particle arrays of prism_fnl_pic_object, as initialize allocates them (issue #130): the blocks
-   !< budget reserves them before the grid exists.
-   integer(I4P), intent(in) :: capacity !< Particle capacity of a rank.
-   integer(I4P), intent(in) :: ranks    !< MPI processes.
-   integer(I8P)             :: bytes    !< Bytes.
-   integer(I8P)             :: cap      !< Capacity.
+   !< budget reserves them before the grid exists. migration_scratch as initialize's: no mig_buffer_gpu.
+   integer(I4P), intent(in)           :: capacity          !< Particle capacity of a rank.
+   integer(I4P), intent(in)           :: ranks             !< MPI processes.
+   logical,      intent(in), optional :: migration_scratch !< The migration packs into the caller's scratch.
+   integer(I8P)                       :: bytes             !< Bytes.
+   integer(I8P)                       :: cap               !< Capacity.
+   logical                            :: scratch           !< Local copy of migration_scratch.
 
    bytes = 0_I8P
    if (capacity <= 0_I4P) return
    cap = int(capacity, I8P)
    bytes = cap*(8_I8P*(PIC_VARIABLES_NUMBER + PIC_FIELDS_NUMBER) + 4_I8P*PIC_NEIGHBOURS_NUMBER) ! q_pic, pic_fields, neighbours
-   if (ranks > 1_I4P) bytes = bytes + cap*(4_I8P*2_I8P + 8_I8P*PIC_VARIABLES_NUMBER)            ! mig_index, mig_buffer
+   scratch = .false. ; if (present(migration_scratch)) scratch = migration_scratch
+   if (ranks > 1_I4P) bytes = bytes + cap*4_I8P*2_I8P                                            ! mig_index
+   if (ranks > 1_I4P .and. .not.scratch) bytes = bytes + cap*8_I8P*PIC_VARIABLES_NUMBER          ! mig_buffer
    endfunction pic_fnl_device_bytes
 
    function allocated_bytes(self) result(bytes)
@@ -300,18 +307,22 @@ contains
    if (verbose_) call mpih%print_message('prism_fnl_pic_object%copy_q_pic_gpu_cpu finish')
    endsubroutine copy_q_pic_gpu_cpu
 
-   subroutine initialize(self, pic, q_pic, pic_fields)
+   subroutine initialize(self, pic, q_pic, pic_fields, migration_scratch)
    !< Initialize PIC device mirrors and dispatch hooks.
+   !< migration_scratch (issue #112 A5): the caller hands migrate_particles_dev a free device array [capacity,
+   !< PIC_VARIABLES_NUMBER] at every migration (the conserving stage target), so mig_buffer_gpu is not allocated.
    implicit none
-   class(prism_fnl_pic_object), intent(inout) :: self              !< PIC object on device.
-   type(prism_pic_object),      intent(in)    :: pic               !< PIC object on host.
-   real(R8P),                   intent(in), target :: q_pic(1:,1:)      !< PIC variables on host.
-   real(R8P),                   intent(in), target :: pic_fields(1:,1:) !< Fields at particle locations on host.
+   class(prism_fnl_pic_object), intent(inout)        :: self              !< PIC object on device.
+   type(prism_pic_object),      intent(in)           :: pic               !< PIC object on host.
+   real(R8P),                   intent(in), target   :: q_pic(1:,1:)      !< PIC variables on host.
+   real(R8P),                   intent(in), target   :: pic_fields(1:,1:) !< Fields at particle locations on host.
+   logical,                     intent(in), optional :: migration_scratch !< The migration packs into a scratch.
    integer(I4P)                                :: ierr              !< Error status.
    integer(I4P)                                :: capacity          !< Particle arrays capacity of the rank.
 
    call mpih%print_message('prism_fnl_pic_object%initialize start')
    call self%destroy()
+   self%mig_scratch = .false. ; if (present(migration_scratch)) self%mig_scratch = migration_scratch
 
    ! the arrays hold the capacity of the rank (issue #112); the particles in them are set by sync_particle_number
    capacity             = pic%particle_capacity
@@ -441,8 +452,11 @@ contains
    if (mpih%procs_number > 1_I4P) then
       call dev_alloc(fptr_dev=self%mig_index_gpu, ubounds=[2*capacity], lbounds=[1], ierr=ierr)
       if (ierr /= 0_I4P) call mpih%error_stop(msg=': failed to allocate mig_index_gpu in prism_fnl_pic_object%initialize')
-      call dev_alloc(fptr_dev=self%mig_buffer_gpu, ubounds=[PIC_VARIABLES_NUMBER*capacity], lbounds=[1], ierr=ierr)
-      if (ierr /= 0_I4P) call mpih%error_stop(msg=': failed to allocate mig_buffer_gpu in prism_fnl_pic_object%initialize')
+      if (.not.self%mig_scratch) then
+         call dev_alloc(fptr_dev=self%mig_buffer_gpu, ubounds=[PIC_VARIABLES_NUMBER*capacity], lbounds=[1], ierr=ierr)
+         if (ierr /= 0_I4P) &
+            call mpih%error_stop(msg=': failed to allocate mig_buffer_gpu in prism_fnl_pic_object%initialize')
+      endif
    endif
    allocate(self%buf_q_pic_R8P(1:capacity,1:PIC_VARIABLES_NUMBER), stat=ierr)
    if (ierr /= 0) call mpih%error_stop(msg=': failed host allocation of buf_q_pic_R8P in prism_fnl_pic_object%initialize')
@@ -467,7 +481,7 @@ contains
    call mpih%print_message('prism_fnl_pic_object%initialize finish')
    endsubroutine initialize
 
-   subroutine migrate_particles_dev(self, pic, field_fnl, field, grid)
+   subroutine migrate_particles_dev(self, pic, field_fnl, field, grid, scratch)
    !< Hand the particles that left the local blocks to the owner ranks (end of a time step). Device twin of
    !< prism_pic_object%migrate_particles: the ownership flags and the compaction indexes go through the host (deterministic
    !< order), the particles are packed, moved and appended on the device; the departing ones travel through the host
@@ -478,6 +492,9 @@ contains
    type(field_fnl_object),      intent(in)    :: field_fnl !< Device field helper.
    type(field_object),          intent(in)    :: field     !< Host field helper.
    type(grid_object),           intent(in)    :: grid      !< Host grid helper.
+   real(R8P), pointer,          intent(in), optional :: scratch(:,:) !< Free device array [capacity, PIC_VARIABLES_NUMBER]
+                                                                     !< (issue #112 A5: the packing buffer when the
+                                                                     !< object was initialized with migration_scratch).
    integer(I4P), allocatable                  :: owned(:), departed(:), moves(:,:)
    real(R8P),    allocatable                  :: departing(:,:), arrived(:,:), packed(:)
    integer(I4P)                               :: np, capacity, n, k, v, n_dep, n_arrived, n_moves, n_keep, ierr
@@ -489,7 +506,18 @@ contains
    if (.not.associated(self%mig_index_gpu)) &
       call mpih%error_stop(msg=': migrate_particles_dev without the migration buffers (allocated at initialize)')
    mig_index_gpu => self%mig_index_gpu
-   mig_buffer_gpu => self%mig_buffer_gpu
+   if (self%mig_scratch) then
+      ! the packed particles in the storage of the scratch, seen as one contiguous line (no copy, no allocation)
+      if (.not.present(scratch)) &
+         call mpih%error_stop(msg=': migrate_particles_dev: initialized with migration_scratch but called without it')
+      if (.not.associated(scratch)) &
+         call mpih%error_stop(msg=': migrate_particles_dev: the migration scratch is not allocated')
+      if (size(scratch, kind=I8P) < int(PIC_VARIABLES_NUMBER, I8P)*int(capacity, I8P)) &
+         call mpih%error_stop(msg=': migrate_particles_dev: the migration scratch is smaller than the particle arrays')
+      call c_f_pointer(c_loc(scratch(1,1)), mig_buffer_gpu, [PIC_VARIABLES_NUMBER*capacity])
+   else
+      mig_buffer_gpu => self%mig_buffer_gpu
+   endif
    q_pic_gpu => self%q_pic_gpu
    neighbour_list_gpu => self%neighbour_list_gpu
    np = self%particle_number
@@ -527,7 +555,7 @@ contains
          enddo
       enddo
       allocate(packed(PIC_VARIABLES_NUMBER*n_dep))
-      call dev_memcpy_from_device(dst=packed, src=self%mig_buffer_gpu(1:PIC_VARIABLES_NUMBER*n_dep))
+      call dev_memcpy_from_device(dst=packed, src=mig_buffer_gpu(1:PIC_VARIABLES_NUMBER*n_dep))
       departing = reshape(packed, [PIC_VARIABLES_NUMBER, n_dep])
       deallocate(packed)
    endif
@@ -551,7 +579,7 @@ contains
                                    trim(str(capacity,.true.))//': raise [PIC].(particle_capacity_factor) (or remove it)')
    ! append the arrived particles, zero the slots left free
    if (n_arrived > 0_I4P) then
-      call dev_memcpy_to_device(dst=self%mig_buffer_gpu(1:PIC_VARIABLES_NUMBER*n_arrived), &
+      call dev_memcpy_to_device(dst=mig_buffer_gpu(1:PIC_VARIABLES_NUMBER*n_arrived), &
                                 src=reshape(arrived(:,1:n_arrived), [PIC_VARIABLES_NUMBER*n_arrived]))
       !$acc parallel loop independent collapse(2) DEVICEVAR(mig_buffer_gpu, q_pic_gpu)
       !$omp OMPLOOP collapse(2) DEVICEPTR(mig_buffer_gpu, q_pic_gpu)
