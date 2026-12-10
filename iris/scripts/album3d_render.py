@@ -9,7 +9,7 @@ Per case:
                         top left (Baskerville F);
   fig-NNN-stream.png    the flow figure's frame (the upper half, the same size): the meridian plane's shadowgraph
                         (its in-plane Laplacian of the density, rho_xx + rho_rr, grey film) with the 2-D streamlines
-                        of the in-plane velocity (u_x, u_r), the style STREAM below: cyan, seeded across the inflow
+                        of the in-plane velocity (u_x, u_r), the style STREAM below: neon purple, seeded across the inflow
                         clustered towards the axis and, with --base, placed evenly (matplotlib's minimum-separation
                         seeding) in the wake behind the base; no text;
   fig-NNN-panels.png    with --panels only: density (viridis), pressure (viridis), Mach (magma) and the AMR levels,
@@ -43,10 +43,10 @@ sys.path.insert(0, str(Path(__file__).resolve().parent))
 import album3d_geometry as geo  # noqa: E402
 
 PLATES = geo.PLATES
-# The stream style (owner, 2026-12-08), the template of fig-NNN-stream.png: cyan lines over the plane's grey
+# The stream style (owner, 2026-12-08), the template of fig-NNN-stream.png: neon purple lines over the plane's grey
 # shadowgraph; N_IN inflow lines clustered towards the axis, r_i = r_max ((i + 1/2) / N_IN)^CLUSTER; in the wake (behind
 # the base, Mach < WAKE_MACH) lines placed evenly at the minimum separation WAKE_SPACING (calibres); no text.
-STREAM = dict(color="#00ffff", linewidth=0.9, n_in=24, cluster=2.0, wake_spacing=0.025, wake_mach=1.2, lattice=0.02)
+STREAM = dict(color="#bc13fe", linewidth=0.9, n_in=24, cluster=2.0, wake_spacing=0.025, wake_mach=1.2, lattice=0.02)
 XLIM_BASE = {"fig259": (-0.6, 7.0), "fig260": (-0.6, 8.5), "fig261": (-0.6, 9.85)}  # --base: the domains past the bases (make_album3d.py)
 BASE_RUN = False  # --base: the bodies with their flat bases (make_album3d.py --base)
 FONT = "serif"  # the annotations' face: Baskerville F when found (iris_font)
