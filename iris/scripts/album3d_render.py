@@ -354,6 +354,20 @@ def annotated(case, z, out, h):
         ax.annotate("expansion where the nose\nblends into the cylinder", xy=(3.7, 0.9), xytext=(3.0, 4.15), **kw)
         ax.annotate("expansion at the base edge", xy=(4.55, 0.56), xytext=(4.95, 3.9), **kw)
         ax.annotate("recompression shock\nat the wake's neck", xy=(6.6, 0.64), xytext=(8.45, 1.75), ha="right", **kw)
+    elif case == "fig257":  # placed on step 7500 (t = 4.72): the shock on Taylor-Maccoll's line to r ~ 2.6, behind it
+        # beyond (x +0.08 at r 3.0); div u D/U +32 at the base edge (1.26, 0.51), the recompression -11.9 / -13.0 / -11.0 at
+        # (2.40, 0.32) / (3.14, 0.68) / (3.51, 0.85), leaving the sting where the flow reattaches; the same within 0.05 on
+        # the last step 13141 (t = 8.16), where the wake's eddies reach r ~ 0.85 under the recompression label
+        b = np.radians(c["tm_beta"])
+        xl = np.array([0.0, 3.0])
+        ax.plot(xl, xl * np.tan(b), "--", color="#7fb3e6", lw=1.1)
+        ax.annotate(f"conical shock; dashed: Taylor–Maccoll $\\beta$ = {c['tm_beta']:.1f}°", xy=(1.9, 1.9 * np.tan(b)),
+                    xytext=(-0.5, 2.9), **kw)
+        ax.annotate("conical flow region", xy=(0.9, 0.55), xytext=(-0.5, 1.3), **kw)
+        ax.annotate("the base expansion reaches the shock\nand bends it back", xy=(3.6, 3.0), xytext=(3.9, 2.55), **kw)
+        ax.annotate("expansion at\nthe base edge", xy=(geo.BASE[case] + 0.08, 0.53), xytext=(1.75, 0.95), **kw)
+        ax.annotate("recompression shock where the flow\nreattaches on the sting", xy=(3.1, 0.66), xytext=(4.4, 0.82),
+                    **kw)
     elif case == "fig261":
         ax.annotate("attached nose shock (curved: it weakens\nas the expansion waves reach it)", xy=(1.5, 1.57),
                     xytext=(-0.5, 2.45), **kw)
