@@ -10,8 +10,8 @@
   `fig-261-p161-a.svg`.
 - **Conditions**: free stream Mach 1.7, inviscid: the photograph's viscous features (the boundary layer, the
   waves its turbulence or the surface's roughness radiate) are absent.
-- **State**: step 14000, $t$ = 8.82 (code units: calibre 1, sound speed 1): the free
-  stream has travelled 15.0 calibres since the impulsive start.
+- **State**: step 20497, $t$ = 12.94 (code units: calibre 1, sound speed 1): the free
+  stream has travelled 22.0 calibres since the impulsive start.
 - **Window**: $x$ = -0.10 to 9.00 calibres from the tip, $r$ = -4.54 to +4.38 (the
   photograph's: $x$ = -0.10 to 9.00, the body's base at 6.85).
 - **The base**: the body ends at its flat base, the wake behind it computed with the positivity limiter
