@@ -4,7 +4,8 @@
 * per block on the first cell layer above the symmetry plane z = 0 (a meridian plane, the flow is axisymmetric): the
   in-plane box, its spacing, and rho, p, Mach, |grad rho| (in-plane), u_x, u_r and the axisymmetric divergence
   du/dx + dv/dy + v/y (the shock / expansion sensor);
-* the line-of-sight shadowgraph and schlieren (shadowgraph.py, along z).
+* the line-of-sight shadowgraph, schlieren (|grad rho|) and schlieren_y (d rho / dy, a horizontal knife edge)
+  (shadowgraph.py, along z).
 
 Usage: album3d_extract.py OUTDIR CASE:RUNDIR:STEP [CASE:RUNDIR:STEP ...]   (needs h5py; runs where the checkpoints are)
 """
@@ -61,9 +62,9 @@ for spec in sys.argv[2:]:
     mm = re.search(r'<Time Value="([^"]+)"', xd.read_text()) if xd.exists() else None
     t = float(mm.group(1)) if mm else -1.0
     images = {}
-    for kind in ("shadowgraph", "schlieren"):
+    for kind in ("shadowgraph", "schlieren", "schlieren-y"):  # schlieren-y: the horizontal knife edge (figs. 257, 258)
         img, ext, _ = sg.image_of_run(run, st, kind, "z", [])
-        images[kind] = np.asarray(img, dtype=np.float32)
+        images[kind.replace("-", "_")] = np.asarray(img, dtype=np.float32)
         images["extent"] = np.array(ext)
     obj = {k: np.array(v + [None], dtype=object)[:-1] for k, v in fields.items()}
     np.savez_compressed(out / f"{case}.npz", lo=np.array(los), d=np.array(ds), step=st, time=t, **obj, **images)

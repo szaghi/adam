@@ -47,7 +47,8 @@ PLATES = geo.PLATES
 # shadowgraph; N_IN inflow lines clustered towards the axis, r_i = r_max ((i + 1/2) / N_IN)^CLUSTER; in the wake (behind
 # the base, Mach < WAKE_MACH) lines placed evenly at the minimum separation WAKE_SPACING (calibres); no text.
 STREAM = dict(color="#bc13fe", linewidth=0.9, n_in=24, cluster=2.0, wake_spacing=0.025, wake_mach=1.2, lattice=0.02)
-XLIM_BASE = {"fig259": (-0.6, 7.0), "fig260": (-0.6, 8.5), "fig261": (-0.6, 9.85)}  # --base: the domains past the bases (make_album3d.py)
+XLIM_BASE = {"fig259": (-0.6, 7.0), "fig260": (-0.6, 8.5), "fig261": (-0.6, 9.85), "fig257": (-0.6, 7.0),
+             "fig258": (-0.6, 5.0)}  # --base: the domains past the bases (make_album3d.py)
 BASE_RUN = False  # --base: the bodies with their flat bases (make_album3d.py --base)
 FONT = "serif"  # the annotations' face: Baskerville F when found (iris_font)
 
@@ -78,6 +79,8 @@ CASES = {
     "fig259": dict(title="cone–cylinder", mach=1.84, cone=12.5, tm_beta=35.082, xlim=(-0.6, 9.0), ylim=3.0),
     "fig260": dict(title="concave-nosed body", mach=2.1, xlim=(-0.6, 8.5), ylim=4.5),
     "fig261": dict(title="ogive–cylinder", mach=1.7, xlim=(-0.6, 6.85), ylim=3.0),
+    "fig257": dict(title="22.5° cone", mach=1.96, cone=22.5, tm_beta=40.655, xlim=(-0.6, 7.0), ylim=3.5),
+    "fig258": dict(title="60° cone", mach=1.96, cone=60.0, xlim=(-0.6, 5.0), ylim=2.6),
 }
 
 
@@ -146,12 +149,17 @@ def vandyke(case, z, out):
     """The plate: the line-of-sight shadowgraph in the photograph's window, grey film, no text (the details go to the
     companion <case>-vandyke.md)."""
     c, pl = CASES[case], PLATES[case]
-    img, ext = z["shadowgraph"], z["extent"]  # [x, y] on y >= 0
-    full = np.concatenate([img[:, ::-1], img], axis=1)
-    v = -full / np.nanpercentile(np.abs(full), 99.3)
+    kind = pl.get("kind", "shadowgraph")
+    img, ext = z[kind], z["extent"]  # [x, y] on y >= 0
+    if kind == "shadowgraph":  # the Laplacian: even about the axis; dark where it is positive
+        full = np.concatenate([img[:, ::-1], img], axis=1)
+        v = -full / np.nanpercentile(np.abs(full), 99.3)
+    else:  # schlieren, horizontal knife edge: d rho / dy is odd about the axis (the photographs' antisymmetric look)
+        full = np.concatenate([-img[:, ::-1], img], axis=1)
+        v = full / np.nanpercentile(np.abs(full), 99.3)
     v = gauss_blur(np.nan_to_num(v), 1.1)
     v = 0.5 + 0.5 * np.tanh(1.6 * v)  # film response
-    rng = np.random.default_rng(259 if case == "fig259" else 261)
+    rng = np.random.default_rng(int(case[3:]) if case != "fig260" else 261)  # fig260's plates kept the 261 grain
     v = v + gauss_blur(rng.normal(0, 0.05, v.shape), 0.7)  # grain
     x0, x1 = pl["x"][0], min(pl["x"][1], float(ext[1]))  # cut at the end of the domain
     xx = np.linspace(ext[0], ext[1], v.shape[0])[:, None]
@@ -174,7 +182,12 @@ def vandyke(case, z, out):
     plt.close(fig)
     cut = x1 < pl["x"][1]
     num = case[3:]
-    if BASE_RUN:
+    level = int(round(np.log2(0.25 / float(np.min(z["d"])))))  # every case's root spacing is 0.25
+    if case in geo.CONE_STING:
+        base_line = ("- **The base**: the cone's flat annular base steps down to the sting, which runs through the\n"
+                     "  outflow; the flow behind the base computed with the positivity limiter (`[numerics]\n"
+                     "  positivity_limiter = cell`), which keeps the expansion around the base edge admissible (#170 part 2).")
+    elif BASE_RUN:
         base_line = ("- **The base**: the body ends at its flat base, the wake behind it computed with the positivity limiter\n"
                      "  (`[numerics] positivity_limiter = cell`), which keeps the expansion around the base edge admissible\n"
                      "  (#170 part 2). The wake's unsteady structures are three-dimensional: the line of sight integrates\n"
@@ -183,12 +196,15 @@ def vandyke(case, z, out):
         base_line = ("- **Not computed**: " + ("the window is cut at the end of the domain, the base plane: " if cut else "")
                      + "the base\n  " + ("and the wake behind it are" if cut else "is not modelled (the cylinder runs "
                      "through the outflow at x = 9), so the flow around and behind it is") + "\n  missing.")
+    technique = "shadowgraph" if kind == "shadowgraph" else "schlieren"
+    what = ("the Laplacian of the\n  density integrated along a line of sight across the axis" if kind == "shadowgraph" else
+            "a horizontal knife edge: the\n  vertical component of the density gradient integrated along a line of sight "
+            "across the axis (odd about\n  it, so the two halves show opposite shades)")
     (out / f"fig-{case[3:]}-plate.md").write_text(f"""# Plate: Album fig. {num}, {c['title']} at Mach {c['mach']}
 
-![Album fig. {num}: numerical shadowgraph]({p.name})
+![Album fig. {num}: numerical {technique}]({p.name})
 
-- **What it is**: the numerical shadowgraph of FLUME's level-5 Euler solution on a FOSSIL STL body, the Laplacian of the
-  density integrated along a line of sight across the axis (the quarter domain mirrored), grey film response, grain
+- **What it is**: the numerical {technique} of FLUME's level-{level} Euler solution on a FOSSIL STL body, {what} (the quarter domain mirrored), grey film response, grain
   and vignette added; the body painted black from its meridian profile.
 - **Original**: Van Dyke, *An Album of Fluid Motion* (1982), fig. {num}; photograph credit: {pl['credit']} (no
   published work cited). No part of the photograph is reproduced: only its window, measured on the llm-wiki's trace

@@ -86,7 +86,10 @@ def revolve(profile, m, y0, z0):
     increasing x first (the caller checks the sign of the volume).
     """
     cs, sn = mirror_exact_circle(m)
-    ring = lambda x, r: np.stack([np.full(m, x), y0 + r * cs, z0 + r * sn], axis=1)
+
+    def ring(x, r):
+        return np.stack([np.full(m, x), y0 + r * cs, z0 + r * sn], axis=1)
+
     facets = []
     quadrant = (4 * np.arange(m)) // m  # 0..3, quadrant of the segment [theta_k, theta_k+1)
     n = len(profile)
@@ -308,6 +311,22 @@ def body_cone_cylinder(a):
     return "stl", tri, vol, polygon_sagitta(r, m), r
 
 
+def body_cone_sting(a):
+    """3-D cone (semi-vertex angle, base radius `radius`) on a cylindrical sting (`sting_radius`, `sting` calibres long
+    from the base): the annular flat base between the two radii, the sting's far end closed by a flat cap."""
+    r, rs = a.radius, a.sting_radius
+    if not 0.0 < rs < r:
+        sys.exit("make_bodies: cone-sting needs 0 < sting_radius < radius")
+    lc = r / math.tan(math.radians(a.semi_angle))
+    ls = 2.0 * r * a.sting
+    m = segments_for_sagitta(r, a.sagitta)
+    prof = split_straight([(a.x0, 0.0), (a.x0 + lc, r), (a.x0 + lc, rs), (a.x0 + lc + ls, rs), (a.x0 + lc + ls, 0.0)],
+                          a.max_segment)
+    tri = revolve(prof, m, a.y0, a.z0)
+    vol = math.pi * r**2 * lc / 3.0 + math.pi * rs**2 * ls
+    return "stl", tri, vol, polygon_sagitta(r, m), r
+
+
 def body_ogive_cylinder(a):
     """3-D tangent ogive (`nose` calibres), cylinder (`cylinder` calibres), conical boattail, flat base."""
     r = a.radius
@@ -356,6 +375,9 @@ def exact_radius(body, a):
     if body == "cone-cylinder":
         lc = a.radius / math.tan(math.radians(a.semi_angle))
         return lambda x: min(a.radius, (x - a.x0) * a.radius / lc)
+    if body == "cone-sting":
+        lc = a.radius / math.tan(math.radians(a.semi_angle))
+        return lambda x: (x - a.x0) * a.radius / lc if x - a.x0 < lc * (1.0 - 1e-12) else a.sting_radius
     if body == "ogive-cylinder":
         r = a.radius
         ln, ly = 2.0 * r * a.nose, 2.0 * r * a.cylinder
@@ -416,7 +438,16 @@ def verify(body, a, data, kind):
         xb = float(v[:, 0].max())
         rr = np.hypot(v[:, 1] - a.y0, v[:, 2] - a.z0)
         side = v[:, 0] < xb  # base-cap vertices lie on the plane x = xb by construction
-        err = float(np.max(np.abs(rr[side] - np.array([rfun(x) for x in v[side, 0]])))) if side.any() else 0.0
+        if body == "cone-sting":  # the annular base: on the plane x = x0 + lc, between the sting's radius and the cone's
+            xs = a.x0 + a.radius / math.tan(math.radians(a.semi_angle))
+            step = side & (np.abs(v[:, 0] - xs) <= 1e-12 * max(1.0, abs(xs)))
+            off = np.maximum(a.sting_radius - rr[step], rr[step] - a.radius)
+            err_step = max(float(np.max(off)) if step.any() else 0.0, 0.0)
+        else:
+            step, err_step = np.zeros_like(side), 0.0
+        lat = side & ~step
+        err = float(np.max(np.abs(rr[lat] - np.array([rfun(x) for x in v[lat, 0]])))) if lat.any() else 0.0
+        err = max(err, err_step)
         err = max(err, float(np.max(np.abs(v[~side, 0] - xb))))
     my, mz = data.copy(), data.copy()
     my[:, :, 1] = 2.0 * a.y0 - my[:, :, 1]
@@ -425,7 +456,7 @@ def verify(body, a, data, kind):
 
 
 BODIES = {"wedge": body_wedge, "circle": body_circle, "sphere": body_sphere, "cone": body_cone,
-          "cone-cylinder": body_cone_cylinder, "ogive-cylinder": body_ogive_cylinder,
+          "cone-cylinder": body_cone_cylinder, "cone-sting": body_cone_sting, "ogive-cylinder": body_ogive_cylinder,
           "power-cylinder": body_power_cylinder}
 
 
@@ -483,6 +514,8 @@ def parser():
     p.add_argument("--semi-angle", type=float, default=12.5, help="cone, cone-cylinder: semi-vertex angle, degrees")
     p.add_argument("--length", type=float, default=1.0, help="cone: length")
     p.add_argument("--cylinder", type=float, default=4.0, help="cylinder length, calibres")
+    p.add_argument("--sting-radius", type=float, default=0.23, help="cone-sting: the sting's radius")
+    p.add_argument("--sting", type=float, default=6.0, help="cone-sting: the sting's length from the base, calibres")
     p.add_argument("--nose", type=float, default=3.0, help="ogive length, calibres")
     p.add_argument("--boattail", type=float, default=1.0, help="boattail length, calibres")
     p.add_argument("--boattail-angle", type=float, default=2.0, help="boattail half-angle, degrees")

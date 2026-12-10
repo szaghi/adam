@@ -10,6 +10,10 @@ on the slice's uniform (x, r) lattice (the slice: `[slice_1]` of make_album3d.py
 spacing; the file: 4 int32 ni, nj, nk, nvar, then per point 3 coordinates and the conservative variables, i fastest).
 Each frame is styled as the plate (album3d_render.py): grey film, grain, vignette, the body black, the photograph's
 window, no text; written as an 8-bit grey PNG (zlib, no matplotlib).
+The schlieren plates (figs. 257 and 258, a horizontal knife edge: album3d_geometry.PLATES kind "schlieren_y") take the
+line-of-sight integral of d rho / dy, which is the y-derivative of the Abel projection of the density itself:
+    I(x, y) = d/dy sum over the shells r_k > |y| of (rho(x, r_k) - rho_far) times the chord,
+odd about the axis (the two halves of the picture in opposite shades); rho_far is the slice's upstream top corner.
 
 The frames: the N slices nearest to the equal times k t_max / N (k = 1..N), the times from the residuals log.
 --check NPZ compares the projection of the last slice with the line-of-sight shadowgraph of album3d_extract.py's NPZ
@@ -75,9 +79,14 @@ def laplacian_axi(rho: np.ndarray, x: np.ndarray, r: np.ndarray) -> np.ndarray:
     return rxx + rrr + rr / r[None, :]
 
 
-def projection(rho, x, r, amat):
-    """The line-of-sight shadowgraph image I[x, y >= 0]."""
-    return laplacian_axi(rho, x, r) @ amat.T
+def projection(rho, x, r, amat, kind="shadowgraph"):
+    """The line-of-sight image I[x, y >= 0]: the shadowgraph, or the schlieren of a horizontal knife edge."""
+    if kind == "shadowgraph":
+        return laplacian_axi(rho, x, r) @ amat.T
+    a = (rho - rho[0, -1]) @ amat.T  # the projected density excess (even in y)
+    dr = r[1] - r[0]
+    q = np.concatenate([a[:, :1], a, a[:, -1:]], axis=1)  # even at the axis (r_0 = dr/2 mirrors onto itself), a copy on top
+    return (q[:, 2:] - q[:, :-2]) / (2.0 * dr)
 
 
 def blur(a, sigma):
@@ -97,14 +106,15 @@ def blur(a, sigma):
 def style(img, x, r, case, base, scale, seed):
     """The plate's look on the window: [rows top-down, columns left-right] in [0, 1]."""
     pl = geo.PLATES[case]
-    full = np.concatenate([img[:, ::-1], img], axis=1)  # y from -r_max to r_max
+    odd = pl.get("kind", "shadowgraph") != "shadowgraph"
+    full = np.concatenate([-img[:, ::-1] if odd else img[:, ::-1], img], axis=1)  # y from -r_max to r_max
     yy = np.concatenate([-r[::-1], r])
     x0, x1 = pl["x"][0], min(pl["x"][1], x[-1])
     ix = (x >= x0) & (x <= x1)
     iy = (yy >= -pl["down"]) & (yy <= pl["up"])
     v = full[np.ix_(ix, iy)]
     xs, ys = x[ix], yy[iy]
-    v = -v / scale
+    v = (v if odd else -v) / scale
     v = 0.5 + 0.5 * np.tanh(1.6 * blur(np.nan_to_num(v), 1.1))
     v = v + blur(np.random.default_rng(seed).normal(0, 0.05, v.shape), 0.7)
     rad = np.hypot((xs[:, None] - 0.5 * (x0 + x1)) / (0.6 * (x1 - x0)),
@@ -142,9 +152,10 @@ def check(run, case, npz, amat_cache):
     pat = re.compile(r"-slice_01-(\d{9})\.mat$")
     last = max(run.glob(f"{case}-slice_01-*.mat"), key=lambda p: int(pat.search(p.name).group(1)))
     x, r, rho = read_slice(last)
-    a = projection(rho, x, r, amat_cache(r))
+    kind = geo.PLATES[case].get("kind", "shadowgraph")
+    a = projection(rho, x, r, amat_cache(r), kind)
     z = np.load(npz, allow_pickle=True)
-    b, ext = z["shadowgraph"], z["extent"]  # [x, y >= 0], the quarter domain: half the chord
+    b, ext = z[kind], z["extent"]  # [x, y >= 0], the quarter domain: half the chord
     bx = ext[0] + (np.arange(b.shape[0]) + 0.5) * (ext[1] - ext[0]) / b.shape[0]
     by = ext[2] + (np.arange(b.shape[1]) + 0.5) * (ext[3] - ext[2]) / b.shape[1]
     # b on a's lattice (nearest), the fluid of the window away from the body and the outflow face
@@ -209,13 +220,14 @@ def main():
         pick.append(i)
     args.out.mkdir(parents=True, exist_ok=True)
     x, r, rho = read_slice(files[pick[-1]][1])  # the scale: the last frame's, kept for every frame
-    scale = float(np.percentile(np.abs(projection(rho, x, r, amat(r))), 99.3))
+    kind = geo.PLATES[args.case].get("kind", "shadowgraph")
+    scale = float(np.percentile(np.abs(projection(rho, x, r, amat(r), kind)), 99.3))
     f = max(1, round(args.width / int(np.sum((x >= geo.PLATES[args.case]["x"][0]) & (x <= geo.PLATES[args.case]["x"][1])))))
     with (args.out / "frames.txt").open("w") as fh:
         fh.write("frame step time\n")
         for n, i in enumerate(pick):
             x, r, rho = read_slice(files[i][1])
-            v = style(projection(rho, x, r, amat(r)), x, r, args.case, args.base, scale, seed=1000 + n)
+            v = style(projection(rho, x, r, amat(r), kind), x, r, args.case, args.base, scale, seed=1000 + n)
             write_png(args.out / f"frame-{n:04d}.png", upsample(v, f))
             fh.write(f"{n} {files[i][0]} {tt[i]:.6f}\n")
     print(f"{len(pick)} frames ({len(set(pick))} distinct slices of {len(files)}) -> {args.out}, upsampling x{f}")

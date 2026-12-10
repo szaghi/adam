@@ -25,6 +25,19 @@ origin:
           the flat base at 4.36 calibres (make_bodies.py power-cylinder); the photograph's window x -0.09..7.28, r +4.50
           / -4.22. Always with its base (--base implied: the domain [-1, 8.5] covers the window and 2.9 calibres of
           wake); the bent tip of the photographed round (the weak tip shock) is not modelled.
+  fig257  fig. 257: a cone of 22.5 deg semi-vertex angle at Mach 1.96 (both printed) in a wind tunnel: the attached
+          conical wave (Taylor-Maccoll: 40.66 deg) runs straight to the expansion at the base. The model is a cone on a
+          sting (make_bodies.py cone-sting): the base diameter D = 1, the cone 1.207 long, the annular base stepping
+          down to a sting of radius 0.23 (measured on the trace, album3d_geometry.py) through the outflow. Domain
+          [-1, 7] x [0, 5]^2 over the window (x -0.13..5.86, r +3.09 / -3.30); always with its base.
+  fig258  fig. 258: a cone of 60 deg at Mach 1.96 (printed): beyond the attachment limit (40.10 deg, Taylor-Maccoll),
+          so the bow wave stands detached with a subsonic zone reaching the cone's face. The same model shape: the cone
+          0.289 long, a sting of radius 0.20 (measured). Domain [-1, 5] x [0, 5]^2 over the window (x -0.45..4.22,
+          r +2.54 / -2.34); always with its base. Levels 3 and 4 die in the impulsive start (the step after 8, the
+          step after 5: inadmissible first-order updates behind the base, next to the cone's 30 deg rim, where the solid
+          is thinner than the WENO stencil and the ghost layers; neither a smaller CFL, 0.3 or 0.2, nor a wider FOSSIL
+          band helps: medooza 1372569-1372572); level 5 runs the start-up clean (1372582: 400 steps, t 0.23, no
+          limiter action; the base's near-vacuum bottoms at p 0.028).
 
 The bodies are written by src/tests/flume/geometry/make_bodies.py (binary STL, sagitta --sagitta). Free stream rho 1.4,
 p 1 (sound speed 1), u = Mach: supersonic inflow at x = -1, extrapolation at x = 9, y = 5, z = 5. One root block of
@@ -54,6 +67,10 @@ CASES = {
     "fig260": dict(mach=2.1, body=["power-cylinder", "--radius", "0.5", "--power-length", "2.81", "--power-exponent",
                                    "1.585", "--blend-start", "2.1", "--blend-end", "2.87", "--cylinder", "1.49"],
                    base_only=True),
+    "fig257": dict(mach=1.96, body=["cone-sting", "--semi-angle", "22.5", "--radius", "0.5", "--sting-radius", "0.23",
+                                    "--sting", "6.393"], base_only=True),
+    "fig258": dict(mach=1.96, body=["cone-sting", "--semi-angle", "60.0", "--radius", "0.5", "--sting-radius", "0.20",
+                                    "--sting", "5.311"], base_only=True),
 }
 # --base: the bodies with their flat bases, the domains past them to cover the photographs' windows (measured on the
 # llm-wiki's traces: fig. 259 x -0.05..5.69, its base at 4.69 calibres = the cone 2.255 + a cylinder of 2.44; fig. 261
@@ -62,6 +79,8 @@ BASE = {
     "fig259": dict(body={"--cylinder": "2.44"}, grid=dict(emin_x=-1.0, emax_x=7.0, ni=32)),
     "fig261": dict(body={}, grid=dict(emin_x=-1.15, emax_x=9.85, ni=44)),
     "fig260": dict(body={}, grid=dict(emin_x=-1.0, emax_x=8.5, ni=38)),
+    "fig257": dict(body={}, grid=dict(emin_x=-1.0, emax_x=7.0, ni=32)),
+    "fig258": dict(body={}, grid=dict(emin_x=-1.0, emax_x=5.0, ni=24)),
 }
 
 INI = """; FLUME, Album {case} on a FOSSIL STL at Mach {mach} (issue #170): written by iris/scripts/make_album3d.py,
