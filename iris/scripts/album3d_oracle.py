@@ -11,7 +11,9 @@ fig259 (cone-cylinder, 12.5 deg, Mach 1.84):
     at about 3), fitted by a line: its angle within --beta-tol (0.5 deg) of Taylor-Maccoll's 35.08 deg;
   * the surface pressure on the cone: the cells 0.5 to 1.5 finest cells off the cone over the middle 60 % of its
     generator: mean Cp within --cp-tol (2 %) of Taylor-Maccoll's 0.1568;
-  * the shoulder expansion: the surface pressure 0.3 calibre past the shoulder below 0.9 times the cone's.
+  * the shoulder expansion: the surface pressure 0.3 calibre past the shoulder below 0.9 times the cone's;
+  * with --base (make_album3d.py --base: the cylinder of 2.44 calibres ends at the flat base, x = 4.695): the
+    expansion at the base edge and the wake's recompression, as fig. 261's below.
 fig261 (tangent ogive-cylinder, 2 deg boattail, Mach 1.7):
   * the bow wave attached at the tip: the crossings at distances 0.05 to 0.25 from the tip, fitted by a line. The
     ogive turns away from the flow along the window, so the attached shock weakens and bends there: its angle lies
@@ -24,10 +26,13 @@ fig261 (tangent ogive-cylinder, 2 deg boattail, Mach 1.7):
     10 % of p_inf within 0.2 calibre, between 0.5 and 3 calibres behind the base.
   The base-edge and wake checks are reported as SKIP when the domain ends at or before the base ([grid] emax_x): the
   setup that leaves the base out (the flat base's convex corner, #170 5.4) has no point to check there.
+  The base edge: the surface pressure 0.1 to 0.25 calibre before the base above the mean on r = R + h/2 from 0.05 to 0.2
+  calibre behind it; the wake: on the axis-parallel line r = 0.3, 0.5 to 3 calibres behind the base, a pressure rise
+  of at least 10 % of p_inf within 0.2 calibre.
 Both: positivity and finiteness of every fluid cell. --compare RUN2 reports the shock angle of a second run (the other
 backend) and checks the difference against --backend-tol (0.1 deg).
 
-Usage: album3d_oracle.py RUN CASE [--compare RUN2] [--beta-tol 0.5] [--cp-tol 0.02]
+Usage: album3d_oracle.py RUN CASE [--base] [--compare RUN2] [--beta-tol 0.5] [--cp-tol 0.02]
 """
 
 from __future__ import annotations
@@ -126,6 +131,7 @@ def main() -> int:
     ap = argparse.ArgumentParser(description=__doc__.splitlines()[0])
     ap.add_argument("run", type=Path)
     ap.add_argument("case", choices=["fig259", "fig261"])
+    ap.add_argument("--base", action="store_true", help="fig259: the body with its flat base (make_album3d.py --base)")
     ap.add_argument("--compare", type=Path, default=None)
     ap.add_argument("--beta-tol", type=float, default=0.5)
     ap.add_argument("--cp-tol", type=float, default=0.02)
@@ -156,6 +162,7 @@ def main() -> int:
         tm = solve(mach, cone, GAMMA)
         r0, r1 = 0.3, 2.0
         lc = 0.5 / math.tan(math.radians(cone))
+        lb1 = lc + 2.44 if a.base else None  # the flat base (make_album3d.py --base)
         radius_of = lambda x: min(0.5, x * math.tan(math.radians(cone)))  # noqa: E731
     else:
         rr, ln = 0.5, 2.05
@@ -198,38 +205,38 @@ def main() -> int:
         ok = ps < 0.9 * pc
         status |= 0 if ok else 1
         print(f"shoulder expansion: p 0.3 calibre past the shoulder {ps:.4f} vs cone {pc:.4f}  {'PASS' if ok else 'FAIL'}")
-    else:
-        x_end = float(ini["grid"]["emax_x"])
-        for name, xc in (("boattail start", lb0), ("base edge", lb1)):
-            if name == "base edge" and xc + 0.05 >= x_end:
-                print(f"expansion at the base edge: not in the domain (it ends at x = {x_end}, the base at {xc:.2f})  "
-                      "SKIP")
-                continue
-            before = surface_p(leaves, h, radius_of, xc - 0.25, xc - 0.1)
-            if name == "base edge":  # past the base edge: the corner's turning, on r = R_base just behind the base
-                xs = np.arange(xc + 0.05, xc + 0.2, 0.5 * h)
-                rb = radius_of(xc - 1e-9) + 0.5 * h
-                after = float(np.nanmean(sample(leaves, np.column_stack([xs, np.full(xs.shape, rb / math.sqrt(2)),
-                                                                           np.full(xs.shape, rb / math.sqrt(2))]))))
-            else:
-                after = surface_p(leaves, h, radius_of, xc + 0.1, xc + 0.25)
-            ok = after < before
-            status |= 0 if ok else 1
-            print(f"expansion at the {name}: p before {before:.4f}, after {after:.4f}  {'PASS' if ok else 'FAIL'}")
+    x_end = float(ini["grid"]["emax_x"])
+    corners = [("boattail start", lb0), ("base edge", lb1)] if a.case == "fig261" else []
+    if a.case == "fig259" and lb1 is not None:
+        corners = [("base edge", lb1)]
+    for name, xc in corners:
+        if name == "base edge" and xc + 0.05 >= x_end:
+            print(f"expansion at the base edge: not in the domain (it ends at x = {x_end}, the base at {xc:.2f})  SKIP")
+            continue
+        before = surface_p(leaves, h, radius_of, xc - 0.25, xc - 0.1)
+        if name == "base edge":  # past the base edge: the corner's turning, on r = R_base just behind the base
+            xs = np.arange(xc + 0.05, xc + 0.2, 0.5 * h)
+            rb = radius_of(xc - 1e-9) + 0.5 * h
+            after = float(np.nanmean(sample(leaves, np.column_stack([xs, np.full(xs.shape, rb / math.sqrt(2)),
+                                                                       np.full(xs.shape, rb / math.sqrt(2))]))))
+        else:
+            after = surface_p(leaves, h, radius_of, xc + 0.1, xc + 0.25)
+        ok = after < before
+        status |= 0 if ok else 1
+        print(f"expansion at the {name}: p before {before:.4f}, after {after:.4f}  {'PASS' if ok else 'FAIL'}")
+    if lb1 is not None:
         if lb1 + 0.5 >= x_end:
             print(f"wake recompression: not in the domain (it ends at x = {x_end}, the base at {lb1:.2f})  SKIP")
-            xs = np.zeros(0)
         else:
             xs = np.arange(lb1 + 0.5, min(lb1 + 3.0, x_end - h), 0.5 * h)
-        c = 0.3 / math.sqrt(2.0)
-        v = sample(leaves, np.column_stack([xs, np.full(xs.shape, c), np.full(xs.shape, c)]))
-        k = max(1, int(round(0.2 / (0.5 * h))))
-        if xs.size:
+            c = 0.3 / math.sqrt(2.0)
+            v = sample(leaves, np.column_stack([xs, np.full(xs.shape, c), np.full(xs.shape, c)]))
+            k = max(1, int(round(0.2 / (0.5 * h))))
             rise = float(np.nanmax(v[k:] - v[:-k])) if v.size > k else math.nan
             ok = rise >= 0.1
             status |= 0 if ok else 1
-            print(f"wake recompression: largest rise over 0.2 calibre on r = 0.3, 0.5..3 calibres behind the base: "
-                  f"{rise:.4f} p_inf  {'PASS' if ok else 'FAIL'} (>= 0.1)")
+            print(f"wake recompression: largest rise over 0.2 calibre on r = 0.3, 0.5..{min(3.0, x_end - h - lb1):.1f} "
+                  f"calibres behind the base: {rise:.4f} p_inf  {'PASS' if ok else 'FAIL'} (>= 0.1)")
     if a.compare is not None:
         lv2, st2, h2 = leaves_of(a.compare)
         beta2, _ = shock_angle(lv2, h2, p_mid, r0, r1)

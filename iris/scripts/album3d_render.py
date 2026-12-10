@@ -4,15 +4,24 @@
 Per case:
   fig-NNN-plate.png     the line-of-sight shadowgraph in the photograph's window, grey film, grain, vignette, the
                         body's silhouette, no text; its details in fig-NNN-plate.md;
-  fig-NNN-split.png     the hero image: Mach number (magma) above the axis, numerical schlieren below, AMR block
-                        outlines on the Mach half;
-  fig-NNN-panels.png    density (viridis), pressure (viridis), Mach (magma) and the AMR levels, each mirrored;
-  fig-NNN-flow.png      schlieren with the compressions (div u < 0) in red and the expansions in blue, the
-                        discontinuities labelled; for fig. 259 the Taylor-Maccoll shock line of the cone, dashed.
+  fig-NNN-split.png     the hero image: Mach number (magma) above the axis with the AMR block outlines, numerical
+                        schlieren below; no title or labels, the Mach colour bar horizontal inside the field at the
+                        top left (Baskerville F);
+  fig-NNN-panels.png    with --panels only: density (viridis), pressure (viridis), Mach (magma) and the AMR levels,
+                        each mirrored;
+  fig-NNN-flow.png      the numerical schlieren (magma) above the axis with the flow's features annotated in
+                        Baskerville F (the IRIS face), no title, legend or axes; for fig. 259 the Taylor-Maccoll
+                        shock line of the cone, dashed.
 
-Usage: album3d_render.py DATA_DIR OUT_DIR   (needs matplotlib)
+Baskerville F (BaskervilleF-*.otf, Michael Sharpe; TeX Live's baskervillef package) is looked up in $IRIS_FONTS, then
+with kpsewhich; without it the annotations fall back to matplotlib's serif face, with a warning.
+
+Usage: album3d_render.py DATA_DIR OUT_DIR [--base] [--panels]   (needs matplotlib)
 """
 
+import os
+import shutil
+import subprocess
 import sys
 from pathlib import Path
 
@@ -21,27 +30,45 @@ import matplotlib
 matplotlib.use("Agg")
 import matplotlib.pyplot as plt  # noqa: E402
 import numpy as np  # noqa: E402
+from matplotlib import font_manager  # noqa: E402
 from matplotlib.collections import LineCollection  # noqa: E402
 from matplotlib.patches import Polygon  # noqa: E402
+
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+import album3d_geometry as geo  # noqa: E402
+
+PLATES = geo.PLATES
+XLIM_BASE = {"fig259": (-0.6, 7.0), "fig261": (-0.6, 9.85)}  # --base: the domains past the bases (make_album3d.py)
+BASE_RUN = False  # --base: the bodies with their flat bases (make_album3d.py --base)
+FONT = "serif"  # the annotations' face: Baskerville F when found (iris_font)
+
+
+def iris_font():
+    """The family name of Baskerville F, registered with matplotlib ($IRIS_FONTS, then kpsewhich); 'serif' without it."""
+    files = ("BaskervilleF-Regular.otf", "BaskervilleF-Italic.otf")
+    found = []
+    if os.environ.get("IRIS_FONTS"):
+        found = [Path(os.environ["IRIS_FONTS"]) / f for f in files]
+    elif shutil.which("kpsewhich"):
+        out = subprocess.run(["kpsewhich", *files], capture_output=True, text=True, check=False).stdout.split()
+        found = [Path(f) for f in out]
+    found = [f for f in found if f.is_file()]
+    if not found:
+        print("album3d_render.py: Baskerville F not found ($IRIS_FONTS, kpsewhich): serif instead", file=sys.stderr)
+        return "serif"
+    for f in found:
+        font_manager.fontManager.addfont(str(f))
+    return font_manager.FontProperties(fname=str(found[0])).get_name()
+
+
+def profile(case):
+    """The body's meridian profile of this run (album3d_geometry)."""
+    return geo.profile(case, BASE_RUN)
 
 CASES = {
     "fig259": dict(title="cone–cylinder", mach=1.84, cone=12.5, tm_beta=35.082, xlim=(-0.6, 9.0), ylim=3.0),
     "fig261": dict(title="ogive–cylinder", mach=1.7, xlim=(-0.6, 6.85), ylim=3.0),
 }
-
-
-def profile(case):
-    """The body's meridian profile (x, r), closed along the axis."""
-    if case == "fig259":
-        lc = 0.5 / np.tan(np.radians(12.5))
-        x, r = [0.0, lc, 10.3, 10.3], [0.0, 0.5, 0.5, 0.0]
-    else:
-        rr, ln = 0.5, 2.05
-        rho = (rr**2 + ln**2) / (2 * rr)
-        xs = np.linspace(0, ln, 80)
-        x = list(xs) + [ln + 4.2, ln + 4.8, ln + 4.8]
-        r = list(np.sqrt(rho**2 - (ln - xs) ** 2) - (rho - rr)) + [0.5, 0.5 - 0.6 * np.tan(np.radians(2)), 0.0]
-    return np.column_stack([x, r])
 
 
 def gauss_blur(a, sigma):
@@ -104,17 +131,6 @@ def body(ax, case, color="0.12", mirror=True, z=6):
         ax.add_patch(Polygon(pr * [1, -1], closed=True, fc=color, ec=color, zorder=z))
 
 
-# The photographs' frames, in calibres from the tip (x along the axis, r up / down from it), measured on the llm-wiki's
-# traces (fluid-motion-album, figures/fig-25{9,61}-p16{0,1}-a.svg): the plate shows the same window, cut at the end of
-# the computed domain when the photograph extends past it.
-PLATES = {
-    "fig259": dict(x=(-0.10, 5.65), down=1.43, up=2.12, base=4.6, photo="fig-259-p160-a.svg",
-                   credit="A. C. Charters"),
-    "fig261": dict(x=(-0.10, 9.00), down=4.54, up=4.38, base=6.85, photo="fig-261-p161-a.svg",
-                   credit="Aerodynamics Range Facility, U.S. Army Ballistic Research Laboratory"),
-}
-
-
 def vandyke(case, z, out):
     """The plate: the line-of-sight shadowgraph in the photograph's window, grey film, no text (the details go to the
     companion <case>-vandyke.md)."""
@@ -147,6 +163,15 @@ def vandyke(case, z, out):
     plt.close(fig)
     cut = x1 < pl["x"][1]
     num = case[3:]
+    if BASE_RUN:
+        base_line = ("- **The base**: the body ends at its flat base, the wake behind it computed with the positivity limiter\n"
+                     "  (`[numerics] positivity_limiter = cell`), which keeps the expansion around the base edge admissible\n"
+                     "  (#170 part 2). The wake's unsteady structures are three-dimensional: the line of sight integrates\n"
+                     "  them as they are, the animation's frames (one meridian plane revolved) only approximately.")
+    else:
+        base_line = ("- **Not computed**: " + ("the window is cut at the end of the domain, the base plane: " if cut else "")
+                     + "the base\n  " + ("and the wake behind it are" if cut else "is not modelled (the cylinder runs "
+                     "through the outflow at x = 9), so the flow around and behind it is") + "\n  missing.")
     (out / f"fig-{case[3:]}-plate.md").write_text(f"""# Plate: Album fig. {num}, {c['title']} at Mach {c['mach']}
 
 ![Album fig. {num}: numerical shadowgraph]({p.name})
@@ -159,13 +184,11 @@ def vandyke(case, z, out):
   `{pl['photo']}`.
 - **Conditions**: free stream Mach {c['mach']}, inviscid: the photograph's viscous features (the boundary layer, the
   waves its turbulence or the surface's roughness radiate) are absent.
-- **State**: step {int(z['step'])}, $t$ = {float(z['time']):.2f} (code units: calibre 1, sound speed 1), the end of two
-  flow-throughs.
+- **State**: step {int(z['step'])}, $t$ = {float(z['time']):.2f} (code units: calibre 1, sound speed 1): the free
+  stream has travelled {float(c['mach']) * float(z['time']):.1f} calibres since the impulsive start.
 - **Window**: $x$ = {x0:.2f} to {x1:.2f} calibres from the tip, $r$ = -{pl['down']:.2f} to +{pl['up']:.2f} (the
-  photograph's: $x$ = {pl['x'][0]:.2f} to {pl['x'][1]:.2f}, the body's base at {pl['base']:.2f}).
-- **Not computed**: {"the window is cut at the end of the domain, the base plane: " if cut else ""}the base
-  {"and the wake behind it are" if cut else "is not modelled (the cylinder runs through the outflow at x = 9), so the flow around and behind it is"}
-  missing. A flat base's convex 90 degree corner breaks the immersed boundary on fine grids (#170, open defect).
+  photograph's: $x$ = {pl['x'][0]:.2f} to {pl['x'][1]:.2f}, the body's base at {geo.BASE[case]:.2f}).
+{base_line}
 - **Made by**: `iris/scripts/album3d_extract.py` (on the checkpoint) and `album3d_render.py`.
 """)
     return p
@@ -184,24 +207,30 @@ def split(case, z, out, h):
     im = ax.imshow(mach.T, origin="lower", extent=e_up, cmap="magma", vmin=np.nanpercentile(mach, 0.5),
                    vmax=np.nanpercentile(mach, 99.8), interpolation="bilinear")
     ax.imshow(sch[:, ::-1].T, origin="lower", extent=e_dn, cmap="gray", vmin=0, vmax=1, interpolation="bilinear")
-    ax.add_collection(LineCollection(block_segments(z, c["xlim"], c["ylim"]), colors="white", linewidths=0.25,
-                                     alpha=0.45))
+    ax.add_collection(LineCollection(block_segments(z, c["xlim"], c["ylim"]), colors="white", linewidths=0.35,
+                                     alpha=0.5))
     body(ax, case, color="#9aa0a6")
     ax.axhline(0, color="#9aa0a6", lw=0.6)
     ax.set_xlim(*c["xlim"])
     ax.set_ylim(-c["ylim"], c["ylim"])
     ax.set_aspect("equal")
     ax.axis("off")
-    cb = fig.colorbar(im, ax=ax, shrink=0.45, pad=0.01, anchor=(0, 0.95))
-    cb.set_label("Mach number", color="white")
-    cb.ax.yaxis.set_tick_params(color="white", labelcolor="white")
-    ax.text(c["xlim"][0] + 0.1, c["ylim"] - 0.25, "Mach number + AMR blocks", color="white", fontsize=10)
-    ax.text(c["xlim"][0] + 0.1, -c["ylim"] + 0.12, "numerical schlieren", color="white", fontsize=10)
-    ax.set_title(f"fig. {case[3:]} {c['title']}, M∞ = {c['mach']}, t = {float(z['time']):.2f}  "
-                 f"(FLUME + FOSSIL, {len(z['lo'])} blocks on the meridian plane)", color="white", fontsize=11)
-    fig.tight_layout()
+    # the Mach colour bar inside the field, top left: white, the visualised range's ends
+    cax = ax.inset_axes([0.06, 0.84, 0.28, 0.04])
+    cb = fig.colorbar(im, cax=cax, orientation="horizontal")
+    ink = "white"
+    lo, hi = im.get_clim()
+    cb.set_ticks([lo, hi], labels=[f"{lo:.2f}", f"{hi:.2f}"])
+    cb.outline.set_edgecolor(ink)
+    cb.outline.set_linewidth(0.8)
+    cb.ax.tick_params(color=ink, labelcolor=ink, labelsize=18, length=5, width=1.0)
+    for t in cb.ax.get_xticklabels():
+        t.set_fontfamily(FONT)
+    cb.ax.xaxis.set_label_position("top")
+    cb.set_label("Mach number", color=ink, fontsize=20, family=FONT, labelpad=5)
+    fig.subplots_adjust(0, 0, 1, 1)
     p = out / f"fig-{case[3:]}-split.png"
-    fig.savefig(p, dpi=160, facecolor="black", bbox_inches="tight", pad_inches=0.15)
+    fig.savefig(p, dpi=160, facecolor="black", bbox_inches="tight", pad_inches=0)
     plt.close(fig)
     return p
 
@@ -249,23 +278,16 @@ def panels(case, z, out, h):
 
 
 def annotated(case, z, out, h):
+    """The numerical schlieren (magma) above the axis, the flow's features annotated, no title, legend or axes."""
     c = CASES[case]
     grad = uniform(z, "grad", c["xlim"], c["ylim"], h)
     div = uniform(z, "div", c["xlim"], c["ylim"], h)
     s = div / c["mach"]  # div u D / U_inf (D = 1): grid-independent away from the discontinuities
-    sch = np.exp(-10.0 * grad / np.nanpercentile(grad, 99.7))
-    plt.rcParams["font.family"] = "sans-serif"
-    fig, ax = plt.subplots(figsize=(14, 4.4))
+    sch = 1.0 - np.exp(-6.0 * grad / np.nanpercentile(grad, 99.7))  # bright edges on black
+    fig, ax = plt.subplots(figsize=(14, 4.4), facecolor="black")
     ext = (c["xlim"][0], c["xlim"][1], 0, c["ylim"])
-    ax.imshow(sch.T, origin="lower", extent=ext, cmap="gray", vmin=-0.4, vmax=1.1, interpolation="bilinear")
-    with np.errstate(invalid="ignore", divide="ignore"):
-        a_c = np.clip(np.log10(np.maximum(-s, 1e-9) / 0.15) / np.log10(20.0), 0, 1)  # -0.15 .. -3
-        a_e = np.clip(np.log10(np.maximum(s, 1e-9) / 0.08) / np.log10(8.0), 0, 1)  # 0.08 .. 0.64
-    rgba = np.zeros(s.shape[::-1] + (4,))
-    rgba[..., :3] = np.where((a_c >= a_e).T[..., None], [0.78, 0.13, 0.11], [0.12, 0.42, 0.78])
-    rgba[..., 3] = np.nan_to_num(np.maximum(0.9 * a_c, 0.65 * a_e)).T
-    ax.imshow(rgba, origin="lower", extent=ext, interpolation="bilinear")
-    body(ax, case, mirror=False)
+    ax.imshow(sch.T, origin="lower", extent=ext, cmap="magma", vmin=0, vmax=1, interpolation="bilinear")
+    body(ax, case, color="#d9d4c7", mirror=False)
     xs = np.linspace(c["xlim"][0], c["xlim"][1], s.shape[0])
     ys = np.linspace(0, c["ylim"], s.shape[1])
     # the start-up front: the density-gradient peak on r = 1 behind the body's own wave system, when it is a shock
@@ -274,50 +296,54 @@ def annotated(case, z, out, h):
     row = np.nan_to_num(grad[:, j])
     i = int(np.argmax(np.where(k, row, 0.0)))
     xf = xs[i] if row[i] > 0.3 and s[i, j] < -0.1 else None
-    kw = dict(fontsize=9, color="black", bbox=dict(boxstyle="round,pad=0.25", fc="white", ec="0.5", alpha=0.9),
-              arrowprops=dict(arrowstyle="->", color="0.15", lw=0.9))
+    ink = "#f3efe4"
+    kw = dict(fontsize=13, color=ink, family=FONT, arrowprops=dict(arrowstyle="->", color=ink, lw=0.8))
     if case == "fig259":
         b = np.radians(c["tm_beta"])
         xl = np.array([0.0, 2.4])
-        ax.plot(xl, xl * np.tan(b), "--", color="#1f77b4", lw=1.1)
-        ax.annotate(f"conical shock; dashed: Taylor–Maccoll β = {c['tm_beta']:.1f}°", xy=(1.6, 1.6 * np.tan(b)),
+        ax.plot(xl, xl * np.tan(b), "--", color="#7fb3e6", lw=1.1)
+        ax.annotate(f"conical shock; dashed: Taylor–Maccoll $\\beta$ = {c['tm_beta']:.1f}°", xy=(1.6, 1.6 * np.tan(b)),
                     xytext=(0.1, 2.55), **kw)
         lc = 0.5 / np.tan(np.radians(12.5))
         ax.annotate("expansion fan at the cone–cylinder\nshoulder (head: the first wave)", xy=(lc + 0.15, 0.65),
-                    xytext=(2.9, 1.55),
+                    xytext=(2.9, 1.55), **kw)
+        ax.annotate("conical flow region", xy=(1.2, 0.42), xytext=(-0.5, 0.95), **kw)
+        ax.annotate("fan tail: the last expansion wave\n(no compression behind it)", xy=(5.6, 2.27), xytext=(4.3, 2.62),
                     **kw)
-        ax.annotate("conical flow region", xy=(1.2, 0.42), xytext=(0.6, 1.05), **kw)
-        ax.annotate("fan tail: the last expansion wave\n(no compression behind it)", xy=(4.6, 1.75), xytext=(5.2, 2.55),
-                    **kw)
+        if BASE_RUN:  # the base flow (fig. 259 at t = 8.70: div u D/U = +2.0 at (5.0, 0.59), -6.0 at (6.4, 0.58))
+            xb = geo.BASE["fig259"]
+            ax.annotate("expansion at the base edge", xy=(xb + 0.25, 0.62), xytext=(2.75, 0.8), **kw)
+            ax.annotate("recompression shock at the wake's neck;\nbelow it the unsteady wake", xy=(6.4, 0.62),
+                        xytext=(6.95, 1.12), ha="right", **kw)
     else:
         ax.annotate("attached nose shock (curved: it weakens\nas the expansion waves reach it)", xy=(1.5, 1.57),
                     xytext=(-0.5, 2.45), **kw)
         ax.annotate("expansion along the ogive, discretised by the STL:\none wave per ring of facet edges "
                     "(sagitta 1e-3)", xy=(1.45, 0.95), xytext=(2.4, 1.75), **kw)
         ax.annotate("boat-tail expansion", xy=(6.35, 0.55), xytext=(4.9, 1.2), **kw)
-        ax.text(3.4, 0.15 + c["ylim"] - 0.5, "the start-up front has left the domain (t M∞ > 6.85)", fontsize=8,
-                color="0.25", style="italic")
     if xf is not None:
+        near_end = xf + 3.2 > c["xlim"][1]  # the label to the left of the front near the domain's end
         ax.annotate("start-up shock front (the impulsive start,\nmoving downstream; x = %.2f)" % xf, xy=(xf, 1.0),
-                    xytext=(xf + 0.4, 1.9), **kw)
-    ax.plot([], [], "s", color="#c72220", label="compression, div u D/U∞ < -0.15 (log)")
-    ax.plot([], [], "s", color="#1f6bc7", label="expansion, div u D/U∞ > 0.08 (log)")
-    ax.legend(loc="lower right", fontsize=8, framealpha=0.9)
+                    xytext=(xf - 0.6 if near_end else xf + 0.4, 2.0), ha="right" if near_end else "left", **kw)
     ax.set_xlim(*c["xlim"])
     ax.set_ylim(0, c["ylim"])
     ax.set_aspect("equal")
-    ax.set_xlabel("x / D")
-    ax.set_ylabel("r / D")
-    ax.set_title(f"fig. {case[3:]} {c['title']}, M∞ = {c['mach']}, t = {float(z['time']):.2f}: "
-                 "schlieren with the flow's discontinuities", fontsize=11)
-    fig.tight_layout()
+    ax.axis("off")
+    fig.subplots_adjust(0, 0, 1, 1)
     p = out / f"fig-{case[3:]}-flow.png"
-    fig.savefig(p, dpi=150, bbox_inches="tight", pad_inches=0.1)
+    fig.savefig(p, dpi=150, facecolor="black", bbox_inches="tight", pad_inches=0)
     plt.close(fig)
     return p
 
 
 def main() -> int:
+    global BASE_RUN, FONT
+    BASE_RUN = "--base" in sys.argv[3:]
+    FONT = iris_font()
+    plt.rcParams["mathtext.fontset"] = "stix"  # Baskerville F has no Greek: the symbols in STIX, a Baskerville-like serif
+    if BASE_RUN:
+        for case, xlim in XLIM_BASE.items():
+            CASES[case]["xlim"] = xlim
     src, out = Path(sys.argv[1]), Path(sys.argv[2])
     out.mkdir(parents=True, exist_ok=True)
     for case in CASES:
@@ -326,7 +352,7 @@ def main() -> int:
             continue
         z = load(f)
         h = float(z["d"][:, 0].min())
-        for fn in (vandyke, split, panels, annotated):
+        for fn in (vandyke, split, annotated) + ((panels,) if "--panels" in sys.argv[3:] else ()):
             print(fn(case, z, out) if fn is vandyke else fn(case, z, out, h), flush=True)
     return 0
 
