@@ -44,5 +44,5 @@ The Python scripts need numpy; the readers h5py; the renderers matplotlib (`exe/
 | [257](figures/fig-257/fig-257.md) | a 22.5° cone on a sting at Mach 1.96, attached conical wave (3-D, schlieren) | prepared: body, inputs, oracle; level-3 smoke run (oracle passed), temporary figures of it; production not run |
 | [258](figures/fig-258/fig-258.md) | a 60° cone on a sting at Mach 1.96, detached bow wave (3-D, schlieren) | prepared: body, inputs, oracle; level-5 start-up checked; production not run |
 | [259](figures/fig-259/fig-259.md) | a cone-cylinder at Mach 1.84 (3-D) | with its base and wake; oracle passed; plate and a 240-frame animation |
-| [260](figures/fig-260/fig-260.md) | a concave-nosed body (shock-free forebody) at Mach 2.1 (3-D) | contour measured; oracle written; production run in progress (SpaceHPC, 4 H100); temporary figures of its checkpoint 8000 ($t$ = 4.59) |
+| [260](figures/fig-260/fig-260.md) | a concave-nosed body (shock-free forebody) at Mach 2.1 (3-D) | contour measured; oracle passed; plate and a 240-frame animation |
 | [261](figures/fig-261/fig-261.md) | an ogive-cylinder at Mach 1.7 (3-D) | with its base and wake; oracle passed; plate and a 240-frame animation |

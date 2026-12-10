@@ -205,6 +205,7 @@ export default withMermaid({
                     { text: 'Overview and shadowgraphs', link: '/applications/flume/album/' },
                     { text: 'Fig. 241: shock diffraction by a wedge', link: '/applications/flume/album/fig-241' },
                     { text: 'Fig. 259: cone-cylinder at Mach 1.84', link: '/applications/flume/album/fig-259' },
+                    { text: 'Fig. 260: shock-free forebody at Mach 2.1', link: '/applications/flume/album/fig-260' },
                     { text: 'Fig. 261: ogive-cylinder at Mach 1.7', link: '/applications/flume/album/fig-261' },
                   ],
                 },
