@@ -15,6 +15,7 @@ correction), are described in [numerics](../../numerics).
 | [FOSSIL geometry of the immersed solids](./fossil-geometry) | G | the FOSSIL bodies (STL, curves): watertight, valid, inscribed within the sagitta, mirror-symmetric meshes |
 | [Oblique shock on a FOSSIL wedge](./oblique-shock-wedge) | E | the attached shock of a 10° wedge at Mach 1.96 against the exact relations: angle and pressure ratio, converging |
 | [Taylor–Maccoll cone on a FOSSIL STL](./taylor-maccoll-cone) | E | the conical flow over a 22.5° cone at Mach 1.96 against Taylor–Maccoll: shock, surface pressure, the wall loads' drag |
+| [A flat base's convex corner](./convex-corner) | P | the inviscid expansion behind a flat base runs towards vacuum: non-finite without the positivity limiter, finite with it (accepted with immersed solids since #170) |
 | [Conservation across AMR seams](./amr-conservation) | C | the reflux at 2:1 faces: the volume integrals constant to round-off |
 | [Restart round trip and output channels](./restart) | C | a restarted run equals the uninterrupted one bit for bit on four integration paths, an empty rank included; slices and auxiliary fields |
 | [Forest seams: the inter-realm contract](./multi-realm) | C | mirror, misaligned and 2:1 inter-realm seams, across ranks: bitwise equal to one realm |
@@ -57,6 +58,7 @@ Riemann-flux scheme of M3 ([#47](https://github.com/szaghi/adam/issues/47)), the
 | [Isentropic vortex: order of accuracy](./isentropic-vortex) | V2, RV-2 | M1, M3 |
 | [Shock over a cylinder](./shock-cylinder) | V6 | M1, M3 |
 | [FOSSIL geometry of the immersed solids](./fossil-geometry) | FG | [#170](https://github.com/szaghi/adam/issues/170) |
+| [A flat base's convex corner](./convex-corner) | CC | [#170](https://github.com/szaghi/adam/issues/170) |
 | [Conservation across AMR seams](./amr-conservation) | V3, RV-4 | M1, M3 |
 | [Restart round trip and output channels](./restart) | V7 | M1 |
 | [Forest seams: the inter-realm contract](./multi-realm) | multirealm legs 1–6, 15; MV-14 | #37 to #71 |

@@ -292,6 +292,15 @@ step of the whole $\Delta t$ would ([#134](https://github.com/szaghi/adam/issues
 two cells keep $\Lambda = 1$ is not touched, so smooth runs are bitwise unchanged. The cell factors are exchanged like a
 field (intra-realm copies and MPI); a physical-boundary face takes the interior cell's factor.
 
+**With immersed solids** ([#170](https://github.com/szaghi/adam/issues/170), part 2). Each stage extends the fluid
+state into the solid cells and inverts their momentum before its fluxes, and both operations keep a cell admissible (the
+extension is a convex combination of the cell and its upwind neighbours, the inversion changes only the momentum's
+direction): the limiter's backbone and cell factors work there as everywhere, and the solid cells are limited like the
+others. A flat base needs it: behind its convex 90° edge the inviscid flow of an impulsive start expands towards vacuum
+(at Mach 1.7 a 90° turn takes a Prandtl–Meyer angle of about 108° of the 130° available), and without the limiter the
+first cell behind the base reached $p \approx 8\times10^{-3}\,p_\infty$ and then a negative pressure (fig. 259 with its
+base, level 3: non-finite at $t \approx 0.64$).
+
 **Log.** Per stage the log reports the limited faces and the cells whose backbone is inadmissible (zero in every
 verified case; they would fall back to the floors). A cell with a non-finite high-order face flux takes $\Lambda = 0$
 and its faces the backbone flux itself, since a NaN would pass every comparison of the corner factors and survive the

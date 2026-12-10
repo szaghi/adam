@@ -46,6 +46,13 @@ CASES = {
                                    "--boattail", "0.6", "--boattail-angle", "2.0"], n_eikonal=2,
                    grid=dict(emin_x=-1.15, emax_x=6.85, ni=32)),
 }
+# --base: the bodies with their flat bases, the domains past them to cover the photographs' windows (measured on the
+# llm-wiki's traces: fig. 259 x -0.05..5.69, its base at 4.69 calibres = the cone 2.255 + a cylinder of 2.44; fig. 261
+# x -0.1..9.0, its base at 6.85) plus an outflow margin
+BASE = {
+    "fig259": dict(body={"--cylinder": "2.44"}, grid=dict(emin_x=-1.0, emax_x=7.0, ni=32)),
+    "fig261": dict(body={}, grid=dict(emin_x=-1.15, emax_x=9.85, ni=44)),
+}
 
 INI = """; FLUME, Album {case} on a FOSSIL STL at Mach {mach} (issue #170): written by iris/scripts/make_album3d.py,
 ; see its docstring for the setup.
@@ -123,8 +130,7 @@ definition = stl
 file       = body.stl
 {loads}
 [slices]
-slices_number = 0
-
+{slices}
 [physics]
 physical_model = euler
 cp             = 1040.004
@@ -132,7 +138,7 @@ cv             = 742.86
 
 [numerics]
 scheme_space             = weno
-reconstruction_variables = characteristic
+{limiter}reconstruction_variables = characteristic
 reflux                   = .true.
 
 [bc_x_min]
@@ -182,12 +188,19 @@ def main() -> int:
     ap.add_argument("case", choices=sorted(CASES))
     ap.add_argument("--level", type=int, default=5)
     ap.add_argument("--sagitta", type=float, default=1.0e-3)
-    ap.add_argument("--tmax", type=float, default=None, help="default: two flow-throughs (20 / Mach)")
+    ap.add_argument("--tmax", type=float, default=None, help="default: two flow-throughs of the domain")
     ap.add_argument("--it-max", type=int, default=-1, help="a step limit (timing runs)")
     ap.add_argument("--frames", type=int, default=6)
     ap.add_argument("--cfl", type=float, default=0.5)
     ap.add_argument("--loads", action="store_true", help="the wall loads (#170 4.3) at every output")
     ap.add_argument("--it-save", type=int, default=None, help="output cadence in steps (default: from --frames)")
+    ap.add_argument("--slices", type=int, default=0,
+                    help="meridian slices (z = dz/2, the finest spacing) for an N-frame animation: about 1.1 N are written "
+                         "(the step estimate is low by ~10 %%); the renderer picks the N nearest to equal times")
+    ap.add_argument("--limiter", action="store_true",
+                    help="[numerics] positivity_limiter = cell (a flat base's corner needs it, #170 part 2)")
+    ap.add_argument("--base", action="store_true",
+                    help="the body with its flat base, the domain past it over the photograph's window (#170 part 2)")
     ap.add_argument("--fossil-device", action="store_true",
                     help="[solids] fossil_device: compute_phi's distance queries on the GPU (#170 3.2)")
     ap.add_argument("--n-eikonal", type=int, default=None,
@@ -196,18 +209,33 @@ def main() -> int:
     c = CASES[a.case]
     neik = a.n_eikonal if a.n_eikonal is not None else c.get("n_eikonal", 4)
     grid = c.get("grid", dict(emin_x=-1.0, emax_x=9.0, ni=40))
+    body = list(c["body"])
+    if a.base:
+        grid = BASE[a.case]["grid"]
+        for key, val in BASE[a.case]["body"].items():
+            body[body.index(key) + 1] = val
     a.out.mkdir(parents=True, exist_ok=True)
-    tmax = a.tmax if a.tmax is not None else 20.0 / c["mach"]
+    span = (grid["emax_x"] - grid["emin_x"]) if a.base else 10.0  # the runs without base used 20 / Mach
+    tmax = a.tmax if a.tmax is not None else 2.0 * span / c["mach"]  # two flow-throughs
     dmin = 0.25 / 2**a.level
     steps = tmax / (a.cfl * dmin / (c["mach"] + 3.0))  # the 3-D CFL sums (|u| + c) / dx over the three axes
     it_save = a.it_save if a.it_save is not None else max(1, int(steps / a.frames))
+    if a.slices > 0:
+        n_save = max(1, int(steps / a.slices))
+        slices = (f"slices_number = 1\n\n[slice_1]\nitype  = trilinear\nn_save = {n_save}\n"
+                  f"ni     = {round((grid['emax_x'] - grid['emin_x']) / dmin)}\nnj     = {round(5.0 / dmin)}\nnk     = 1\n"
+                  f"emin_x = {grid['emin_x']}\nemax_x = {grid['emax_x']}\nemin_y = 0.0\nemax_y = 5.0\n"
+                  f"emin_z = 0.0\nemax_z = {dmin}\n")
+    else:
+        slices = "slices_number = 0\n"
     fdev = "fossil_device = .true.   ; compute_phi's distance queries on the device (#170 3.2)\n" if a.fossil_device else ""
     loads = "loads       = .true.\nloads_p_ref = 1.0\n" if a.loads else ""
     (a.out / f"{a.case}.ini").write_text(INI.format(case=a.case, mach=c["mach"], it_save=it_save, level=a.level,
                                                     band=2.0 * dmin, fband=8.0 * dmin, dmin=dmin, loads=loads,
-                                                    it_max=a.it_max, tmax=tmax, cfl=a.cfl, neik=neik, fdev=fdev,
+                                                    it_max=a.it_max, tmax=tmax, cfl=a.cfl, neik=neik, fdev=fdev, slices=slices,
+                                                    limiter="positivity_limiter       = cell\n" if a.limiter else "",
                                                     **grid))
-    subprocess.run([sys.executable, str(BODIES), *c["body"], "--x0", "0.0", "--y0", "0.0", "--z0", "0.0", "--sagitta",
+    subprocess.run([sys.executable, str(BODIES), *body, "--x0", "0.0", "--y0", "0.0", "--z0", "0.0", "--sagitta",
                     str(a.sagitta), "--binary", "--out", str(a.out / "body.stl")], check=True, capture_output=True)
     print(f"{a.case}: Mach {c['mach']}, level {a.level} (dx_min {dmin:.5f}), t_max {tmax:.4f}, ~{steps:.0f} steps, "
           f"it_save {it_save}")

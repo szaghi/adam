@@ -224,6 +224,7 @@ export default withMermaid({
                           { text: 'FOSSIL geometry of the immersed solids', link: '/applications/flume/verification/euler/fossil-geometry' },
                           { text: 'Oblique shock on a FOSSIL wedge', link: '/applications/flume/verification/euler/oblique-shock-wedge' },
                           { text: 'Taylor–Maccoll cone on a FOSSIL STL', link: '/applications/flume/verification/euler/taylor-maccoll-cone' },
+                          { text: 'A flat base\'s convex corner', link: '/applications/flume/verification/euler/convex-corner' },
                           { text: 'Conservation across AMR seams', link: '/applications/flume/verification/euler/amr-conservation' },
                           { text: 'Restart round trip and output channels', link: '/applications/flume/verification/euler/restart' },
                           { text: 'Forest seams: the inter-realm contract', link: '/applications/flume/verification/euler/multi-realm' },

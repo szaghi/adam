@@ -3646,8 +3646,9 @@ contains
    if (.not.(self%ts%ssp_coefficient() > 0._R8P)) &
       call mpih%error_stop(msg=': [numerics].(positivity_limiter)=cell needs an SSP Runge-Kutta scheme, not '// &
                                '[runge_kutta].(scheme)='//self%ts%scheme)
-   if (self%ib%solids_number > 0_I4P) &
-      call mpih%error_stop(msg=': [numerics].(positivity_limiter)=cell is not supported with immersed solids')
+   ! immersed solids are accepted (#170 part 2): each stage extends and inverts the solid cells before its fluxes
+   ! (compute_residuals_*), so the limiter's backbone and cell factors see admissible states there as everywhere; a flat
+   ! base's convex corner needs it, the inviscid expansion behind the base running towards vacuum
    if (any(self%bc%bc_type == BC_WALL_NOSLIP .or. self%bc%bc_type == BC_WALL_ISOTHERMAL)) &
       call mpih%error_stop(msg=': [numerics].(positivity_limiter)=cell is refused with no-slip walls: its flux blend would reopen the closed wall faces '// &
                                '(a mass leak, issue #119)')
