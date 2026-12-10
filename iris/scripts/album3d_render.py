@@ -328,6 +328,16 @@ def annotated(case, z, out, h):
             ax.annotate("expansion at the base edge", xy=(xb + 0.25, 0.62), xytext=(2.75, 0.8), **kw)
             ax.annotate("recompression shock at the wake's neck;\nbelow it the unsteady wake", xy=(6.4, 0.62),
                         xytext=(6.95, 1.12), ha="right", **kw)
+    elif case == "fig260":  # placed on step 8000 (t = 4.59): div u D/U -2.4 at the nose (2.2, 0.34), the bow wave
+        # -3.6 / -4.0 / -6.2 at (3.0, 1.12) / (3.5, 1.53) / (5.0, 2.62), +7.8 at the blend (2.8, 0.50), the base edge +11.7
+        # at (4.38, 0.49), the wake's neck -15.3 at (6.12, 0.45)
+        ax.annotate("isentropic compression on the concave nose:\nno shock at the body", xy=(1.6, 0.27),
+                    xytext=(-0.5, 1.45), **kw)
+        ax.annotate("the compression waves coalesce into\nthe bow wave, away from the body", xy=(3.5, 1.53),
+                    xytext=(0.4, 3.1), **kw)
+        ax.annotate("expansion where the nose\nblends into the cylinder", xy=(3.7, 0.9), xytext=(3.0, 4.15), **kw)
+        ax.annotate("expansion at the base edge", xy=(4.55, 0.56), xytext=(4.95, 3.9), **kw)
+        ax.annotate("recompression shock\nat the wake's neck", xy=(6.6, 0.64), xytext=(8.45, 1.75), ha="right", **kw)
     elif case == "fig261":
         ax.annotate("attached nose shock (curved: it weakens\nas the expansion waves reach it)", xy=(1.5, 1.57),
                     xytext=(-0.5, 2.45), **kw)
