@@ -43,7 +43,7 @@ import h5py
 import numpy as np
 
 HERE = Path(__file__).resolve().parent
-sys.path.insert(0, str(HERE.parent / "verification" / "cone-tm"))
+sys.path.insert(0, str(HERE.parents[1] / "src" / "tests" / "flume" / "verification" / "cone-tm"))
 from taylor_maccoll import solve  # noqa: E402
 
 GAMMA = 1.4

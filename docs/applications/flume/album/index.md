@@ -1,5 +1,9 @@
 # An Album of Fluid Motion on FOSSIL solids
 
+::: tip IRIS
+The material of these cases (the scripts, the inputs as run, the plates, the animations and a companion page per figure) lives in the repository's `iris/` directory: `iris/scripts/` and `iris/figures/fig-NNN/`. The images on these pages are links into it.
+:::
+
 FLUME reproduces, with its ideal-gas Euler system and immersed bodies loaded by
 [FOSSIL](https://github.com/szaghi/FOSSIL), the inviscid content of three photographs of Van Dyke's *An Album of Fluid
 Motion* (1982) ([#170](https://github.com/szaghi/adam/issues/170), phase 5). Each case has a page that compares the
@@ -24,7 +28,7 @@ path, $\int \nabla^2 \rho \, \mathrm{d}z$. A **schlieren** records the first der
 component normal to the knife edge, integrated along the path. Both photographs of a 3-D body are projections: the
 light crosses the whole field.
 
-`src/tests/flume/album/shadowgraph.py` makes both images from FLUME's checkpoints:
+`iris/scripts/shadowgraph.py` makes both images from FLUME's checkpoints:
 
 1. on every block, on its own cells, the second-order central differences of the density, the ghost cells giving the
    stencil at the block faces: the Laplacian over the non-null axes (shadowgraph), or the gradient's magnitude or one
@@ -55,7 +59,7 @@ $\int_{-L}^{L} \nabla^2 \rho \, \mathrm{d}z = \nabla_2^2 g \; \sigma\sqrt{\pi}\,
 | the same blocks written in 1 and in 4 files | $1.5\times10^{-16}$ | $10^{-12}$ |
 
 ```bash
-exe/.regression-venv/bin/python src/tests/flume/album/shadowgraph.py --self-test
-exe/.regression-venv/bin/python src/tests/flume/album/shadowgraph.py RUN [--step N|--all] [--kind schlieren] \
+exe/.regression-venv/bin/python iris/scripts/shadowgraph.py --self-test
+exe/.regression-venv/bin/python iris/scripts/shadowgraph.py RUN [--step N|--all] [--kind schlieren] \
    [--axis z] [--mirror y] [--body wedge.loop] [--out image.png]
 ```

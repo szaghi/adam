@@ -4,7 +4,7 @@
 * per block on the first cell layer above the symmetry plane z = 0 (a meridian plane, the flow is axisymmetric): the
   in-plane box, its spacing, and rho, p, Mach, |grad rho| (in-plane), u_x, u_r and the axisymmetric divergence
   du/dx + dv/dy + v/y (the shock / expansion sensor);
-* the line-of-sight shadowgraph and schlieren (album/shadowgraph.py, along z).
+* the line-of-sight shadowgraph and schlieren (shadowgraph.py, along z).
 
 Usage: album3d_extract.py OUTDIR CASE:RUNDIR:STEP [CASE:RUNDIR:STEP ...]   (needs h5py; runs where the checkpoints are)
 """

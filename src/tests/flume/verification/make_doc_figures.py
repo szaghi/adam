@@ -882,12 +882,12 @@ def fig_taylor_maccoll_cone(out: Path, runs: Path) -> None:
 
 
 def fig_album_fig241(out: Path, runs: Path) -> None:
-    """Album fig. 241 on a FOSSIL wedge (#170 5.2; the kept runs of album/fig241/check.sh as runs/fig241-ms<Ms>):
-    numerical shadowgraphs (album/shadowgraph.py) of the three Mach numbers of D6 at three moments each: the shock on
+    """Album fig. 241 on a FOSSIL wedge (#170 5.2; the kept runs of iris/scripts/fig241_check.sh as runs/fig241-ms<Ms>):
+    numerical shadowgraphs (iris/scripts/shadowgraph.py) of the three Mach numbers of D6 at three moments each: the shock on
     the face (Mach reflection), past the base, the base vortices grown."""
     from matplotlib.patches import Polygon  # noqa: PLC0415
 
-    sys.path.insert(0, str(HERE.parent / "album"))
+    sys.path.insert(0, str(HERE.parents[3] / "iris" / "scripts"))
     import shadowgraph as sg  # noqa: PLC0415
 
     machs = ("1.3", "1.5", "2.0")

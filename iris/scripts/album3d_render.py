@@ -2,12 +2,12 @@
 """Figures of the 3-D Album runs (issue #170, 5.3/5.4) from album3d_extract.py's .npz (one checkpoint per case).
 
 Per case:
-  <case>-vandyke.png    the line-of-sight shadowgraph styled after the Album's plates: grey film, grain, vignette,
-                        the body's silhouette, a plate caption (our own wording);
-  <case>-split.png      the hero image: Mach number (magma) above the axis, numerical schlieren below, AMR block
+  fig-NNN-plate.png     the line-of-sight shadowgraph in the photograph's window, grey film, grain, vignette, the
+                        body's silhouette, no text; its details in fig-NNN-plate.md;
+  fig-NNN-split.png     the hero image: Mach number (magma) above the axis, numerical schlieren below, AMR block
                         outlines on the Mach half;
-  <case>-panels.png     density (viridis), pressure (viridis), Mach (magma) and the AMR levels, each mirrored;
-  <case>-annotated.png  schlieren with the compressions (div u < 0) in red and the expansions in blue, the
+  fig-NNN-panels.png    density (viridis), pressure (viridis), Mach (magma) and the AMR levels, each mirrored;
+  fig-NNN-flow.png      schlieren with the compressions (div u < 0) in red and the expansions in blue, the
                         discontinuities labelled; for fig. 259 the Taylor-Maccoll shock line of the cone, dashed.
 
 Usage: album3d_render.py DATA_DIR OUT_DIR   (needs matplotlib)
@@ -104,8 +104,21 @@ def body(ax, case, color="0.12", mirror=True, z=6):
         ax.add_patch(Polygon(pr * [1, -1], closed=True, fc=color, ec=color, zorder=z))
 
 
+# The photographs' frames, in calibres from the tip (x along the axis, r up / down from it), measured on the llm-wiki's
+# traces (fluid-motion-album, figures/fig-25{9,61}-p16{0,1}-a.svg): the plate shows the same window, cut at the end of
+# the computed domain when the photograph extends past it.
+PLATES = {
+    "fig259": dict(x=(-0.10, 5.65), down=1.43, up=2.12, base=4.6, photo="fig-259-p160-a.svg",
+                   credit="A. C. Charters"),
+    "fig261": dict(x=(-0.10, 9.00), down=4.54, up=4.38, base=6.85, photo="fig-261-p161-a.svg",
+                   credit="Aerodynamics Range Facility, U.S. Army Ballistic Research Laboratory"),
+}
+
+
 def vandyke(case, z, out):
-    c = CASES[case]
+    """The plate: the line-of-sight shadowgraph in the photograph's window, grey film, no text (the details go to the
+    companion <case>-vandyke.md)."""
+    c, pl = CASES[case], PLATES[case]
     img, ext = z["shadowgraph"], z["extent"]  # [x, y] on y >= 0
     full = np.concatenate([img[:, ::-1], img], axis=1)
     v = -full / np.nanpercentile(np.abs(full), 99.3)
@@ -113,31 +126,48 @@ def vandyke(case, z, out):
     v = 0.5 + 0.5 * np.tanh(1.6 * v)  # film response
     rng = np.random.default_rng(259 if case == "fig259" else 261)
     v = v + gauss_blur(rng.normal(0, 0.05, v.shape), 0.7)  # grain
+    x0, x1 = pl["x"][0], min(pl["x"][1], float(ext[1]))  # cut at the end of the domain
     xx = np.linspace(ext[0], ext[1], v.shape[0])[:, None]
     yy = np.linspace(-ext[3], ext[3], v.shape[1])[None, :]
-    xc = 0.5 * (c["xlim"][0] + c["xlim"][1])
-    rad = np.hypot((xx - xc) / (0.65 * (c["xlim"][1] - c["xlim"][0])), yy / (1.25 * c["ylim"]))
-    v = v * (1.0 - 0.35 * np.clip(rad - 0.35, 0, None) ** 1.6)  # vignette
-    v = np.clip(v, 0, 1)
-    plt.rcParams["font.family"] = "serif"
-    fig = plt.figure(figsize=(11, 4.9), facecolor="#f4f1ea")
-    ax = fig.add_axes([0.03, 0.17, 0.94, 0.79])
+    rad = np.hypot((xx - 0.5 * (x0 + x1)) / (0.6 * (x1 - x0)), (yy - 0.5 * (pl["up"] - pl["down"])) /
+                   (0.6 * (pl["up"] + pl["down"])))
+    v = np.clip(v * (1.0 - 0.3 * np.clip(rad - 0.4, 0, None) ** 1.5), 0, 1)  # vignette
+    w = 9.0
+    hgt = w * (pl["up"] + pl["down"]) / (x1 - x0)
+    fig = plt.figure(figsize=(w, hgt))
+    ax = fig.add_axes([0, 0, 1, 1])
     ax.imshow(v.T, origin="lower", extent=(ext[0], ext[1], -ext[3], ext[3]), cmap="gray", vmin=0, vmax=1,
               interpolation="bilinear")
-    body(ax, case, color="0.04")
-    ax.set_xlim(*c["xlim"])
-    ax.set_ylim(-c["ylim"], c["ylim"])
-    ax.set_aspect("equal")
+    body(ax, case, color="0.03")
+    ax.set_xlim(x0, x1)
+    ax.set_ylim(-pl["down"], pl["up"])
     ax.axis("off")
-    num = case[3:]
-    fig.text(0.5, 0.085, f"{num}.  A {c['title']} in supersonic flight, M = {c['mach']}",
-             ha="center", fontsize=13, style="italic", color="#222")
-    fig.text(0.5, 0.035, f"Numerical shadowgraph (line of sight across the axis), FLUME on a FOSSIL body, "
-             f"t = {float(z['time']):.2f}; after Van Dyke, An Album of Fluid Motion, fig. {num}",
-             ha="center", fontsize=8.5, color="#555")
-    p = out / f"{case}-vandyke.png"
-    fig.savefig(p, dpi=170, facecolor=fig.get_facecolor())
+    p = out / f"fig-{case[3:]}-plate.png"
+    fig.savefig(p, dpi=150)
     plt.close(fig)
+    cut = x1 < pl["x"][1]
+    num = case[3:]
+    (out / f"fig-{case[3:]}-plate.md").write_text(f"""# Plate: Album fig. {num}, {c['title']} at Mach {c['mach']}
+
+![Album fig. {num}: numerical shadowgraph]({p.name})
+
+- **What it is**: the numerical shadowgraph of FLUME's level-5 Euler solution on a FOSSIL STL body, the Laplacian of the
+  density integrated along a line of sight across the axis (the quarter domain mirrored), grey film response, grain
+  and vignette added; the body painted black from its meridian profile.
+- **Original**: Van Dyke, *An Album of Fluid Motion* (1982), fig. {num}; photograph credit: {pl['credit']} (no
+  published work cited). No part of the photograph is reproduced: only its window, measured on the llm-wiki's trace
+  `{pl['photo']}`.
+- **Conditions**: free stream Mach {c['mach']}, inviscid: the photograph's viscous features (the boundary layer, the
+  waves its turbulence or the surface's roughness radiate) are absent.
+- **State**: step {int(z['step'])}, $t$ = {float(z['time']):.2f} (code units: calibre 1, sound speed 1), the end of two
+  flow-throughs.
+- **Window**: $x$ = {x0:.2f} to {x1:.2f} calibres from the tip, $r$ = -{pl['down']:.2f} to +{pl['up']:.2f} (the
+  photograph's: $x$ = {pl['x'][0]:.2f} to {pl['x'][1]:.2f}, the body's base at {pl['base']:.2f}).
+- **Not computed**: {"the window is cut at the end of the domain, the base plane: " if cut else ""}the base
+  {"and the wake behind it are" if cut else "is not modelled (the cylinder runs through the outflow at x = 9), so the flow around and behind it is"}
+  missing. A flat base's convex 90 degree corner breaks the immersed boundary on fine grids (#170, open defect).
+- **Made by**: `iris/scripts/album3d_extract.py` (on the checkpoint) and `album3d_render.py`.
+""")
     return p
 
 
@@ -170,7 +200,7 @@ def split(case, z, out, h):
     ax.set_title(f"fig. {case[3:]} {c['title']}, M∞ = {c['mach']}, t = {float(z['time']):.2f}  "
                  f"(FLUME + FOSSIL, {len(z['lo'])} blocks on the meridian plane)", color="white", fontsize=11)
     fig.tight_layout()
-    p = out / f"{case}-split.png"
+    p = out / f"fig-{case[3:]}-split.png"
     fig.savefig(p, dpi=160, facecolor="black", bbox_inches="tight", pad_inches=0.15)
     plt.close(fig)
     return p
@@ -212,7 +242,7 @@ def panels(case, z, out, h):
         a.set_xlabel("x / D")
     fig.suptitle(f"fig. {case[3:]} {c['title']}, M∞ = {c['mach']}, t = {float(z['time']):.2f} (step {int(z['step'])})",
                  fontsize=13)
-    p = out / f"{case}-panels.png"
+    p = out / f"fig-{case[3:]}-panels.png"
     fig.savefig(p, dpi=130)
     plt.close(fig)
     return p
@@ -281,7 +311,7 @@ def annotated(case, z, out, h):
     ax.set_title(f"fig. {case[3:]} {c['title']}, M∞ = {c['mach']}, t = {float(z['time']):.2f}: "
                  "schlieren with the flow's discontinuities", fontsize=11)
     fig.tight_layout()
-    p = out / f"{case}-annotated.png"
+    p = out / f"fig-{case[3:]}-flow.png"
     fig.savefig(p, dpi=150, bbox_inches="tight", pad_inches=0.1)
     plt.close(fig)
     return p

@@ -11,7 +11,7 @@ origin:
           at step 178 of the level-5 run (medooza job 1371854), so the cylinder (8 calibres) runs through the outflow.
   fig261  fig. 261: tangent ogive-cylinder at Mach 1.7 (printed) with a 2 deg conical boattail (printed); the ogive and
           the incidence are missing from the legend: measured on the llm-wiki's trace of the photograph (decision D7,
-          album/fig261/README): a tangent ogive of 2.05 calibres (least-squares fit of the silhouette, rms 0.05 R), an
+          iris/figures/fig-261/fig-261.md): a tangent ogive of 2.05 calibres (least-squares fit of the silhouette, rms 0.05 R), an
           overall length of 6.85 calibres, the boattail over the last 0.6 calibre, zero incidence (the axis tilt in the
           frame, 0.64 deg, is within the photograph's alignment). n_eikonal 2 (the library default): with 4 the flat
           base's 90 deg corner gives NaN behind it at t ~ 0.6 at levels 3 and 5 (CFL 0.3 too; medooza 1371855,
@@ -39,7 +39,7 @@ import sys
 from pathlib import Path
 
 HERE = Path(__file__).resolve().parent
-BODIES = HERE.parents[0] / "geometry" / "make_bodies.py"
+BODIES = HERE.parents[1] / "src" / "tests" / "flume" / "geometry" / "make_bodies.py"
 CASES = {
     "fig259": dict(mach=1.84, body=["cone-cylinder", "--semi-angle", "12.5", "--radius", "0.5", "--cylinder", "8.0"]),
     "fig261": dict(mach=1.7, body=["ogive-cylinder", "--radius", "0.5", "--nose", "2.05", "--cylinder", "4.2",
@@ -47,7 +47,7 @@ CASES = {
                    grid=dict(emin_x=-1.15, emax_x=6.85, ni=32)),
 }
 
-INI = """; FLUME, Album {case} on a FOSSIL STL at Mach {mach} (issue #170): written by src/tests/flume/album/make_album3d.py,
+INI = """; FLUME, Album {case} on a FOSSIL STL at Mach {mach} (issue #170): written by iris/scripts/make_album3d.py,
 ; see its docstring for the setup.
 [IO]
 output_basename        = {case}

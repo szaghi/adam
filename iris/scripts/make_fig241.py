@@ -28,7 +28,7 @@ import sys
 from pathlib import Path
 
 HERE = Path(__file__).resolve().parent
-BODIES = HERE.parents[1] / "geometry" / "make_bodies.py"
+BODIES = HERE.parents[1] / "src" / "tests" / "flume" / "geometry" / "make_bodies.py"
 GAMMA = 1.4
 RHO1, P1 = 1.4, 1.0
 HALF_ANGLE = 27.2
@@ -45,7 +45,7 @@ def post_shock(ms: float) -> tuple[float, float, float]:
 
 
 INI = """; FLUME, Album fig. 241 (issue #170, step 5.2): a plane shock at Ms = {ms} diffracted by a finite FOSSIL wedge of
-; total angle 54.4 deg (written by src/tests/flume/album/fig241/make_fig241.py; see its docstring for the setup).
+; total angle 54.4 deg (written by iris/scripts/make_fig241.py; see its docstring for the setup).
 [IO]
 output_basename        = fig241
 it_save                = {it_save}
