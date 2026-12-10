@@ -10,11 +10,12 @@
   `fig-261-p161-a.svg`.
 - **Conditions**: free stream Mach 1.7, inviscid: the photograph's viscous features (the boundary layer, the
   waves its turbulence or the surface's roughness radiate) are absent.
-- **State**: step 15983, $t$ = 11.76 (code units: calibre 1, sound speed 1), the end of two
-  flow-throughs.
-- **Window**: $x$ = -0.10 to 6.85 calibres from the tip, $r$ = -4.54 to +4.38 (the
+- **State**: step 14000, $t$ = 8.82 (code units: calibre 1, sound speed 1): the free
+  stream has travelled 15.0 calibres since the impulsive start.
+- **Window**: $x$ = -0.10 to 9.00 calibres from the tip, $r$ = -4.54 to +4.38 (the
   photograph's: $x$ = -0.10 to 9.00, the body's base at 6.85).
-- **Not computed**: the window is cut at the end of the domain, the base plane: the base
-  and the wake behind it are
-  missing. A flat base's convex 90 degree corner breaks the immersed boundary on fine grids (#170, open defect).
+- **The base**: the body ends at its flat base, the wake behind it computed with the positivity limiter
+  (`[numerics] positivity_limiter = cell`), which keeps the expansion around the base edge admissible
+  (#170 part 2). The wake's unsteady structures are three-dimensional: the line of sight integrates
+  them as they are, the animation's frames (one meridian plane revolved) only approximately.
 - **Made by**: `iris/scripts/album3d_extract.py` (on the checkpoint) and `album3d_render.py`.

@@ -306,7 +306,9 @@ def annotated(case, z, out, h):
     k = xs > c.get("front_after", 4.5)
     row = np.nan_to_num(grad[:, j])
     i = int(np.argmax(np.where(k, row, 0.0)))
-    xf = xs[i] if row[i] > 0.3 and s[i, j] < -0.1 else None
+    # only while the front can still be in the domain (t M < its end): later the peak is another shock
+    in_domain = float(z["time"]) * c["mach"] < c["xlim"][1]
+    xf = xs[i] if in_domain and row[i] > 0.3 and s[i, j] < -0.1 else None
     ink = "#f3efe4"
     kw = dict(fontsize=13, color=ink, family=FONT, arrowprops=dict(arrowstyle="->", color=ink, lw=0.8))
     if case == "fig259":
@@ -332,6 +334,11 @@ def annotated(case, z, out, h):
         ax.annotate("expansion along the ogive, discretised by the STL:\none wave per ring of facet edges "
                     "(sagitta 1e-3)", xy=(1.45, 0.95), xytext=(2.4, 1.75), **kw)
         ax.annotate("boat-tail expansion", xy=(6.35, 0.55), xytext=(4.9, 1.2), **kw)
+        if BASE_RUN:  # the base flow (fig. 261 at t = 8.82: div u D/U = +2.9 at (7.0, 0.54), -7.9 at (8.8, 0.74))
+            ax.annotate("expansion at the base edge", xy=(geo.BASE[case] + 0.15, 0.56), xytext=(7.2, 1.62), ha="right",
+                        **kw)
+            ax.annotate("recompression shock at the wake's neck;\nbelow it the unsteady wake", xy=(8.85, 0.76),
+                        xytext=(9.8, 2.1), ha="right", **kw)
     if xf is not None:
         near_end = xf + 3.2 > c["xlim"][1]  # the label to the left of the front near the domain's end
         ax.annotate("start-up shock front (the impulsive start,\nmoving downstream; x = %.2f)" % xf, xy=(xf, 1.0),
