@@ -1079,7 +1079,7 @@ contains
    enddo
    endsubroutine deposit_matched_charge_box
 
-   subroutine coherent_field_weighting(self, pic_fnl, field_fnl, field, grid, pic_fields_gpu, q, q_pic_gpu, nv)
+   subroutine coherent_field_weighting(self, pic_fnl, field_fnl, field, grid, pic_fields_gpu, q, q_pic_gpu, nv, b_ext)
    !< Gather E and B with the transpose of the matched charge operator: P^T on the fields, then the unfiltered base shape
    !< (on the dual nodes x_c+dx/2 for the odd esirkepov_Q<N>), the adjoint of deposit_modified_charge. CPU twin:
    !< coherent_field_weighting of prism_pic_object.
@@ -1098,6 +1098,9 @@ contains
    real(R8P),                              intent(in)    :: q(1:,1-self%ngc:,1-self%ngc:,1-self%ngc:,1:) !< Real field.
    real(R8P),                              intent(in)    :: q_pic_gpu(:,:)    !< Gather particles [np,8].
    integer(I4P),                           intent(in)    :: nv                !< Field variables number.
+   real(R8P), optional,                    intent(in)    :: b_ext(1:,1-self%ngc:,1-self%ngc:,1-self%ngc:,1:)
+                                                                              !< Split DC coils field [nb,i,j,k,3], added
+                                                                              !< to B (interior cells).
    integer(I4P), pointer                                 :: off(:,:)
    real(R8P),    pointer                                 :: wa(:,:,:,:), wb(:,:,:,:), gq(:,:,:,:,:), q_dual(:,:)
    integer(I4P)                                          :: b, i, j, k, v, n, ni, nj, nk, nbl, ngc, nx, ny, nz, gi, gj, gk, np
@@ -1133,6 +1136,19 @@ contains
       enddo
       enddo
       enddo
+      if (present(b_ext) .and. v > 3) then ! the total field: the split DC coils field plus the evolved one
+         !$acc parallel loop independent gang vector collapse(4) DEVICEVAR(b_ext,wa,off) firstprivate(v)
+         !$omp OMPLOOP collapse(4) DEVICEPTR(b_ext,wa,off) firstprivate(v)
+         do k=1, nk
+         do j=1, nj
+         do i=1, ni
+         do b=1, nbl
+            wa(1,off(b,1)+i,off(b,2)+j,off(b,3)+k) = wa(1,off(b,1)+i,off(b,2)+j,off(b,3)+k) + b_ext(b,i,j,k,v-3)
+         enddo
+         enddo
+         enddo
+         enddo
+      endif
       call self%reduce_virtual(a=self%work_a_gpu, boxed=.true.)
       if (self%factorized) then
          call self%factorized_passes(kernel=[3_I4P,3_I4P,3_I4P], axis=[1_I4P,2_I4P,3_I4P], src=1_I4P, last=2_I4P)
@@ -4458,7 +4474,7 @@ contains
    endsubroutine store_block_ghosts
 
    subroutine coherent_field_weighting_blocks(self, field_fnl, maps, tree, pic_fnl, field, grid, pic_fields_gpu, q, &
-                                              q_pic_gpu, nv)
+                                              q_pic_gpu, nv, b_ext)
    !< Coherent matched gather on the blocks of this rank (issue #112, M3 F3d): E, B of the block interiors copied into gq,
    !< P^T along every axis as the passes of matched_factors (odd mirror across an absorbing face, zero across the other
    !< physical faces), the ghosts of gq written as coherent_field_weighting writes them (exchanged, physical ghosts 0), then
@@ -4474,6 +4490,9 @@ contains
    real(R8P),                              intent(in)    :: q(1:,1-self%ngc:,1-self%ngc:,1-self%ngc:,1:) !< Field.
    real(R8P),                              intent(in)    :: q_pic_gpu(:,:)    !< Gather particles [np,8].
    integer(I4P),                           intent(in)    :: nv                !< Field variables number.
+   real(R8P), optional,                    intent(in)    :: b_ext(1:,1-self%ngc:,1-self%ngc:,1-self%ngc:,1:)
+                                                                              !< Split DC coils field [nb,i,j,k,3], added
+                                                                              !< to B (interior cells).
    real(R8P),    pointer                                 :: gq(:,:,:,:,:)
    integer(I4P)                                          :: b, i, j, k, v, a, f, ni, nj, nk, nbl
    logical                                               :: old_filter
@@ -4495,6 +4514,21 @@ contains
    enddo
    enddo
    enddo
+   if (present(b_ext)) then ! the total field: the split DC coils field plus the evolved one
+      !$acc parallel loop independent gang vector collapse(5) DEVICEVAR(gq,b_ext)
+      !$omp OMPLOOP collapse(5) DEVICEPTR(gq,b_ext)
+      do v=1, 3
+      do k=1, nk
+      do j=1, nj
+      do i=1, ni
+      do b=1, nbl
+         gq(b,i,j,k,3+v) = gq(b,i,j,k,3+v) + b_ext(b,i,j,k,v)
+      enddo
+      enddo
+      enddo
+      enddo
+      enddo
+   endif
    do a=1, 3
       do f=1, self%fnf(3)
          call self%block_exchange(field_fnl=field_fnl, q=self%gq_gpu, axis=a, w=self%pass_width(kernel=3_I4P, f=f), &

@@ -258,7 +258,7 @@ The other cases are checked by their own `check.sh`, `scaling.sh` or `coils.sh`.
 
 ### PRISM cases
 
-All cases use `fdv_order = 6`. The `rmf*`, `periodic-pulse-blocks` and `memory-scaling*` cases are `physical_model = EM`; the four `pic-*` cases are `physical_model = PIC`. The `pic-*`, `rmf-open-t0` and `rmf-pec-t0` cases use `ngc = 6`, every other case `ngc = 3`. All but `rmf-hyperbolic` run without divergence correction (`constrained_transport = no`, `divergence_correction = no`); `rmf-hyperbolic` is the only case with hyperbolic (GLM) cleaning, on D and B (`nv = 11`).
+All cases use `fdv_order = 6`. The `rmf*`, `coil-dc-split`, `periodic-pulse-blocks` and `memory-scaling*` cases are `physical_model = EM`; the four `pic-*` cases are `physical_model = PIC`. The `pic-*`, `rmf-open-t0` and `rmf-pec-t0` cases use `ngc = 6`, every other case `ngc = 3`. All but `rmf-hyperbolic` run without divergence correction (`constrained_transport = no`, `divergence_correction = no`); `rmf-hyperbolic` is the only case with hyperbolic (GLM) cleaning, on D and B (`nv = 11`).
 
 #### Digest/residuals-goldened cases
 
@@ -278,6 +278,7 @@ All cases use `fdv_order = 6`. The `rmf*`, `periodic-pulse-blocks` and `memory-s
 | `periodic-pulse-blocks` | single | — | fd | a Gaussian pulse along +x in a box periodic on every face, 48³ cells as 64 blocks split 32/32 over the two ranks, 192 steps = one period: library periodicity across blocks and ranks |
 | `rmf-pec-t0`           | single | — | fd | the four `rmf` coils carrying their current at t0 inside PEC walls: the t0 solves of A (ELISHA) give a divergence-free B ([#84](https://github.com/szaghi/adam/issues/84) E3b); its `check.sh` asserts `max\|div B\| h / max\|B\| ≤ 1e-12` and np 1 = np 2 to 1e-12 |
 | `rmf-open-t0`          | single | — | fd | the same coils inside exact/open faces (`Neumann`): the free-space potential in the ghosts, summed on rank 0 ([#84](https://github.com/szaghi/adam/issues/84) E3c); same `check.sh` acceptance, away from the faces |
+| `coil-dc-split`        | single | — | fd | two DC coils outside Maxwell (`[coils_input] split`): their static field from the t0 solve of A added in the gather, output and diagnostics, around an AC coil in Maxwell (the device keeps its J only); PEC faces, 10 steps |
 | `pic-pec-t0`           | single | — | fd | the t0 electric field of a PIC plasma box between PEC walls: `div D = rho` up to the checkerboard mode ([#84](https://github.com/szaghi/adam/issues/84) E3b); `check.sh` bound `1e-12 max\|rho\|`, np 1 = np 2 |
 | `pic-open-t0`          | single | — | fd | the same plasma inside exact/open faces ([#84](https://github.com/szaghi/adam/issues/84) E3c); `check.sh` bound `1e-11 max\|rho\|` beyond 3 cells of the faces, np 1 = np 2 |
 

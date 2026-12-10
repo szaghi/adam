@@ -145,7 +145,8 @@ Under the non-dimensional models the pulse lengths are given in SI and converted
 
 ## [coils_input] and [coils_input_coil_N]
 
-Coil current sources, stamped into the current density J as a Gaussian distribution around the coil path.
+Coil current sources, stamped into the current density J as a Gaussian distribution around the coil path (the DC
+coils, by default, are a static field outside Maxwell's equations instead: `split` below).
 
 ### [coils_input]
 
@@ -155,7 +156,8 @@ Coil current sources, stamped into the current density J as a Gaussian distribut
 | `circular_coils_number` | int | no | Circular loops. |
 | `solenoid_coils_number` | int | no | Solenoids. |
 | `helicon_coils_number` | int | no | Helicon antennas (polylines). |
-| `time_delay` | real | cond. (any coil) | Ramp-up time: the current is multiplied by `g(s) = 10s³ − 15s⁴ + 6s⁵`, `s = t/time_delay` clamped to [0, 1], so it grows smoothly from zero at t0 to full at `time_delay`. With `time_delay <= 0` the coils carry full current at t0, and the t0 magnetic field is solved for (see `[PIC] magnetic_field_elliptic_initialization`). |
+| `time_delay` | real | cond. (any coil) | Ramp-up time: the current is multiplied by `g(s) = 10s³ − 15s⁴ + 6s⁵`, `s = t/time_delay` clamped to [0, 1], so it grows smoothly from zero at t0 to full at `time_delay`. With `time_delay <= 0` the coils carry full current at t0, and the t0 magnetic field is solved for (see `[PIC] magnetic_field_elliptic_initialization`). It ramps the coils in Maxwell only (not the split DC coils). |
+| `split` | logical | no (default `.true.`) | `.true.`: every `DC_current` coil is a source outside Maxwell's equations. Its static magnetic field is solved once at initialization (and at a restart), `B = curl A` with `D(G) A = -μ0 J` (the t0 magnetic solve, with its face kinds: the free-space potential in the ghosts of an open face; a face covered by a `[PML]` layer counts as open, whatever wall is behind the layer), and is added where the total field is read: the particle gather, the field output, the B energy and the centre field of the histories. The evolved state, the divergence history and the restart files hold the perturbation only, so a DC coil puts no source in Gauss's law nor in Ampère's (its discrete curl does not cancel the curl of its own field to round-off at every step) and no static field reaches the PML. The AC coils stay in Maxwell. It needs a static uniform grid (`[amr] markers_number = 0`) and, under PIC, the conserving current with a coherent matched gather (totorica, esirkepov_Q<N>): another combination stops at initialization. `.false.`: the DC coils are stamped into J as the AC ones. |
 
 Each count defaults to the number of `[coils_input_coil_N]` sections whose `coil_type` is that kind ([#80](https://github.com/szaghi/adam/issues/80) F5), so an
 input lists its coils and need not count them; the coil sections are numbered 1..N without gaps. No coil section and no

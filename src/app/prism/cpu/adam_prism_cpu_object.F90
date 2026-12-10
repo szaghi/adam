@@ -477,11 +477,13 @@ contains
       ! the step leaves the ghosts of q as the last stage refilled them: refresh them, the gather reads interface/wall ghosts
       call self%update_ghost(q=self%q)
       call self%pic%particle_cartesian_grid_index(field=self%adam%field, grid=self%adam%grid, q_pic=self%q_pic)
-      if (self%external_fields%ef_type /= EF_TYPE_NONE) then
+      if (self%external_fields%ef_type /= EF_TYPE_NONE .or. self%coil%external_coils_number > 0_I4P) then
          allocate(q_view, mold=self%q)
          q_view = self%q
-         call self%external_fields%add_external_fields(field=self%adam%field, grid=self%adam%grid, &
-                                                       time=self%time%time, dt=0._R8P, q=q_view)
+         if (self%external_fields%ef_type /= EF_TYPE_NONE) &
+            call self%external_fields%add_external_fields(field=self%adam%field, grid=self%adam%grid, &
+                                                          time=self%time%time, dt=0._R8P, q=q_view)
+         call self%add_external_coil_field(q=q_view)
          call self%pic%field_weighting(field=self%adam%field, grid=self%adam%grid, q=q_view, q_pic=self%q_pic, &
                                        pic_fields=self%pic_fields, nv=self%nv)
       else
@@ -1267,6 +1269,8 @@ contains
    endif
 
    call self%initialize_coils
+   call self%build_external_coils ! the split DC coils leave J_vec before the first stamp (at a restart too)
+   if (self%coil%external_coils_number > 0_I4P) call fill_external_ghosts
    if (.not.is_restart) then
       call self%compute_coils_current_time_zero()
 
@@ -1320,6 +1324,21 @@ contains
       endif
       call mpih%print_message('   max div(B) outside absorbing layers at t0='//trim(str(max_div_B)))
    endif
+   contains
+      subroutine fill_external_ghosts
+      !< The ghost cells of the split DC coils field, as a stage fills those of B: exchange and boundary conditions (they
+      !< are linear in the field, so the ghosts of the total field are those of the evolved one plus these). The output
+      !< interpolates the cells to the nodes with them.
+      real(R8P), allocatable :: work(:,:,:,:,:) !< State-shaped work array.
+
+      allocate(work, mold=self%q)
+      work = 0._R8P
+      work(VAR_BX:VAR_BZ,:,:,:,:) = self%coil%b_external
+      call self%adam%field%update_ghost_local(grid=self%adam%grid, maps=self%adam%maps, q=work)
+      call self%adam%field%update_ghost_mpi(grid=self%adam%grid, maps=self%adam%maps, q=work)
+      call self%set_boundary_conditions(q=work)
+      self%coil%b_external = work(VAR_BX:VAR_BZ,:,:,:,:)
+      endsubroutine fill_external_ghosts
    endsubroutine set_initial_conditions
 
    subroutine update_ghost(self, q, step, s)
@@ -2055,11 +2074,12 @@ contains
 
    call compute_e(ivar=VAR_DX, energy=energy_D)
    call compute_e(ivar=VAR_BX, energy=energy_B)
-   if (self%coil%total_coils_number > 0_I4P) then
+   if (self%coil%maxwell_coils_number > 0_I4P) then
       call compute_coil_power(ivar=self%physics%var_Jx, coil_power=coil_power)
    else
       coil_power = 0.0_R8P
    endif
+   coil_power = coil_power + self%external_coil_power() ! the split DC coils, outside Maxwell
    call compute_Poynting_flux(Poynting_flux=Poynting_flux)
    if (is_adim_model(self%physics%physical_model)) then
       energy_D = energy_D*EPS0
@@ -2103,6 +2123,20 @@ contains
       energy = 0.0_R8P
       associate(ni=>self%ni,nj=>self%nj,nk=>self%nk,ngc=>self%ngc,blocks_number=>self%blocks_number, &
                 dx=>self%adam%field%dxyz(1,:), dy=>self%adam%field%dxyz(2,:), dz=>self%adam%field%dxyz(3,:))
+      if (ivar==VAR_BX .and. self%coil%external_coils_number > 0_I4P) then
+         ! the total field: the split DC coils field plus the evolved one
+         do b=1, blocks_number
+         do k=1, nk
+         do j=1, nj
+         do i=1, ni
+            energy = energy + 0.5_R8P * sum((self%q(VAR_BX:VAR_BZ,i,j,k,b) + self%coil%b_external(:,i,j,k,b))**2) / &
+                              const*(dx(b)*dy(b)*dz(b))
+         enddo
+         enddo
+         enddo
+         enddo
+         return
+      endif
       do b=1, blocks_number
       do k=1, nk
       do j=1, nj
@@ -2560,6 +2594,9 @@ contains
       self%magnetic_field_at_center_domain%magnetic_field = magnetic_field
       self%magnetic_field_at_center_domain%distance = sqrt(best_r2_global(1))
    endif
+   ! the split DC coils field, sampled the same way at initialization
+   self%magnetic_field_at_center_domain%magnetic_field = self%magnetic_field_at_center_domain%magnetic_field + &
+                                                         self%coil%b_external_center
    endsubroutine compute_magnetic_field_at_center_domain
 
    subroutine compute_max_divergence_outside_absorbing_layers(self, hs, max_div_D, max_div_B, max_div_J)
@@ -4445,12 +4482,14 @@ contains
       call self%set_boundary_conditions(q=q_stage, s=s)
       call self%pic%particle_cartesian_grid_index(field=self%adam%field, grid=self%adam%grid, &
                                                    q_pic=up)
-      if (self%external_fields%ef_type /= EF_TYPE_NONE) then
+      if (self%external_fields%ef_type /= EF_TYPE_NONE .or. self%coil%external_coils_number > 0_I4P) then
          if (.not.allocated(q_gather)) allocate(q_gather, mold=q_stage)
          q_gather = q_stage
-         call self%external_fields%add_external_fields(field=self%adam%field, grid=self%adam%grid, &
-                                                       time=self%time%time, dt=self%time%dt, &
-                                                       gamm=self%ts%stage_time(s), q=q_gather)
+         if (self%external_fields%ef_type /= EF_TYPE_NONE) &
+            call self%external_fields%add_external_fields(field=self%adam%field, grid=self%adam%grid, &
+                                                          time=self%time%time, dt=self%time%dt, &
+                                                          gamm=self%ts%stage_time(s), q=q_gather)
+         call self%add_external_coil_field(q=q_gather) ! the split DC coils (the coherent gather reads the interior)
          call self%pic%field_weighting(field=self%adam%field, grid=self%adam%grid, q=q_gather, &
                                        q_pic=up, pic_fields=self%pic_fields, nv=self%nv)
       else

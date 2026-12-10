@@ -414,6 +414,7 @@ contains
    type(prism_pic_object)                 :: pic             !< PIC read from the input.
    type(prism_external_fields_object)     :: external_fields !< External fields read from the input.
    type(amr_object)                       :: amr             !< AMR markers read from the input.
+   type(prism_coil_object)                :: coil            !< Coils counted from the input.
    type(prism_bc_object)                  :: bc              !< Field BCs read from the input (particle closure).
    type(conserving_layout)                :: layout          !< Conserving current arrays.
    integer(I4P)                           :: nrk             !< Runge-Kutta stages.
@@ -432,6 +433,9 @@ contains
    call amr%load_from_file(file_parameters=file_parameters)
    extra_fields = -2_I4P*physics%nv
    if (has_tv_marker(amr)) extra_fields = extra_fields + 1_I4P
+   ! the device holds the J_vec of the coils in Maxwell only: not the 3 fields of each split DC coil
+   call coil%load_coils_number(file_parameters=file_parameters)
+   extra_fields = extra_fields - 3_I4P*coil%external_coils_number
    if (.not.is_pic_model(physics%physical_model)) then
       call mpih%print_message('prism_fnl_object estimate_backend_memory: '//trim(str(extra_fields))// &
                                   ' block fields with respect to compute_fields_number')
@@ -565,7 +569,7 @@ contains
    self%db5(2,:) = [nb,ni+ngc,nj+ngc,nk+ngc,nv] ! upper device bounds, rank 5D
    self%hb5(1,:) = [1 ,1-ngc ,1-ngc ,1-ngc ,1 ] ! lower host   bounds, rank 5D
    self%hb5(2,:) = [nv,ni+ngc,nj+ngc,nk+ngc,nb] ! upper host   bounds, rank 5D
-   nc = self%coil%total_coils_number
+   nc = self%coil%maxwell_coils_number ! the device holds the coils in Maxwell only (not the split DC ones)
    if (nc > 0_I4P) then
       nv_coil = int(size(self%coil%j_vec, dim=1), I4P)
       call allocate_variable(var=self%buf_6D_R8P,       &
@@ -1183,14 +1187,15 @@ contains
              A=>self%coil%coil_amplitude, f=>self%coil%f, phase=>self%coil%phase,                                       &
              var_Jx=>self%physics%var_Jx, var_Jy=>self%physics%var_Jy, var_Jz=>self%physics%var_Jz)
    time_s = time ; if (present(gamm)) time_s = time + dt*gamm
-   if (self%coil%total_coils_number >= 1_I4P) then
+   ! the split DC coils are outside Maxwell (a static field): only the coils in Maxwell are on the device
+   if (self%coil%maxwell_coils_number >= 1_I4P) then
       ! Azzero termini sorgenti (NB: col PIC potresti voler accumulare in un buffer)
       call nullify_j_vec_vars_kernel(ni            = ni           ,&
                                      nj            = nj           ,&
                                      nk            = nk           ,&
                                      ngc           = ngc          ,&
                                      blocks_number = blocks_number,&
-                                     coils_number  = self%coil%total_coils_number,&
+                                     coils_number  = self%coil%maxwell_coils_number,&
                                      var_jx        = var_jx       ,&
                                      var_jy        = var_jy       ,&
                                      var_jz        = var_jz       ,&
@@ -1207,6 +1212,7 @@ contains
 
       do n=1, self%coil%total_coils_number
          coil_id = n
+         if (self%coil%maxwell_slot(coil_id) == 0_I4P) cycle ! a split DC coil
 
          phi_rad = phase(coil_id) * PI / 180._R8P
          omega   = 2._R8P * PI * f(coil_id)
@@ -1227,7 +1233,7 @@ contains
                                  ngc             = ngc                    ,&
                                  blocks_number   = blocks_number          ,&
                                  current_density = current_density        ,&
-                                 n               = n                      ,&
+                                 n               = self%coil%maxwell_slot(coil_id),&
                                  var_jx          = var_jx                 ,&
                                  var_jy          = var_jy                 ,&
                                  var_jz          = var_jz                 ,&
@@ -2173,6 +2179,9 @@ contains
    endif
 
    call self%initialize_coils
+   call self%build_external_coils ! the split DC coils leave J_vec before the first stamp (at a restart too)
+   if (self%coil%external_coils_number > 0_I4P) call fill_external_ghosts
+   call self%coil_fnl%push_external(coil=self%coil)
    t0_solved = .false.
    if (.not.is_restart) then
       call self%compute_coils_current_time_zero()
@@ -2229,6 +2238,27 @@ contains
          endif
       endif
    endif
+   contains
+      subroutine fill_external_ghosts
+      !< The ghost cells of the split DC coils field, as a stage fills those of B: exchange and boundary conditions on the
+      !< device (they are linear in the field, so the ghosts of the total field are those of the evolved one plus these),
+      !< in dq_gpu, free at initialization. The output interpolates the cells to the nodes with them.
+      real(R8P), allocatable :: work(:,:,:,:,:) !< State-shaped work array (host).
+
+      allocate(work, mold=self%q)
+      work = 0._R8P
+      work(VAR_BX:VAR_BZ,:,:,:,:) = self%coil%b_external
+      call dev_memcpy_to_device(bb=self%db5,ij=[1,5],tb=self%hb5,dst=self%dq_gpu,src=work,buf=self%buf_5D_R8P)
+      call self%field_fnl%update_ghost_local_gpu(q_gpu=self%dq_gpu)
+      call self%field_fnl%update_ghost_mpi_gpu(comm_map_send_ptr_ghost=self%adam%maps%comm_map_send_ptr_ghost, &
+                                               comm_map_recv_ptr_ghost=self%adam%maps%comm_map_recv_ptr_ghost, &
+                                               q_gpu=self%dq_gpu)
+      call self%set_boundary_conditions(q_gpu=self%dq_gpu)
+      call dev_memcpy_from_device(bb=self%db5,ij=[1,5],tb=self%hb5,dst=work,src=self%dq_gpu,buf=self%buf_5D_R8P)
+      self%coil%b_external = work(VAR_BX:VAR_BZ,:,:,:,:)
+      work = 0._R8P ! dq_gpu back to zero
+      call dev_memcpy_to_device(bb=self%db5,ij=[1,5],tb=self%hb5,dst=self%dq_gpu,src=work,buf=self%buf_5D_R8P)
+      endsubroutine fill_external_ghosts
    endsubroutine set_initial_conditions
 
    subroutine update_ghost(self, q_gpu, step, s)
@@ -5356,7 +5386,17 @@ contains
    real(R8P),               intent(in)    :: q_gpu(1:,1-self%ngc:,1-self%ngc:,1-self%ngc:,1:) !< Fields on device.
    real(R8P),               intent(in)    :: q_pic_gpu(1:,1:)                                 !< Particles on device.
 
-   if (self%pic%matched_gather() .and. self%conserving_fnl%blocks) then
+   ! the split DC coils: their static field is added to B where the coherent gathers copy the fields (build_external_coils
+   ! refuses them with any other gather)
+   if (self%pic%matched_gather() .and. self%conserving_fnl%blocks .and. self%coil%external_coils_number > 0_I4P) then
+      call self%conserving_fnl%coherent_field_weighting_blocks(field_fnl=self%field_fnl, maps=self%adam%maps,      &
+                                                               tree=self%adam%tree,&
+                                                               pic_fnl=self%pic_fnl, field=self%adam%field,        &
+                                                               grid=self%adam%grid,                                &
+                                                               pic_fields_gpu=self%pic_fnl%pic_fields_gpu, q=q_gpu, &
+                                                               q_pic_gpu=q_pic_gpu, nv=self%nv,                    &
+                                                               b_ext=self%coil_fnl%b_external_gpu)
+   elseif (self%pic%matched_gather() .and. self%conserving_fnl%blocks) then
       ! issue #112, M3 F3d: P^T on the blocks of this rank
       call self%conserving_fnl%coherent_field_weighting_blocks(field_fnl=self%field_fnl, maps=self%adam%maps,      &
                                                                tree=self%adam%tree,&
@@ -5364,6 +5404,11 @@ contains
                                                                grid=self%adam%grid,                                &
                                                                pic_fields_gpu=self%pic_fnl%pic_fields_gpu, q=q_gpu, &
                                                                q_pic_gpu=q_pic_gpu, nv=self%nv)
+   elseif (self%pic%matched_gather() .and. self%coil%external_coils_number > 0_I4P) then
+      call self%conserving_fnl%coherent_field_weighting(pic_fnl=self%pic_fnl, field_fnl=self%field_fnl, &
+                                                        field=self%adam%field, grid=self%adam%grid, &
+                                                        pic_fields_gpu=self%pic_fnl%pic_fields_gpu, q=q_gpu, &
+                                                        q_pic_gpu=q_pic_gpu, nv=self%nv, b_ext=self%coil_fnl%b_external_gpu)
    elseif (self%pic%matched_gather()) then
       call self%conserving_fnl%coherent_field_weighting(pic_fnl=self%pic_fnl, field_fnl=self%field_fnl, &
                                                         field=self%adam%field, grid=self%adam%grid, &
@@ -7220,15 +7265,23 @@ contains
 
    call compute_e_dev_kernel(ni=self%ni,nj=self%nj,nk=self%nk,ngc=self%ngc,blocks_number=self%blocks_number,&
                              ivar=VAR_DX,dxyz_gpu=self%field_fnl%dxyz_gpu,q_gpu=self%q_gpu,energy=energy_D)
-   call compute_e_dev_kernel(ni=self%ni,nj=self%nj,nk=self%nk,ngc=self%ngc,blocks_number=self%blocks_number,&
-                             ivar=VAR_BX,dxyz_gpu=self%field_fnl%dxyz_gpu,q_gpu=self%q_gpu,energy=energy_B)
-   if (self%coil%total_coils_number > 0_I4P) then
+   if (self%coil%external_coils_number > 0_I4P) then
+      ! the total field: the split DC coils field plus the evolved one
+      call compute_e_total_b_dev_kernel(ni=self%ni,nj=self%nj,nk=self%nk,ngc=self%ngc,blocks_number=self%blocks_number,&
+                                        dxyz_gpu=self%field_fnl%dxyz_gpu,q_gpu=self%q_gpu,                         &
+                                        b_ext_gpu=self%coil_fnl%b_external_gpu,energy=energy_B)
+   else
+      call compute_e_dev_kernel(ni=self%ni,nj=self%nj,nk=self%nk,ngc=self%ngc,blocks_number=self%blocks_number,&
+                                ivar=VAR_BX,dxyz_gpu=self%field_fnl%dxyz_gpu,q_gpu=self%q_gpu,energy=energy_B)
+   endif
+   if (self%coil%maxwell_coils_number > 0_I4P) then
       call compute_coil_power_dev_kernel(ni=self%ni,nj=self%nj,nk=self%nk,ngc=self%ngc,blocks_number=self%blocks_number,&
                                          ivar=self%physics%var_Jx,            &
                                          dxyz_gpu=self%field_fnl%dxyz_gpu,q_gpu=self%q_gpu,coil_power=coil_power)
    else
       coil_power = 0._R8P
    endif
+   if (self%coil_fnl%external_number > 0_I4P) coil_power = coil_power + external_power()
    call compute_poynting_flux_dev_kernel(ni=self%ni,nj=self%nj,nk=self%nk,ngc=self%ngc,blocks_number=self%blocks_number,&
                                          s=self%fdv_half_stencils(1),                                                   &
                                          dxyz_gpu=self%field_fnl%dxyz_gpu,q_gpu=self%q_gpu,poynting_flux=poynting_flux)
@@ -7291,6 +7344,54 @@ contains
       enddo
       enddo
       endsubroutine compute_e_dev_kernel
+
+      subroutine compute_e_total_b_dev_kernel(ni,nj,nk,ngc,blocks_number,dxyz_gpu,q_gpu,b_ext_gpu,energy)
+      !< Energy of the total magnetic field, the evolved one plus the split DC coils field, device kernel.
+      integer(I4P), intent(in)  :: ni,nj,nk,ngc,blocks_number            !< Grids dimensions.
+      real(R8P),    intent(in)  :: dxyz_gpu(1:,1:)                       !< Delta cells GPU [nb,3].
+      real(R8P),    intent(in)  :: q_gpu(1:,1-ngc:,1-ngc:,1-ngc:,1:)     !< Conservative variables.
+      real(R8P),    intent(in)  :: b_ext_gpu(1:,1-ngc:,1-ngc:,1-ngc:,1:) !< Split DC coils field [nb,i,j,k,3].
+      real(R8P),    intent(out) :: energy                                !< Energy.
+      integer(I4P)              :: i,j,k,b                               !< Counter.
+
+      energy = 0.0_R8P
+      !$acc parallel loop independent gang vector collapse(4) &
+      !$acc& DEVICEVAR(q_gpu,b_ext_gpu,dxyz_gpu) firstprivate(ni,nj,nk,blocks_number) reduction(+: energy)
+      !$omp OMPLOOP collapse(4) &
+      !$omp& DEVICEPTR(q_gpu,b_ext_gpu,dxyz_gpu) firstprivate(ni,nj,nk,blocks_number) reduction(+: energy)
+      do k=1, nk
+      do j=1, nj
+      do i=1, ni
+      do b=1, blocks_number
+         energy = energy + 0.5_R8P * ((q_gpu(b,i,j,k,VAR_BX)+b_ext_gpu(b,i,j,k,1))**2 + &
+                                      (q_gpu(b,i,j,k,VAR_BY)+b_ext_gpu(b,i,j,k,2))**2 + &
+                                      (q_gpu(b,i,j,k,VAR_BZ)+b_ext_gpu(b,i,j,k,3))**2)/MU0* &
+                           (dxyz_gpu(b,1)*dxyz_gpu(b,2)*dxyz_gpu(b,3))
+      enddo
+      enddo
+      enddo
+      enddo
+      endsubroutine compute_e_total_b_dev_kernel
+
+      function external_power() result(power)
+      !< Power of the split DC coils on the field, -sum E . J_external dV on their cells (this rank), device kernel.
+      real(R8P)             :: power                         !< Power.
+      integer(I4P)          :: c, b, i, j, k, n              !< Counters.
+      integer(I4P), pointer :: cells(:,:)                    !< Their cells (4,n).
+      real(R8P),    pointer :: jx(:,:), q(:,:,:,:,:), d(:,:) !< Their current (3,n), the state, the cell sizes.
+
+      power = 0._R8P
+      n = self%coil_fnl%external_number
+      cells => self%coil_fnl%external_support_gpu ; jx => self%coil_fnl%external_j_gpu
+      q => self%q_gpu ; d => self%field_fnl%dxyz_gpu
+      !$acc parallel loop independent gang vector DEVICEVAR(cells,jx,q,d) private(b,i,j,k) reduction(+: power)
+      !$omp OMPLOOP DEVICEPTR(cells,jx,q,d) private(b,i,j,k) reduction(+: power)
+      do c=1, n
+         b = cells(1,c) ; i = cells(2,c) ; j = cells(3,c) ; k = cells(4,c)
+         power = power - (q(b,i,j,k,VAR_DX  )*jx(1,c) + q(b,i,j,k,VAR_DX+1)*jx(2,c) + q(b,i,j,k,VAR_DX+2)*jx(3,c))/EPS0* &
+                         (d(b,1)*d(b,2)*d(b,3))
+      enddo
+      endfunction external_power
 
       subroutine compute_coil_power_dev_kernel(ni,nj,nk,ngc,blocks_number,ivar,dxyz_gpu,q_gpu,coil_power)
       !< Compute coil power of vector field starting from ivar, device kernel.
@@ -7864,6 +7965,9 @@ contains
       self%magnetic_field_at_center_domain%magnetic_field = magnetic_field
       self%magnetic_field_at_center_domain%distance = sqrt(best_r2_global(1))
    endif
+   ! the split DC coils field, sampled the same way at initialization
+   self%magnetic_field_at_center_domain%magnetic_field = self%magnetic_field_at_center_domain%magnetic_field + &
+                                                         self%coil%b_external_center
    contains
       subroutine compute_magnetic_field_at_center_domain_interp_dev_kernel(ni, nj, nk, ngc, blocks_number, center_x, center_y, &
                                                                            center_z, x_cell_gpu, y_cell_gpu, z_cell_gpu,       &

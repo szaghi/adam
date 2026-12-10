@@ -166,6 +166,9 @@ type, extends(realm_object) :: prism_common_object
       procedure, pass(self) :: save_xh5f               !< Save simulation data in XH5F format.
       ! coils initialization methods
       procedure, pass(self) :: initialize_coils       !< Initialize coils.
+      procedure, pass(self) :: build_external_coils   !< Static field of the split DC coils (outside Maxwell).
+      procedure, pass(self) :: external_coil_power    !< Power of the split DC coils on the field, this rank.
+      procedure, pass(self) :: add_external_coil_field !< Add the split DC coils field to a copy of q.
       procedure, pass(self) :: compute_coils_current_time_zero !< Host-side coil current initialization at t=0.
       procedure, pass(self) :: impose_pic_fields_time_zero !< Host-side elliptic initialization for PIC/current-driven fields.
       procedure, pass(self) :: has_current_density    !< True if the current density is non-zero on any rank.
@@ -427,7 +430,8 @@ contains
    !< Both backends allocate the same nb-sized arrays, on the host (CPU) or on the device (FNL), so one count serves
    !< both: `q`, `dq`, `curl`, `divergence` (4 nv), the time integrator's registers (SELAH's, `stepper_stored_fields` nv:
    !< the stage states and residuals, the residual register included, #132), the coils
-   !< current density (3 per coil), the two PIC charge-continuity accumulators (only with a charge-conservation history), and
+   !< current density (3 per coil; plus 3 for the field of the split DC coils), the two PIC charge-continuity
+   !< accumulators (only with a charge-conservation history), and
    !< the flux arrays of the scheme in use:
    !< the cell fluxes `flxyz_c` (9 nv) for FV and WENO, the face fluxes (3 nv, counted as full block fields) for FV only,
    !< none for centered FD (issue #112). Backend-only arrays are added by the backend estimate of `initialize`; face-local PML
@@ -453,6 +457,8 @@ contains
    case default                       ; flux_fields = 0_I4P
    endselect
    fields_number = self%physics%nv * (4_I4P + flux_fields + stages_number) + 3_I4P * self%coil%total_coils_number
+   ! the static field of the split DC coils (b_external; the device holds it in place of their J_vec, see the FNL estimate)
+   if (self%coil%external_coils_number > 0_I4P) fields_number = fields_number + 3_I4P
    if (is_pic_model(self%physics%physical_model)) then
       ! the two charge-continuity accumulators exist only with [PIC].(charge_conservation_save) > 0 (issue #111)
       call ini_get(file_parameters, 'PIC', 'charge_conservation_save', save_cc, default=0_I4P)
@@ -889,11 +895,13 @@ contains
    real(R8P), allocatable :: q_view(:,:,:,:,:)
 
    if (.not. is_pic_model(self%physics%physical_model)) return
-   if (self%external_fields%ef_type /= EF_TYPE_NONE) then
+   if (self%external_fields%ef_type /= EF_TYPE_NONE .or. self%coil%external_coils_number > 0_I4P) then
       allocate(q_view, mold=self%q)
       q_view = self%q
-      call self%external_fields%add_external_fields(field=self%adam%field, grid=self%adam%grid, &
-                                                    time=0._R8P, dt=0._R8P, q=q_view)
+      if (self%external_fields%ef_type /= EF_TYPE_NONE) &
+         call self%external_fields%add_external_fields(field=self%adam%field, grid=self%adam%grid, &
+                                                       time=0._R8P, dt=0._R8P, q=q_view)
+      call self%add_external_coil_field(q=q_view)
       call self%pic%field_weighting(field=self%adam%field, grid=self%adam%grid, q=q_view, q_pic=self%q_pic, &
                                     pic_fields=self%pic_fields, nv=self%nv)
    else
@@ -1639,11 +1647,14 @@ contains
            ijk(2,3)-ijk(1,3)+1]
    endassociate
    ! Restart data retain the evolved state. Regular HDF5 output shows the total field.
-   if (.not.present(output_basename) .and. self%external_fields%ef_type /= EF_TYPE_NONE) then
+   if (.not.present(output_basename) .and. (self%external_fields%ef_type /= EF_TYPE_NONE .or. &
+                                            self%coil%external_coils_number > 0_I4P)) then
       allocate(q_output, mold=self%q)
       q_output = self%q
-      call self%external_fields%add_external_fields(field=self%adam%field, grid=self%adam%grid, &
-                                                    time=self%time%time, dt=0._R8P, q=q_output)
+      if (self%external_fields%ef_type /= EF_TYPE_NONE) &
+         call self%external_fields%add_external_fields(field=self%adam%field, grid=self%adam%grid, &
+                                                       time=self%time%time, dt=0._R8P, q=q_output)
+      call self%add_external_coil_field(q=q_output) ! the split DC coils field
    endif
    call self%open_file_xh5f(basename=trim(output_basename_), xh5f=xh5f)
    do b=1, self%adam%field%blocks_number
@@ -1703,10 +1714,12 @@ contains
 
    if (.not.self%slices%is_to_save(it=self%time%it, it_max=self%time%it_max, time=self%time%time, &
                                    time_max=self%time%time_max)) return
-   if (self%external_fields%ef_type /= EF_TYPE_NONE) then
+   if (self%external_fields%ef_type /= EF_TYPE_NONE .or. self%coil%external_coils_number > 0_I4P) then
       allocate(q_output, source=self%q)
-      call self%external_fields%add_external_fields(field=self%adam%field, grid=self%adam%grid, &
-                                                    time=self%time%time, dt=0._R8P, q=q_output)
+      if (self%external_fields%ef_type /= EF_TYPE_NONE) &
+         call self%external_fields%add_external_fields(field=self%adam%field, grid=self%adam%grid, &
+                                                       time=self%time%time, dt=0._R8P, q=q_output)
+      call self%add_external_coil_field(q=q_output)
       call save_set(q=q_output, q_name=self%q_name, basename=self%io%output_basename)
    else
       call save_set(q=self%q, q_name=self%q_name, basename=self%io%output_basename)
@@ -1794,6 +1807,164 @@ contains
    call self%coil%invalidate_support
    endsubroutine initialize_coils
 
+   subroutine build_external_coils(self)
+   !< Take the split DC coils out of Maxwell's equations: their current (J_vec times the DC current) is gathered into
+   !< coil%j_external and removed from J_vec (so the stamps, the coil support and the device copy see only the coils in
+   !< Maxwell), and their static magnetic field is solved once, B = curl A with D(G) A = -mu J, the t0 magnetic solve
+   !< of PRISM with its face kinds (the free-space potential in the ghosts of an open face). The evolved state holds the
+   !< perturbation: the field of the split coils is added where the total field is read (the particle gather, the
+   !< output, the diagnostics). Called after initialize_coils, at a restart too (the field is not stored). Needs a
+   !< static uniform grid and, under PIC, the coherent matched gather (the only one that reads it). Every rank calls it.
+   class(prism_common_object), intent(inout) :: self      !< The equation.
+   real(R8P)                                 :: current   !< DC current of a coil (amplitude times cos(phase)).
+   real(R8P)                                 :: b_max     !< max|b_external|.
+   integer(I4P)                              :: i, j, k, b, n, c !< Counters.
+
+   if (self%coil%external_coils_number == 0_I4P) return
+   if (self%amr%markers_number > 0_I4P) &
+      call mpih%error_stop(msg=': [coils_input].(split) = .true. puts the DC coils outside Maxwell as a static field '// &
+                               'solved on a static uniform grid: with AMR markers set [coils_input].(split) = .false.')
+   if (is_pic_model(self%physics%physical_model)) then
+      if (.not.(self%pic%matched_gather() .and. &
+                trim(self%pic%current_weighting_model) == CONSERVING_CURRENT_WEIGHTING_MODEL)) &
+         call mpih%error_stop(msg=': [coils_input].(split) = .true. adds the DC coils field in the coherent matched '// &
+                                  'gather (conserving current with totorica or esirkepov_Q<N>): with the gather '//     &
+                                  trim(self%pic%field_weighting_model)//' set [coils_input].(split) = .false.')
+   endif
+   associate(ni=>self%ni, nj=>self%nj, nk=>self%nk, ngc=>self%ngc, nb=>self%nb, blocks_number=>self%blocks_number)
+   if (allocated(self%coil%j_external)) deallocate(self%coil%j_external)
+   if (allocated(self%coil%b_external)) deallocate(self%coil%b_external)
+   allocate(self%coil%j_external(1:3,1-ngc:ni+ngc,1-ngc:nj+ngc,1-ngc:nk+ngc,1:nb)) ; self%coil%j_external = 0._R8P
+   allocate(self%coil%b_external(1:3,1-ngc:ni+ngc,1-ngc:nj+ngc,1-ngc:nk+ngc,1:nb)) ; self%coil%b_external = 0._R8P
+   do n=1, self%coil%total_coils_number
+      if (.not.self%coil%external(n)) cycle
+      ! the DC current of the stamp: coil_amplitude * cos(phase)
+      current = self%coil%coil_amplitude(n) * cos(self%coil%phase(n) * PI / 180._R8P)
+      self%coil%j_external = self%coil%j_external + current * self%coil%J_vec(:,:,:,:,:,n)
+      self%coil%J_vec(:,:,:,:,:,n) = 0._R8P
+      self%coil%coil_amplitude(n) = 0._R8P
+   enddo
+   call self%coil%invalidate_support
+
+   ! the interior cells of the external current, for its power
+   c = 0_I4P
+   do b=1, blocks_number
+      do k=1, nk
+         do j=1, nj
+            do i=1, ni
+               if (any(self%coil%j_external(:,i,j,k,b) /= 0._R8P)) c = c + 1_I4P
+            enddo
+         enddo
+      enddo
+   enddo
+   if (allocated(self%coil%external_support)) deallocate(self%coil%external_support)
+   if (allocated(self%coil%external_j)) deallocate(self%coil%external_j)
+   allocate(self%coil%external_support(4,c), self%coil%external_j(3,c))
+   c = 0_I4P
+   do b=1, blocks_number
+      do k=1, nk
+         do j=1, nj
+            do i=1, ni
+               if (any(self%coil%j_external(:,i,j,k,b) /= 0._R8P)) then
+                  c = c + 1_I4P
+                  self%coil%external_support(:,c) = [b, i, j, k]
+                  self%coil%external_j(:,c) = self%coil%j_external(:,i,j,k,b)
+               endif
+            enddo
+         enddo
+      enddo
+   enddo
+
+   call self%impose_pic_fields_time_zero(ivar=VAR_BX, source=self%coil%j_external, field_out=self%coil%b_external)
+   deallocate(self%coil%j_external) ! its support and values are kept for the power
+   b_max = global_max(maxval(abs(self%coil%b_external)))
+   self%coil%b_external_center = external_center_field()
+   call mpih%print_message('split DC coils: '//trim(str(self%coil%external_coils_number, .true.))//               &
+                           ' coils outside Maxwell, max|B| '//trim(str(b_max))//', B at the domain centre '//         &
+                           trim(str(self%coil%b_external_center(1)))//' '//trim(str(self%coil%b_external_center(2)))// &
+                           ' '//trim(str(self%coil%b_external_center(3))))
+   endassociate
+   contains
+      function external_center_field() result(bc)
+      !< b_external at the domain centre, sampled as the centre-field history samples B (both backends): the weighted
+      !< (trilinear hat) average of the cells around the centre, else the nearest cell. Every rank calls it.
+      real(R8P)    :: bc(3)                  !< The field.
+      real(R8P)    :: center(3), w(4), r2(2) !< Centre, weighted sums, nearest distance and its rank.
+      real(R8P)    :: r2_global(2)           !< Nearest distance over the ranks.
+      real(R8P)    :: x, y, z, d2, weight    !< Cell centre, distance, weight.
+      integer(I4P) :: owner                  !< Rank of the nearest cell.
+
+      center = 0.5_R8P * (self%adam%grid%domain_emin + self%adam%grid%domain_emax)
+      w = 0._R8P ; r2 = [huge(1._R8P), real(mpih%myrank, R8P)] ; bc = 0._R8P
+      do b=1, self%blocks_number
+         do k=1, self%nk
+            z = self%adam%field%z_cell(k,b)
+            do j=1, self%nj
+               y = self%adam%field%y_cell(j,b)
+               do i=1, self%ni
+                  x = self%adam%field%x_cell(i,b)
+                  d2 = (x - center(1))**2 + (y - center(2))**2 + (z - center(3))**2
+                  if (d2 < r2(1)) then
+                     r2(1) = d2
+                     bc = self%coil%b_external(:,i,j,k,b)
+                  endif
+                  weight = max(0._R8P, 1._R8P - abs(x - center(1)) / self%adam%field%dxyz(1,b)) * &
+                           max(0._R8P, 1._R8P - abs(y - center(2)) / self%adam%field%dxyz(2,b)) * &
+                           max(0._R8P, 1._R8P - abs(z - center(3)) / self%adam%field%dxyz(3,b))
+                  if (weight > 0._R8P) w = w + weight * [self%coil%b_external(:,i,j,k,b), 1._R8P]
+               enddo
+            enddo
+         enddo
+      enddo
+      call MPI_ALLREDUCE(MPI_IN_PLACE, w, 4, MPI_REAL8, MPI_SUM, MPI_COMM_WORLD, mpih%error)
+      if (w(4) > 100._R8P * epsilon(1._R8P)) then
+         bc = w(1:3) / w(4)
+      else
+         call MPI_ALLREDUCE(r2, r2_global, 1, MPI_2DOUBLE_PRECISION, MPI_MINLOC, MPI_COMM_WORLD, mpih%error)
+         owner = nint(r2_global(2), I4P)
+         call MPI_BCAST(bc, 3, MPI_REAL8, owner, MPI_COMM_WORLD, mpih%error)
+      endif
+      endfunction external_center_field
+   endsubroutine build_external_coils
+
+   function external_coil_power(self) result(power)
+   !< Power of the split DC coils on the field, -sum E . J_external dV over the interior cells of this rank (the
+   !< convention of the coil power of the history: the field energy changes by it). Host state, CPU backend.
+   class(prism_common_object), intent(in) :: self  !< The equation.
+   real(R8P)                              :: power !< Power, this rank (adim units under an adim model).
+   integer(I4P)                           :: c, b, i, j, k !< Counters.
+
+   power = 0._R8P
+   if (self%coil%external_coils_number == 0_I4P) return
+   do c=1, size(self%coil%external_support, dim=2)
+      b = self%coil%external_support(1,c) ; i = self%coil%external_support(2,c)
+      j = self%coil%external_support(3,c) ; k = self%coil%external_support(4,c)
+      power = power - (self%q(VAR_DX  ,i,j,k,b)*self%coil%external_j(1,c) + &
+                       self%q(VAR_DX+1,i,j,k,b)*self%coil%external_j(2,c) + &
+                       self%q(VAR_DX+2,i,j,k,b)*self%coil%external_j(3,c))/EPS0* &
+                      (self%adam%field%dxyz(1,b)*self%adam%field%dxyz(2,b)*self%adam%field%dxyz(3,b))
+   enddo
+   endfunction external_coil_power
+
+   subroutine add_external_coil_field(self, q)
+   !< Add the static field of the split DC coils to the B rows of a copy of the state, ghost cells included (the total
+   !< field of the output and of the host gather; the backends fill the ghosts of b_external at initialization).
+   class(prism_common_object), intent(in)    :: self !< The equation.
+   real(R8P),                  intent(inout) :: q(1:,1-self%ngc:,1-self%ngc:,1-self%ngc:,1:) !< Copy of the state.
+   integer(I4P)                              :: b, i, j, k !< Counters.
+
+   if (self%coil%external_coils_number == 0_I4P) return
+   do b=1, self%blocks_number
+      do k=1-self%ngc, self%nk+self%ngc
+         do j=1-self%ngc, self%nj+self%ngc
+            do i=1-self%ngc, self%ni+self%ngc
+               q(VAR_BX:VAR_BZ,i,j,k,b) = q(VAR_BX:VAR_BZ,i,j,k,b) + self%coil%b_external(:,i,j,k,b)
+            enddo
+         enddo
+      enddo
+   enddo
+   endsubroutine add_external_coil_field
+
    subroutine compute_coils_current_time_zero(self)
    !< Compute coils current sources on the host at time t=0.
    class(prism_common_object), intent(inout) :: self            !< The equation.
@@ -1876,7 +2047,7 @@ contains
    has = global_max(maxval(abs(self%q(self%physics%var_Jx:self%physics%var_Jz,:,:,:,:)))) > 0._R8P
    endfunction has_current_density
 
-   subroutine impose_pic_fields_time_zero(self, ivar)
+   subroutine impose_pic_fields_time_zero(self, ivar, source, field_out)
    !< Compute initial condition for the fields in presence of plasma or current sources.
    !<
    !< The electric field (PIC): D(G) phi = -rho/eps, then D <- D - eps G phi. The magnetic field: D(G) A_d = -mu J_d per
@@ -1892,6 +2063,12 @@ contains
    !< which tied ngc to 2 hs (issue #112, the ghost cells of FD6) for values every stage overwrites.
    class(prism_common_object), intent(inout) :: self            !< The equation.
    integer(I4P),               intent(in)    :: ivar            !< Variable (start) index in q.
+   real(R8P), intent(in),    optional        :: source(1:,1-self%ngc:,1-self%ngc:,1-self%ngc:,1:)
+                                                                !< Current of the magnetic solve in place of q's J rows
+                                                                !< (the split DC coils); with field_out only, ivar = VAR_BX.
+   real(R8P), intent(inout), optional        :: field_out(1:,1-self%ngc:,1-self%ngc:,1-self%ngc:,1:)
+                                                                !< Its magnetic field, interior cells (overwritten); q is
+                                                                !< not touched.
    real(R8P), allocatable                    :: phi(:,:,:,:,:)  !< Potential computed.
    real(R8P), allocatable                    :: f(:,:,:,:,:)    !< Source term.
    integer(I4P)                              :: elliptic_bc_type(6) !< Elliptic BC type for each face.
@@ -1909,7 +2086,35 @@ contains
          eps_scale = 1._R8P
          mu_scale = 1._R8P
       endif
-      if (is_pic_model(self%physics%physical_model)) then
+      if (present(source)) then
+         ! the static field of a given current (the split DC coils), whatever the model: B = curl A, D(G) A = -mu J
+         if (.not.present(field_out) .or. ivar /= VAR_BX) &
+            call mpih%error_stop(msg=': impose_pic_fields_time_zero: a source needs field_out and ivar = VAR_BX')
+         ! a face covered by a PML stands for open space: the static field there is the free-space one (the free-space
+         ! potential of the source in its ghosts), not the field the wall behind the layer would shape
+         if (self%pml%enabled) where (self%pml%layer) elliptic_bc_type = ELL_BC_EXACT_OPEN
+         allocate(phi(1:3,1-ngc:ni+ngc,1-ngc:nj+ngc,1-ngc:nk+ngc,1:nb))
+         allocate(f(1:3,1-ngc:ni+ngc,1-ngc:nj+ngc,1-ngc:nk+ngc,1:nb))
+         phi = 0._R8P
+         f = -mu_scale*source
+         call remove_singular_mean(f=f, mu=mu_scale)
+         call solve_time_zero(nv_solve=3_I4P, f=f, phi=phi, label='split DC coils magnetic field')
+         field_out = 0._R8P
+         if (blocks_number > 0) then
+            call self%compute_curl(hs=hs, ivar=1_I4P, q=phi, curl=buffer(5:7,:,:,:,:))
+            do b=1, blocks_number
+               do k=1, nk
+                  do j=1, nj
+                     do i=1, ni
+                        do v=1, 3
+                           field_out(v,i,j,k,b) = buffer(4+v,i,j,k,b)
+                        enddo
+                     enddo
+                  enddo
+               enddo
+            enddo
+         endif
+      elseif (is_pic_model(self%physics%physical_model)) then
          if (ivar == VAR_DX) then
             allocate(phi(1:1,        &
                          1-ngc:ni+ngc, &

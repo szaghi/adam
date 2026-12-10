@@ -24,6 +24,12 @@ type :: prism_fnl_coil_object
    real(R8P),    pointer :: f_gpu(:)=>null()               !< Current frequency, if AC (Hz)
    real(R8P),    pointer :: phase_gpu(:)=>null()           !< Current initial phase, if AC
    real(R8P),    pointer :: J_vec_gpu(:,:,:,:,:,:)=>null() !< Matrice contenente versori corrente spire (se assente = 0)
+                                                           !< Only the coils in Maxwell, slot coil%maxwell_slot(n).
+   ! the split DC coils (outside Maxwell): their static field and, for their power, their current on its cells
+   real(R8P),    pointer :: b_external_gpu(:,:,:,:,:)=>null() !< coil%b_external, [nb,i,j,k,3], interior cells.
+   integer(I4P), pointer :: external_support_gpu(:,:)=>null() !< coil%external_support, (4,n).
+   real(R8P),    pointer :: external_j_gpu(:,:)=>null()       !< coil%external_j, (3,n).
+   integer(I4P)          :: external_number=0_I4P             !< Cells of external_support.
    ! Plasma current on the coil support, device twin of prism_coil_object%(support, plasma_j): the same cell list (pushed
    ! with J_vec), the plasma current kept per slot and summed by the coil stamp (register_plasma_dev, restore_plasma_dev).
    integer(I4P), pointer :: support_gpu(:,:)=>null()       !< Cells (b,i,j,k) with J_vec /= 0, interior first, (4,n).
@@ -41,6 +47,7 @@ type :: prism_fnl_coil_object
       procedure, pass(self) :: capture_plasma_dev  !< Keep the plasma current of the coil support.
       procedure, pass(self) :: detect_plasma_dev   !< Plasma on the interior coil support.
       procedure, pass(self) :: restore_plasma_dev  !< Write the kept plasma current back (inside the coil stamp).
+      procedure, pass(self) :: push_external       !< Push the split DC coils field and current.
       ! private methods
       procedure, pass(self), private :: free_support !< Free the device support and its plasma slots.
       procedure, pass(self), private :: push_support !< Push the support of the host J_vec and its committed slot.
@@ -68,7 +75,25 @@ contains
       call dev_free(self%j_vec_gpu, mydev)
       nullify(self%j_vec_gpu)
    endif
+   call free_external
    call self%free_support
+   contains
+      subroutine free_external
+      !< Free the split DC coils data.
+      if (associated(self%b_external_gpu)) then
+         call dev_free(self%b_external_gpu, mydev)
+         nullify(self%b_external_gpu)
+      endif
+      if (associated(self%external_support_gpu)) then
+         call dev_free(self%external_support_gpu, mydev)
+         nullify(self%external_support_gpu)
+      endif
+      if (associated(self%external_j_gpu)) then
+         call dev_free(self%external_j_gpu, mydev)
+         nullify(self%external_j_gpu)
+      endif
+      self%external_number = 0_I4P
+      endsubroutine free_external
    endsubroutine destroy
 
    subroutine copy_cpu_gpu(self, coil, grid, blocks_number, buf6D, db6, hb6, verbose)
@@ -86,6 +111,7 @@ contains
    logical                                               :: verbose_     !< Flag to activate verbose mode, local var.
    integer(I4P)                                          :: db6_(2,6)    !< Device data bounds, rank 6.
    integer(I4P)                                          :: hb6_(2,6)    !< Host data bounds, rank 6.
+   integer(I4P)                                          :: n            !< Counter.
 
    verbose_ = .false. ; if (present(verbose)) verbose_ = verbose
    ! Zero-coil case (issue #22 F1): the host coil arrays are unallocated and the device
@@ -96,19 +122,31 @@ contains
    call dev_memcpy_to_device(src=coil%coil_amplitude    ,dst=self%A_gpu    )
    call dev_memcpy_to_device(src=coil%f                 ,dst=self%f_gpu    )
    call dev_memcpy_to_device(src=coil%phase             ,dst=self%phase_gpu)
-   if (present(buf6D)) then
-      if (present(db6) .and. present(hb6)) then
-         call dev_memcpy_to_device(bb=db6,ij=[1,5],tb=hb6,dst=self%j_vec_gpu,src=coil%j_vec,buf=buf6D)
-      else
-         db6_(1,:) = lbound(self%j_vec_gpu ) ; db6_(2,:) = ubound(self%j_vec_gpu )
-         hb6_(1,:) = lbound(coil%j_vec) ; hb6_(2,:) = ubound(coil%j_vec)
-         call dev_memcpy_to_device(bb=db6_,ij=[1,5],tb=hb6_,dst=self%j_vec_gpu,src=coil%j_vec,buf=buf6D)
-      endif
-   else
-      call dev_assign_to_device(src=coil%j_vec,dst=self%j_vec_gpu,ij=[1,5])
+   if (coil%maxwell_coils_number == coil%total_coils_number) then
+      call copy_j_vec(src=coil%j_vec)
+   elseif (coil%maxwell_coils_number > 0_I4P) then
+      ! the device holds the coils in Maxwell only, in slot order: the split DC coils are not stamped
+      call copy_j_vec(src=coil%j_vec(:,:,:,:,:,pack([(n, n=1, coil%total_coils_number)], coil%maxwell_slot(1:) > 0_I4P)))
    endif
    call self%push_support(coil=coil, blocks_number=blocks_number)
    if (verbose_) call mpih%print_message('prism_fnl_coil_object%copy_cpu_gpu finish')
+   contains
+      subroutine copy_j_vec(src)
+      !< Copy the J_vec of the coils in Maxwell to the device.
+      real(R8P), intent(in) :: src(1:,1-grid%ngc:,1-grid%ngc:,1-grid%ngc:,1:,1:) !< Host J_vec, coils in Maxwell.
+
+      if (present(buf6D)) then
+         if (present(db6) .and. present(hb6)) then
+            call dev_memcpy_to_device(bb=db6,ij=[1,5],tb=hb6,dst=self%j_vec_gpu,src=src,buf=buf6D)
+         else
+            db6_(1,:) = lbound(self%j_vec_gpu ) ; db6_(2,:) = ubound(self%j_vec_gpu )
+            hb6_(1,:) = lbound(src) ; hb6_(2,:) = ubound(src)
+            call dev_memcpy_to_device(bb=db6_,ij=[1,5],tb=hb6_,dst=self%j_vec_gpu,src=src,buf=buf6D)
+         endif
+      else
+         call dev_assign_to_device(src=src,dst=self%j_vec_gpu,ij=[1,5])
+      endif
+      endsubroutine copy_j_vec
    endsubroutine copy_cpu_gpu
 
    subroutine copy_gpu_cpu(self, coil, grid, buf6D, db6, hb6, verbose)
@@ -125,6 +163,8 @@ contains
    logical                                               :: verbose_     !< Flag to activate verbose mode, local var.
    integer(I4P)                                          :: db6_(2,6)    !< Device data bounds, rank 6.
    integer(I4P)                                          :: hb6_(2,6)    !< Host data bounds, rank 6.
+   real(R8P), allocatable                                :: jm(:,:,:,:,:,:) !< J_vec of the coils in Maxwell.
+   integer(I4P)                                          :: n            !< Counter.
 
    verbose_ = .false. ; if (present(verbose)) verbose_ = verbose
    ! Zero-coil case (issue #22 F1): see copy_cpu_gpu — nothing to move, and the
@@ -134,16 +174,26 @@ contains
    call dev_memcpy_from_device(src=self%A_gpu    ,dst=coil%coil_amplitude)
    call dev_memcpy_from_device(src=self%f_gpu    ,dst=coil%f             )
    call dev_memcpy_from_device(src=self%phase_gpu,dst=coil%phase         )
-   if (present(buf6D)) then
-      if (present(db6) .and. present(hb6)) then
-         call dev_memcpy_from_device(bb=db6,ij=[1,5],tb=hb6,dst=coil%j_vec,src=self%j_vec_gpu,buf=buf6D)
+   ! the device holds the coils in Maxwell only (a split DC coil is zero in the host J_vec too)
+   if (coil%maxwell_coils_number == coil%total_coils_number) then
+      if (present(buf6D)) then
+         if (present(db6) .and. present(hb6)) then
+            call dev_memcpy_from_device(bb=db6,ij=[1,5],tb=hb6,dst=coil%j_vec,src=self%j_vec_gpu,buf=buf6D)
+         else
+            db6_(1,:) = lbound(self%j_vec_gpu) ; db6_(2,:) = ubound(self%j_vec_gpu )
+            hb6_(1,:) = lbound(coil%j_vec    ) ; hb6_(2,:) = ubound(coil%j_vec     )
+            call dev_memcpy_from_device(bb=db6_,ij=[1,5],tb=hb6_,dst=coil%j_vec,src=self%j_vec_gpu,buf=buf6D)
+         endif
       else
-         db6_(1,:) = lbound(self%j_vec_gpu) ; db6_(2,:) = ubound(self%j_vec_gpu )
-         hb6_(1,:) = lbound(coil%j_vec    ) ; hb6_(2,:) = ubound(coil%j_vec     )
-         call dev_memcpy_from_device(bb=db6_,ij=[1,5],tb=hb6_,dst=coil%j_vec,src=self%j_vec_gpu,buf=buf6D)
+         call dev_assign_from_device(src=self%j_vec_gpu,dst=coil%j_vec,ij=[1,5])
       endif
-   else
-      call dev_assign_from_device(src=self%j_vec_gpu,dst=coil%j_vec,ij=[1,5])
+   elseif (coil%maxwell_coils_number > 0_I4P) then
+      allocate(jm(1:size(coil%j_vec,dim=1),1-grid%ngc:grid%ni+grid%ngc,1-grid%ngc:grid%nj+grid%ngc, &
+                  1-grid%ngc:grid%nk+grid%ngc,1:size(coil%j_vec,dim=5),1:coil%maxwell_coils_number))
+      call dev_assign_from_device(src=self%j_vec_gpu,dst=jm,ij=[1,5])
+      do n=1, coil%total_coils_number
+         if (coil%maxwell_slot(n) > 0_I4P) coil%j_vec(:,:,:,:,:,n) = jm(:,:,:,:,:,coil%maxwell_slot(n))
+      enddo
    endif
    if (verbose_) call mpih%print_message('prism_fnl_coil_object%copy_gpu_cpu finish')
    endsubroutine copy_gpu_cpu
@@ -170,7 +220,7 @@ contains
 
    call self%destroy()
    associate(ni=>grid%ni, nj=>grid%nj, nk=>grid%nk, ngc=>grid%ngc, nb=>field%nb, blocks_number=>field%blocks_number, &
-             nc=>coil%total_coils_number)
+             nc=>coil%total_coils_number, nm=>coil%maxwell_coils_number)
    print '(A)', mpih%myrankstr//'prism_fnl_coil_object%initialize start'
    ! Zero-coil case (issue #22 F1): host j_vec is unallocated (size() on it is illegal)
    ! and every device twin would be zero-size. Leave the device pointers null; all the
@@ -181,7 +231,7 @@ contains
    endif
    nv = size(coil%j_vec,dim=1)
    j_vec_elements = int(nb, I8P) * int(ni + 2_I4P * ngc, I8P) * int(nj + 2_I4P * ngc, I8P) * &
-                    int(nk + 2_I4P * ngc, I8P) * int(nv, I8P) * int(nc, I8P)
+                    int(nk + 2_I4P * ngc, I8P) * int(nv, I8P) * int(nm, I8P)
    j_vec_bytes = j_vec_elements * int(storage_size(0._R8P) / 8, I8P)
    j_vec_gib = real(j_vec_bytes, R8P) / 1024._R8P**3
    dev_free_gib = real(dev_memory_avail, R8P) / 1024._R8P**3
@@ -191,7 +241,10 @@ contains
    if (ierr /= 0_I4P) call mpih%error_stop(msg=': failed to allocate f_gpu in prism_fnl_coil_object%initialize')
    call dev_alloc(fptr_dev=self%phase_gpu    ,ubounds=[nc                           ],lbounds=[0                      ],ierr=ierr)
    if (ierr /= 0_I4P) call mpih%error_stop(msg=': failed to allocate phase_gpu in prism_fnl_coil_object%initialize')
-   call dev_alloc(fptr_dev=self%j_vec_gpu    ,ubounds=[nb,ni+ngc,nj+ngc,nk+ngc,nv,nc],lbounds=[1,1-ngc,1-ngc,1-ngc,1,1],ierr=ierr)
+   ! the coils in Maxwell only: a split DC coil is a static field (b_external_gpu), never stamped
+   ierr = 0_I4P
+   if (nm > 0_I4P) &
+   call dev_alloc(fptr_dev=self%j_vec_gpu    ,ubounds=[nb,ni+ngc,nj+ngc,nk+ngc,nv,nm],lbounds=[1,1-ngc,1-ngc,1-ngc,1,1],ierr=ierr)
    if (ierr /= 0_I4P) then
       alloc_msg = ': failed to allocate j_vec_gpu in prism_fnl_coil_object%initialize'// &
                   ' ierr='//trim(str(ierr))// &
@@ -201,7 +254,7 @@ contains
                   ' nb='//trim(str(nb))// &
                   ' blocks_number='//trim(str(blocks_number))// &
                   ' ni='//trim(str(ni))//' nj='//trim(str(nj))//' nk='//trim(str(nk))// &
-                  ' ngc='//trim(str(ngc))//' nv_coil='//trim(str(nv))//' coils='//trim(str(nc))
+                  ' ngc='//trim(str(ngc))//' nv_coil='//trim(str(nv))//' coils in Maxwell='//trim(str(nm))
       call mpih%error_stop(msg=alloc_msg)
    endif
    if (present(buf6D) .and. present(db6) .and. present(hb6)) then
@@ -364,6 +417,28 @@ contains
    self%support_interior = 0_I4P
    self%plasma_j_active = .false.
    endsubroutine free_support
+
+   subroutine push_external(self, coil)
+   !< Push the split DC coils data: their static field (interior cells) and their current on its cells.
+   class(prism_fnl_coil_object), intent(inout) :: self !< Coils, device data.
+   class(prism_coil_object),     intent(in)    :: coil !< Coils on host (build_external_coils done).
+
+   if (coil%external_coils_number == 0_I4P) return
+   call dev_assign_to_device(src=coil%b_external, dst=self%b_external_gpu, ij=[1,5])
+   self%external_number = int(size(coil%external_support, dim=2), I4P)
+   if (associated(self%external_support_gpu)) then
+      call dev_free(self%external_support_gpu, mydev)
+      nullify(self%external_support_gpu)
+   endif
+   if (associated(self%external_j_gpu)) then
+      call dev_free(self%external_j_gpu, mydev)
+      nullify(self%external_j_gpu)
+   endif
+   if (self%external_number > 0_I4P) then
+      call dev_assign_to_device(src=coil%external_support, dst=self%external_support_gpu)
+      call dev_assign_to_device(src=coil%external_j, dst=self%external_j_gpu)
+   endif
+   endsubroutine push_external
 
    subroutine push_support(self, coil, blocks_number)
    !< Push the support of the host J_vec (the list prism_coil_object%support_cells builds, in the host order). An unchanged

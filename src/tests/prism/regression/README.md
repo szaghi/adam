@@ -127,6 +127,13 @@ device-path a plain field case does not:
   block set (`prism_common_object%initialize_block_face_data`, issue #95 P5.1):
   before it, both objects stayed on the pre-AMR blocks, 48 of the 96 face blocks
   per rank, and the initial condition was built with the stale layer. 5 steps.
+- **`coil-dc-split`** — DC coils outside Maxwell (`[coils_input] split`, the
+  default): two DC coils (circular and rectangular) whose static field
+  `b_external` comes from the t0 solve of A, around an AC rectangular coil that
+  stays in Maxwell, PEC faces, 16³ cells as 32 blocks, 10 steps. It anchors the
+  split bookkeeping: the device keeps the J of the Maxwell coil only (slot 1),
+  `b_external` is added in the gather, the output and the diagnostics. The DC
+  coils add no div D and no div J (both at round-off, from the AC coil only).
 - **`periodic-pulse-blocks`** — the only case with `periodic` faces (all six).
   A Gaussian pulse along +x in a periodic box, 48^3 cells as 64 blocks of 12^3
   split 32/32 over the two ranks, 192 steps = exactly one period

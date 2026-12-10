@@ -81,6 +81,23 @@ type :: prism_coil_object
    integer(I4P)                   :: solenoid_coils_number=0_I4P                 !< Number of solenoid coils
    integer(I4P)                   :: helicon_coils_number=0_I4P                  !< Number of helicon coils
    integer(I4P)                   :: total_coils_number=0_I4P                    !< Number of coils
+   ! Split DC coils ([coils_input].(split), default true): a DC coil is a source outside Maxwell's equations. Its static
+   ! magnetic field b_external is solved once (D(G) A = -mu J, B = curl A) and added to the field the particles gather,
+   ! to the output and to the diagnostics; the evolved state holds the perturbation only. The AC coils stay in Maxwell.
+   logical                        :: split=.true.                                !< DC coils outside Maxwell.
+   integer(I4P)                   :: external_coils_number=0_I4P                 !< Coils outside Maxwell (split DC).
+   integer(I4P)                   :: maxwell_coils_number=0_I4P                  !< Coils stamped into Maxwell's J.
+   logical,      allocatable      :: external(:)                                 !< Coil outside Maxwell, (0:N).
+   integer(I4P), allocatable      :: maxwell_slot(:)                             !< Device slot of a Maxwell coil, 0 if
+                                                                                 !< external, (0:N).
+   real(R8P),    allocatable      :: j_external(:,:,:,:,:)                       !< Current of the external coils (3,...,nb).
+   real(R8P),    allocatable      :: b_external(:,:,:,:,:)                       !< Their static magnetic field (3,...,nb),
+                                                                                 !< ghosts filled by the backend at init.
+   integer(I4P), allocatable      :: external_support(:,:)                       !< Interior cells with j_external /= 0,
+                                                                                 !< (4,n): b,i,j,k.
+   real(R8P),    allocatable      :: external_j(:,:)                             !< j_external on them, (3,n).
+   real(R8P)                      :: b_external_center(3)=0._R8P                 !< b_external at the domain centre, as
+                                                                                 !< the centre-field history samples it.
    type(string), allocatable      :: j_vec_name(:,:)                             !< J vec names.
    ! Plasma current deposited on the coil support. The coil stamp clears the J rows of the support cells and writes the
    ! coil current there; where the PIC deposit also put current, the plasma part is kept here and summed by the stamp
@@ -162,6 +179,8 @@ contains
    allocate(self%coil_amplitude      (0:total_coils_number))    ; self%coil_amplitude = 0.0_R8P
    allocate(self%f                   (0:total_coils_number))    ; self%f = 0.0_R8P
    allocate(self%phase               (0:total_coils_number))    ; self%phase = 0.0_R8P
+   allocate(self%external            (0:total_coils_number))    ; self%external = .false.
+   allocate(self%maxwell_slot        (0:total_coils_number))    ; self%maxwell_slot = 0_I4P
 
    allocate(self%J_vec(3,1-ngc:ni+ngc,1-ngc:nj+ngc,1-ngc:nk+ngc,1:nb,total_coils_number)) ; self%J_vec = 0._R8P
    allocate(self%j_vec_name(3,total_coils_number))
@@ -184,6 +203,9 @@ contains
 
    desc =       mpih%myrankstr//'Coils main data'
    if (self%total_coils_number > 0_I4P) then
+      desc = desc//NL//mpih%myrankstr//'  Split DC coils: '//trim(str(self%split))//' ('// &
+             trim(str(self%external_coils_number, .true.))//' outside Maxwell, '//         &
+             trim(str(self%maxwell_coils_number, .true.))//' in Maxwell)'
       do r=1, self%total_coils_number
          desc = desc//NL//mpih%myrankstr//'  Coil('//trim(str(r,.true.))//')'
          select case(self%coil_type(r))
@@ -289,8 +311,26 @@ contains
                 default=counts(4))
    self%total_coils_number = self%circular_coils_number + self%rectangular_coils_number &
                               + self%solenoid_coils_number + self%helicon_coils_number
+   call ini_get(file_parameters, INI_SECTION_NAME, 'split', self%split, default=.true.)
    call ini_check()
+   call count_external_coils
    contains
+      subroutine count_external_coils
+      !< Count the coils outside Maxwell: the DC ones when split.
+      character(99) :: buff_char !< Option character buffer.
+      integer(I4P)  :: c         !< Counter.
+
+      self%external_coils_number = 0_I4P
+      if (self%split) then
+         do c=1, self%total_coils_number
+            buff_char = ''
+            call ini_get(file_parameters, INI_SECTION_NAME//'_coil_'//trim(str(c, .true.)), 'current_type', buff_char)
+            if (trim(buff_char) == CURRENT_TYPE_DC) self%external_coils_number = self%external_coils_number + 1_I4P
+         enddo
+      endif
+      self%maxwell_coils_number = self%total_coils_number - self%external_coils_number
+      endsubroutine count_external_coils
+
       subroutine count_coil_sections
       !< Count the coil sections by coil_type.
       character(99) :: buff_char !< Option character buffer.
@@ -440,6 +480,22 @@ contains
          call ini_check()
       endselect
    enddo
+
+   ! the coils outside Maxwell (split DC) and the device slots of the others, in input order
+   j = 0_I4P
+   do i=1, self%total_coils_number
+      self%external(i) = self%split .and. trim(self%current_type(i)) == CURRENT_TYPE_DC
+      if (.not.self%external(i)) then
+         j = j + 1_I4P
+         self%maxwell_slot(i) = j
+      endif
+   enddo
+   if (j /= self%maxwell_coils_number) &
+      call mpih%error_stop(msg=': prism_coil_object: '//trim(str(j, .true.))//' coils stay in Maxwell, '//            &
+                               trim(str(self%maxwell_coils_number, .true.))//' counted by load_coils_number')
+   if (self%external_coils_number > 0_I4P .and. self%td > 0._R8P) &
+      call mpih%print_message('warning: ['//INI_SECTION_NAME//'].(time_delay) ramps the coils in Maxwell only: the split '// &
+                              'DC coils are a static field at full amplitude from t=0')
 
    if (is_adim_model(physics%physical_model)) &
       call self%adimensionalize_coils_parameters(physics=physics)
