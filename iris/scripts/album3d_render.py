@@ -7,6 +7,11 @@ Per case:
   fig-NNN-split.png     the hero image: Mach number (magma) above the axis with the AMR block outlines, numerical
                         schlieren below; no title or labels, the Mach colour bar horizontal inside the field at the
                         top left (Baskerville F);
+  fig-NNN-stream.png    the flow figure's frame (the upper half, the same size): the meridian plane's shadowgraph
+                        (its in-plane Laplacian of the density, rho_xx + rho_rr, grey film) with the 2-D streamlines
+                        of the in-plane velocity (u_x, u_r), the style STREAM below: cyan, seeded across the inflow
+                        clustered towards the axis and, with --base, placed evenly (matplotlib's minimum-separation
+                        seeding) in the wake behind the base; no text;
   fig-NNN-panels.png    with --panels only: density (viridis), pressure (viridis), Mach (magma) and the AMR levels,
                         each mirrored;
   fig-NNN-flow.png      the numerical schlieren (magma) above the axis with the flow's features annotated in
@@ -38,7 +43,11 @@ sys.path.insert(0, str(Path(__file__).resolve().parent))
 import album3d_geometry as geo  # noqa: E402
 
 PLATES = geo.PLATES
-XLIM_BASE = {"fig259": (-0.6, 7.0), "fig261": (-0.6, 9.85)}  # --base: the domains past the bases (make_album3d.py)
+# The stream style (owner, 2026-12-08), the template of fig-NNN-stream.png: cyan lines over the plane's grey
+# shadowgraph; N_IN inflow lines clustered towards the axis, r_i = r_max ((i + 1/2) / N_IN)^CLUSTER; in the wake (behind
+# the base, Mach < WAKE_MACH) lines placed evenly at the minimum separation WAKE_SPACING (calibres); no text.
+STREAM = dict(color="#00ffff", linewidth=0.9, n_in=24, cluster=2.0, wake_spacing=0.025, wake_mach=1.2, lattice=0.02)
+XLIM_BASE = {"fig259": (-0.6, 7.0), "fig260": (-0.6, 8.5), "fig261": (-0.6, 9.85)}  # --base: the domains past the bases (make_album3d.py)
 BASE_RUN = False  # --base: the bodies with their flat bases (make_album3d.py --base)
 FONT = "serif"  # the annotations' face: Baskerville F when found (iris_font)
 
@@ -67,6 +76,7 @@ def profile(case):
 
 CASES = {
     "fig259": dict(title="cone–cylinder", mach=1.84, cone=12.5, tm_beta=35.082, xlim=(-0.6, 9.0), ylim=3.0),
+    "fig260": dict(title="concave-nosed body", mach=2.1, xlim=(-0.6, 8.5), ylim=4.5),
     "fig261": dict(title="ogive–cylinder", mach=1.7, xlim=(-0.6, 6.85), ylim=3.0),
 }
 
@@ -90,8 +100,9 @@ def gauss_blur(a, sigma):
 def load(path):
     z = np.load(path, allow_pickle=True)
     d = {k: z[k] for k in z.files}
-    for k in ("rho", "p", "mach", "grad", "u", "v", "div"):
-        d[k] = [np.asarray(a, dtype=float) for a in d[k]]
+    for k in ("rho", "p", "mach", "grad", "lap", "u", "v", "div"):
+        if k in d:  # "lap" only in the NPZ written since 2026-12-08
+            d[k] = [np.asarray(a, dtype=float) for a in d[k]]
     return d
 
 
@@ -315,7 +326,7 @@ def annotated(case, z, out, h):
             ax.annotate("expansion at the base edge", xy=(xb + 0.25, 0.62), xytext=(2.75, 0.8), **kw)
             ax.annotate("recompression shock at the wake's neck;\nbelow it the unsteady wake", xy=(6.4, 0.62),
                         xytext=(6.95, 1.12), ha="right", **kw)
-    else:
+    elif case == "fig261":
         ax.annotate("attached nose shock (curved: it weakens\nas the expansion waves reach it)", xy=(1.5, 1.57),
                     xytext=(-0.5, 2.45), **kw)
         ax.annotate("expansion along the ogive, discretised by the STL:\none wave per ring of facet edges "
@@ -336,6 +347,59 @@ def annotated(case, z, out, h):
     return p
 
 
+def stream(case, z, out, h):
+    """The meridian plane's shadowgraph with the in-plane streamlines, in the flow figure's frame; no text."""
+    c = CASES[case]
+    rho = uniform(z, "rho", c["xlim"], c["ylim"], h)
+    u = uniform(z, "u", c["xlim"], c["ylim"], h)
+    v = uniform(z, "v", c["xlim"], c["ylim"], h)
+    xs = c["xlim"][0] + (np.arange(rho.shape[0]) + 0.5) * h
+    ys = (np.arange(rho.shape[1]) + 0.5) * h
+    solid = ys[None, :] < geo.radius(case, BASE_RUN, xs)[:, None]
+    if "lap" in z:  # per block, on its own grid (album3d_extract.py)
+        lap = uniform(z, "lap", c["xlim"], c["ylim"], h)
+    else:  # on the painted image: the coarse blocks' staircase shows as grid-scale noise
+        q = np.nan_to_num(np.where(solid, np.nan, rho), nan=float(np.nanmean(rho)))
+        q = np.concatenate([q[:, :1][:, ::-1], q, q[:, -1:]], axis=1)
+        q = np.concatenate([q[:1], q, q[-1:]], axis=0)
+        lap = (q[2:, 1:-1] + q[:-2, 1:-1] + q[1:-1, 2:] + q[1:-1, :-2] - 4.0 * q[1:-1, 1:-1]) / h**2
+    lap = np.nan_to_num(lap)
+    lap[solid] = 0.0
+    scale = float(np.nanpercentile(np.abs(lap[~solid]), 99.3))
+    img = 0.5 + 0.5 * np.tanh(1.6 * gauss_blur(-lap / scale, 1.0))
+    fig, ax = plt.subplots(figsize=(14, 4.4))
+    ext = (c["xlim"][0], c["xlim"][1], 0, c["ylim"])
+    ax.imshow(img.T, origin="lower", extent=ext, cmap="gray", vmin=0, vmax=1, interpolation="bilinear")
+    st = STREAM
+    k = max(1, int(round(st["lattice"] / h)))  # the velocity on a coarser lattice for the streamlines
+    uu, vv = np.where(solid, np.nan, u)[::k, ::k], np.where(solid, np.nan, v)[::k, ::k]
+    kw = dict(color=st["color"], linewidth=st["linewidth"], arrowstyle="-", broken_streamlines=False, density=10,
+              zorder=3)
+    n = st["n_in"]
+    y0 = ys[::k][0]  # the velocity lattice's first row: streamplot refuses seeds outside it
+    r0 = y0 + (c["ylim"] - y0) * ((np.arange(n) + 0.5) / n) ** st["cluster"]  # clustered towards the axis
+    ax.streamplot(xs[::k], ys[::k], uu.T, vv.T, start_points=np.column_stack([np.full(n, xs[k]), r0]),
+                  integration_direction="forward", **kw)
+    if BASE_RUN:  # the wake (behind the base, slow): evenly placed lines
+        mach = uniform(z, "mach", c["xlim"], c["ylim"], h)[::k, ::k]
+        wake = (xs[::k, None] > geo.BASE[case]) & (np.nan_to_num(mach) < st["wake_mach"])
+        uw, vw = np.where(wake, uu, np.nan), np.where(wake, vv, np.nan)
+        sw = st["wake_spacing"]
+        dens = ((c["xlim"][1] - c["xlim"][0]) / (30 * sw), c["ylim"] / (30 * sw))  # streamplot: 30 cells per density
+        ax.streamplot(xs[::k], ys[::k], uw.T, vw.T, density=dens, color=kw["color"], linewidth=kw["linewidth"],
+                      arrowstyle="-", minlength=0.005, zorder=3)  # minlength: a fraction of the axes (default 0.1)
+    body(ax, case, color="0.06", mirror=False)
+    ax.set_xlim(*c["xlim"])
+    ax.set_ylim(0, c["ylim"])
+    ax.set_aspect("equal")
+    ax.axis("off")
+    fig.subplots_adjust(0, 0, 1, 1)
+    p = out / f"fig-{case[3:]}-stream.png"
+    fig.savefig(p, dpi=150, bbox_inches="tight", pad_inches=0)
+    plt.close(fig)
+    return p
+
+
 def main() -> int:
     global BASE_RUN, FONT
     BASE_RUN = "--base" in sys.argv[3:]
@@ -352,7 +416,7 @@ def main() -> int:
             continue
         z = load(f)
         h = float(z["d"][:, 0].min())
-        for fn in (vandyke, split, annotated) + ((panels,) if "--panels" in sys.argv[3:] else ()):
+        for fn in (vandyke, split, annotated, stream) + ((panels,) if "--panels" in sys.argv[3:] else ()):
             print(fn(case, z, out) if fn is vandyke else fn(case, z, out, h), flush=True)
     return 0
 

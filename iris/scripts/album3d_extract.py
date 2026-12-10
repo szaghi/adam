@@ -27,7 +27,7 @@ for spec in sys.argv[2:]:
     case, run, st = spec.split(":")
     run, st = Path(run), int(st)
     ngc = int(sg.read_ini(run)["grid"]["ngc"])
-    los, ds, fields = [], [], {k: [] for k in ("rho", "p", "mach", "grad", "u", "v", "div")}
+    los, ds, fields = [], [], {k: [] for k in ("rho", "p", "mach", "grad", "lap", "u", "v", "div")}
     for path in sorted(run.glob(f"*-{st:09d}-proc*.h5")):
         with h5py.File(path, "r") as h5:
             for blk in sorted({k.rsplit("-", 1)[0] for k in h5 if k.endswith("-origin")}):
@@ -47,12 +47,15 @@ for spec in sys.argv[2:]:
                 yc = lo[1] + (np.arange(r.shape[1]) - ngc + 0.5) * d[1]
                 div = ddx(u) + ddy(v) + v[ci] / np.maximum(yc[None, 1:-1], 0.5 * d[1])
                 grad = np.hypot(ddx(r), ddy(r))
+                # the plane's Laplacian of the density (the shadowgraph of the meridian plane itself, no 1/r term)
+                lap = ((r[2:, 1:-1] - 2 * r[1:-1, 1:-1] + r[:-2, 1:-1]) / d[0] ** 2
+                       + (r[1:-1, 2:] - 2 * r[1:-1, 1:-1] + r[1:-1, :-2]) / d[1] ** 2)
                 sl = (slice(ngc, -ngc), slice(ngc, -ngc))
                 sl1 = (slice(ngc - 1, -(ngc - 1)), slice(ngc - 1, -(ngc - 1)))
                 los.append(lo[:2].copy())
                 ds.append(d[:2].copy())
                 for k, f in (("rho", r[sl]), ("p", p[sl]), ("mach", mach[sl]), ("u", u[sl]), ("v", v[sl]),
-                             ("grad", grad[sl1]), ("div", div[sl1])):
+                             ("grad", grad[sl1]), ("lap", lap[sl1]), ("div", div[sl1])):
                     fields[k].append(np.asarray(f, dtype=np.float32))
     xd = run / f"{case}-{st:09d}.xdmf"
     mm = re.search(r'<Time Value="([^"]+)"', xd.read_text()) if xd.exists() else None

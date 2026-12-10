@@ -19,6 +19,12 @@ origin:
           corner of a flat base breaks the immersed boundary on fine grids (open, #170). So the domain ends at the base
           plane (x in [-1.15, 6.85], 32 x 20 x 20 root cells): the forebody, the ogive's bow wave and the boattail
           expansion are in it, the base-edge expansion and the wake are not.
+  fig260  fig. 260: a body of revolution with a concave nose at Mach 2.1 (printed), the shock-free forebody; the contour
+          is missing from the legend and measured on the llm-wiki's trace (iris/figures/fig-260/fig-260.md): a power-law
+          nose r = R (x / 2.81)^1.585 to x = 2.1 (the inflection), a cubic Hermite blend into the cylinder at x = 2.87,
+          the flat base at 4.36 calibres (make_bodies.py power-cylinder); the photograph's window x -0.09..7.28, r +4.50
+          / -4.22. Always with its base (--base implied: the domain [-1, 8.5] covers the window and 2.9 calibres of
+          wake); the bent tip of the photographed round (the weak tip shock) is not modelled.
 
 The bodies are written by src/tests/flume/geometry/make_bodies.py (binary STL, sagitta --sagitta). Free stream rho 1.4,
 p 1 (sound speed 1), u = Mach: supersonic inflow at x = -1, extrapolation at x = 9, y = 5, z = 5. One root block of
@@ -45,6 +51,9 @@ CASES = {
     "fig261": dict(mach=1.7, body=["ogive-cylinder", "--radius", "0.5", "--nose", "2.05", "--cylinder", "4.2",
                                    "--boattail", "0.6", "--boattail-angle", "2.0"], n_eikonal=2,
                    grid=dict(emin_x=-1.15, emax_x=6.85, ni=32)),
+    "fig260": dict(mach=2.1, body=["power-cylinder", "--radius", "0.5", "--power-length", "2.81", "--power-exponent",
+                                   "1.585", "--blend-start", "2.1", "--blend-end", "2.87", "--cylinder", "1.49"],
+                   base_only=True),
 }
 # --base: the bodies with their flat bases, the domains past them to cover the photographs' windows (measured on the
 # llm-wiki's traces: fig. 259 x -0.05..5.69, its base at 4.69 calibres = the cone 2.255 + a cylinder of 2.44; fig. 261
@@ -52,6 +61,7 @@ CASES = {
 BASE = {
     "fig259": dict(body={"--cylinder": "2.44"}, grid=dict(emin_x=-1.0, emax_x=7.0, ni=32)),
     "fig261": dict(body={}, grid=dict(emin_x=-1.15, emax_x=9.85, ni=44)),
+    "fig260": dict(body={}, grid=dict(emin_x=-1.0, emax_x=8.5, ni=38)),
 }
 
 INI = """; FLUME, Album {case} on a FOSSIL STL at Mach {mach} (issue #170): written by iris/scripts/make_album3d.py,
@@ -207,6 +217,7 @@ def main() -> int:
                     help="extension sweeps (default 4; fig261 2: with 4 its flat base's 90 deg corner gives NaN)")
     a = ap.parse_args()
     c = CASES[a.case]
+    a.base = a.base or c.get("base_only", False)
     neik = a.n_eikonal if a.n_eikonal is not None else c.get("n_eikonal", 4)
     grid = c.get("grid", dict(emin_x=-1.0, emax_x=9.0, ni=40))
     body = list(c["body"])

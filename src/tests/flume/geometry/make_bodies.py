@@ -13,6 +13,9 @@ Bodies:
   cone           3-D right circular cone, tip towards -x, flat base.
   cone-cylinder  3-D cone (semi-vertex angle) joined to a cylinder, flat base.
   ogive-cylinder 3-D tangent ogive, cylinder, conical boattail (half-angle), flat base.
+  power-cylinder 3-D concave power-law nose r = R (x / L)^n up to x1, a cubic Hermite blend (C1) into the cylinder at
+                 x2, cylinder, flat base (Album fig. 260's shock-free forebody, measured on the llm-wiki's trace; not
+                 in the default set).
 
 Every body is exact at its vertices (each vertex lies on the analytic surface to round-off) and is inscribed in it, so
 the faceted surface lies within the sagitta `s` of the analytic one. The facet count is set by a sagitta target
@@ -151,6 +154,47 @@ def ogive_volume(radius, length, rho, samples=200001):
     return float(h / 3.0 * (f[0] + f[-1] + 4.0 * f[1:-1:2].sum() + 2.0 * f[2:-1:2].sum()))
 
 
+def power_nose(radius, length, exponent, x1, x2):
+    """r(x) of the power-law nose blended into the cylinder: R (x / L)^n for 0 <= x < x1, the cubic Hermite from
+    (x1, r1, r1') to (x2, R, 0) for x1 <= x < x2, R beyond (x from the tip, every length absolute)."""
+    r1 = radius * (x1 / length) ** exponent
+    s1 = exponent * r1 / x1
+    h = x2 - x1
+
+    def f(x):
+        if x <= 0.0:
+            return 0.0
+        if x < x1:
+            return radius * (x / length) ** exponent
+        if x < x2:
+            t = (x - x1) / h
+            return ((2 * t**3 - 3 * t**2 + 1) * r1 + (t**3 - 2 * t**2 + t) * h * s1 + (-2 * t**3 + 3 * t**2) * radius)
+        return radius
+
+    return f
+
+
+def curve_stations(f, x0, x1, sagitta, depth=40):
+    """Stations of the curve r = f(x) on [x0, x1] by bisection until every chord is within `sagitta` of the curve (the
+    vertical distance, sampled at 16 points per chord: it bounds the normal distance)."""
+    def dev(a, b):
+        fa, fb = f(a), f(b)
+        xs = np.linspace(a, b, 18)[1:-1]
+        return max(abs(f(x) - (fa + (fb - fa) * (x - a) / (b - a))) for x in xs)
+
+    out = [x0]
+    stack = [(x0, x1, 0)]
+    while stack:
+        a, b, d = stack.pop()
+        if d < depth and dev(a, b) > sagitta:
+            m = 0.5 * (a + b)
+            stack.append((m, b, d + 1))
+            stack.append((a, m, d + 1))
+        else:
+            out.append(b)
+    return out
+
+
 def write_stl(tri, path, name, binary=False):
     """Write facets as ASCII STL, full precision, or as binary STL (single precision: the vertices are rounded to
     float32, so a binary body is inscribed only to that precision; meant for committed regression geometry)."""
@@ -283,6 +327,27 @@ def body_ogive_cylinder(a):
     return "stl", tri, vol, s, r
 
 
+def body_power_cylinder(a):
+    """3-D power-law nose (concave for n > 1) blended into a cylinder of `cylinder` calibres, flat base."""
+    r = a.radius
+    L, x1, x2, ly = (2.0 * r * v for v in (a.power_length, a.blend_start, a.blend_end, a.cylinder))
+    if not 0.0 < x1 < x2 or r * (x1 / L) ** a.power_exponent >= r:
+        sys.exit("make_bodies: power-cylinder needs 0 < blend_start < blend_end and r(blend_start) < radius")
+    f = power_nose(r, L, a.power_exponent, x1, x2)
+    xs = curve_stations(f, 0.0, x2, 0.5 * a.sagitta)
+    prof = [(a.x0 + x, f(x)) for x in xs]
+    prof[0] = (a.x0, 0.0)
+    prof[-1] = (a.x0 + x2, r)
+    prof += split_straight([prof[-1], (a.x0 + x2 + ly, r), (a.x0 + x2 + ly, 0.0)], a.max_segment)[1:]
+    m = segments_for_sagitta(r, 0.5 * a.sagitta)
+    tri = revolve(prof, m, a.y0, a.z0)
+    xq = np.linspace(0.0, x2, 400001)
+    fq = np.pi * np.array([f(x) for x in xq]) ** 2
+    h = xq[1] - xq[0]
+    vol = float(h / 3.0 * (fq[0] + fq[-1] + 4.0 * fq[1:-1:2].sum() + 2.0 * fq[2:-1:2].sum())) + math.pi * r**2 * ly
+    return "stl", tri, vol, polygon_sagitta(r, m) + 0.5 * a.sagitta, r
+
+
 def exact_radius(body, a):
     """The analytic radius r(x) of a body of revolution (None for the other bodies)."""
     if body == "cone":
@@ -306,6 +371,10 @@ def exact_radius(body, a):
             return r - (xi - ln - ly) * t
 
         return f
+    if body == "power-cylinder":
+        r = a.radius
+        f = power_nose(r, 2.0 * r * a.power_length, a.power_exponent, 2.0 * r * a.blend_start, 2.0 * r * a.blend_end)
+        return lambda x: f(x - a.x0)
     return None
 
 
@@ -356,7 +425,8 @@ def verify(body, a, data, kind):
 
 
 BODIES = {"wedge": body_wedge, "circle": body_circle, "sphere": body_sphere, "cone": body_cone,
-          "cone-cylinder": body_cone_cylinder, "ogive-cylinder": body_ogive_cylinder}
+          "cone-cylinder": body_cone_cylinder, "ogive-cylinder": body_ogive_cylinder,
+          "power-cylinder": body_power_cylinder}
 
 
 def emit(body, args, out, manifest):
@@ -416,6 +486,11 @@ def parser():
     p.add_argument("--nose", type=float, default=3.0, help="ogive length, calibres")
     p.add_argument("--boattail", type=float, default=1.0, help="boattail length, calibres")
     p.add_argument("--boattail-angle", type=float, default=2.0, help="boattail half-angle, degrees")
+    p.add_argument("--power-length", type=float, default=2.81,
+                   help="power-cylinder: L of r = R (x / L)^n, calibres (fig. 260: 2.81)")
+    p.add_argument("--power-exponent", type=float, default=1.585, help="power-cylinder: n (fig. 260: 1.585)")
+    p.add_argument("--blend-start", type=float, default=2.1, help="power-cylinder: x1, the blend's start, calibres")
+    p.add_argument("--blend-end", type=float, default=2.87, help="power-cylinder: x2, the cylinder's start, calibres")
     p.add_argument("--max-segment", type=float, default=0.0,
                    help="bodies of revolution: split the straight profile segments (generators, cylinder, boattail, base)"
                         " into pieces no longer than this (0: unsplit); the surface is unchanged, the facets are more")

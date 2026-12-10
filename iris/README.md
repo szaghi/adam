@@ -42,4 +42,5 @@ The Python scripts need numpy; the readers h5py; the renderers matplotlib (`exe/
 |---|---|---|
 | [241](figures/fig-241/fig-241.md) | a plane shock diffracted by a wedge (2-D), Ms 1.3, 1.5, 2.0 | plates and an animation |
 | [259](figures/fig-259/fig-259.md) | a cone-cylinder at Mach 1.84 (3-D) | with its base and wake; oracle passed; plate and a 240-frame animation |
-| [261](figures/fig-261/fig-261.md) | an ogive-cylinder at Mach 1.7 (3-D) | forebody checked; the base and the wake not yet in the domain |
+| [260](figures/fig-260/fig-260.md) | a concave-nosed body (shock-free forebody) at Mach 2.1 (3-D) | contour measured; production run queued (SpaceHPC); temporary stream figure from a level-3 smoke run |
+| [261](figures/fig-261/fig-261.md) | an ogive-cylinder at Mach 1.7 (3-D) | the run with its base in progress; plates from the run without the base; temporary stream figure of the run in progress |
