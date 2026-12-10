@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Oracle of the 3-D Album cases on FOSSIL STL bodies (issue #170, steps 5.3 and 5.4): figs. 259 and 261.
+"""Oracle of the 3-D Album cases on FOSSIL STL bodies (issue #170, steps 5.3 and 5.4): figs. 259, 260 and 261.
 
 The runs (make_album3d.py: a body of revolution along +x from the origin, calibre 1, quarter domain y, z >= 0, free
 stream rho 1.4, p 1 at Mach M) are read on their last checkpoint (the AMR leaves; a point's value is that of the leaf
@@ -29,10 +29,22 @@ fig261 (tangent ogive-cylinder, 2 deg boattail, Mach 1.7):
   The base edge: the surface pressure 0.1 to 0.25 calibre before the base above the mean on r = R + h/2 from 0.05 to 0.2
   calibre behind it; the wake: on the axis-parallel line r = 0.3, 0.5 to 3 calibres behind the base, a pressure rise
   of at least 10 % of p_inf within 0.2 calibre.
-Both: positivity and finiteness of every fluid cell. --compare RUN2 reports the shock angle of a second run (the other
+fig260 (concave power-law nose, cylinder and flat base, Mach 2.1; always with its base):
+  * the shock-free forebody: the concave nose compresses the stream isentropically and the bow wave forms away from
+    the body, where the compression waves coalesce. On axis-parallel lines near the nose (plane y = z, r = 0.10,
+    0.15 ... 0.30, from x = -0.5 to the line's pressure maximum) the jump fraction, the largest pressure rise over three
+    local cells over the line's whole rise, stays below --jump-max (0.3): no shock carries 30 % of the compression.
+    Measured on the attached tip shocks (the counter-examples, level 5): fig. 261 0.75-0.86, fig. 259's weak conical
+    shock (normal Mach ~1.06, the Taylor-Maccoll compression after it) 0.34-0.51; fig. 260 at t ~ 2.9: 0.08-0.23. At
+    level 3 the line at r = 0.10 is 3 cells off the body (the check is for level 5). The entropy is no test here: a
+    shock this weak (normal Mach ~1.14 at the nose's steepest 16 deg) raises it by ~0.15 %. Reported with it: the
+    10-90 % width of each line's compression in local cells; and, not checked, the smallest radius (r = 0.3 ... 4.0,
+    lines over the whole domain) at which the jump fraction reaches 1/2: where the bow wave has formed;
+  * the expansion at the base edge and the wake's recompression, as fig. 261's.
+All: positivity and finiteness of every fluid cell. --compare RUN2 reports the shock angle of a second run (the other
 backend) and checks the difference against --backend-tol (0.1 deg).
 
-Usage: album3d_oracle.py RUN CASE [--base] [--compare RUN2] [--beta-tol 0.5] [--cp-tol 0.02]
+Usage: album3d_oracle.py RUN CASE [--base] [--compare RUN2] [--beta-tol 0.5] [--cp-tol 0.02] [--jump-max 0.3]
 """
 
 from __future__ import annotations
@@ -51,7 +63,10 @@ HERE = Path(__file__).resolve().parent
 sys.path.insert(0, str(HERE.parents[1] / "src" / "tests" / "flume" / "verification" / "cone-tm"))
 from taylor_maccoll import solve  # noqa: E402
 
+import album3d_geometry as geo  # noqa: E402
+
 GAMMA = 1.4
+JUMP_MAX = 0.3  # fig260: the largest share of the nose compression one shock may carry (see the docstring)
 VARIABLES = ("r", "ru", "rv", "rw", "rE")
 
 
@@ -79,16 +94,17 @@ def last_leaves(run: Path, ngc: int):
     return out, steps[-1]
 
 
-def sample(leaves, pts):
-    """Pressure at points [n, 3] from the leaf cells holding them (nan outside)."""
+def sample(leaves, pts, k=2):
+    """Pressure (k = 2) or density (k = 3) at points [n, 3] from the leaf cells holding them (nan outside)."""
     out = np.full(len(pts), np.nan)
-    for lo, d, p, _ in leaves:
-        n = np.array(p.shape)
+    for leaf in leaves:
+        lo, d, f = leaf[0], leaf[1], leaf[k]
+        n = np.array(f.shape)
         m = np.all((pts >= lo) & (pts < lo + n * d), axis=1)
         if not np.any(m):
             continue
         idx = np.minimum(((pts[m] - lo) / d).astype(int), n - 1)
-        out[m] = p[idx[:, 0], idx[:, 1], idx[:, 2]]
+        out[m] = f[idx[:, 0], idx[:, 1], idx[:, 2]]
     return out
 
 
@@ -127,15 +143,57 @@ def surface_p(leaves, h, radius_of, x0, x1):
     return float(np.nanmean(v))
 
 
+def cell_size(leaves, pts):
+    """The size of the leaf cell holding each point [n, 3] (nan outside)."""
+    out = np.full(len(pts), np.nan)
+    for lo, d, p, _ in leaves:
+        n = np.array(p.shape)
+        m = np.all((pts >= lo) & (pts < lo + n * d), axis=1)
+        out[m] = float(d[0])
+    return out
+
+
+def rise_width(leaves, h, radius_of, r, x0, x1):
+    """The leading compression on the axis-parallel line at radius r (plane y = z), x0 <= x <= x1 and outside the
+    body, up to the line's pressure maximum: the distance over which the pressure goes from 10 % to 90 % of its rise
+    (the maximum less the lowest value before it), in the local cells there; and the jump fraction: the largest rise
+    over three local cells over the whole rise. A captured shock puts its jump within about three cells: its fraction
+    is its share of the compression (near 1 for a shock that carries it all, about 1/3 for fig. 259's weak conical
+    shock, which the isentropic conical compression follows); a compression without a shock spreads over the turning's
+    length (a small fraction, a wide rise). Returns (width in local cells, its x, the rise, the jump fraction)."""
+    xs = np.arange(x0, x1, 0.25 * h)
+    xs = xs[np.array([radius_of(x) for x in xs]) < r - 2.0 * h]  # the line's fluid part
+    if xs.size < 8:
+        return math.nan, math.nan, math.nan, math.nan
+    c = r / math.sqrt(2.0)
+    pts = np.column_stack([xs, np.full(xs.shape, c), np.full(xs.shape, c)])
+    v = sample(leaves, pts)
+    im = int(np.nanargmax(v))
+    i0 = int(np.nanargmin(v[: im + 1]))
+    rise = float(v[im] - v[i0])
+    if im - i0 < 2 or rise <= 1e-6:
+        return math.nan, math.nan, rise, math.nan
+    seg = v[i0 : im + 1]
+    a = i0 + int(np.argmax(seg >= v[i0] + 0.1 * rise))
+    b = i0 + int(np.argmax(seg >= v[i0] + 0.9 * rise))
+    xm = 0.5 * (xs[a] + xs[b])
+    dl = float(cell_size(leaves, np.array([[xm, c, c]]))[0])
+    xw, vw = xs[i0 : im + 1], v[i0 : im + 1]
+    dls = cell_size(leaves, pts[i0 : im + 1])
+    jump = np.interp(xw + 1.5 * dls, xw, vw) - np.interp(xw - 1.5 * dls, xw, vw)
+    return float(xs[b] - xs[a]) / dl, float(xm), rise, float(np.nanmax(jump)) / rise
+
+
 def main() -> int:
     ap = argparse.ArgumentParser(description=__doc__.splitlines()[0])
     ap.add_argument("run", type=Path)
-    ap.add_argument("case", choices=["fig259", "fig261"])
+    ap.add_argument("case", choices=["fig259", "fig260", "fig261"])
     ap.add_argument("--base", action="store_true", help="fig259: the body with its flat base (make_album3d.py --base)")
     ap.add_argument("--compare", type=Path, default=None)
     ap.add_argument("--beta-tol", type=float, default=0.5)
     ap.add_argument("--cp-tol", type=float, default=0.02)
     ap.add_argument("--backend-tol", type=float, default=0.1)
+    ap.add_argument("--jump-max", type=float, default=JUMP_MAX)
     a = ap.parse_args()
     ini = read_ini(a.run)
     ngc = int(ini["grid"]["ngc"])
@@ -164,6 +222,11 @@ def main() -> int:
         lc = 0.5 / math.tan(math.radians(cone))
         lb1 = lc + 2.44 if a.base else None  # the flat base (make_album3d.py --base)
         radius_of = lambda x: min(0.5, x * math.tan(math.radians(cone)))  # noqa: E731
+    elif a.case == "fig260":
+        lb1 = geo.BASE["fig260"]  # always with its base
+
+        def radius_of(x):
+            return float(geo.radius("fig260", True, np.array([x]))[0])
     else:
         rr, ln = 0.5, 2.05
         rho_o = (rr**2 + ln**2) / (2.0 * rr)
@@ -178,14 +241,30 @@ def main() -> int:
             if x < lb0:
                 return rr
             return rr - (x - lb0) * math.tan(math.radians(2.0))
-    p_mid = 0.5 * (1.0 + tm.p[0])
-    beta, n = shock_angle(leaves, h, p_mid, r0, r1)
+    if a.case == "fig260":
+        near = [(r, *rise_width(leaves, h, radius_of, r, -0.5, lb1)) for r in np.arange(0.10, 0.301, 0.05)]
+        worst = max(near, key=lambda q: q[4])
+        ok = all(q[4] < a.jump_max for q in near)
+        status |= 0 if ok else 1
+        print(f"shock-free forebody: jump fraction on r = 0.10..0.30 ({len(near)} lines): "
+              + ", ".join(f"{q[4]:.3f}" for q in near) + " (10-90 % widths " + ", ".join(f"{q[1]:.0f}" for q in near)
+              + f" local cells); largest {worst[4]:.3f} at r {worst[0]:.2f}, x {worst[2]:.2f}  "
+              f"{'PASS' if ok else 'FAIL'} (< {a.jump_max})")
+        far = [(r, *rise_width(leaves, h, radius_of, r, -0.5, float(ini["grid"]["emax_x"]) - h))
+               for r in np.arange(0.3, 4.001, 0.1)]
+        formed = next((q for q in far if q[4] >= 0.5), None)
+        print("bow wave formed (jump fraction >= 1/2) from r = "
+              + (f"{formed[0]:.1f} (x {formed[2]:.2f}, width {formed[1]:.0f} local cells)" if formed
+                 else "- (not within r <= 4)") + "  REPORT")
+    else:
+        p_mid = 0.5 * (1.0 + tm.p[0])
+        beta, n = shock_angle(leaves, h, p_mid, r0, r1)
     if a.case == "fig259":
         ok = abs(beta - tm.beta) <= a.beta_tol
         status |= 0 if ok else 1
         print(f"conical shock: {beta:.3f} deg ({n} lines, r {r0}..{r1}, {r0 / h:.0f}..{r1 / h:.0f} cells) vs "
               f"Taylor-Maccoll {tm.beta:.3f} deg (cone {cone:.2f} deg)  {'PASS' if ok else 'FAIL'} (<= {a.beta_tol} deg)")
-    else:
+    elif a.case == "fig261":
         x_far = r1 * math.cos(math.radians(tm.beta))  # the axial station of the window's far end on the shock
         th_far = math.degrees(math.atan((ln - x_far) / math.sqrt(rho_o**2 - (ln - x_far) ** 2)))
         lo = solve(mach, th_far, GAMMA).beta
@@ -207,7 +286,7 @@ def main() -> int:
         print(f"shoulder expansion: p 0.3 calibre past the shoulder {ps:.4f} vs cone {pc:.4f}  {'PASS' if ok else 'FAIL'}")
     x_end = float(ini["grid"]["emax_x"])
     corners = [("boattail start", lb0), ("base edge", lb1)] if a.case == "fig261" else []
-    if a.case == "fig259" and lb1 is not None:
+    if a.case in ("fig259", "fig260") and lb1 is not None:
         corners = [("base edge", lb1)]
     for name, xc in corners:
         if name == "base edge" and xc + 0.05 >= x_end:
@@ -237,7 +316,7 @@ def main() -> int:
             status |= 0 if ok else 1
             print(f"wake recompression: largest rise over 0.2 calibre on r = 0.3, 0.5..{min(3.0, x_end - h - lb1):.1f} "
                   f"calibres behind the base: {rise:.4f} p_inf  {'PASS' if ok else 'FAIL'} (>= 0.1)")
-    if a.compare is not None:
+    if a.compare is not None and a.case != "fig260":
         lv2, st2, h2 = leaves_of(a.compare)
         beta2, _ = shock_angle(lv2, h2, p_mid, r0, r1)
         ok = abs(beta2 - beta) <= a.backend_tol
