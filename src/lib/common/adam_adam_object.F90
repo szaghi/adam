@@ -642,6 +642,8 @@ contains
    real(R8P)                                :: phi_p                 !< Written distance function.
    real(R8P),    allocatable                :: records(:,:)          !< Owned records [nijkv(4),records_number], packed.
    integer(I4P), allocatable                :: record_index(:)       !< Owned records 0-based slots [records_number].
+   real(R8P),    allocatable                :: records_(:,:)         !< Owned records, grown.
+   integer(I4P), allocatable                :: record_index_(:)      !< Owned records slots, grown.
    integer(I4P)                             :: records_number        !< Number of owned records.
    logical                                  :: is_mine               !< Flag to check if point interpolation belongs to myrank.
    integer(I4P)                             :: nijkv(4)              !< Points grid dimensions.
@@ -680,7 +682,18 @@ contains
          do i=lbound(points, dim=2), ubound(points, dim=2)
             call self%interpolate_at_point(itype=itype, point=points(:,i,j,k), q=q, qp=qp, is_mine=is_mine, ijk=ijkc, code=code)
             if (is_mine) then
-               if (records_number == size(record_index)) call grow_records
+               if (records_number == size(record_index)) then
+                  ! double the capacity, inline: grown by move_alloc inside a contained procedure (host-associated
+                  ! allocatables) the nvfortran 26.9 build kept writing the freed buffer, a heap corruption at the next
+                  ! allocation or a fault in the next copy, on the ranks owning more than their share of the points
+                  ! (#170 part 2: FLUME FNL, 3-D AMR, 4 ranks); gfortran was right
+                  allocate(records_(size(records, dim=1), 2 * size(records, dim=2)))
+                  records_(:,1:records_number) = records(:,1:records_number)
+                  call move_alloc(from=records_, to=records)
+                  allocate(record_index_(2 * size(record_index)))
+                  record_index_(1:records_number) = record_index(1:records_number)
+                  call move_alloc(from=record_index_, to=record_index)
+               endif
                records_number = records_number + 1
                record_index(records_number) = ijk
                point = points(:,i,j,k)
@@ -725,19 +738,6 @@ contains
    call MPI_FILE_WRITE_ALL(MPI_IO_FILE_unit, records, records_number * nijkv(4), MPI_REAL8, MPI_STATUS_IGNORE, mpih%error)
    call MPI_FILE_CLOSE(MPI_IO_FILE_unit, mpih%error)
    if (records_number > 0) call MPI_TYPE_FREE(file_type, mpih%error)
-   contains
-      subroutine grow_records
-      !< Double the capacity of the owned records buffers.
-      real(R8P),    allocatable :: records_(:,:)     !< Records, grown.
-      integer(I4P), allocatable :: record_index_(:)  !< Record slots, grown.
-
-      allocate(records_(size(records, dim=1), 2 * size(records, dim=2)))
-      records_(:,1:records_number) = records(:,1:records_number)
-      call move_alloc(from=records_, to=records)
-      allocate(record_index_(2 * size(record_index)))
-      record_index_(1:records_number) = record_index(1:records_number)
-      call move_alloc(from=record_index_, to=record_index)
-      endsubroutine grow_records
    endsubroutine save_slice
 
    subroutine save_vtk(self, basename, q, q_aux, q_name, q_aux_name, directory, with_ghost, with_cell_morton, t, time)
