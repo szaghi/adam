@@ -237,6 +237,8 @@ variants, every one bitwise against V0:
 | Ka | the copy rows as int32 donor and receiver offsets, ADAM's order | 1.54 |
 | Kb / Kd | the same sorted by receiver / donor offset (the block fastest) | **0.53 / 0.51** |
 | Kp | the copy rows packed as [block, i j k] int32 pairs, sorted as Kb, the field indexed directly | **0.65** |
+| Kl | ([#173](https://github.com/szaghi/adam/issues/173)) the copy rows as [block, l] int32 pairs, l the cell's linear index in its block, sorted as Kb, (i, j, k) recovered by division on the 5-D field | **0.64** |
+| Kf | ([#173](https://github.com/szaghi/adam/issues/173)) the same rows on the flat field, the offset `b + nb (l − 1) + plane (v − 1)` in int64 | **0.64** |
 | Ca–Cg | every kind of row in one compact launch, in ADAM's order or sorted (by receiver, by kind, heavy rows first or last) | 5.2–12.6 |
 | Ci / Cj | ADAM's kernel on the restriction and prolongation rows in ADAM's order, then Kb / Kp | **3.71 / 3.84** |
 
@@ -246,6 +248,13 @@ variants, every one bitwise against V0:
 - **Mixing the kinds in one launch wastes the gain**, whatever the order: the copies need their own launch.
 - **The dedupe never removes a row** on any FLUME or PRISM regression case nor on the #133 grids (its message never
   appears in the logs): the rows are non-overlapping already, so any split and order is bitwise.
+
+**The linear cell index ([#173](https://github.com/szaghi/adam/issues/173)).** Kp's 10-bit indices capped a block at 508
+cells per side (#168's 2-D step at `m` = 54 stopped). Measured on the same A30 grid against Kp, three runs alternated
+with the base build (medooza job 1372694): Kp 0.635 ms, Kl 0.639–0.640 (+0.6 %), Kf 0.635; Kb 0.513, Kd 0.502, all
+bitwise against K0. The divisions cost nothing measurable, so #173 takes Kl's form (its decision D1 B: no interface
+change, no flat view of the field); Kb and Kd stay faster but address a whole variable plane in int32, which caps a field at 2^31 cells per
+variable.
 
 **Applied as Cj** (C4): `maps_fnl_object%copy_cpu_gpu` derives, from the same CPU map, the heavy rows (restriction and
 prolongation, the map's order, int64) and the copy rows (four int32 `[b_send, ijk_send, b_recv, ijk_recv]`, ijk packed

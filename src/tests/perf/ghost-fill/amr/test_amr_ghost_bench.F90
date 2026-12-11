@@ -295,6 +295,9 @@ integer(I4P), pointer       :: hh_s(:) => null(), hh_r(:) => null(), hh_x(:) => 
                                                                                      !< order (Ch's first launch).
 integer(I4P), pointer       :: kp(:,:) => null()          !< Kp: the copy rows as (donor b, donor ijk, receiver b,
                                                           !< receiver ijk), ijk packed 10 bits each (+512), sorted as Kb.
+integer(I4P), pointer       :: kl(:,:) => null()          !< Kl, Kf (#173): the copy rows as (donor b, donor l, receiver b,
+                                                          !< receiver l), l the 1-based linear index of the cell in its
+                                                          !< block (ghosts included, i fastest), sorted as Kb.
 integer(I8P), pointer       :: heavy_rows(:,:) => null() !< Ci: ADAM's rows without the copies, ADAM's order.
 integer(I4P), pointer       :: full_prol(:) => null()    !< C*: the flag-4 rows of ADAM's full map (since #157 C4 the
 real(R8P),    pointer       :: full_rho(:) => null()     !< maps' own list and scratch index its heavy rows), scratch.
@@ -723,6 +726,7 @@ contains
    integer(I8P)              :: kk
    type(c_ptr)               :: cp
    integer(I8P), allocatable :: hm(:,:) !< Ci: the heavy rows.
+   integer(I8P), allocatable :: hl(:,:) !< Kl, Kf: the copy rows with the linear cell index (#173).
    integer(I4P)              :: h, np4  !< Ci: heavy rows, flag-4 rows.
 
    nbt = size(q_gpu, dim=1) ; nt = n + 2 * ngc
@@ -794,16 +798,22 @@ contains
       ord = [(m, m=1, size(r_))]
       call sort_rows(ord, r_)
       if (allocated(hm)) deallocate(hm)
-      allocate(hm(4, count(x_ == 0))) ; h = 0
+      if (allocated(hl)) deallocate(hl)
+      allocate(hm(4, count(x_ == 0)), hl(4, count(x_ == 0))) ; h = 0
       do m=1, size(ord)
          if (x_(ord(m)) /= 0) cycle
          h = h + 1
          hm(1,h) = cm(ord(m),1) ; hm(3,h) = cm(ord(m),2)
          hm(2,h) = (cm(ord(m),3) + 512) + 1024 * ((cm(ord(m),4) + 512) + 1024 * (cm(ord(m),5) + 512))
          hm(4,h) = (cm(ord(m),6) + 512) + 1024 * ((cm(ord(m),7) + 512) + 1024 * (cm(ord(m),8) + 512))
+         ! Kl, Kf (#173): the same rows with the linear cell index l = i0 + nt (j0 + nt k0) + 1, i0 = i + ngc - 1
+         hl(1,h) = hm(1,h) ; hl(3,h) = hm(3,h)
+         hl(2,h) = (cm(ord(m),3) + ngc - 1) + nt * ((cm(ord(m),4) + ngc - 1) + nt * (cm(ord(m),5) + ngc - 1)) + 1
+         hl(4,h) = (cm(ord(m),6) + ngc - 1) + nt * ((cm(ord(m),7) + ngc - 1) + nt * (cm(ord(m),8) + ngc - 1)) + 1
       enddo
       call dev_assign_to_device(dst=kp, src=int(hm, I4P))
-      deallocate(hm)
+      call dev_assign_to_device(dst=kl, src=int(hl, I4P))
+      deallocate(hm, hl)
    endassociate
    ! the copy rows alone (flag 1): ADAM's order, receiver offset order, donor offset order
    nr = count(x_ == 0)
@@ -1027,18 +1037,20 @@ contains
 
 
    subroutine time_k()
-   !< The copy rows alone over compact rows (Ka, Kb, Kd), against V0s's copy launch (ADAM's kernel on the flag-1 rows),
+   !< The copy rows alone over compact rows (Ka, Kb, Kd; Kp packed; Kl, Kf by linear cell index, #173), against V0s's copy launch (ADAM's kernel on the flag-1 rows),
    !< each checked bit for bit on the copied ghosts against V0s's copy launch from the same initial state.
    integer(I4P) :: r, w
    real(R8P)    :: t0
    real(R8P), allocatable :: q_k(:,:,:,:,:)
-   character(len=40), parameter :: label(0:4) = [character(len=40) :: 'K0  copy rows, ADAM kernel (V0s copy)', &
+   character(len=40), parameter :: label(0:6) = [character(len=40) :: 'K0  copy rows, ADAM kernel (V0s copy)', &
                                                 'Ka  copy rows, compact, ADAM order', &
                                                 'Kb  copy rows, compact, receiver fastest', &
                                                 'Kd  copy rows, compact, donor fastest', &
-                                                'Kp  copy rows, packed b+ijk, receiver fastest']
+                                                'Kp  copy rows, packed b+ijk, receiver fastest', &
+                                                'Kl  copy rows, b+l, 5-D field, divisions', &
+                                                'Kf  copy rows, b+l, flat field, int64']
 
-   do w=0, 4
+   do w=0, 6
       call reset()
       do r=1, nrep+3
          !$acc wait
@@ -1049,6 +1061,8 @@ contains
          case(2) ; call run_copy(kb_s, kb_r, q_flat)
          case(3) ; call run_copy(kd_s, kd_r, q_flat)
          case(4) ; call run_copy_packed(kp, q_gpu)
+         case(5) ; call run_copy_lin(kl, q_gpu)
+         case(6) ; call run_copy_flat(kl, q_flat, size(q_gpu, dim=1))
          endselect
          !$acc wait
          if (r > 3) t(r-3) = wall() - t0
@@ -1096,6 +1110,45 @@ contains
       enddo
    enddo
    endsubroutine run_copy_packed
+
+   subroutine run_copy_lin(cl, qd)
+   !< Kl (#173 D1 B): copy rows (donor b, donor l, receiver b, receiver l) on the 5-D field, (i, j, k) recovered from the
+   !< linear cell index by division with the block's extents: one thread per (variable, row), the row fastest.
+   integer(I4P), pointer, intent(in) :: cl(:,:)
+   real(R8P),    intent(inout)       :: qd(1:,1-ngc:,1-ngc:,1-ngc:,1:)
+   integer(I4P)                      :: v, p, ls, lr, e1, e12, g
+
+   e1 = size(qd, dim=2) ; e12 = size(qd, dim=2) * size(qd, dim=3) ; g = ngc   ! ADAM's kernel's arithmetic (#173)
+   !$acc parallel loop independent gang vector collapse(2) DEVICEVAR(cl, qd) private(ls, lr) firstprivate(e1, e12, g)
+   !$omp OMPLOOP collapse(2) DEVICEPTR(cl, qd) private(ls, lr) firstprivate(e1, e12, g)
+   do v=1, NV
+      do p=1, size(cl, dim=2)
+         ls = cl(2,p) - 1 ; lr = cl(4,p) - 1
+         qd(cl(3,p), mod(lr, e1) + 1 - g, mod(lr, e12) / e1 + 1 - g, lr / e12 + 1 - g, v) = &
+            qd(cl(1,p), mod(ls, e1) + 1 - g, mod(ls, e12) / e1 + 1 - g, ls / e12 + 1 - g, v)
+      enddo
+   enddo
+   endsubroutine run_copy_lin
+
+   subroutine run_copy_flat(cl, qf, nb)
+   !< Kf (#173 D1 A): copy rows (donor b, donor l, receiver b, receiver l) on the flat field (the block-fastest layout:
+   !< element b + nb (l - 1) + plane (v - 1), in int64): one thread per (variable, row), the row fastest.
+   integer(I4P), pointer, intent(in) :: cl(:,:)
+   real(R8P),    pointer             :: qf(:)
+   integer(I4P), intent(in)          :: nb
+   integer(I4P)                      :: v, p
+   integer(I8P)                      :: nb_, plane_
+
+   nb_ = int(nb, I8P) ; plane_ = int(plane, I8P)
+   !$acc parallel loop independent gang vector collapse(2) DEVICEVAR(cl, qf) firstprivate(nb_, plane_)
+   !$omp OMPLOOP collapse(2) DEVICEPTR(cl, qf) firstprivate(nb_, plane_)
+   do v=1, NV
+      do p=1, size(cl, dim=2)
+         qf(int(cl(3,p), I8P) + nb_ * int(cl(4,p) - 1, I8P) + plane_ * int(v - 1, I8P)) = &
+            qf(int(cl(1,p), I8P) + nb_ * int(cl(2,p) - 1, I8P) + plane_ * int(v - 1, I8P))
+      enddo
+   enddo
+   endsubroutine run_copy_flat
 
    subroutine run_c(cs, cr, cx, m, qd, qf)
    !< A fill over compact rows: pass A, the guard's density of every prolongation row once (ADAM's first kernel, by
