@@ -5,7 +5,6 @@ module adam_fnl_maps_object
 ! ADAM objects
 use :: adam_maps_object,              only : maps_object
 use :: adam_seam_interpolation_library, only : SEAM_FILL_INJECTION, SEAM_RESTRICT_MEAN
-use :: adam_fnl_field_kernels,          only : COPY_IJK_BIAS, COPY_IJK_BITS
 ! ADAM FNL singleton objects
 use :: adam_mpih_global,     only : mpih
 ! third party modules
@@ -34,9 +33,9 @@ type :: maps_fnl_object
    ! real cells only (#22 F1): any order and split give the same values.
    integer(I8P), pointer :: local_map_ghost_heavy_gpu(:,:)    => null() !< The rows of local_map_ghost_cell_gpu that are
                                                                         !< not copies, in its order (none: null).
-   integer(I4P), pointer :: local_map_ghost_copy_gpu(:,:)     => null() !< The copy rows, [b_send, ijk_send, b_recv,
-                                                                        !< ijk_recv] (pack_copy_ijk), receiving block
-                                                                        !< fastest (none: null).
+   integer(I4P), pointer :: local_map_ghost_copy_gpu(:,:)     => null() !< The copy rows, [b_send, l_send, b_recv,
+                                                                        !< l_recv] (copy_cell_index, #173), receiving
+                                                                        !< block fastest (none: null).
    integer(I4P), pointer :: local_map_ghost_cell_prol_gpu(:)  => null() !< The flag-4 (coarse->fine) rows of
                                                                         !< local_map_ghost_heavy_gpu (#157 B2; none: null).
    real(R8P),    pointer :: seam_rho_gpu(:)                   => null() !< Clamped density per row of
@@ -76,6 +75,10 @@ type :: maps_fnl_object
                                                                               !< `maps_object%seam_restriction`, #68 C2).
    integer(I4P)          :: refine_ratio(3) = 2_I4P                           !< Per-axis 2:1 refinement factor (host mirror,
                                                                               !< issue #46): 1 on axes the tree never refines.
+   integer(I4P)          :: copy_extent(3) = 0_I4P                            !< Cells of a block along each axis, ghosts
+                                                                              !< included, of the field the copy rows index
+                                                                              !< (#173): their linear cell index is built and
+                                                                              !< read with these.
    contains
       procedure, pass(self) :: copy_cpu_gpu !< Copy data from (maps global singleton) CPU to (maps_fnl_object) GPU.
       procedure, pass(self) :: destroy      !< Free device data owned by the helper.
@@ -83,10 +86,13 @@ type :: maps_fnl_object
 endtype maps_fnl_object
 
 contains
-   subroutine copy_cpu_gpu(self, maps, verbose)
-   !< Copy data from the (realm-local) CPU `maps` to (maps_fnl_object) GPU.
+   subroutine copy_cpu_gpu(self, maps, nijk, ngc, verbose)
+   !< Copy data from the (realm-local) CPU `maps` to (maps_fnl_object) GPU. `nijk` and `ngc` are the block's cells and
+   !< ghosts of the field the maps fill: the copy rows index its cells by their linear index in the block (#173).
    class(maps_fnl_object), intent(inout)        :: self     !< The maps.
    type(maps_object),      intent(in)           :: maps     !< Realm-local CPU maps; was the `maps` singleton.
+   integer(I4P),           intent(in)           :: nijk(3)  !< Cells of a block along each axis (no ghosts).
+   integer(I4P),           intent(in)           :: ngc      !< Ghost cells.
    logical,                intent(in), optional :: verbose  !< Flag to activate verbose mode.
    logical                                      :: verbose_ !< Flag to activate verbose mode, local var.
    integer(I4P)                                 :: ierr     !< Allocation status.
@@ -110,6 +116,7 @@ contains
    ! active regime is mirrored here for the kernel callers.
    self%seam_ghost_fill = maps%seam_ghost_fill
    self%refine_ratio    = maps%refine_ratio
+   self%copy_extent     = nijk + 2_I4P * ngc
    self%seam_restriction = maps%seam_restriction
    self%seam_density_var = maps%seam_density_var
    if (associated(self%local_map_ghost_cell_prol_gpu)) then
@@ -125,7 +132,7 @@ contains
       call dev_assign_to_device(dst=self%local_map_ghost_cell_gpu, src=maps%local_map_ghost_cell)
       ! the fill's two launches (#157 C4), and the seam fill guard once per fine ghost (#157 B2): the flag-4 rows of the
       ! heavy rows and a scratch value per row
-      call make_split_rows(self=self, map=maps%local_map_ghost_cell)
+      call make_split_rows(self=self, map=maps%local_map_ghost_cell, ngc=ngc)
       if (verbose_) call mpih%print_message('copy local_map_ghost_cell_gpu done ('// &
          trim(str(count(maps%local_map_ghost_cell(:,9) == 4_I8P)))//' seam flag-4 rows)')
    else
@@ -344,24 +351,29 @@ contains
    endif
    endsubroutine free_split_rows
 
-   subroutine make_split_rows(self, map)
+   subroutine make_split_rows(self, map, ngc)
    !< The device rows of the local fill's two launches from the local ghost-cell map (#157 C4): the restriction and
    !< prolongation rows (flag 8, 4) in the map's order, with their flag-4 list and the guard's scratch; the copy rows
-   !< (flag 1) packed as [b_send, ijk_send, b_recv, ijk_recv] (`pack_copy_ijk`), sorted by receiver (i, j, k), then
-   !< block, so that the receiving block runs fastest. A kind with no row leaves its device array null.
+   !< (flag 1) as [b_send, l_send, b_recv, l_recv], l the linear index of the cell in its block (`copy_cell_index`, #173),
+   !< sorted by receiver cell, then block, so that the receiving block runs fastest. A kind with no row leaves its device
+   !< array null.
    class(maps_fnl_object), intent(inout) :: self      !< The FNL helper.
    integer(I8P),           intent(in)    :: map(1:,1:) !< Local ghost-cell map (host).
+   integer(I4P),           intent(in)    :: ngc        !< Ghost cells.
    integer(I8P), allocatable             :: heavy(:,:) !< The heavy rows (host).
-   integer(I4P), allocatable             :: copy(:,:)  !< The copy rows, packed (host).
+   integer(I4P), allocatable             :: copy(:,:)  !< The copy rows (host).
    integer(I8P), allocatable             :: key(:)     !< Receiver sort key per copy row.
    integer(I4P), allocatable             :: ord(:)     !< Copy rows in key order.
    integer(I4P), allocatable             :: rows(:)    !< Copy rows of the map.
    integer(I8P)                          :: nbk        !< Block key span.
    integer(I4P)                          :: r, h, m    !< Counters.
+   integer(I4P)                          :: d          !< Axis.
 
-   if (any(map(:,3:8) + COPY_IJK_BIAS < 0_I8P) .or. any(map(:,3:8) + COPY_IJK_BIAS >= 2_I8P**COPY_IJK_BITS)) &
-      call mpih%error_stop(msg=': maps_fnl_object%copy_cpu_gpu: a ghost-map cell index does not fit the packed '// &
-                                   'copy rows (#157 C4)')
+   ! the copy rows' cells as int32 linear indexes (#173): the block's cells with the ghosts, and its block index, fit
+   if (product(int(self%copy_extent, I8P)) > int(huge(1_I4P), I8P) .or. maxval(map(:,1:2)) > int(huge(1_I4P), I8P)) &
+      call mpih%error_stop(msg=': maps_fnl_object%copy_cpu_gpu: blocks of '//trim(str(self%copy_extent(1)))//' x '// &
+                           trim(str(self%copy_extent(2)))//' x '//trim(str(self%copy_extent(3)))//' cells (ghosts included)'//&
+                           ' or '//trim(str(maxval(map(:,1:2))))//' blocks exceed the int32 copy rows (#173)')
    ! explicit loops: a reallocating assignment from a vector-subscripted section crashed nvfortran 26.9
    allocate(heavy(count(map(:,9) /= 1_I8P), size(map, dim=2)))
    h = 0
@@ -382,34 +394,41 @@ contains
       if (map(r,9) /= 1_I8P) cycle
       h = h + 1
       rows(h) = r
+      do d=1, 3 ! a copy row's cells inside the blocks the extents describe
+         if (any(map(r,[2+d,5+d]) < 1_I8P - ngc) .or. any(map(r,[2+d,5+d]) > int(self%copy_extent(d) - ngc, I8P))) &
+            call mpih%error_stop(msg=': maps_fnl_object%copy_cpu_gpu: a copy row''s cell lies outside the blocks of '// &
+                                 trim(str(self%copy_extent(d)))//' cells (ghosts included) along axis '//trim(str(d))//' (#173)')
+      enddo
    enddo
    nbk = maxval(map(:,2))
    allocate(key(size(rows, dim=1)), ord(size(rows, dim=1)), copy(1:4, size(rows, dim=1)))
    do r=1, size(rows, dim=1)
       m = rows(r)
-      key(r) = int(pack_copy_ijk(i=map(m,6), j=map(m,7), k=map(m,8)), I8P) * nbk + map(m,2)
+      key(r) = int(copy_cell_index(ijk=map(m,6:8), extent=self%copy_extent, ngc=ngc), I8P) * nbk + map(m,2)
       ord(r) = r
    enddo
    call merge_sort_by_key(key=key, ord=ord)
    do r=1, size(rows, dim=1)
       m = rows(ord(r))
       copy(1,r) = int(map(m,1), I4P)
-      copy(2,r) = pack_copy_ijk(i=map(m,3), j=map(m,4), k=map(m,5))
+      copy(2,r) = copy_cell_index(ijk=map(m,3:5), extent=self%copy_extent, ngc=ngc)
       copy(3,r) = int(map(m,2), I4P)
-      copy(4,r) = pack_copy_ijk(i=map(m,6), j=map(m,7), k=map(m,8))
+      copy(4,r) = copy_cell_index(ijk=map(m,6:8), extent=self%copy_extent, ngc=ngc)
    enddo
    call dev_assign_to_device(dst=self%local_map_ghost_copy_gpu, src=copy)
    endsubroutine make_split_rows
 
-   pure function pack_copy_ijk(i, j, k) result(packed)
-   !< A cell (i, j, k) packed in one int32: COPY_IJK_BITS bits per index, each biased by COPY_IJK_BIAS (the ghost
-   !< indexes are negative); the device kernel unpacks it with `ibits`.
-   integer(I8P), intent(in) :: i, j, k !< Cell indexes.
-   integer(I4P)             :: packed  !< Packed cell.
+   pure function copy_cell_index(ijk, extent, ngc) result(l)
+   !< The 1-based linear index of the cell `ijk` in its block (#173): l = i0 + e1 (j0 + e2 k0) + 1 with the 0-based offsets
+   !< i0 = i + ngc - 1 (ghosts included) and the block's extents `e` (ghosts included), i fastest. The copy kernel reads it
+   !< back with the same extents (`update_ghost_local_copy_gpu_dev`).
+   integer(I8P), intent(in) :: ijk(3)    !< Cell indexes (ghosts negative).
+   integer(I4P), intent(in) :: extent(3) !< Cells of a block along each axis, ghosts included.
+   integer(I4P), intent(in) :: ngc       !< Ghost cells.
+   integer(I4P)             :: l         !< Linear index.
 
-   packed = int((i + COPY_IJK_BIAS) + 2_I8P**COPY_IJK_BITS * ((j + COPY_IJK_BIAS) + &
-                2_I8P**COPY_IJK_BITS * (k + COPY_IJK_BIAS)), I4P)
-   endfunction pack_copy_ijk
+   l = int((ijk(1) + ngc - 1) + extent(1) * ((ijk(2) + ngc - 1) + extent(2) * (ijk(3) + ngc - 1)) + 1, I4P)
+   endfunction copy_cell_index
 
    pure subroutine merge_sort_by_key(key, ord)
    !< Stable merge sort of `ord` by `key(ord)`.
@@ -467,14 +486,16 @@ contains
    call dev_assign_to_device(dst=rho_gpu, src=spread(0._R8P, dim=1, ncopies=size(map, dim=1)))
    endsubroutine make_prolongation_rows
 
-   subroutine initialize(self, maps)
+   subroutine initialize(self, maps, nijk, ngc)
    !< Initialize maps from the (realm-local) CPU `maps`.
    !< Requires `mpih` (adam_mpih_global) initialized and `maps` populated before calling.
-   class(maps_fnl_object), intent(inout) :: self !< The maps, FNL backend.
-   type(maps_object),      intent(in)    :: maps !< Realm-local CPU maps; was the `maps` singleton.
+   class(maps_fnl_object), intent(inout) :: self    !< The maps, FNL backend.
+   type(maps_object),      intent(in)    :: maps    !< Realm-local CPU maps; was the `maps` singleton.
+   integer(I4P),           intent(in)    :: nijk(3) !< Cells of a block along each axis (no ghosts).
+   integer(I4P),           intent(in)    :: ngc     !< Ghost cells.
 
    call mpih%print_message('maps_fnl_object%initialize start')
-   call self%copy_cpu_gpu(maps=maps, verbose=.true.)
+   call self%copy_cpu_gpu(maps=maps, nijk=nijk, ngc=ngc, verbose=.true.)
    call mpih%print_message('maps_fnl_object%initialize finish')
    endsubroutine initialize
 endmodule adam_fnl_maps_object

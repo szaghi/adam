@@ -152,7 +152,7 @@ All routines carry `!$acc parallel loop independent` and `DEVICEVAR` on every de
 | `populate_send_buffer_ghost_gpu_dev` | Pack ghosts into the MPI send buffer: copies, fine → coarse restrictions, coarse → fine seam interpolations; with the density guard on, a first kernel computes the guard's part once per fine ghost, at the cell's density row ([#157](https://github.com/szaghi/adam/issues/157) B3) |
 | `receive_recv_buffer_ghost_gpu_dev` | Unpack the MPI receive buffer into ghosts |
 | `update_ghost_local_gpu_dev` | Intra-rank block-to-block ghost update over a row map: copies, fine → coarse restrictions (mean, 6-point Lagrange, WENO) and coarse → fine seam interpolations; with the density guard on, a first kernel computes the guard's part once per fine ghost, then the guarded fill; with the guard off, a fill without the guard's code ([#157](https://github.com/szaghi/adam/issues/157)). The local fill passes it the heavy rows only |
-| `update_ghost_local_copy_gpu_dev` | The local fill's copy rows ([#157](https://github.com/szaghi/adam/issues/157) C4): four int32 per row, `[b_src, ijk_src, b_dst, ijk_dst]` (ijk packed, `COPY_IJK_BITS` bits per index biased by `COPY_IJK_BIAS`, unpacked with `ibits`), sorted with the receiving block fastest; one thread per (variable, row) |
+| `update_ghost_local_copy_gpu_dev` | The local fill's copy rows ([#157](https://github.com/szaghi/adam/issues/157) C4): four int32 per row, `[b_src, l_src, b_dst, l_dst]`, `l` the 1-based linear index of the cell in its block, ghosts included, i fastest ([#173](https://github.com/szaghi/adam/issues/173); (i, j, k) recovered by division with the block's extents, which the maps keep and the caller checks against the field's shape), sorted with the receiving block fastest; one thread per (variable, row) |
 | `seam_guard_density_gpu_dev`, `seam_guard_value_gpu_dev` | The density guard of the seam fill ([#101](https://github.com/szaghi/adam/issues/101)) in two parts, device twins of the CPU's `seam_guard_prepare` and `seam_guard_value`: the interpolated density of a fine ghost clamped to its bound (once per ghost), then its application to one variable |
 
 ## WENO reconstruction
@@ -240,8 +240,11 @@ caches), then the copy rows packed and sorted with the receiving block fastest (
 memory of the block-fastest field): the copies 4x faster, the tricubic 2:1 fill 34 % on an A30
 ([ghost-fill benchmark](/developer/ghost-fill-benchmark#applied-the-copy-rows-in-their-own-launch)). The rows never
 overlap (each writes its own ghost from real cells, #22 F1), so the split and the order change no value. The full map
-stays on the device for `reduce_ghost_local_gpu_dev` (uniform grids only). The upload stops on a cell index outside the
-packed range (blocks up to ~500 cells per side).
+stays on the device for `reduce_ghost_local_gpu_dev` (uniform grids only). The copy rows name a cell by its block and
+its linear index in the block (int32, [#173](https://github.com/szaghi/adam/issues/173)): `maps_fnl_object%copy_cpu_gpu`
+takes the block's cells and ghosts (`nijk`, `ngc`) and keeps the extents, and the upload stops only on blocks of more than
+2^31 cells (ghosts included) or more than 2^31 blocks. Until #173 each index was packed in 10 bits, which capped a block
+at 508 cells per side (with 3 ghosts) and stopped #168's 2-D step at `m` = 54.
 
 | Method | Purpose |
 |--------|---------|

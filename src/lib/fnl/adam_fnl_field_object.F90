@@ -94,7 +94,7 @@ contains
    verbose_ = .false. ; if (present(verbose)) verbose_ = verbose
    if (verbose_) call mpih%print_message('field_fnl_object%copy_cpu_gpu start')
    r = mpih%myrankstr
-   call self%maps%copy_cpu_gpu(maps=maps, verbose=verbose_)
+   call self%maps%copy_cpu_gpu(maps=maps, nijk=[self%ni, self%nj, self%nk], ngc=self%ngc, verbose=verbose_)
    call dev_assign_to_device(src=field%x_cell, dst=self%x_cell_gpu, ij=[1,2])
    call dev_assign_to_device(src=field%y_cell, dst=self%y_cell_gpu, ij=[1,2])
    call dev_assign_to_device(src=field%z_cell, dst=self%z_cell_gpu, ij=[1,2])
@@ -241,7 +241,7 @@ contains
    self%nb            => field%nb
    self%blocks_number => field%blocks_number
    self%nv            => field%nv
-   call self%maps%initialize(maps=maps)
+   call self%maps%initialize(maps=maps, nijk=[grid%ni, grid%nj, grid%nk], ngc=grid%ngc)
    associate(nb=>field%nb, ngc=>grid%ngc, ni=>grid%ni, nj=>grid%nj, nk=>grid%nk, nv=>field%nv)
       if (present(q_gpu)) then
          call dev_alloc(fptr_dev=q_gpu, ubounds=[nb,ni+ngc,nj+ngc,nk+ngc,nv], lbounds=[1,1-ngc,1-ngc,1-ngc,1], ierr=ierr)
@@ -281,7 +281,9 @@ contains
                                    seam_density_var=density_var,                                       &
                                    prolongation_rows_gpu=self%maps%local_map_ghost_cell_prol_gpu,      &
                                    seam_rho_gpu=self%maps%seam_rho_gpu)
-   call update_ghost_local_copy_gpu_dev(ngc=self%ngc, copy_rows_gpu=self%maps%local_map_ghost_copy_gpu, q_gpu=q_gpu)
+   call check_copy_extent(maps=self%maps, field_shape=shape(q_gpu))
+   call update_ghost_local_copy_gpu_dev(ngc=self%ngc, extent=self%maps%copy_extent,                  &
+                                        copy_rows_gpu=self%maps%local_map_ghost_copy_gpu, q_gpu=q_gpu)
    endsubroutine update_ghost_local_gpu
 
    subroutine reduce_ghost_local_gpu(self, q_gpu, v_first, v_last)
@@ -466,7 +468,9 @@ contains
                                    seam_density_var=maps%seam_density_var,                           &
                                    prolongation_rows_gpu=maps%local_map_ghost_cell_prol_gpu,         &
                                    seam_rho_gpu=maps%seam_rho_gpu)
-   call update_ghost_local_copy_gpu_dev(ngc=self%ngc, copy_rows_gpu=maps%local_map_ghost_copy_gpu, q_gpu=q_gpu)
+   call check_copy_extent(maps=maps, field_shape=shape(q_gpu))
+   call update_ghost_local_copy_gpu_dev(ngc=self%ngc, extent=maps%copy_extent,                       &
+                                        copy_rows_gpu=maps%local_map_ghost_copy_gpu, q_gpu=q_gpu)
    endsubroutine update_ghost_local_gpu_maps
 
    subroutine update_ghost_mpi_gpu_maps(self, maps, comm_map_send_ptr_ghost, comm_map_recv_ptr_ghost, q_gpu)
@@ -518,4 +522,18 @@ contains
                                           recv_buffer_ghost_gpu=maps%recv_buffer_ghost_gpu, q_gpu=q_gpu)
    endassociate
    endsubroutine update_ghost_mpi_gpu_maps
+
+   subroutine check_copy_extent(maps, field_shape)
+   !< Stop when the field's blocks differ from those the copy rows were built for (#173): their linear cell indexes would
+   !< address other cells. Host-side, on the field's shape only.
+   type(maps_fnl_object), intent(in) :: maps           !< The maps whose copy rows fill the field.
+   integer,               intent(in) :: field_shape(:) !< The field's shape [nb, i, j, k, nv], ghosts included.
+
+   if (.not.associated(maps%local_map_ghost_copy_gpu)) return
+   if (any(field_shape(2:4) /= maps%copy_extent)) &
+      call mpih%error_stop(msg=': field_fnl_object: the copy rows were built for blocks of '// &
+                           trim(str(maps%copy_extent(1)))//' x '//trim(str(maps%copy_extent(2)))//' x '// &
+                           trim(str(maps%copy_extent(3)))//' cells (ghosts included), the field has '// &
+                           trim(str(field_shape(2)))//' x '//trim(str(field_shape(3)))//' x '//trim(str(field_shape(4)))//' (#173)')
+   endsubroutine check_copy_extent
 endmodule adam_fnl_field_object

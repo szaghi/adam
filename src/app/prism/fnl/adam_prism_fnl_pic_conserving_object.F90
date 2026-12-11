@@ -3406,7 +3406,7 @@ contains
             if (.not.active(b)) keep(b,:,:,:) = .false.
          enddo
          call self%pmaps(a,w,set)%make_restricted_ghost_maps(parent=sub, ngc=ngc, keep=keep)
-         call self%pmaps_fnl(a,w,set)%copy_cpu_gpu(maps=self%pmaps(a,w,set))
+         call self%pmaps_fnl(a,w,set)%copy_cpu_gpu(maps=self%pmaps(a,w,set), nijk=[ni, nj, nk], ngc=ngc)
          deallocate(keep)
       enddo
    enddo
@@ -3420,7 +3420,7 @@ contains
          if (.not.active(b)) keep(b,:,:,:) = .false.
       enddo
       call self%gmaps%make_restricted_ghost_maps(parent=sub, ngc=ngc, keep=keep)
-      call self%gmaps_fnl%copy_cpu_gpu(maps=self%gmaps)
+      call self%gmaps_fnl%copy_cpu_gpu(maps=self%gmaps, nijk=[ni, nj, nk], ngc=ngc)
       deallocate(keep)
    endif
    endsubroutine build_pass_set

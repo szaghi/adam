@@ -253,12 +253,15 @@ variants, every one bitwise against V0:
 cells per side (#168's 2-D step at `m` = 54 stopped). Measured on the same A30 grid against Kp, three runs alternated
 with the base build (medooza job 1372694): Kp 0.635 ms, Kl 0.639–0.640 (+0.6 %), Kf 0.635; Kb 0.513, Kd 0.502, all
 bitwise against K0. The divisions cost nothing measurable, so #173 takes Kl's form (its decision D1 B: no interface
-change, no flat view of the field); Kb and Kd stay faster but address a whole variable plane in int32, which caps a field at 2^31 cells per
+change, no flat view of the field). Applied: the full 2:1 local fill (Cj, ADAM's kernels; its label still names Kp) on
+the same grid, three runs alternated with the base (medooza job 1372702): 3.443–3.447 ms against 3.436–3.439 (+0.2 %),
+bitwise against V0; Kb and Kd stay faster but address a whole variable plane in int32, which caps a field at 2^31 cells per
 variable.
 
 **Applied as Cj** (C4): `maps_fnl_object%copy_cpu_gpu` derives, from the same CPU map, the heavy rows (restriction and
 prolongation, the map's order, int64) and the copy rows (four int32 `[b_send, ijk_send, b_recv, ijk_recv]`, ijk packed
-10 bits each, sorted by receiver cell then block); the local fill runs `update_ghost_local_gpu_dev` on the first and
+10 bits each, sorted by receiver cell then block; since [#173](https://github.com/szaghi/adam/issues/173) `[b_send,
+l_send, b_recv, l_recv]`, l the cell's linear index in its block, Kl's form: no cap on the block below 2^31 cells); the local fill runs `update_ghost_local_gpu_dev` on the first and
 `update_ghost_local_copy_gpu_dev` on the second. Bitwise against the b8641a59 kernel on the full map in every run, and
 on every FLUME and PRISM regression case (A/B), on both GPUs.
 

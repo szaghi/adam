@@ -2826,7 +2826,8 @@ contains
    if (ib_rows_) ib_rows_ = self%ib_maps%parent_build == self%adam%maps%ghost_maps_build
    if (ib_rows_) then
       if (self%ib_maps_fnl_generation /= self%ib_maps_generation) then
-         call self%ib_maps_fnl%copy_cpu_gpu(maps=self%ib_maps)
+         call self%ib_maps_fnl%copy_cpu_gpu(maps=self%ib_maps, nijk=[self%adam%grid%ni, self%adam%grid%nj, self%adam%grid%nk], &
+                                            ngc=self%adam%grid%ngc)
          self%ib_maps_fnl_generation = self%ib_maps_generation
       endif
       call self%field_fnl%update_ghost_local_gpu_maps(maps=self%ib_maps_fnl, q_gpu=q_gpu)
@@ -2916,7 +2917,8 @@ contains
    !< without it the seam fill kernel reads an unset device map and the BC kernel extrapolates over the seam ghosts).
    class(flume_fnl_object), intent(inout) :: self !< The equation.
 
-   call self%field_fnl%maps%copy_cpu_gpu(maps=self%adam%maps)
+   call self%field_fnl%maps%copy_cpu_gpu(maps=self%adam%maps, nijk=[self%adam%grid%ni, self%adam%grid%nj, self%adam%grid%nk], &
+                                         ngc=self%adam%grid%ngc)
    call self%build_bc_pass_rows
    endsubroutine after_topology_build_forest
 

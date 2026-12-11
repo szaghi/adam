@@ -6667,7 +6667,8 @@ contains
    !< `build_seam_local_map` has populated `self%adam%maps%seam_local_*`.
    class(prism_fnl_object), intent(inout) :: self
 
-   call self%field_fnl%maps%copy_cpu_gpu(maps=self%adam%maps)
+   call self%field_fnl%maps%copy_cpu_gpu(maps=self%adam%maps, nijk=[self%adam%grid%ni, self%adam%grid%nj, self%adam%grid%nk], &
+                                         ngc=self%adam%grid%ngc)
    endsubroutine after_topology_build_forest
 
    subroutine apply_reflux_to_stage_forest(self, stage, dt, flux_register)

@@ -32,7 +32,6 @@ public :: receive_recv_buffer_ghost_gpu_dev
 public :: seam_ghosts_to_state_dev
 public :: update_ghost_local_gpu_dev
 public :: update_ghost_local_copy_gpu_dev
-public :: COPY_IJK_BIAS, COPY_IJK_BITS
 public :: interp_seam_ghost_gpu_dev        ! also called by the AMR ghost-fill benchmark (src/tests/perf/ghost-fill/amr)
 public :: interp_seam_value_gpu_dev        ! idem
 public :: seam_guard_density_gpu_dev       ! idem
@@ -42,9 +41,6 @@ public :: reduce_ghost_local_gpu_dev
 public :: pack_reduce_ghost_mpi_gpu_dev
 public :: fold_reduce_ghost_mpi_gpu_dev
 
-
-integer(I4P), parameter :: COPY_IJK_BITS = 10_I4P  !< Bits per cell index in the packed copy rows (#157 C4).
-integer(I4P), parameter :: COPY_IJK_BIAS = 512_I4P !< Bias of the cell indexes in the packed copy rows (ghosts < 1).
 
 contains
    subroutine pack_blocks_transposed_dev(blocks_number, ni, nj, nk, ngc, nv, a_gpu, buf_gpu)
@@ -667,31 +663,35 @@ contains
    endif
    endsubroutine update_ghost_local_gpu_dev
 
-   subroutine update_ghost_local_copy_gpu_dev(ngc, copy_rows_gpu, q_gpu)
-   !< Update the (local) ghost cells of the copy rows (#157 C4): `copy_rows_gpu(:,r)` = [b_send, ijk_send, b_recv,
-   !< ijk_recv], every cell (i, j, k) packed in one int32 (COPY_IJK_BITS bits per index, biased by COPY_IJK_BIAS;
-   !< `maps_fnl_object%copy_cpu_gpu`), the rows sorted with the receiving block fastest: consecutive threads write
-   !< consecutive memory of the block-fastest field. One thread per (variable, row), the row fastest. The rows are the
-   !< map's copy rows, each writing its own ghost from a real cell (#22 F1): the values of update_ghost_local_gpu_dev.
+   subroutine update_ghost_local_copy_gpu_dev(ngc, extent, copy_rows_gpu, q_gpu)
+   !< Update the (local) ghost cells of the copy rows (#157 C4): `copy_rows_gpu(:,r)` = [b_send, l_send, b_recv, l_recv],
+   !< l the 1-based linear index of the cell in its block, ghosts included, i fastest (#173: built by
+   !< `maps_fnl_object%copy_cpu_gpu` with the same `extent`, which the caller checks against the field's shape), the rows
+   !< sorted with the receiving block fastest: consecutive threads write consecutive memory of the block-fastest field.
+   !< (i, j, k) are recovered from l by division with the extents. One thread per (variable, row), the row fastest. The
+   !< rows are the map's copy rows, each writing its own ghost from a real cell (#22 F1): the values of
+   !< update_ghost_local_gpu_dev.
    integer(I4P), intent(in)          :: ngc                  !< Ghost cells number.
-   integer(I4P), intent(in), pointer :: copy_rows_gpu(:,:)   !< Packed copy rows (none: unassociated).
+   integer(I4P), intent(in)          :: extent(3)            !< Cells of a block along each axis, ghosts included.
+   integer(I4P), intent(in), pointer :: copy_rows_gpu(:,:)   !< Copy rows (none: unassociated).
    real(R8P),    intent(inout)       :: q_gpu(1:,    &
                                               1-ngc:,&
                                               1-ngc:,&
                                               1-ngc:,1:)     !< Field component to be updated.
    integer(I4P)                      :: v, r                 !< Counters.
-   integer(I4P)                      :: bs, ps, br, pr       !< Donor block and cell, receiver block and cell.
+   integer(I4P)                      :: ls, lr               !< Donor and receiver cells, 0-based linear indexes.
+   integer(I4P)                      :: e1, e12, g           !< The i extent, the (i, j) plane, the ghosts (scalars).
 
    if (.not.associated(copy_rows_gpu)) return
-   !$acc parallel loop independent gang vector collapse(2) DEVICEVAR(copy_rows_gpu, q_gpu) private(bs, ps, br, pr)
-   !$omp OMPLOOP collapse(2) DEVICEPTR(copy_rows_gpu, q_gpu) private(bs, ps, br, pr)
+   e1 = extent(1) ; e12 = extent(1) * extent(2) ; g = ngc
+   !$acc parallel loop independent gang vector collapse(2) DEVICEVAR(copy_rows_gpu, q_gpu) private(ls, lr) &
+   !$acc firstprivate(e1, e12, g)
+   !$omp OMPLOOP collapse(2) DEVICEPTR(copy_rows_gpu, q_gpu) private(ls, lr) firstprivate(e1, e12, g)
    do v=1, size(q_gpu, dim=5)
    do r=1, size(copy_rows_gpu, dim=2)
-      bs = copy_rows_gpu(1,r) ; ps = copy_rows_gpu(2,r) ; br = copy_rows_gpu(3,r) ; pr = copy_rows_gpu(4,r)
-      q_gpu(br, ibits(pr, 0, COPY_IJK_BITS) - COPY_IJK_BIAS, ibits(pr, COPY_IJK_BITS, COPY_IJK_BITS) - COPY_IJK_BIAS, &
-            ibits(pr, 2*COPY_IJK_BITS, COPY_IJK_BITS) - COPY_IJK_BIAS, v) =                                          &
-      q_gpu(bs, ibits(ps, 0, COPY_IJK_BITS) - COPY_IJK_BIAS, ibits(ps, COPY_IJK_BITS, COPY_IJK_BITS) - COPY_IJK_BIAS, &
-            ibits(ps, 2*COPY_IJK_BITS, COPY_IJK_BITS) - COPY_IJK_BIAS, v)
+      ls = copy_rows_gpu(2,r) - 1 ; lr = copy_rows_gpu(4,r) - 1
+      q_gpu(copy_rows_gpu(3,r), mod(lr, e1) + 1 - g, mod(lr, e12) / e1 + 1 - g, lr / e12 + 1 - g, v) = &
+      q_gpu(copy_rows_gpu(1,r), mod(ls, e1) + 1 - g, mod(ls, e12) / e1 + 1 - g, ls / e12 + 1 - g, v)
    enddo
    enddo
    endsubroutine update_ghost_local_copy_gpu_dev

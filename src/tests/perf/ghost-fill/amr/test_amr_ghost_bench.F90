@@ -944,8 +944,8 @@ contains
                                                    q_gpu=q_gpu, seam_density_var=1,                                  &
                                                    prolongation_rows_gpu=field_fnl%maps%local_map_ghost_cell_prol_gpu,&
                                                    seam_rho_gpu=field_fnl%maps%seam_rho_gpu)
-         case(2) ; call update_ghost_local_copy_gpu_dev(ngc=ngc, copy_rows_gpu=field_fnl%maps%local_map_ghost_copy_gpu, &
-                                                        q_gpu=q_gpu)
+         case(2) ; call update_ghost_local_copy_gpu_dev(ngc=ngc, extent=field_fnl%maps%copy_extent,               &
+                                                        copy_rows_gpu=field_fnl%maps%local_map_ghost_copy_gpu, q_gpu=q_gpu)
          case(3) ; call field_fnl%update_ghost_local_gpu(q_gpu=q_gpu)
          case(4) ; call run_heavy_nomp(field_fnl%maps%local_map_ghost_heavy_gpu, field_fnl%maps%local_map_ghost_cell_prol_gpu, &
                                        field_fnl%maps%seam_rho_gpu, q_gpu, .true.)
