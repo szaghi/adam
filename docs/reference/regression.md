@@ -167,6 +167,7 @@ cuFFT on FNL), since every self-gravity solve needs an FFT; the CI job installs 
 | Case | Freezes | Issue |
 |---|---|---|
 | `sod-x`, `sod-y`, `sod-z` | [Sod shock tube](/applications/flume/verification/euler/sod), along each axis | [#35](https://github.com/szaghi/adam/issues/35) |
+| `long-block` | the `sod-x` shock tube on blocks of 640 cells: the FNL local fill's copy rows beyond the 511 cells per axis that #157 C4's packed indices held | [#173](https://github.com/szaghi/adam/issues/173) |
 | `sod-hllc` | [Sod](/applications/flume/verification/euler/sod) on `weno-riemann`, HLLC | [#47](https://github.com/szaghi/adam/issues/47) |
 | `vortex-periodic` | [isentropic vortex](/applications/flume/verification/euler/isentropic-vortex), 100 steps | [#35](https://github.com/szaghi/adam/issues/35) |
 | `vortex-rk3` | `vortex-periodic` on the low-storage `runge-kutta-3` at CFL 0.8, final state digested: the only case on the low-storage stage update (every other case runs an SSP scheme, and a low-storage scheme is refused on AMR seams and multi-realm runs). At CFL 0.1 the two schemes agree to $10^{-7}$, inside the digest tolerances; at 0.8 the digest rejects the SSP-54 run | [#95](https://github.com/szaghi/adam/issues/95) |
