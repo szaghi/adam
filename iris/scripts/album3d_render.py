@@ -368,6 +368,14 @@ def annotated(case, z, out, h):
         ax.annotate("expansion at\nthe base edge", xy=(geo.BASE[case] + 0.08, 0.53), xytext=(1.75, 0.95), **kw)
         ax.annotate("recompression shock where the flow\nreattaches on the sting", xy=(3.1, 0.66), xytext=(4.4, 0.82),
                     **kw)
+    elif case == "fig258":  # placed on the last step 10568 (t = 6.12): the bow wave 0.149-0.165 D ahead of the tip on the
+        # axis (the gradient's threshold, the oracle's mid pressure), at x 0.54 / 1.02 / 1.58 on r 1.5 / 2.0 / 2.5; div u D/U
+        # +77 at the rim (0.30, 0.50); the recompression -16.7 / -12.2 / -11.5 at (1.74, 0.32) / (2.43, 0.47) / (3.11, 1.03),
+        # its clean line above the wake from (1.92, 0.55) at slope 0.47
+        ax.annotate("detached bow wave,\n0.16 D ahead of the tip", xy=(-0.13, 0.35), xytext=(-0.55, 2.2), **kw)
+        ax.annotate("subsonic region between the wave\nand the cone's face", xy=(0.02, 0.22), xytext=(1.1, 1.4), **kw)
+        ax.annotate("expansion\naround the rim", xy=(0.33, 0.53), xytext=(1.0, 0.62), **kw)
+        ax.annotate("recompression shock where the flow\nreattaches on the sting", xy=(2.9, 1.01), xytext=(3.2, 1.95), **kw)
     elif case == "fig261":
         ax.annotate("attached nose shock (curved: it weakens\nas the expansion waves reach it)", xy=(1.5, 1.57),
                     xytext=(-0.5, 2.45), **kw)

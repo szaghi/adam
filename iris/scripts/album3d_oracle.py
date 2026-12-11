@@ -47,8 +47,8 @@ fig257 (22.5 deg cone on a sting, Mach 1.96, wind tunnel; always with its base):
   the expansion at the base edge and the recompression on the sting (r = 0.3, the sting's radius 0.23).
 fig258 (60 deg cone on a sting, Mach 1.96; beyond the attachment limit, 40.10 deg): no exact solution; the checks are
   * detached: on the line r = 3 h/2 next to the axis, the bow wave's crossing of the normal shock's mid pressure
-    (p_inf + p_2,normal) / 2 lies upstream of the tip by at least two finest cells (the standoff reported, the
-    photograph's ~0.06 D);
+    (p_inf + p_2,normal) / 2 lies upstream of the tip by at least two finest cells (the standoff reported; the trace
+    gives 0.12-0.14 D from its visible apex);
   * the stagnation pressure on the axis, the largest pressure between the shock and the tip: Rayleigh's pitot value
     5.438 p_inf (the normal shock then isentropic compression) within --stag-tol (3 %);
   * the subsonic zone reaches the cone's face: the Mach number 1.5 and 2.5 finest cells off the face (along its normal)
@@ -296,7 +296,7 @@ def main() -> int:
         ok = math.isfinite(x_s) and -x_s >= 2.0 * h
         status |= 0 if ok else 1
         print(f"detached bow wave: crossing of the normal shock's mid pressure on r = {1.5 * h:.4f} at x = {x_s:.4f}: "
-              f"standoff {-x_s:.4f} D ({-x_s / h:.1f} finest cells; the photograph ~0.06 D)  {'PASS' if ok else 'FAIL'} "
+              f"standoff {-x_s:.4f} D ({-x_s / h:.1f} finest cells; the trace 0.12-0.14 D)  {'PASS' if ok else 'FAIL'} "
               f"(>= 2 cells)")
         pst = float(np.nanmax(v[xs > x_s])) if math.isfinite(x_s) else math.nan
         ok = abs(pst / p0n - 1.0) <= a.stag_tol

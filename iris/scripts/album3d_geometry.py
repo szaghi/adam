@@ -7,7 +7,9 @@ to a cylindrical sting running out of the window. Measured on the traces rasteri
 angles printed, the base diameter D the length unit): fig. 257 axis row ~940, base corner (400, 785): R ~150 px; sting
 top 870: sting radius ~70 px (0.46 D); the tip behind the window frame, x ~40 px (the lower conical shock, ~42 deg,
 extended to the axis). Fig. 258 axis ~992, base corner (287, 797): R ~195 px; sting radius ~77 px (0.40 D); the tip at
-287 - R / tan 60 ~ 174 px; the bow wave's vertex at x ~150 px (a standoff ~0.06 D). Uncertainty a few pixels (~2 %).
+287 - R / tan 60 ~ 174 px when computed from the corner, but the trace's visible apex is at ~205 px; the bow wave's
+vertex at x ~150-157 px: a standoff of 0.12-0.14 D from the visible apex (0.06 D from the computed one, which the
+level-5 run, 0.149-0.165 D, does not support: #170, 2026-12-11). Uncertainty a few pixels (~2 %).
 The plates are schlieren with a horizontal knife edge (the vertical density-gradient component: `kind`)."""
 
 import numpy as np
