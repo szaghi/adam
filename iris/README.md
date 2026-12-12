@@ -36,6 +36,7 @@ are links into `figures/`.
 | `album3d_render.py` | figs. 257–261: the plate, the flow figure, the split view (`--panels`: the field panels too) |
 | `album3d_volume.py` | figs. 257–261: the 3-D views: $|\nabla\rho|$ of the last checkpoint and of the meridian slices pooled on a uniform grid (`extract`, `slices`: where the data are), rendered as volumes (`render`, with `album3d_volume_render.py`: pyvista, ffmpeg): the front and rear stills, the orbit, the transient of the revolved slices |
 | `publish_outputs.py` | after a renderer: every PNG of a figure's outputs as a JPEG (quality 92), the PNG masters and the other outputs copied to IRIS-src's `cases/fig-NNN/` (a different file there is kept unless `--force`), the companion, the documentation page and its links naming the JPEG; `--check` (Pillow) |
+| `make_fig256.py`, `fig256_oracle.py`, `fig256_render.py` | fig. 256: the inputs; the checks (`--history`: the standoff against time); the plate, the flow figure, the frames (`--dump` where the run is, numpy only) |
 | `measure_trace.py` | a body's shape measured on a raster of the llm-wiki's trace (fig. 261, decision D7) |
 
 The Python scripts need numpy; the readers h5py; the renderers matplotlib (`exe/.regression-venv` has all three).
@@ -45,6 +46,7 @@ The Python scripts need numpy; the readers h5py; the renderers matplotlib (`exe/
 | Figure | Flow | Status |
 |---|---|---|
 | [241](figures/fig-241/fig-241.md) | a plane shock diffracted by a wedge (2-D), Ms 1.3, 1.5, 2.0 | plates and an animation |
+| [256](figures/fig-256/fig-256.md) | a 10° wedge-plate printed at Mach 1.32 (2-D, interferogram): computed at Mach 1.36, the Mach bracket's match | oracle passed but the mirror symmetry; plate, flow figure and a 75-frame animation |
 | [257](figures/fig-257/fig-257.md) | a 22.5° cone on a sting at Mach 1.96, attached conical wave (3-D, schlieren) | oracle passed; plate and a 240-frame animation |
 | [258](figures/fig-258/fig-258.md) | a 60° cone on a sting at Mach 1.96, detached bow wave (3-D, schlieren) | oracle passed; plate and a 240-frame animation |
 | [259](figures/fig-259/fig-259.md) | a cone-cylinder at Mach 1.84 (3-D) | with its base and wake; oracle passed; plate and a 240-frame animation |

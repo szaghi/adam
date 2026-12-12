@@ -204,6 +204,7 @@ export default withMermaid({
                   items: [
                     { text: 'Overview and shadowgraphs', link: '/applications/flume/album/' },
                     { text: 'Fig. 241: shock diffraction by a wedge', link: '/applications/flume/album/fig-241' },
+                    { text: 'Fig. 256: detached bow wave on a 10° wedge', link: '/applications/flume/album/fig-256' },
                     { text: 'Fig. 257: 22.5° cone at Mach 1.96', link: '/applications/flume/album/fig-257' },
                     { text: 'Fig. 258: 60° cone at Mach 1.96', link: '/applications/flume/album/fig-258' },
                     { text: 'Fig. 259: cone-cylinder at Mach 1.84', link: '/applications/flume/album/fig-259' },

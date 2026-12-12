@@ -5,13 +5,14 @@ The material of these cases (the scripts, the inputs as run, the plates, the ani
 :::
 
 FLUME reproduces, with its ideal-gas Euler system and immersed bodies loaded by
-[FOSSIL](https://github.com/szaghi/FOSSIL), the inviscid content of six photographs of Van Dyke's *An Album of Fluid
+[FOSSIL](https://github.com/szaghi/FOSSIL), the inviscid content of seven photographs of Van Dyke's *An Album of Fluid
 Motion* (1982) ([#170](https://github.com/szaghi/adam/issues/170), phase 5). Each case has a page that compares the
 computation with the photograph in the photograph's own technique, and states what an Euler computation cannot show.
 
 | Figure | Flow | Body | Page |
 |---|---|---|---|
 | 241 | a plane shock diffracted by a finite wedge (shock tube, 2-D) | wedge of total angle 54.4°, a FOSSIL curve | [fig. 241](./fig-241) |
+| 256 | a 10° wedge-plate in a supersonic tunnel, printed at Mach 1.32, computed at 1.36: the detached bow wave, in an infinite-fringe interferogram (2-D) | wedge of semi-vertex angle 10° on a plate, a FOSSIL curve | [fig. 256](./fig-256) |
 | 257 | a 22.5° cone on a sting in a wind tunnel at Mach 1.96: the attached conical shock, in schlieren (3-D) | cone, flat annular base, sting, an STL | [fig. 257](./fig-257) |
 | 258 | a 60° cone on a sting in a wind tunnel at Mach 1.96: the detached bow wave, in schlieren (3-D) | cone, flat annular base, sting, an STL | [fig. 258](./fig-258) |
 | 259 | a cone-cylinder in free flight at Mach 1.84 (3-D) | 12.5° cone, cylinder and flat base, an STL | [fig. 259](./fig-259) |
