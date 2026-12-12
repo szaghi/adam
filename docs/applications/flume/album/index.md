@@ -29,9 +29,13 @@ A **shadowgraph** records the second derivatives of the refractive index of the 
 (Gladstone–Dale): the contrast of the plate is proportional to the Laplacian of the density integrated along the light
 path, $\int \nabla^2 \rho \, \mathrm{d}z$. A **schlieren** records the first derivatives, the density gradient's
 component normal to the knife edge, integrated along the path. Both photographs of a 3-D body are projections: the
-light crosses the whole field.
+light crosses the whole field. An **infinite-fringe interferogram** records the density itself: each fringe is a line of
+constant density integrated along the light path, one fringe per step $\Delta\rho$ set by the light's wavelength and
+the test section's span, and a uniform stream is one shade. In a planar flow the light crosses a uniform span, so the
+fringes are the density's contours exactly ([#174](https://github.com/szaghi/adam/issues/174)).
 
-`iris/scripts/shadowgraph.py` makes both images from FLUME's checkpoints:
+`iris/scripts/shadowgraph.py` makes the three images from FLUME's checkpoints (`--kind interferogram --fringe DRHO`: the
+intensity $\cos^2(\pi(\rho - \rho_\infty)/\Delta\rho)$, dark on the half-integer levels):
 
 1. on every block, on its own cells, the second-order central differences of the density, the ghost cells giving the
    stencil at the block faces: the Laplacian over the non-null axes (shadowgraph), or the gradient's magnitude or one

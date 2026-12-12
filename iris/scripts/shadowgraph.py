@@ -17,7 +17,11 @@ from the checkpoints FLUME writes (`<basename>-<it>-proc<rank>.h5`, every block 
    differences;
 3. optionally mirrored about the low face of an image axis (`--mirror`), for the symmetry domains of decision D5;
 4. rendered in grey (`-image`, dark where the Laplacian is positive, as on the photographic plate where the light
-   leaves), clipped at percentiles, to PNG; `--npy` also saves the image array; `--body` paints the body over it (a
+   leaves), clipped at percentiles, to PNG; or, `--kind interferogram` (Album fig. 256, issue #174), the density itself
+   (its line-of-sight integral in 3-D) as an infinite-fringe interferogram: the intensity cos^2(pi (rho - rho_ref) /
+   drho), dark where (rho - rho_ref) / drho is a half-integer, `--fringe DRHO` the fringe's density step and
+   `--rho-ref` the uniform stream's density (no fringe: a uniform field is one shade); `fringe_count` counts the dark
+   fringes crossed along a polyline; `--npy` also saves the image array; `--body` paints the body over it (a
    FOSSIL curve file, or an STL by its projected silhouette), since its solid cells hold the IB extension, not flow;
    `--all --movie FILE.gif` also assembles the frames into an animation.
 
@@ -25,7 +29,7 @@ The image is a sum of per-block contributions, each independent of the rank that
 different rank counts (or the same blocks in other files) give the same image to round-off (--self-test checks it).
 
 Usage:
-  shadowgraph.py RUN [--step N|--all] [--kind shadowgraph|schlieren|schlieren-x|...] [--axis z] [--mirror y]
+  shadowgraph.py RUN [--step N|--all] [--kind shadowgraph|schlieren|schlieren-x|...|interferogram --fringe D] [--axis z] [--mirror y]
                  [--clip 1 99] [--out PNG] [--npy]
   shadowgraph.py --self-test
 """
@@ -93,6 +97,8 @@ def derivative_field(f, d, ngc, null, kind, ext=0):
         sl[a] = slice(inner[a].start + s, inner[a].stop + s)
         return f[tuple(sl)]
 
+    if kind in ("density", "interferogram"):  # the field itself (the interferogram's fringes are its levels)
+        return c.copy()
     if kind == "shadowgraph":
         out = np.zeros_like(c)
         for a in range(3):
@@ -194,15 +200,46 @@ def body_polygons(path: Path, img_axes, mirror_axes) -> list[np.ndarray]:
     return polys
 
 
-def render(img, extent, img_axes, kind, clip, out: Path, title: str = "", bodies=None):
+def fringes(img, fringe, rho_ref):
+    """The infinite-fringe interferogram's intensity of a density image: cos^2(pi (rho - rho_ref) / fringe), 1 on the
+    uniform stream, 0 on the dark fringes."""
+    return np.cos(np.pi * (img - rho_ref) / fringe) ** 2
+
+
+def fringe_count(img, extent, points, fringe, rho_ref, samples=4000):
+    """The dark fringes crossed along a polyline (points [(x, y), ...] in the image's coordinates): the half-integer
+    levels of (rho - rho_ref) / fringe passed, the density sampled by bilinear interpolation at `samples` points."""
+    nx, ny = img.shape
+    hx, hy = (extent[1] - extent[0]) / nx, (extent[3] - extent[2]) / ny
+    pts = np.asarray(points, float)
+    seg = np.hypot(*np.diff(pts, axis=0).T)
+    s = np.linspace(0.0, seg.sum(), samples)
+    cum = np.concatenate([[0.0], np.cumsum(seg)])
+    x = np.interp(s, cum, pts[:, 0])
+    y = np.interp(s, cum, pts[:, 1])
+    fx = np.clip((x - extent[0]) / hx - 0.5, 0.0, nx - 1.000001)
+    fy = np.clip((y - extent[2]) / hy - 0.5, 0.0, ny - 1.000001)
+    i, j = fx.astype(int), fy.astype(int)
+    tx, ty = fx - i, fy - j
+    i1, j1 = np.minimum(i + 1, nx - 1), np.minimum(j + 1, ny - 1)
+    rho = ((1 - tx) * (1 - ty) * img[i, j] + tx * (1 - ty) * img[i1, j] + (1 - tx) * ty * img[i, j1]
+           + tx * ty * img[i1, j1])
+    level = np.floor((rho - rho_ref) / fringe - 0.5)
+    return int(np.abs(np.diff(level)).sum())
+
+
+def render(img, extent, img_axes, kind, clip, out: Path, title: str = "", bodies=None, fringe=None, rho_ref=None):
     """A grey PNG of the image; the bodies (polygons in the image plane) painted over in a flat dark grey."""
     import matplotlib
 
     matplotlib.use("Agg")
     import matplotlib.pyplot as plt
 
-    shown = -img if kind == "shadowgraph" else img
-    vmin, vmax = np.percentile(shown, clip)
+    if kind == "interferogram":
+        shown, vmin, vmax = fringes(img, fringe, rho_ref), 0.0, 1.0
+    else:
+        shown = -img if kind == "shadowgraph" else img
+        vmin, vmax = np.percentile(shown, clip)
     if kind == "shadowgraph":  # symmetric about zero: no light change is mid-grey
         m = max(abs(vmin), abs(vmax))
         vmin, vmax = -m, m
@@ -306,6 +343,41 @@ def self_test() -> int:
     status |= 0 if ok else 1
     print(f"self-test: the same blocks in 1 and in 4 files: max relative difference {diff:.3e} <= 1e-12  "
           f"{'PASS' if ok else 'FAIL'}")
+    status |= self_test_interferogram(sigma, ngc, nc)
+    return status
+
+
+def self_test_interferogram(sigma, ngc, nc) -> int:
+    """The density image against its closed form (the line-of-sight integral of the blob), and the fringes of a linear
+    ramp of 7.4 fringe steps: 7 counted on every path, the dark fringes at the half-integers within one pixel."""
+    status = 0
+    with tempfile.TemporaryDirectory() as tmp:
+        one = Path(tmp) / "np1"
+        write_synthetic(one, 1, sigma, ngc, nc)
+        img, ext, _ = image_of_run(one, 0, "interferogram", "z", [])
+    n = img.shape[0]
+    h = (ext[1] - ext[0]) / n
+    c = ext[0] + (np.arange(n) + 0.5) * h
+    xx, yy = np.meshgrid(c, c, indexing="ij")
+    exact = 1.0 + np.exp(-(xx**2 + yy**2) / sigma**2) * sigma * math.sqrt(math.pi) * math.erf(0.5 / sigma)
+    err = float(np.linalg.norm(img - exact) / np.linalg.norm(exact))
+    ok = err <= 1.0e-3
+    status |= 0 if ok else 1
+    print(f"self-test: the density's line-of-sight integral (interferogram), relative L2 error {err:.3e} <= 1e-3  "
+          f"{'PASS' if ok else 'FAIL'}")
+    m = 740
+    ramp = np.repeat((np.arange(m) + 0.5)[:, None] / m * 7.4, m, axis=1)  # rho - rho_ref in fringe steps, along x
+    e2 = (0.0, 1.0, 0.0, 1.0)
+    counts = [fringe_count(ramp, e2, p, 1.0, 0.0) for p in ([(0.0, 0.5), (1.0, 0.5)], [(0.0, 0.0), (1.0, 1.0)],
+                                                           [(0.0, 0.9), (0.5, 0.1), (1.0, 0.9)])]
+    inten = fringes(ramp[:, 0], 1.0, 0.0)
+    minima = [k for k in range(1, m - 1) if inten[k] <= inten[k - 1] and inten[k] <= inten[k + 1]]
+    want = [((j + 0.5) / 7.4) * m - 0.5 for j in range(7)]
+    off = max(min(abs(k - w) for k in minima) for w in want) if minima else math.inf
+    ok = counts == [7, 7, 7] and len(minima) == 7 and off <= 1.0
+    status |= 0 if ok else 1
+    print(f"self-test: a ramp of 7.4 fringe steps: {counts} fringes counted on three paths, {len(minima)} dark minima "
+          f"within {off:.2f} px of the half-integers  {'PASS' if ok else 'FAIL'}")
     return status
 
 
@@ -317,7 +389,9 @@ def main() -> int:
     ap.add_argument("--step", type=int, default=None, help="checkpoint step (default the last)")
     ap.add_argument("--all", action="store_true", help="every checkpoint (frames for an animation)")
     ap.add_argument("--kind", default="shadowgraph",
-                    choices=["shadowgraph", "schlieren", "schlieren-x", "schlieren-y", "schlieren-z"])
+                    choices=["shadowgraph", "schlieren", "schlieren-x", "schlieren-y", "schlieren-z", "interferogram"])
+    ap.add_argument("--fringe", type=float, default=None, help="interferogram: the density step of one fringe")
+    ap.add_argument("--rho-ref", type=float, default=1.4, help="interferogram: the uniform stream's density")
     ap.add_argument("--axis", default="z", choices=list(AXES), help="line of sight of a 3-D run")
     ap.add_argument("--mirror", action="append", default=[], choices=list(AXES),
                     help="reflect about the low face of this image axis (repeatable)")
@@ -342,7 +416,9 @@ def main() -> int:
         img, ext, axes = image_of_run(a.run, st, a.kind, a.axis, a.mirror)
         out = a.out if (a.out is not None and not a.all) else a.run / f"{a.kind}-{st:09d}.png"
         bodies = body_polygons(a.body, axes, a.mirror) if a.body is not None else None
-        render(img, ext, axes, a.kind, a.clip, out, bodies=bodies)
+        if a.kind == "interferogram" and a.fringe is None:
+            ap.error("--kind interferogram needs --fringe")
+        render(img, ext, axes, a.kind, a.clip, out, bodies=bodies, fringe=a.fringe, rho_ref=a.rho_ref)
         if a.npy:
             np.save(out.with_suffix(".npy"), img)
         print(f"{out} ({img.shape[0]}x{img.shape[1]})")
