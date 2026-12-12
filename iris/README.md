@@ -13,9 +13,11 @@ iris/
   figures/fig-NNN/    one Album figure
     fig-NNN.md        the companion: the case, its decisions, the runs, the checks, how to reproduce it
     inputs/           FLUME inputs (and bodies) as run
-    outputs/          plates, flow figures and animations; fig-NNN-plate.md the details of the plate
+    outputs/          plates, flow figures (JPEG) and animations; fig-NNN-plate.md the details of the plate
 ```
 
+The images here are JPEG: the renderers write PNG, and `scripts/publish_outputs.py` converts them and moves the PNG
+masters, with a copy of every other output, to the IRIS magazine's sources (IRIS-src, `cases/fig-NNN/`).
 The run data (checkpoints, slices) are not kept here: each companion says where they are and how to regenerate them.
 The FLUME documentation shows the same figures (`docs/applications/flume/album/`); its images in `docs/public/flume/`
 are links into `figures/`.
@@ -32,6 +34,8 @@ are links into `figures/`.
 | `album3d_frames.py` | figs. 257–261: the animation's frames from the meridian slices (numpy only; runs where the slices are), `--check` against a checkpoint |
 | `album3d_geometry.py` | figs. 257–261: the bodies' profiles, with or without their bases, and the photographs' windows |
 | `album3d_render.py` | figs. 257–261: the plate, the flow figure, the split view (`--panels`: the field panels too) |
+| `album3d_volume.py` | figs. 257–261: the 3-D views: $|\nabla\rho|$ of the last checkpoint and of the meridian slices pooled on a uniform grid (`extract`, `slices`: where the data are), rendered as volumes (`render`, with `album3d_volume_render.py`: pyvista, ffmpeg): the front and rear stills, the orbit, the transient of the revolved slices |
+| `publish_outputs.py` | after a renderer: every PNG of a figure's outputs as a JPEG (quality 92), the PNG masters and the other outputs copied to IRIS-src's `cases/fig-NNN/` (a different file there is kept unless `--force`), the companion, the documentation page and its links naming the JPEG; `--check` (Pillow) |
 | `measure_trace.py` | a body's shape measured on a raster of the llm-wiki's trace (fig. 261, decision D7) |
 
 The Python scripts need numpy; the readers h5py; the renderers matplotlib (`exe/.regression-venv` has all three).
