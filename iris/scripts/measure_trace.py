@@ -14,7 +14,24 @@ Measured (2026-12-06, the 1980-pixel raster): D = 214 px, axis tilt 0.64 deg, og
 length 6.79 calibres from the first column where the axis row is black (6.85 from the visible tip), the radius
 falling about 5 % over the last 0.6 calibre: the inputs of make_album3d.py fig261.
 
+With --wedge-plate (Album fig. 256, issue #174 1.1) the trace is a fringe interferogram: the body has the grey of the
+dark fringes, so it is taken from its runs through the axis row where they are bounded by lighter pixels. Reported:
+* the plate's thickness 2h and the axis row (the median run over --plate-cols), the thickness's interquartile range;
+* the lower flank: a line fitted to the run's lower edge over --flank-cols (outliers above 3 px dropped twice, where a
+  dark fringe touches the body), its angle and the shoulder (the line on the plate's lower edge); the fringes merge with
+  the upper flank, which is not measured;
+* the apex: the shoulder minus h / tan(--angle) (the printed angle), and the lower flank's line on the axis row; near
+  the tip the body's grey merges with the bow wave's dark band and the stagnation rings, so the trace bounds it only to
+  a range;
+* the bow wave's vertex: the first dark run on the axis row scanning from --left towards the body (its front and
+  centre);
+* the dark bands crossed on two vertical paths from the axis up to the bow wave (its first dark run from above, scanning
+  down from --top-row): A through the apex (the stagnation rings), B --fan-h half-thicknesses past the shoulder (the
+  shoulder's expansion fan).
+--json writes them, --overlay draws the fits on the raster.
+
 Usage: measure_trace.py RASTER.png [--axis-row 936]
+       measure_trace.py RASTER.png --wedge-plate [--axis-row 1095] [--json M.json] [--overlay O.png]
 """
 
 from __future__ import annotations
@@ -23,6 +40,8 @@ import argparse
 import math
 import sys
 from pathlib import Path
+
+import json
 
 import matplotlib.image as mpimg
 import numpy as np
@@ -36,13 +55,143 @@ def ogive(x, lc):
     return (np.sqrt(np.maximum(rho**2 - (lc - xx) ** 2, 0.0)) - (rho - rc)) / rc
 
 
+def dark_run(dark, x, row):
+    """The dark run through (row, x): its top and bottom rows, or None."""
+    col = dark[:, x]
+    if not col[row]:
+        return None
+    t, b = row, row
+    while t > 0 and col[t - 1]:
+        t -= 1
+    while b < len(col) - 1 and col[b + 1]:
+        b += 1
+    return t, b
+
+
+def robust_line(x, y, tol=3.0):
+    """A line fitted to (x, y), the points farther than tol dropped twice: slope, intercept, points kept."""
+    keep = np.ones(len(x), bool)
+    for _ in range(3):
+        k, c = np.polyfit(x[keep], y[keep], 1)
+        keep = np.abs(y - (k * x + c)) <= tol
+    k, c = np.polyfit(x[keep], y[keep], 1)
+    return float(k), float(c), int(keep.sum())
+
+
+def bands(line):
+    """The dark bands (runs of at least two dark pixels) along a 1-D boolean line."""
+    n, run = 0, 0
+    for v in line:
+        run = run + 1 if v else 0
+        if run == 2:
+            n += 1
+    return n
+
+
+def wedge_plate(img, a) -> int:
+    """Album fig. 256: the wedge-plate, the bow wave's vertex and two fringe counts on the interferogram's trace."""
+    grey = (img[..., :3].mean(axis=2) if img.ndim == 3 else img) * 255.0
+    dark = grey <= 70.0
+    plate = [dark_run(dark, x, a.axis_row) for x in range(a.plate_cols[0], a.plate_cols[1] + 1)]
+    plate = np.array([r for r in plate if r is not None], float)
+    top, bot = float(np.median(plate[:, 0])), float(np.median(plate[:, 1]))
+    thick, axis = bot - top + 1.0, 0.5 * (top + bot)
+    q1, q3 = np.percentile(plate[:, 1] - plate[:, 0] + 1.0, [25, 75])
+    spread = float(q3 - q1)  # the thickness's interquartile range: a dark fringe touching an edge widens a few runs
+    xs, bs = [], []
+    for x in range(a.flank_cols[0], a.flank_cols[1] + 1):
+        r = dark_run(dark, x, int(round(axis)))
+        if r is not None:
+            xs.append(x)
+            bs.append(r[1])
+    xs, bs = np.array(xs, float), np.array(bs, float)
+    kl, cl, nl = robust_line(xs, bs)
+    ang_l = math.degrees(math.atan(kl))
+    h = 0.5 * thick
+    apex_l = (axis - cl) / kl
+    shoulder = (bot - cl) / kl
+    apex_angle = shoulder - h / math.tan(math.radians(a.angle))
+    apex_lo, apex_hi = min(apex_l, apex_angle), max(apex_l, apex_angle)
+    row = dark[int(round(axis)), :]
+    x = a.left
+    while x < len(row) and not row[x]:
+        x += 1
+    vtx0 = x
+    while x < len(row) and row[x]:
+        x += 1
+    vertex = 0.5 * (vtx0 + x - 1)
+
+    def path(xc):
+        # the dark bands from the plate's (or the flank's) upper edge up to the bow wave, and the bow wave's row there
+        col = dark[:, xc]
+        r = a.top_row
+        while r < top and not col[r]:
+            r += 1
+        wave = r
+        while r < top and col[r]:
+            r += 1
+        return bands(col[r:int(top)][::-1]), wave
+
+    xa, xb = int(round(0.5 * (apex_lo + apex_hi))), int(round(shoulder + a.fan_h * h))
+    count_a, wave_a = path(xa)
+    count_b, wave_b = path(xb)
+    apex = 0.5 * (apex_lo + apex_hi)
+    m = dict(axis_row=axis, plate_top=top, plate_bottom=bot, thickness_px=thick, h_px=h, edges_spread_px=spread,
+             flank_lower_deg=ang_l, flank_points=nl, shoulder_px=shoulder,
+             apex_px_range=[apex_lo, apex_hi], apex_px=apex, bow_vertex_front_px=vtx0, bow_vertex_px=vertex,
+             standoff_h=(apex - vertex) / h, standoff_h_range=[(apex_lo - vertex) / h, (apex_hi - vtx0) / h],
+             image_px=[int(dark.shape[1]), int(dark.shape[0])], path_a_column=xa, path_b_column=xb,
+             wave_row_a=wave_a, wave_row_b=wave_b, fringes_a=count_a, fringes_b=count_b)
+    print(f"plate: thickness 2h {thick:.1f} px (interquartile range {spread:.1f} px), axis row {axis:.1f}")
+    print(f"lower flank {ang_l:.2f} deg ({nl} of {len(xs)} columns), shoulder x {shoulder:.1f} px; apex x {apex_lo:.1f} .."
+          f" {apex_hi:.1f} px (the flank's line, the shoulder minus h / tan {a.angle:g})")
+    print(f"bow wave on the axis: front {vtx0} px, centre {vertex:.1f} px; standoff {(apex - vertex) / h:.3f} h"
+          f" ({m['standoff_h_range'][0]:.3f} .. {m['standoff_h_range'][1]:.3f})")
+    print(f"dark bands from the upper edge to the bow wave: path A (column {xa}, the apex) {count_a}, the wave at row"
+          f" {wave_a}; path B (column {xb}, the fan) {count_b}, the wave at row {wave_b}")
+    if a.json:
+        a.json.write_text(json.dumps(m, indent=1) + "\n")
+    if a.overlay:
+        import matplotlib
+        matplotlib.use("Agg")
+        import matplotlib.pyplot as plt
+        fig = plt.figure(figsize=(dark.shape[1] / 200, dark.shape[0] / 200), dpi=200)
+        ax = fig.add_axes([0, 0, 1, 1])
+        ax.imshow(grey, cmap="gray", vmin=0, vmax=255)
+        xx = np.array([apex_lo - 20, shoulder + 20])
+        ax.plot(xx, kl * xx + cl, "r-", lw=1)
+        ax.plot(xx, 2.0 * axis - (kl * xx + cl), "r--", lw=0.8)
+        ax.axhline(top, color="c", lw=0.8)
+        ax.axhline(bot, color="c", lw=0.8)
+        ax.axhline(axis, color="y", lw=0.6, ls="--")
+        ax.plot([vertex], [axis], "mo", ms=4)
+        ax.plot([apex_lo, apex_hi], [axis, axis], "r+", ms=10)
+        ax.plot([xa, xa], [wave_a, top], "g-", lw=0.8)
+        ax.plot([xb, xb], [wave_b, top], "g-", lw=0.8)
+        ax.axis("off")
+        fig.savefig(a.overlay, dpi=200)
+        plt.close(fig)
+    return 0
+
+
 def main() -> int:
     """Measure and report."""
     ap = argparse.ArgumentParser(description=__doc__.splitlines()[0])
     ap.add_argument("raster", type=Path)
     ap.add_argument("--axis-row", type=int, default=936, help="a pixel row inside the body near its axis")
+    ap.add_argument("--wedge-plate", action="store_true", help="Album fig. 256: the wedge-plate on an interferogram")
+    ap.add_argument("--plate-cols", type=int, nargs=2, default=[1150, 1550], help="wedge-plate: columns on the plate")
+    ap.add_argument("--flank-cols", type=int, nargs=2, default=[700, 960], help="wedge-plate: columns on the flanks")
+    ap.add_argument("--left", type=int, default=450, help="wedge-plate: a free-stream column left of the bow wave")
+    ap.add_argument("--top-row", type=int, default=0, help="wedge-plate: the paths' scan start, above the bow wave")
+    ap.add_argument("--angle", type=float, default=10.0, help="wedge-plate: the printed semi-vertex angle, degrees")
+    ap.add_argument("--fan-h", type=float, default=1.5, help="wedge-plate: path B past the shoulder, in h")
+    ap.add_argument("--json", type=Path, default=None, help="wedge-plate: write the measurements")
+    ap.add_argument("--overlay", type=Path, default=None, help="wedge-plate: draw the fits on the raster")
     a = ap.parse_args()
     img = mpimg.imread(a.raster)
+    if a.wedge_plate:
+        return wedge_plate(img, a)
     grey = img[..., :3].mean(axis=2) if img.ndim == 3 else img
     black = grey < 0.15
     h = black.shape[0]
