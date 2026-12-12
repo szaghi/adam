@@ -252,6 +252,8 @@ def render(img, extent, img_axes, kind, clip, out: Path, title: str = "", bodies
         from matplotlib.collections import PolyCollection
 
         ax.add_collection(PolyCollection(bodies, facecolors="0.15", edgecolors="0.15", linewidths=0.6))
+    ax.set_xlim(extent[0], extent[1])  # a body beyond the domain (a plate through the outflow) must not widen the view
+    ax.set_ylim(extent[2], extent[3])
     ax.set_axis_off()
     if title:
         ax.text(0.01, 0.98, title, transform=ax.transAxes, va="top", ha="left", color="w", fontsize=9)

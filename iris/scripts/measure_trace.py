@@ -25,9 +25,15 @@ dark fringes, so it is taken from its runs through the axis row where they are b
   a range;
 * the bow wave's vertex: the first dark run on the axis row scanning from --left towards the body (its front and
   centre);
-* the dark bands crossed on two vertical paths from the axis up to the bow wave (its first dark run from above, scanning
-  down from --top-row): A through the apex (the stagnation rings), B --fan-h half-thicknesses past the shoulder (the
-  shoulder's expansion fan).
+* the dark bands crossed on two vertical segments read on zooms of the trace (--path-a, --path-b: a column and its two
+  rows): A through the tip, from the body up to the bow wave (the stagnation rings), B in the shoulder's fan, from the
+  plate up to the window's top (the wave leaves the window before that column); each counted on the column and 7 px to
+  each side, since the trace's posterisation merges half-tones (a scan down from the top for the wave mistook the free
+  stream's dark blotches for it). Both sit where the fringes converge (the tip; the shoulder, the sonic corner where
+  every density contour of the subsonic region ends), and there the posterisation merges them: they undercount;
+* the fringes behind the bow wave on rows through the fan, far from both convergence points (--rows, up to column
+  --row-end): the wave's band is the first dark band from --row-wave-from on, the count is of the bands after it; these
+  calibrate the interferogram's density step (fig256_oracle.py).
 --json writes them, --overlay draws the fits on the raster.
 
 Usage: measure_trace.py RASTER.png [--axis-row 936]
@@ -121,34 +127,45 @@ def wedge_plate(img, a) -> int:
         x += 1
     vertex = 0.5 * (vtx0 + x - 1)
 
-    def path(xc):
-        # the dark bands from the plate's (or the flank's) upper edge up to the bow wave, and the bow wave's row there
-        col = dark[:, xc]
-        r = a.top_row
-        while r < top and not col[r]:
-            r += 1
-        wave = r
-        while r < top and col[r]:
-            r += 1
-        return bands(col[r:int(top)][::-1]), wave
+    def path(xc, r0, r1):
+        # the dark bands on the column segment rows r0..r1, counted from the body upwards
+        return [bands(dark[r0:r1 + 1, x][::-1]) for x in (xc - 7, xc, xc + 7)]
 
-    xa, xb = int(round(0.5 * (apex_lo + apex_hi))), int(round(shoulder + a.fan_h * h))
-    count_a, wave_a = path(xa)
-    count_b, wave_b = path(xb)
+    count_a = path(*a.path_a)
+    count_b = path(*a.path_b)
+    rows = []
+    for row in a.rows:
+        c0 = a.row_wave_from
+        while dark[row, c0]:  # a dark run already under way at the start (the free stream's blotches) is skipped
+            c0 += 1
+        starts, run = [], 0
+        for c in range(c0, a.row_end + 1):
+            run = run + 1 if dark[row, c] else 0
+            if run == 2:
+                starts.append(c - 1)
+        rows.append(dict(row=row, y_h=None, wave_col=starts[0] if starts else None, fringes=len(starts) - 1,
+                         fringe_cols=starts[1:]))
     apex = 0.5 * (apex_lo + apex_hi)
     m = dict(axis_row=axis, plate_top=top, plate_bottom=bot, thickness_px=thick, h_px=h, edges_spread_px=spread,
              flank_lower_deg=ang_l, flank_points=nl, shoulder_px=shoulder,
              apex_px_range=[apex_lo, apex_hi], apex_px=apex, bow_vertex_front_px=vtx0, bow_vertex_px=vertex,
              standoff_h=(apex - vertex) / h, standoff_h_range=[(apex_lo - vertex) / h, (apex_hi - vtx0) / h],
-             image_px=[int(dark.shape[1]), int(dark.shape[0])], path_a_column=xa, path_b_column=xb,
-             wave_row_a=wave_a, wave_row_b=wave_b, fringes_a=count_a, fringes_b=count_b)
+             image_px=[int(dark.shape[1]), int(dark.shape[0])], path_a=a.path_a, path_b=a.path_b,
+             fringes_a=count_a, fringes_b=count_b, row_end_col=a.row_end, rows=rows)
+    for r in rows:
+        r["y_h"] = (axis - r["row"]) / h
+        r["wave_x_h"] = None if r["wave_col"] is None else (r["wave_col"] - apex) / h
+    m["row_end_x_h"] = (a.row_end - apex) / h
     print(f"plate: thickness 2h {thick:.1f} px (interquartile range {spread:.1f} px), axis row {axis:.1f}")
     print(f"lower flank {ang_l:.2f} deg ({nl} of {len(xs)} columns), shoulder x {shoulder:.1f} px; apex x {apex_lo:.1f} .."
           f" {apex_hi:.1f} px (the flank's line, the shoulder minus h / tan {a.angle:g})")
     print(f"bow wave on the axis: front {vtx0} px, centre {vertex:.1f} px; standoff {(apex - vertex) / h:.3f} h"
           f" ({m['standoff_h_range'][0]:.3f} .. {m['standoff_h_range'][1]:.3f})")
-    print(f"dark bands from the upper edge to the bow wave: path A (column {xa}, the apex) {count_a}, the wave at row"
-          f" {wave_a}; path B (column {xb}, the fan) {count_b}, the wave at row {wave_b}")
+    print(f"dark bands: path A (column {a.path_a[0]} +- 7, rows {a.path_a[1]}-{a.path_a[2]}, the tip to the wave) {count_a};"
+          f" path B (column {a.path_b[0]} +- 7, rows {a.path_b[1]}-{a.path_b[2]}, the fan) {count_b}")
+    for r in rows:
+        print(f"row {r['row']} (y {r['y_h']:.2f} h): the wave at column {r['wave_col']} (x {r['wave_x_h']:.2f} h), "
+              f"{r['fringes']} fringes behind it up to column {a.row_end} (x {m['row_end_x_h']:.2f} h)")
     if a.json:
         a.json.write_text(json.dumps(m, indent=1) + "\n")
     if a.overlay:
@@ -166,8 +183,10 @@ def wedge_plate(img, a) -> int:
         ax.axhline(axis, color="y", lw=0.6, ls="--")
         ax.plot([vertex], [axis], "mo", ms=4)
         ax.plot([apex_lo, apex_hi], [axis, axis], "r+", ms=10)
-        ax.plot([xa, xa], [wave_a, top], "g-", lw=0.8)
-        ax.plot([xb, xb], [wave_b, top], "g-", lw=0.8)
+        ax.plot([a.path_a[0]] * 2, a.path_a[1:], "g-", lw=0.8)
+        ax.plot([a.path_b[0]] * 2, a.path_b[1:], "g-", lw=0.8)
+        for r in rows:
+            ax.plot([r["wave_col"], a.row_end], [r["row"]] * 2, "c-", lw=0.8)
         ax.axis("off")
         fig.savefig(a.overlay, dpi=200)
         plt.close(fig)
@@ -183,9 +202,15 @@ def main() -> int:
     ap.add_argument("--plate-cols", type=int, nargs=2, default=[1150, 1550], help="wedge-plate: columns on the plate")
     ap.add_argument("--flank-cols", type=int, nargs=2, default=[700, 960], help="wedge-plate: columns on the flanks")
     ap.add_argument("--left", type=int, default=450, help="wedge-plate: a free-stream column left of the bow wave")
-    ap.add_argument("--top-row", type=int, default=0, help="wedge-plate: the paths' scan start, above the bow wave")
+    ap.add_argument("--path-a", type=int, nargs=3, default=[613, 880, 1080], metavar=("COL", "ROW0", "ROW1"),
+                    help="wedge-plate: path A's column and rows (the tip to the bow wave)")
+    ap.add_argument("--path-b", type=int, nargs=3, default=[1082, 0, 1025], metavar=("COL", "ROW0", "ROW1"),
+                    help="wedge-plate: path B's column and rows (the fan, the plate to the window's top)")
+    ap.add_argument("--rows", type=int, nargs="+", default=[350, 400, 450],
+                    help="wedge-plate: rows through the fan for the fringes behind the wave")
+    ap.add_argument("--row-wave-from", type=int, default=760, help="wedge-plate: the rows' scan start, before the wave")
+    ap.add_argument("--row-end", type=int, default=1450, help="wedge-plate: the rows' last column")
     ap.add_argument("--angle", type=float, default=10.0, help="wedge-plate: the printed semi-vertex angle, degrees")
-    ap.add_argument("--fan-h", type=float, default=1.5, help="wedge-plate: path B past the shoulder, in h")
     ap.add_argument("--json", type=Path, default=None, help="wedge-plate: write the measurements")
     ap.add_argument("--overlay", type=Path, default=None, help="wedge-plate: draw the fits on the raster")
     a = ap.parse_args()
