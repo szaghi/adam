@@ -30,7 +30,9 @@ the full plane) is checked on its checkpoints; every check can fail:
   Mach angle; and the wave against two trace landmarks: its height on path A's column (the trace's 3.2 h) and its x
   where it leaves the trace's window, y = 16.47 h (the trace's 5.4-5.8 h).
 
-Usage: fig256_oracle.py RUN [--mirror-tol 1e-10] [--stag-tol 0.02] [--fringe-tol 1.5]
+--history prints the standoff (the detachment check's measure) at every checkpoint against time, and stops.
+
+Usage: fig256_oracle.py RUN [--mirror-tol 1e-5] [--stag-tol 0.02] [--fringe-tol 1] [--history]
 """
 
 from __future__ import annotations
@@ -125,11 +127,20 @@ def main() -> int:
     ap.add_argument("--mirror-tol", type=float, default=1.0e-5)
     ap.add_argument("--stag-tol", type=float, default=0.02)
     ap.add_argument("--fringe-tol", type=float, default=1.0)
+    ap.add_argument("--history", action="store_true", help="the standoff at every checkpoint, then stop")
     a = ap.parse_args()
     ini = read_ini(a.run)
     ngc = int(ini["grid"]["ngc"])
     mach = float(ini["bc_x_min"]["u"]) / math.sqrt(GAMMA * float(ini["bc_x_min"]["p"]) / float(ini["bc_x_min"]["r"]))
     st = steps(a.run)
+    if a.history:
+        print(f"{a.run.name}, Mach {mach:.3f}: step, time, standoff (h)")
+        for s in st:
+            lv = leaves(a.run, s, ngc)
+            xd = next(a.run.glob(f"*-{s:09d}.xdmf"), None)
+            t = float(re.search(r'<Time Value="([^"]+)"', xd.read_text()).group(1)) if xd else math.nan
+            print(f"{s:8d} {t:9.3f} {standoff(lv, min(float(leaf[1][0]) for leaf in lv), mach)[0]:8.4f}", flush=True)
+        return 0
     last = st[-1]
     lv = leaves(a.run, last, ngc)
     h = min(float(leaf[1][0]) for leaf in lv)
