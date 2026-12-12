@@ -1,6 +1,6 @@
 # Plate: Album fig. 260, concave-nosed body at Mach 2.1
 
-![Album fig. 260: numerical shadowgraph](fig-260-plate.png)
+![Album fig. 260: numerical shadowgraph](fig-260-plate.jpg)
 
 - **What it is**: the numerical shadowgraph of FLUME's level-5 Euler solution on a FOSSIL STL body, the Laplacian of the
   density integrated along a line of sight across the axis (the quarter domain mirrored), grey film response, grain

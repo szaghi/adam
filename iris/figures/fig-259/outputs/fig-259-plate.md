@@ -1,6 +1,6 @@
 # Plate: Album fig. 259, cone–cylinder at Mach 1.84
 
-![Album fig. 259: numerical shadowgraph](fig-259-plate.png)
+![Album fig. 259: numerical shadowgraph](fig-259-plate.jpg)
 
 - **What it is**: the numerical shadowgraph of FLUME's level-5 Euler solution on a FOSSIL STL body, the Laplacian of the
   density integrated along a line of sight across the axis (the quarter domain mirrored), grey film response, grain

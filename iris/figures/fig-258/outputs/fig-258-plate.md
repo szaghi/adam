@@ -1,6 +1,6 @@
 # Plate: Album fig. 258, 60° cone at Mach 1.96
 
-![Album fig. 258: numerical schlieren](fig-258-plate.png)
+![Album fig. 258: numerical schlieren](fig-258-plate.jpg)
 
 - **What it is**: the numerical schlieren of FLUME's level-5 Euler solution on a FOSSIL STL body, a horizontal knife edge: the
   vertical component of the density gradient integrated along a line of sight across the axis (odd about
