@@ -8,6 +8,8 @@ the parameters of each case, with a manifest line per body that the geometry che
 
 Bodies:
   wedge          2-D isosceles wedge, apex towards -x: half-angle, chord (apex to base along x), flat base.
+  wedge-plate    2-D wedge-plate (Album fig. 256): apex towards -x, flanks at the half-angle to the plate's half-
+                 thickness, the plate to --plate-end, closed by a flat end beyond the outflow.
   circle         2-D regular N-gon inscribed in a circle (the control of the analytic `analytical_circle`).
   sphere         3-D icosphere inscribed in a sphere (the control of the analytic `analytical_sphere`).
   cone           3-D right circular cone, tip towards -x, flat base.
@@ -250,6 +252,19 @@ def body_wedge(a):
     return "curve", uv, area, 0.0, h
 
 
+def body_wedge_plate(a):
+    """2-D wedge-plate (Album fig. 256): apex at (x0, y0), flanks at the half-angle to the half-thickness h = thickness / 2,
+    then a flat plate of thickness 2h to x0 + plate_end, closed there by a flat end (beyond the domain's outflow)."""
+    h = 0.5 * a.thickness
+    lw = h / math.tan(math.radians(a.half_angle))
+    if a.plate_end <= lw:
+        sys.exit("make_bodies: wedge-plate needs plate_end beyond the shoulder (h / tan(half_angle))")
+    xe = a.x0 + a.plate_end
+    uv = np.array([[a.x0, a.y0], [a.x0 + lw, a.y0 - h], [xe, a.y0 - h], [xe, a.y0 + h], [a.x0 + lw, a.y0 + h]])
+    area = lw * h + 2.0 * h * (a.plate_end - lw)
+    return "curve", uv, area, 0.0, h
+
+
 def body_circle(a):
     """2-D regular N-gon inscribed in the circle (x0, y0, radius), a vertex at angle 0."""
     m = a.segments or segments_for_sagitta(a.radius, a.sagitta)
@@ -425,6 +440,12 @@ def verify(body, a, data, kind):
     if kind == "curve":
         if body == "circle":
             err = float(np.max(np.abs(np.hypot(data[:, 0] - a.x0, data[:, 1] - a.y0) - a.radius)))
+        elif body == "wedge-plate":  # every vertex on the exact profile |y - y0| = min((x - x0) tan, h), or the flat end
+            h = 0.5 * a.thickness
+            ex = np.minimum((data[:, 0] - a.x0) * math.tan(math.radians(a.half_angle)), h)
+            end = np.abs(data[:, 0] - (a.x0 + a.plate_end)) <= 1e-12 * max(1.0, abs(a.plate_end))
+            err = float(np.max(np.abs(np.abs(data[~end, 1] - a.y0) - ex[~end])))
+            err = max(err, float(np.max(np.abs(np.abs(data[end, 1] - a.y0) - h))))
         else:
             err = 0.0
         mir = data.copy()
@@ -455,7 +476,8 @@ def verify(body, a, data, kind):
     return err, same_set(my, data, scale), same_set(mz, data, scale)
 
 
-BODIES = {"wedge": body_wedge, "circle": body_circle, "sphere": body_sphere, "cone": body_cone,
+BODIES = {"wedge": body_wedge, "wedge-plate": body_wedge_plate, "circle": body_circle, "sphere": body_sphere,
+          "cone": body_cone,
           "cone-cylinder": body_cone_cylinder, "cone-sting": body_cone_sting, "ogive-cylinder": body_ogive_cylinder,
           "power-cylinder": body_power_cylinder}
 
@@ -511,6 +533,8 @@ def parser():
     p.add_argument("--radius", type=float, default=0.5, help="circle, sphere, cylinders: radius")
     p.add_argument("--half-angle", type=float, default=27.2, help="wedge: half-angle, degrees")
     p.add_argument("--chord", type=float, default=1.0, help="wedge: apex-to-base length")
+    p.add_argument("--thickness", type=float, default=2.0, help="wedge-plate: the plate's thickness 2h")
+    p.add_argument("--plate-end", type=float, default=30.0, help="wedge-plate: the closing end's x from the apex")
     p.add_argument("--semi-angle", type=float, default=12.5, help="cone, cone-cylinder: semi-vertex angle, degrees")
     p.add_argument("--length", type=float, default=1.0, help="cone: length")
     p.add_argument("--cylinder", type=float, default=4.0, help="cylinder length, calibres")
@@ -541,12 +565,12 @@ def main():
         base = vars(parser().parse_args([]))
         for body, params in DEFAULTS.items():
             ns = argparse.Namespace(**{**base, "sagitta": args.sagitta, **params})
-            ext = ".stl" if body not in ("wedge", "circle") else ".dat"
+            ext = ".stl" if body not in ("wedge", "wedge-plate", "circle") else ".dat"
             emit(body, ns, root / f"{body}{ext}", manifest)
         return
     if args.body is None:
         parser().error("name a body or use --all DIR")
-    ext = ".stl" if args.body not in ("wedge", "circle") else ".dat"
+    ext = ".stl" if args.body not in ("wedge", "wedge-plate", "circle") else ".dat"
     emit(args.body, args, Path(args.out or f"{args.body}{ext}"), args.manifest)
 
 
