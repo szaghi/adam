@@ -123,7 +123,8 @@ the exact Riemann solution. Next: the [tutorials](/tutorials/).
 </div>
 
 Verification figures, each linked to its case in the [FLUME](/applications/flume/verification/) and
-[PRISM](/applications/prism/verification/) verification catalogs:
+[PRISM](/applications/prism/verification/) verification catalogs, and plates of Van Dyke's
+[Album of Fluid Motion](/applications/flume/album/) on FOSSIL solids:
 
 <div class="adam-gallery">
 
@@ -144,6 +145,12 @@ Verification figures, each linked to its case in the [FLUME](/applications/flume
 [![A self-gravitating star on a static AMR box](/flume/selfgravity-star-amr.png)<strong>Self-gravitating star on AMR</strong><span>the refined box halves the core's spurious swing</span>](/applications/flume/verification/self-gravity/star-amr)
 
 [![Sink particles: binary, accretion rate, collapse on runtime AMR](/flume/sink-particles.png)<strong>Sink particles</strong><span>a binary orbit, the Shu accretion rate, a collapse on runtime AMR</span>](/applications/flume/verification/sinks/sink-particles)
+
+[![Album fig. 241: numerical shadowgraphs of a shock diffracted by a wedge](/flume/album-fig241.jpg)<strong>Album fig. 241: shock diffraction</strong><span>a plane shock at Ms 1.3, 1.5 and 2.0 passing a FOSSIL wedge: Mach reflection, base vortices</span>](/applications/flume/album/fig-241)
+
+[![Album fig. 259: numerical shadowgraph of a cone-cylinder at Mach 1.84](/flume/album-fig259.jpg)<strong>Album fig. 259: cone-cylinder</strong><span>Mach 1.84 on an STL body: the conical shock 0.041° from Taylor–Maccoll, the base and its wake</span>](/applications/flume/album/fig-259)
+
+[![Album fig. 261: numerical shadowgraph of an ogive-cylinder at Mach 1.7](/flume/album-fig261.jpg)<strong>Album fig. 261: ogive-cylinder</strong><span>Mach 1.7, 2° boattail: the tip shock in the tangent-cone band, the boattail and base expansions</span>](/applications/flume/album/fig-261)
 
 [![PRISM pulse across a 2:1 seam, octree against quadtree](/prism/quadtree-pulse.png)<strong>PRISM, quadtree 2:1 seams</strong><span>a pulse across a 2:1 seam, quadtree against octree</span>](/applications/prism/verification/quadtree)
 
