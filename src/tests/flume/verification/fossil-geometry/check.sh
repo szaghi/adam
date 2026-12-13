@@ -25,10 +25,15 @@
 #           changes sign (also checked by leg phi on the sphere and the circle), and feature_band 0.05 every block
 #           holding a sharp feature: the base edge of a cone STL, the three corners of a wedge curve.
 #   circle  (G2) the shock over the cylinder (to t = 0.1, 2 ranks) with the cylinder an N-gon curve, N = 64, 256, 1024,
-#           against N = 4096 (fossil_flow_oracle.py): the L1 density difference falls >= 3x per 4x segments, every run
-#           mirror-symmetric within 1e-10 and positive; the analytic circle's difference is reported (normals, D3).
-#   sphere  (G2) the same in 3-D (32^3, to t = 0.15, 2 ranks) with an icosphere of 1280, 5120, 20480 facets against
-#           81920, mirror symmetry about y and z.
+#           against N = 4096 (fossil_flow_oracle.py): the L1 density difference falls with a fitted order >= 0.9 in the
+#           facet size, fitted over the runs whose faceting flips no cell centre (inside the analytic body, outside the
+#           faceted one); every run mirror-symmetric within 1e-10 and positive; the analytic circle's difference is
+#           reported (normals, D3).
+#   sphere  (G2) the same in 3-D on 128^3 cells (16.6 cells of radius, to t = 0.15) with icospheres of 20480, 81920,
+#           327680 facets (sagitta 6.25e-5, 1.6e-5, 4e-6) against 1310720 (1e-6), mirror symmetry about y and z. A
+#           medooza leg: FLUME_NP=64 on one node, and the reference needs more than 200 GB there (FOSSIL holds the
+#           whole surface on every rank; it ran with 900 GB). The coarser icospheres (1e-3, 2.5e-4) flip 192 centres
+#           each: they are the documented flip regime, not part of the leg.
 #   loads   (4.3) the wall loads of a closed FOSSIL body in a gas at rest (fossil_loads_oracle.py): the regression cases
 #           shock-sphere-stl (icosphere STL) and shock-cylinder-curve (256-gon curve) with every state at rest (rho 1.4,
 #           p 1), `loads = .true.`, two steps saved: every sample found, its pressure p_inf to 1e-12, and the total
@@ -36,6 +41,9 @@
 #
 # Usage: ./check.sh [--build] [--legs LIST]   LIST: bodies, load, phi, normals, marker, circle, sphere, loads or all
 #                                             (default: bodies load phi normals marker; the flow legs take minutes)
+# Environment: FLUME_EXE (the executable), FLUME_NP (ranks of the flow and loads legs, default 2), KEEP=1 (keep the
+# work directories), REPORT_DIR (the flow legs also write the oracle's report to REPORT_DIR/<leg>.txt: the figure of
+# make_doc_figures.py --only fossil-flow reads it).
 set -euo pipefail
 
 CASE_DIR="$(cd "$(dirname "$0")" && pwd)"
@@ -44,7 +52,7 @@ REPO_ROOT="$(cd "$CASE_DIR/../../../../.." && pwd)"
 GEOM_DIR="$REPO_ROOT/src/tests/flume/geometry"
 BODIES_EXE="$REPO_ROOT/exe/test_ib_fossil_bodies"
 EXE="${FLUME_EXE:-$REPO_ROOT/exe/adam_flume_cpu}"
-NP=2
+NP="${FLUME_NP:-2}"
 BUILD=0
 source "$VERIF_DIR/legs.sh"
 legs_declare "bodies load phi normals marker circle sphere loads" "bodies load phi normals marker"
@@ -236,23 +244,27 @@ EOF2
    echo "fossil-geometry leg marker PASSED"
 fi
 
-flow_leg() { # flow_leg <circle|sphere> <end time> <levels> <reference> <oracle options>
-   local kind=$1 tend=$2 levels=$3 ref=$4 ; shift 4
+flow_leg() { # flow_leg <circle|sphere> <end time> <levels> <reference> <make_flow_inputs options> <oracle options>
+   local kind=$1 tend=$2 levels=$3 ref=$4 inputs=$5 ; shift 5
    local work="$CASE_DIR/work-$kind-$(basename "$EXE")" run r
    [[ -x "$EXE" ]] || { echo "check.sh: executable '$EXE' not found (build it or set FLUME_EXE)" >&2 ; exit 2 ; }
    rm -rf "$work" && mkdir -p "$work"
-   python3 "$CASE_DIR/make_flow_inputs.py" "$kind" "$work" "$tend" $levels $ref
+   python3 "$CASE_DIR/make_flow_inputs.py" $inputs "$kind" "$work" "$tend" $levels $ref
    for run in "$work"/*.ini; do
       r="${run%.ini}" ; mkdir -p "$r" ; mv "$run" "$r/" ; for g in "$r".stl "$r".loop; do [[ -f $g ]] && mv "$g" "$r/" ; done
       echo ">> $kind: $(basename "$r") (mpirun -np $NP $(basename "$EXE"))"
       (cd "$r" && mpirun -np "$NP" "$EXE" "$(basename "$run")" > log.txt 2>&1) || { echo "check.sh: run $r failed" >&2 ; exit 1 ; }
-      echo "   steps $(tail -1 "$r"/*-residuals.dat | awk '{print $1+0}'), time $(tail -1 "$r"/*-residuals.dat | awk '{print $2+0}')"
+      # the time of the last checkpoint (the residuals' time column is the time at the start of a step)
+      echo "   steps $(tail -1 "$r"/*-residuals.dat | awk '{print $1+0}'), time $(ls "$r"/*.xdmf | tail -1 | \
+            xargs grep -m1 -o 'Time Value="[^"]*' | cut -d'"' -f2)"
    done
    local runs=() pre=curve
    [[ $kind == sphere ]] && pre=stl
    for r in $levels; do runs+=("$work/$pre-$r"); done
+   local report=/dev/null
+   [[ -n ${REPORT_DIR:-} ]] && mkdir -p "$REPORT_DIR" && report="$REPORT_DIR/$kind.txt"
    "$VENV_PY" "$CASE_DIR/fossil_flow_oracle.py" --reference "$work/$pre-$ref" --runs "${runs[@]}" \
-      --analytic "$work/analytic" "$@"
+      --analytic "$work/analytic" "$@" | tee "$report"
    [[ ${KEEP:-0} == 1 ]] || rm -rf "$work"
    echo "fossil-geometry leg $kind PASSED"
 }
@@ -261,10 +273,10 @@ if has_leg circle || has_leg sphere || has_leg loads; then
    "$VENV_PY" -c 'import h5py, numpy' 2>/dev/null || { echo "check.sh: the oracle venv $VENV_PY lacks h5py/numpy" >&2 ; exit 2 ; }
 fi
 if has_leg circle; then
-   flow_leg circle 0.1 "64 256 1024" 4096 --center 0.5 0.5 --radius 0.13
+   flow_leg circle 0.1 "64 256 1024" 4096 "" --center 0.5 0.5 --radius 0.13
 fi
 if has_leg sphere; then
-   flow_leg sphere 0.15 "1e-3 2.5e-4 6.25e-5" 1.6e-5 --center 0.5 0.5 0.5 --radius 0.13 --mirror-z
+   flow_leg sphere 0.15 "6.25e-5 1.6e-5 4e-6" 1e-6 "--cells 128" --center 0.5 0.5 0.5 --radius 0.13 --mirror-z
 fi
 if has_leg loads; then
    [[ -x "$EXE" ]] || { echo "check.sh: executable '$EXE' not found (build it or set FLUME_EXE)" >&2 ; exit 2 ; }

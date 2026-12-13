@@ -36,6 +36,8 @@ from pathlib import Path
 
 import numpy as np
 
+ICOSPHERE_MAX_LEVEL = 8  # 20 * 4^8 = 1310720 facets: sagitta 5.8e-7 at R = 0.13, an ASCII STL of ~480 MB
+
 
 def segments_for_sagitta(radius, sagitta, multiple=4, minimum=8):
     """Azimuthal segments of a circle of `radius` so that its inscribed polygon is within `sagitta`."""
@@ -287,8 +289,13 @@ def body_sphere(a):
     tri /= np.linalg.norm(tri, axis=2, keepdims=True)
     while True:
         s = a.radius * (1.0 - np.min(np.abs(np.einsum("ij,ij->i", tri[:, 0], unit_normals(tri)))))
-        if s <= a.sagitta or len(tri) >= 20 * 4**7:
+        if s <= a.sagitta:
             break
+        if len(tri) >= 20 * 4**ICOSPHERE_MAX_LEVEL:
+            # the cap used to end the loop silently, so a finer target wrote the capped body (#170 G2, medooza job
+            # 1373121: --sagitta 1e-6 gave the 4e-6 icosphere again)
+            sys.exit(f"make_bodies: sphere --sagitta {a.sagitta:g} needs more than {len(tri)} facets (icosphere "
+                     f"level {ICOSPHERE_MAX_LEVEL}, sagitta {s:.3e} there)")
         m01, m12, m20 = (tri[:, 0] + tri[:, 1]) / 2, (tri[:, 1] + tri[:, 2]) / 2, (tri[:, 2] + tri[:, 0]) / 2
         tri = np.concatenate([np.stack([tri[:, 0], m01, m20], 1), np.stack([m01, tri[:, 1], m12], 1),
                               np.stack([m20, m12, tri[:, 2]], 1), np.stack([m01, m12, m20], 1)])

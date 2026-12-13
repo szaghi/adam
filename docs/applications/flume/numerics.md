@@ -777,7 +777,21 @@ each (medooza job 1371848):
 | RTX 4070 (WSL, not a benchmark) | template | 6.9 s → 1.3 s (5.2×) | 1.4× | φ 1 ulp, normals equal |
 
 The device traversal pays where the queries dominate (a 3-D surface); on a curve the staging of the points takes as long
-as the queries. The default stays the host path until a runtime-AMR case measures the regrid itself.
+as the queries.
+
+The regrid itself, in a runtime-AMR run: the Album fig. 259 setup (`--base --n-eikonal 4 --limiter`, a cone-cylinder
+STL) on one A30, 200 steps with a regrid every 10, the forest's regrid timer (`ADAM_SEAM_TIMING=1`), medooza job
+1372932:
+
+| Finest level | Regrid timer, host → device | Per grid-changing regrid | Run wall time |
+|---|---|---|---|
+| 3 (50 blocks) | 8.38 s → 4.16 s (2.0×) | 3.2 s → 1.1 s (2.9×) | 145 s → 112 s |
+| 4 (162–239 blocks) | 87.06 s → 34.46 s (2.5×) | 10.2 s → 3.6 s (2.8×) | 438 s → 370 s (−16 %) |
+
+The rest of a regrid (marking, the device↔host copies, [#149](https://github.com/szaghi/adam/issues/149)) does not
+change with the queries. The default stays the host path: the device's distances differ from the host's by 1 ulp under
+`-fast`, so switching it would move the FNL goldens of the FOSSIL cases at round-off. The Album's production runs
+(figs. 257–261) set `fossil_device = .true.`.
 
 ## Multi-realm runs
 

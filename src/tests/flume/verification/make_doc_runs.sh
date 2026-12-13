@@ -51,6 +51,9 @@
 #           checkpoint of each level (3 runs, about 12 min on 2 ranks)
 #   cone-tm cone-L2: the Taylor-Maccoll cone of cone-tm/check.sh at level 2 with the wall loads (#170 4.2-4.3; 1 run,
 #           about 40 min on 2 ranks)
+#   fossil-flow fossil-flow/circle.txt: the oracle report of fossil-geometry/check.sh --legs circle (#170 G2; 5 runs,
+#           a few minutes). The sphere's report, fossil-flow/sphere.txt, is a medooza product (128^3 cells on 64 ranks,
+#           the 1e-6 reference above 200 GB: the check.sh header): copy it into the directory (kept by this group)
 #   collapse-regrid sv15-{conservative-state,conservative}: the runtime-AMR collapse of selfgravity/star.sh SV-15
 #           (#88); sv16-{jeans,control}: SV-16, the smaller star with and without the Jeans marker (#91); a
 #           checkpoint every 2 steps, with the FFT executable (JEANS_EXE); the conservative and control runs go
@@ -137,11 +140,11 @@ mkdir -p "$1"
 RUNS="$(cd "$1" && pwd)" ; shift
 GROUPS_="${*:-blast vacuum rj2a order gravity rt rt-sym ranks selfgravity jeans isolated amr mhd rotated quadtree regrid multirealm multirealm-amr seams blast77 divb rj2a-shock collapse-regrid dualenergy scalars cooling sinks eos eosgrav eosmhd vortex shock-cylinder}"
 for g in $GROUPS_; do
-   if [[ ! $g =~ ^(blast|vacuum|rj2a|order|gravity|rt|rt-sym|ranks|selfgravity|jeans|isolated|amr|mhd|rotated|quadtree|regrid|multirealm|multirealm-amr|seams|blast77|divb|rj2a-shock|collapse-regrid|dualenergy|scalars|cooling|sinks|eos|eosgrav|eosmhd|vortex|shock-cylinder|step-3d|wedge-oblique|cone-tm)$ ]]; then
+   if [[ ! $g =~ ^(blast|vacuum|rj2a|order|gravity|rt|rt-sym|ranks|selfgravity|jeans|isolated|amr|mhd|rotated|quadtree|regrid|multirealm|multirealm-amr|seams|blast77|divb|rj2a-shock|collapse-regrid|dualenergy|scalars|cooling|sinks|eos|eosgrav|eosmhd|vortex|shock-cylinder|step-3d|wedge-oblique|cone-tm|fossil-flow)$ ]]; then
       echo "make_doc_runs.sh: unknown group '$g' (accepted: blast, vacuum, rj2a, order, gravity, rt, rt-sym, ranks," \
            "selfgravity, jeans, isolated, amr, mhd, rotated, quadtree, regrid, multirealm, multirealm-amr, seams, blast77," \
            "divb, rj2a-shock, collapse-regrid, dualenergy, scalars, cooling, sinks, eos, eosgrav, eosmhd, vortex," \
-           "shock-cylinder, step-3d, wedge-oblique, cone-tm)" >&2
+           "shock-cylinder, step-3d, wedge-oblique, cone-tm, fossil-flow)" >&2
       exit 2
    fi
 done
@@ -581,6 +584,16 @@ for g in $GROUPS_; do
          python3 "$REPO_ROOT/src/tests/flume/geometry/make_bodies.py" cone --x0 0.1 --y0 0 --z0 0 --semi-angle 22.5 \
             --length 2.0 --sagitta 1e-3 --max-segment 0.02 --binary --out "$W/cone.stl" > /dev/null
          run cone-tm.ini ;;
+      fossil-flow)
+         # G2 of #170: the oracle report of the circle leg (a copied sphere.txt is kept: no fresh)
+         W="$RUNS/fossil-flow" ; mkdir -p "$W" ; rm -f "$W/circle.txt"
+         if REPORT_DIR="$W" FLUME_EXE="$EXE" FLUME_NP="$NP" "$VERIF_DIR/fossil-geometry/check.sh" --legs circle \
+            > "$W/log.txt" 2>&1; then
+            echo "   fossil-flow circle: done"
+         else
+            echo "   fossil-flow circle: FAILED, see $W/log.txt" ; FAILED=1
+         fi
+         [[ -f $W/sphere.txt ]] || echo "   fossil-flow: no sphere.txt (copy the medooza report, see the header)" ;;
       regrid)
          for prol in conservative linear; do
             fresh "regrid-vortex-$prol"

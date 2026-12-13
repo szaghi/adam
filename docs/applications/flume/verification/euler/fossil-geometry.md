@@ -135,29 +135,66 @@ The same flow with a body faceted more and more finely, against the finest facet
 density difference over the fluid cells farther than 2 cells from the body (`fossil_flow_oracle.py`). Every run must be
 mirror-symmetric (within $10^{-10}$, relative) and positive. The runs stop at a time, not after a number of steps: the
 time step reads the solid cells too (#170 risk R-4), whose extended states depend on the wall normals, so the runs take
-slightly different steps.
+slightly different steps; the last step is shortened to land on the end time, so every checkpoint compared is at the
+same time.
 
-**circle** (`check.sh --legs circle`): the shock over the cylinder to $t = 0.1$ (90 steps), the cylinder an N-gon:
+**Pass criterion (G2, amended 2026-12-12 and 2026-12-13).** The difference falls with a **fitted order ≥ 0.9 in the
+facet size $\ell$** (the mean segment length of a curve, the square root of the mean facet area of an STL), fitted over
+the facetings that **flip no cell centre**. First order is what the stored normals give: the normal of an inscribed
+faceting errs by $O(\ell/R)$, while its distance errs by $O(\ell^2)$ (the sagitta). The plan's first criterion, a fall
+of 3× per 4× facets, asked for second order on the circle and fourth on the sphere.
 
-| N | L1 vs N = 4096 | L1 vs the analytic circle | asymmetry |
-|---|---|---|---|
-| 64 | $5.35\times10^{-5}$ | $5.39\times10^{-5}$ | $4.8\times10^{-15}$ |
-| 256 | $8.98\times10^{-6}$ | $9.11\times10^{-6}$ | $1.3\times10^{-14}$ |
-| 1024 | $3.98\times10^{-6}$ | $3.84\times10^{-6}$ | $2.1\times10^{-14}$ |
-| 4096 | — | $7.90\times10^{-7}$ | $2.3\times10^{-13}$ |
+**Why some facetings are left out of the fit.** An inscribed faceting lies inside its analytic surface, by up to its
+sagitta $s$. A cell centre between the two surfaces is fluid for the faceting and solid for the analytic body: it
+*flips*. Whole cells flipped dominate the error, and they disappear at once, at the faceting whose sagitta falls below
+the distance of the nearest centres from the surface; the drop at that step measures the disappearance, not a rate.
+The oracle counts the flipped centres of every run (a ray from the centre of the body through each candidate centre,
+against the facets), fits the order over the runs that flip none, and refuses a reference that flips any. The per-step
+orders are reported, not checked: they scatter about the fit.
 
-Against the analytic circle the error falls 68 times over 64 times the segments: first order (fitted order 0.98), per
-step 5.9, 2.4, 4.9. First order is what the stored normals give: the normal of an inscribed faceting errs by
-$O(\ell/R)$ (facet size $\ell$), while its distance errs by $O(\ell^2)$. The step 256 → 1024 falls short of the
-plan's per-step bound (3 per 4 times the segments): **G2 of #170 is not met as written**, the criterion is left to the
-owner.
+![The L1 density difference of each faceting from the finest against the facet size: the circle, left, and the sphere
+at 128³, right; open squares flip cell centres](/flume/fossil-flow-convergence.png)
 
-**sphere** (`check.sh --legs sphere`): the same flow in 3-D (32³ cells, to $t = 0.15$), the sphere an icosphere of
-1280, 5120, 20480 facets against 81920: L1 $4.73\times10^{-5}$, $3.23\times10^{-5}$, $9.41\times10^{-6}$ (ratios 1.47,
-3.43), asymmetry below $4\times10^{-14}$ about both mirror planes. The sphere spans 4 cells of radius: the faceting
-error is already below the error of the normals' representation, the analytic sphere (central differences of $\phi$)
-lying $1.55\times10^{-5}$ from the finest icosphere; a convergence study needs the sphere resolved by ≥ 16 cells
-(a medooza run).
+**circle** (`check.sh --legs circle`, 2 ranks): the shock over the cylinder to $t = 0.1$ (90 steps), the cylinder an
+N-gon against N = 4096; no N-gon flips a centre:
+
+| N | $\ell$ | sagitta | L1 vs N = 4096 | order in $\ell$ (step) | asymmetry |
+|---|---|---|---|---|---|
+| 64 | $1.28\times10^{-2}$ | $1.57\times10^{-4}$ | $5.35\times10^{-5}$ | | $4.8\times10^{-15}$ |
+| 256 | $3.19\times10^{-3}$ | $9.79\times10^{-6}$ | $8.98\times10^{-6}$ | 1.29 | $1.3\times10^{-14}$ |
+| 1024 | $7.98\times10^{-4}$ | $6.12\times10^{-7}$ | $3.98\times10^{-6}$ | 0.59 | $2.1\times10^{-14}$ |
+| 4096 | $1.99\times10^{-4}$ | $3.82\times10^{-8}$ | — | | $2.3\times10^{-13}$ |
+
+Fitted order **0.94** (pass). The analytic circle lies $7.90\times10^{-7}$ from the 4096-gon, below the coarser
+facetings' differences: against it the N-gons fall 68 times from N = 64 to 4096, 64 times the segments (fitted
+0.98).
+
+**sphere** (`FLUME_NP=64 check.sh --legs sphere`, medooza): the same flow in 3-D on 128³ cells (the sphere 16.6 cells
+of radius, `make_flow_inputs.py --cells 128`), to $t = 0.15$ (215–216 steps), icospheres against 1 310 720 facets
+(sagitta $5.8\times10^{-7}$). The leg runs the three finer icospheres (job 1373317); the two coarser ones show the
+flip regime (their runs from job 1372933, compared by the same oracle in job 1373318):
+
+| Facets | $\ell$ | sagitta | centres flipped | L1 vs 1 310 720 | order in $\ell$ (step) | asymmetry |
+|---|---|---|---|---|---|---|
+| 1 280 | $1.29\times10^{-2}$ | $5.89\times10^{-4}$ | 192 | $2.96\times10^{-4}$ | | $7.2\times10^{-15}$ |
+| 5 120 | $6.44\times10^{-3}$ | $1.48\times10^{-4}$ | 192 | $2.25\times10^{-4}$ | 0.39 | $2.0\times10^{-14}$ |
+| 20 480 | $3.22\times10^{-3}$ | $3.70\times10^{-5}$ | 0 | $3.13\times10^{-5}$ | 2.85 | $3.9\times10^{-14}$ |
+| 81 920 | $1.61\times10^{-3}$ | $9.26\times10^{-6}$ | 0 | $2.04\times10^{-5}$ | 0.62 | $8.4\times10^{-14}$ |
+| 327 680 | $8.05\times10^{-4}$ | $2.32\times10^{-6}$ | 0 | $6.07\times10^{-6}$ | 1.75 | $3.7\times10^{-13}$ |
+| 1 310 720 | $4.03\times10^{-4}$ | $5.79\times10^{-7}$ | 0 | — | | $8.5\times10^{-13}$ |
+
+Fitted order over the three flip-free icospheres **1.18** (pass); over all five it would read 1.46, carried by the step
+at which the 192 flipped centres disappear (the nearest centres lie $4.2\times10^{-3}\,\Delta x$ inside the sphere; the
+5 120-facet sagitta is $1.9\times10^{-2}\,\Delta x$, the 20 480-facet one $4.7\times10^{-3}\,\Delta x$, but its deepest
+points miss the centres). The analytic sphere lies $5.15\times10^{-6}$ from the reference, the normals' representation
+(central differences of $\phi$, D3). The differences sit at the bow shock and in the steep layer against the body (over
+99 % of the L1 in 7 % of the fluid), and every region shows similar per-step ratios: one cause, the body, read out
+at the shock. On the coarsest icosphere the shock difference is one-signed (the smaller faceted body moves the shock). At the 32³ of the first leg the sphere spanned 4.2 cells of radius and the grid's error in the
+normals masked the faceting's.
+
+The sphere leg needs one medooza node: 64 ranks, and above 200 GB for the 1 310 720-facet reference (FOSSIL holds the
+whole surface on every rank; it ran with 900 GB, `--mem=900G`); the five runs and the oracle take 12 minutes (job
+1373317). `make_bodies.py` stops at 1 310 720 icosphere facets (`ICOSPHERE_MAX_LEVEL`) and refuses a finer sagitta.
 
 ## Wall loads (leg `loads`)
 
@@ -198,9 +235,12 @@ the CPU, FLUME 71/71 and PRISM 18/18 on the FNL (A30).
 fobis build --mode test-ib-fossil-bodies-gnu && fobis build --mode test-ib-fossil-load-gnu && fobis build --mode test-ib-fossil-phi-gnu
 fobis build --mode test-ib-fossil-wedge-gnu && fobis build --mode test-ib-invert-guard-gnu
 src/tests/flume/verification/fossil-geometry/check.sh --legs bodies,load,phi,normals,marker
-src/tests/flume/verification/fossil-geometry/check.sh --legs circle,sphere          # flows, ~6 min on 2 ranks
+src/tests/flume/verification/fossil-geometry/check.sh --legs circle                 # flow, ~15 min on 2 ranks
+FLUME_NP=64 src/tests/flume/verification/fossil-geometry/check.sh --legs sphere     # one medooza node, --mem=900G
 src/tests/flume/verification/fossil-geometry/check.sh --legs loads                  # wall loads at rest, 1 min
 src/tests/flume/verification/ranks/check.sh --legs fossil --np 4                    # np 1 vs np 4, bitwise
 python3 src/tests/flume/geometry/make_bodies.py --help                   # every body and parameter
 src/tests/flume/verification/make_doc_figures.py --out docs/public/flume --only fossil-bodies --theme both
+src/tests/flume/verification/make_doc_runs.sh RUNS fossil-flow     # RUNS/fossil-flow/circle.txt; copy sphere.txt there
+src/tests/flume/verification/make_doc_figures.py --out docs/public/flume --runs RUNS --only fossil-flow --theme both
 ```

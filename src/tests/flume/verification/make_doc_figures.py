@@ -956,6 +956,75 @@ def fig_fossil_bodies(out: Path, runs: Path) -> None:  # noqa: ARG001
     plt.close(fig)
 
 
+def fossil_flow_report(path: Path) -> dict:
+    """Parse a report of fossil_flow_oracle.py (#170 G2): the coarser runs (facet size, flipped centres, L1 from the
+    reference), the reference, the fitted order and the analytic twin's difference."""
+    out = {"runs": [], "reference": None, "fit": None, "analytic": None}
+    run_re = re.compile(r"^(\S+): (\d+) facets, l ([\d.e+-]+), sagitta ([\d.e+-]+), flipped centres (\d+);")
+    for line in path.read_text().splitlines():
+        m = run_re.match(line)
+        if m:
+            row = {"name": m[1], "facets": int(m[2]), "l": float(m[3]), "sagitta": float(m[4]), "flips": int(m[5])}
+            d = re.search(r"L1\(rho - reference\) ([\d.e+-]+)", line)
+            if d:
+                row["l1"] = float(d[1])
+                out["runs"].append(row)
+            else:
+                out["reference"] = row
+        elif line.startswith("convergence over the flip-free runs"):
+            out["fit"] = float(re.search(r"fitted order in l ([\d.e+-]+)", line)[1])
+        elif line.startswith("analytic twin"):
+            out["analytic"] = float(re.search(r"L1\(rho\) ([\d.e+-]+)", line)[1])
+    return out
+
+
+def fig_fossil_flow(out: Path, runs: Path) -> None:
+    """G2 of #170: the L1 density difference of each faceting from the finest one against the facet size, for the
+    circle (N-gon curves) and the sphere (icospheres), from the oracle reports in <runs>/fossil-flow/ (make_doc_runs.sh
+    fossil-flow; the sphere's from medooza). Filled: the facetings that flip no cell centre, over which the order is
+    fitted; open: those that flip centres (inside the analytic body, outside the faceted one)."""
+    fig, axs = plt.subplots(1, 2, figsize=(12.0, 4.8), constrained_layout=True)
+    for ax, (kind, title) in zip(axs, (("circle", "circle (N-gon curves)"), ("sphere", "sphere (icospheres, 128$^3$)")),
+                                 strict=True):
+        path = runs / "fossil-flow" / f"{kind}.txt"
+        if not path.is_file():
+            ax.text(0.5, 0.5, f"no report: {path}", ha="center", va="center", transform=ax.transAxes)
+            ax.set_axis_off()
+            continue
+        rep = fossil_flow_report(path)
+        rows = rep["runs"]
+        free = [r for r in rows if r["flips"] == 0]
+        flip = [r for r in rows if r["flips"] > 0]
+        ax.loglog([r["l"] for r in free], [r["l1"] for r in free], "ko", ms=7, label="no centre flipped")
+        if flip:
+            ax.loglog([r["l"] for r in flip], [r["l1"] for r in flip], "s", mfc="none", mec="tab:red", ms=8,
+                      label="centres flipped")
+            for r in flip:
+                ax.annotate(f"{r['flips']} flipped", (r["l"], r["l1"]), textcoords="offset points", xytext=(6, -12),
+                            fontsize=8, color="tab:red")
+        if len(free) >= 2:
+            lf, df = np.log([r["l"] for r in free]), np.log([r["l1"] for r in free])
+            k, c = np.polyfit(lf, df, 1)
+            xs = np.exp(np.linspace(lf.min(), lf.max(), 2))
+            ax.loglog(xs, np.exp(c) * xs**k, "k-", lw=1.0, label=f"fit over the filled points: order {k:.2f}")
+            x0, y0 = free[-1]["l"], free[-1]["l1"]
+            xg = np.array([x0, x0 * 8.0])
+            ax.loglog(xg, y0 * xg / x0, "--", color="0.5", lw=1.0, label="first order")
+        if rep["analytic"] is not None:
+            ax.axhline(rep["analytic"], color="tab:blue", ls=":", lw=1.2, label="analytic twin vs reference")
+        for r in rows:
+            ax.annotate(str(r["facets"]), (r["l"], r["l1"]), textcoords="offset points", xytext=(6, 4), fontsize=8)
+        ref = rep["reference"]
+        ax.set_title(f"{title}: reference {ref['facets']} facets" if ref else title)
+        ax.set_xlabel("facet size l")
+        ax.set_ylabel("L1(rho - reference)")
+        ax.grid(alpha=0.3, which="both")
+        ax.legend(fontsize=8)
+    fig.suptitle("FOSSIL solids in a flow (#170 G2): the faceting error of the density, last checkpoint")
+    fig.savefig(out / "fossil-flow-convergence.png", dpi=DPI)
+    plt.close(fig)
+
+
 def fig_ghosts(out: Path, runs: Path) -> None:  # noqa: ARG001
     """GP: every face and edge ghost of the step forest on a linear field, its error before and after #65 P0.
 
@@ -5403,7 +5472,7 @@ def fig_mhd_conservation(out: Path, runs: Path) -> None:  # noqa: ARG001
 
 FIGURES = {"sod": fig_sod, "lax": fig_lax, "shu-osher": fig_shu_osher, "vortex": fig_vortex,
            "shock-cylinder": fig_cylinder, "step": fig_step, "step-trees": fig_step_trees, "ghosts": fig_ghosts,
-           "fossil-bodies": fig_fossil_bodies, "wedge-oblique": fig_wedge_oblique,
+           "fossil-bodies": fig_fossil_bodies, "fossil-flow": fig_fossil_flow, "wedge-oblique": fig_wedge_oblique,
            "taylor-maccoll-cone": fig_taylor_maccoll_cone,
            "album-fig241": fig_album_fig241,
            "conservation": fig_conservation,

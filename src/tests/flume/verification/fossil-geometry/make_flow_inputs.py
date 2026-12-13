@@ -5,7 +5,9 @@ circle DIR T N...   DIR/analytic.ini (the analytic circle), DIR/curve-<N>.ini an
                     (an N-gon written by make_bodies.py): the shock over the cylinder up to the time T.
 sphere DIR T S...   DIR/analytic.ini (the analytic sphere), DIR/stl-<S>.ini and DIR/stl-<S>.stl for each sagitta S
                     (an icosphere): the same setup in 3-D on a uniform 32^3 grid (no AMR, slip walls on y and z),
-                    sphere of radius 0.13 at the centre, up to the time T.
+                    sphere of radius 0.13 at the centre, up to the time T. `--cells N` (a multiple of 4) sets the
+                    grid to N^3 (blocks of (N/4)^3 on the same two levels): 128 resolves the sphere by 16.6 cells of
+                    radius, the 32^3 default by 4.2.
 
 The runs stop at a time, not after a number of steps: the time step reads the solid cells too (#170 risk R-4), whose
 extended states depend on the wall normals, so runs that differ only by the faceting take slightly different steps,
@@ -40,14 +42,23 @@ def solid(text, body):
 
 def main():
     """Entry point."""
-    kind, out, t_end, *levels = sys.argv[1:]
+    argv = sys.argv[1:]
+    cells = 32
+    if "--cells" in argv:
+        i = argv.index("--cells")
+        cells = int(argv[i + 1])
+        del argv[i : i + 2]
+        if cells % 4:
+            sys.exit("make_flow_inputs: --cells must be a multiple of 4")
+    kind, out, t_end, *levels = argv
     out = Path(out)
     out.mkdir(parents=True, exist_ok=True)
     s = BASE.read_text()
     s = set_key(s, "time", "it_max", "-1")
     s = set_key(s, "time", "time_max", t_end)
     if kind == "sphere":
-        for k, v in (("ni", "8"), ("nj", "8"), ("nk", "8"), ("null_z", ".false.")):
+        nb = str(cells // 4)
+        for k, v in (("ni", nb), ("nj", nb), ("nk", nb), ("null_z", ".false.")):
             s = set_key(s, "grid", k, v)
         for k, v in (("max_level", "2"), ("markers_number", "0"), ("frequency", "0")):
             s = set_key(s, "amr", k, v)
