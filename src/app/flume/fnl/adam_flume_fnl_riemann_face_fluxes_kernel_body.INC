@@ -36,6 +36,9 @@
    integer(I4P)                :: b, i, j, k, m, f, w                     !< Counters.
 
    fallbacks = 0_I4P
+#ifdef FNL_RIEMANN_FALLBACKS
+   ! the kernel modules whose solver can fall back (HLLD) define FNL_RIEMANN_FALLBACKS: only they carry the reduction
+   ! and its reduction kernel (issue #175, step 2.5); for every other solver the count stays 0 without a reduction
    !$acc parallel loop independent gang vector collapse(4) reduction(+:fallbacks)                                 &
    !$acc& DEVICEVAR(q_gpu,q_aux_gpu,fl_gpu)                                                                        &
    !$acc& firstprivate(d,di,dj,dk,ni,nj,nk,blocks_number,gamma,ch,is_characteristic,weno_zeps,weno_sigma,cc,tau) &
@@ -45,6 +48,17 @@
    !$omp& DEVICEPTR(q_gpu,q_aux_gpu,fl_gpu)                                  &
    !$omp& firstprivate(d,di,dj,dk,ni,nj,nk,blocks_number,gamma,ch,is_characteristic,weno_zeps,weno_sigma,tau) &
    !$omp& private(qs,qas,fint,er,mu,vp,vm,wr,vr,qL,qR,fr,fc,wmin,sensor,fallback)
+#else
+   !$acc parallel loop independent gang vector collapse(4)                                                        &
+   !$acc& DEVICEVAR(q_gpu,q_aux_gpu,fl_gpu)                                                                        &
+   !$acc& firstprivate(d,di,dj,dk,ni,nj,nk,blocks_number,gamma,ch,is_characteristic,weno_zeps,weno_sigma,cc,tau) &
+   !$acc& private(qs,qas,fint,er,mu,vp,vm,wr,vr,qL,qR,fr,fc,wmin,sensor,fallback)
+   !$omp OMPLOOP collapse(4) &
+   !$omp& map(to:cc) &
+   !$omp& DEVICEPTR(q_gpu,q_aux_gpu,fl_gpu)                                  &
+   !$omp& firstprivate(d,di,dj,dk,ni,nj,nk,blocks_number,gamma,ch,is_characteristic,weno_zeps,weno_sigma,tau) &
+   !$omp& private(qs,qas,fint,er,mu,vp,vm,wr,vr,qL,qR,fr,fc,wmin,sensor,fallback)
+#endif
    do k=1-dk, nk
    do j=1-dj, nj
    do i=1-di, ni
@@ -77,7 +91,9 @@
       call face_states(gamma=gamma, ch=ch, is_characteristic=is_characteristic, er=er, vr=vr, q0=qs(:,0), q1=qs(:,1), &
                        qL=qL, qR=qR)
       call riemann_flux(gamma=gamma, ch=ch, d=d, qL=qL, qR=qR, f=fr, fallback=fallback)
+#ifdef FNL_RIEMANN_FALLBACKS
       if (fallback) fallbacks = fallbacks + 1_I4P
+#endif
       !$acc loop seq
       do m=-1, 2
          call cell_flux(gamma=gamma, ch=ch, d=d, q=qs(:,m), qa=qas(:,m), f=fc(:,m))

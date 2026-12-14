@@ -2,6 +2,8 @@
 !< with the HLLD Riemann solver (scheme `weno-riemann`).
 
 #include "fundal.H"
+! HLLD can fall back to HLL: this module's face kernel counts the faces (the reduction of the shared body)
+#define FNL_RIEMANN_FALLBACKS
 
 module adam_flume_fnl_mhd_baro_hlld_kernels
 !< ADAM, FLUME FNL device kernels of the barotropic MHD (no divergence control) model

@@ -4502,7 +4502,9 @@ contains
                                          blocks_number=nb, S=weno_s, gamma=gamma, ch=ch, is_characteristic=is_char,    &
                                          weno_zeps=zeps, weno_sigma=sigma, cc=cc, tau=tau, q_gpu=q_gpu,                &
                                          q_aux_gpu=self%q_aux_gpu, fl_gpu=self%flz_f_gpu, fallbacks=fallbacks(3))
-   if (self%numerics%riemann_solver == RIEMANN_SOLVER_HLLD) then
+   ! the fallback count is reported at the residual-log cadence (issue #175, 2.5): one allreduce per logged step and
+   ! stage, none on the other stages (the predicate is the same on every rank: `it` and the cadence are replicated)
+   if (self%numerics%riemann_solver == RIEMANN_SOLVER_HLLD .and. self%time%is_to_save(cadence=self%io%residuals_save)) then
       call MPI_ALLREDUCE(MPI_IN_PLACE, fallbacks, 3, MPI_INTEGER, MPI_SUM, MPI_COMM_WORLD, mpih%error)
       if (sum(fallbacks) > 0_I4P .and. mpih%myrank == 0) &
          print '(A)', mpih%myrankstr//'HLLD fallbacks to HLL: '//trim(str(sum(fallbacks)))//' faces at step '// &
