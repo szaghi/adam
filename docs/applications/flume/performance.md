@@ -601,7 +601,14 @@ kernels have no call left, 2583 instructions for the Euler WENO-5 one, VGPRs 162
 EGLM instance at 512 VGPRs with 235 spills, the executable +22 %, the link 1242 s instead of 1018 s): face kernels
 112.9 → 102.6 ms (0.91), device busy 206.5 → 198.0 ms, `wg-b24` 0.1181 → 0.1080 s and `wg-b54` 0.8687 → 0.8102 s per
 step (0.91 and 0.93), restarts bitwise. On this toolchain the inlining of the device link is the first lever of the
-face kernels; the steps of #175 act on the part of the stack the kernel owns.
+face kernels, and since `build(amd): the device link inlines the face pipeline` it is the AMD template's link line
+(`fobos.d/templates.fobos`, `[template-omp-amd]`): the steps of #175 are read against the base linked the same way. With
+it, the branch state after 2.2, 2.5 and 2.4 gives face kernels 0.885 (flux splitting) and 0.936 (HLLC) of the inlined
+base, `wg-b24` 0.1084 → 0.1017 s and `wg-b54` 0.8074 → 0.761 s per step (0.94), restarts bitwise: the same steps that
+cost time on the default link (2.2 alone HLLC 1.11, 2.4 flux splitting 1.075) deliver once `S` and the descaler switch
+are constants inside the inlined library code. Euler WENO-5 flux splitting 2712 → 1664 B of stack per thread, Euler
+HLLC 3176 → 1920 B, MHD EGLM 7704 → 3360 B. Open: the width-10 instances (`euler-de` with 2 passive scalars) reach the
+512-VGPR ceiling under this threshold (the HLLC one with 805 spills), measured separately.
 
 ## Limits
 
