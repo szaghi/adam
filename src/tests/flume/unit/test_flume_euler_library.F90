@@ -139,7 +139,7 @@ contains
    call compute_flux(d=d, q=q, qa=qa, f=f)
    do variant=1, 2
       do S=1, S_MAX
-         call compute_face_split_fluxes(gamma=GAMMA, d=d, S=S, is_characteristic=(variant == 1), qs=qs(:,1-S:S),         &
+         call compute_face_split_fluxes(gamma=GAMMA, d=d, S=S, is_characteristic=(variant == 1), with_mu=.true., qs=qs(:,1-S:S), &
                                         qas=qas(:,1-S:S), fsplit=fsplit(:,1-S:S-1,:), er=er, mu=mu)
          vr = fsplit(:,0,:)
          call compute_face_flux_back_projection(is_characteristic=(variant == 1), er=er, vr=vr, flux=flux)
@@ -173,11 +173,11 @@ contains
       enddo
       do d=1, 3
          do variant=1, 2
-            call compute_face_split_fluxes(gamma=GAMMA, d=d, S=3, is_characteristic=(variant == 1), qs=qs(:,-2:3),         &
+            call compute_face_split_fluxes(gamma=GAMMA, d=d, S=3, is_characteristic=(variant == 1), with_mu=.true., qs=qs(:,-2:3), &
                                            qas=qas(:,-2:3), fsplit=fsplit(:,-2:2,:), er=er, mu=mu)
             e = max(e, maxval(mu) / minval(mu))
          enddo
-         call compute_face_interpolation_fields(gamma=GAMMA, d=d, S=3, is_characteristic=.true., qs=qs(:,-2:3),           &
+         call compute_face_interpolation_fields(gamma=GAMMA, d=d, S=3, is_characteristic=.true., with_mu=.true., qs=qs(:,-2:3), &
                                                 qas=qas(:,-2:3), fint=fsplit(:,-2:2,:), er=er, mu=mu)
          e = max(e, maxval(mu) / minval(mu))
       enddo

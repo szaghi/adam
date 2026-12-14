@@ -52,13 +52,14 @@ contains
 #include "adam_flume_cpu_ghost_kernels_agnostic.INC"
 
    ! private procedures
-   pure subroutine face_split_fluxes(gamma, ch, d, S, is_characteristic, qs, qas, fsplit, er, mu)
+   pure subroutine face_split_fluxes(gamma, ch, d, S, is_characteristic, with_mu, qs, qas, fsplit, er, mu)
    !< Split adapter of the shared face kernel (issue #41, M2-P3): the MHD split without cleaning, `ch` unused.
    real(R8P),    intent(in)  :: gamma                          !< EOS parameter: c0^2 (isothermal).
    real(R8P),    intent(in)  :: ch                             !< GLM cleaning speed.
    integer(I4P), intent(in)  :: d                              !< Direction, 1=x, 2=y, 3=z.
    integer(I4P), intent(in)  :: S                              !< WENO stencil half-width, S <= S_MAX.
    logical,      intent(in)  :: is_characteristic              !< Characteristic (or conservative) variables.
+   logical,      intent(in)  :: with_mu                        !< Descaler wanted (false: `mu` = 1).
    real(R8P),    intent(in)  :: qs(NV_K,1-S:S)                 !< Stencil conservative variables.
    real(R8P),    intent(in)  :: qas(NV_AUX_K,1-S:S)            !< Stencil auxiliary variables.
    real(R8P),    intent(out) :: fsplit(2,1-S:S-1,NV_K)         !< Split fields in the WENO upwind layout.
@@ -67,7 +68,7 @@ contains
    !$acc routine seq
    !$omp declare target
 
-   call mhd_face_split_fluxes(gamma=gamma, d=d, S=S, is_characteristic=is_characteristic, qs=qs, qas=qas, &
+   call mhd_face_split_fluxes(gamma=gamma, d=d, S=S, is_characteristic=is_characteristic, with_mu=with_mu, qs=qs, qas=qas, &
                               fsplit=fsplit, er=er, mu=mu)
    endsubroutine face_split_fluxes
 

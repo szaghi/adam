@@ -18,11 +18,14 @@
    real(R8P)                        :: fsplit(2,1-S:S-1,NV_K)                !< Split fields.
    real(R8P)                        :: er(NV_K,NV_K)                         !< Right eigenvectors.
    real(R8P)                        :: mu(NV_K)                              !< Magnitude of each split field (WENO descaler).
+   logical                          :: with_mu                               !< Descaler wanted (weno%sigma /= 0).
+   real(R8P)                        :: rmu                                   !< WENO weights ratio of one field.
    real(R8P)                        :: vp(1-S:S), vm(1-S:S)                  !< Stencil of one field, left and right bias.
    real(R8P)                        :: vr(2,NV_K)                            !< Reconstructed split fields.
    integer(I4P)                     :: b, i, j, k, m, f                      !< Counters.
 
    vp(S) = 0._R8P ; vm(1-S) = 0._R8P ! not read by the kernel (SETH's stencil convention)
+   with_mu = weno%sigma /= 0._R8P
    !$omp parallel do collapse(4) default(firstprivate) shared(weno, q, q_aux, fl)
    do b=1, blocks_number
       do k=1-dk, nk
@@ -32,14 +35,16 @@
                   qs(:,m)  = q(1:NV_K,i+m*di,j+m*dj,k+m*dk,b)
                   qas(:,m) = q_aux(1:NV_AUX_K,i+m*di,j+m*dj,k+m*dk,b)
                enddo
-               call face_split_fluxes(gamma=gamma, ch=ch, d=d, S=S, is_characteristic=is_characteristic, qs=qs, &
+               call face_split_fluxes(gamma=gamma, ch=ch, d=d, S=S, is_characteristic=is_characteristic, with_mu=with_mu, qs=qs, &
                                       qas=qas, fsplit=fsplit, er=er, mu=mu)
                do f=1, NV_K
                   do m=1-S, S-1
                      vp(m)   = fsplit(2,m,f)
                      vm(m+1) = fsplit(1,m,f)
                   enddo
-                  call weno_width(vp=vp, vm=vm, eps=weno%eps, rmu=weno%sigma / mu(f) + (1._R8P - weno%sigma), &
+                  rmu = 1._R8P
+                  if (with_mu) rmu = weno%sigma / mu(f) + (1._R8P - weno%sigma)
+                  call weno_width(vp=vp, vm=vm, eps=weno%eps, rmu=rmu, &
                                   rp=vr(2,f), rm=vr(1,f))
                enddo
                call compute_face_flux_back_projection(is_characteristic=is_characteristic, er=er, vr=vr, &

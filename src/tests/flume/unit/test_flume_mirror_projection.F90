@@ -249,32 +249,32 @@ contains
    select case(m)
    case(1:2)
       if (m == 1) then
-         call eu_fields(gamma=GAMMA,  d=d, S=S, is_characteristic=.true., qs=qs(1:NV_EULER,1-S:S), qas=qa5(:,1-S:S),     &
-                        fint=f5(:,1-S:S-1,:), er=e5, mu=mu(1:NV_EULER))
+         call eu_fields(gamma=GAMMA, d=d, S=S, is_characteristic=.true., with_mu=.true., qs=qs(1:NV_EULER,1-S:S), &
+                        qas=qa5(:,1-S:S), fint=f5(:,1-S:S-1,:), er=e5, mu=mu(1:NV_EULER))
       else
-         call ie_fields(gamma=1._R8P, d=d, S=S, is_characteristic=.true., qs=qs(1:NV_EULER,1-S:S), qas=qa5(:,1-S:S),     &
-                        fint=f5(:,1-S:S-1,:), er=e5, mu=mu(1:NV_EULER))
+         call ie_fields(gamma=1._R8P, d=d, S=S, is_characteristic=.true., with_mu=.true., qs=qs(1:NV_EULER,1-S:S), &
+                        qas=qa5(:,1-S:S), fint=f5(:,1-S:S-1,:), er=e5, mu=mu(1:NV_EULER))
       endif
       er(1:NV_EULER,1:NV_EULER) = e5
       f9(:,:,1:NV_EULER) = f5
    case(3, 6)
       if (m == 3) then
-         call mhd_face_interpolation_fields(gamma=GAMMA, d=d, S=S, is_characteristic=.true., qs=qs(1:NV_MHD,1-S:S),       &
-                                            qas=qas(:,1-S:S), fint=f8(:,1-S:S-1,:), er=e8, mu=mu(1:NV_MHD))
+         call mhd_face_interpolation_fields(gamma=GAMMA, d=d, S=S, is_characteristic=.true., with_mu=.true., &
+                                            qs=qs(1:NV_MHD,1-S:S), qas=qas(:,1-S:S), fint=f8(:,1-S:S-1,:), er=e8, mu=mu(1:NV_MHD))
       else
-         call im_fields(gamma=1._R8P, d=d, S=S, is_characteristic=.true., qs=qs(1:NV_MHD,1-S:S), qas=qas(:,1-S:S),       &
+         call im_fields(gamma=1._R8P, d=d, S=S, is_characteristic=.true., with_mu=.true., qs=qs(1:NV_MHD,1-S:S), qas=qas(:,1-S:S), &
                         fint=f8(:,1-S:S-1,:), er=e8, mu=mu(1:NV_MHD))
       endif
       er(1:NV_MHD,1:NV_MHD) = e8
       f9(:,:,1:NV_MHD) = f8
    case(4)
-      call mhd_glm_face_interpolation_fields(ch=CH, gamma=GAMMA, d=d, S=S, is_characteristic=.true., qs=qs(:,1-S:S),      &
-                                             qas=qas(:,1-S:S), fint=f9(:,1-S:S-1,:), er=er, mu=mu)
+      call mhd_glm_face_interpolation_fields(ch=CH, gamma=GAMMA, d=d, S=S, is_characteristic=.true., with_mu=.true., &
+                                             qs=qs(:,1-S:S), qas=qas(:,1-S:S), fint=f9(:,1-S:S-1,:), er=er, mu=mu)
    case(5)
-      call mhd_eglm_face_interpolation_fields(gamma=GAMMA, d=d, S=S, is_characteristic=.true., qs=qs(:,1-S:S),            &
+      call mhd_eglm_face_interpolation_fields(gamma=GAMMA, d=d, S=S, is_characteristic=.true., with_mu=.true., qs=qs(:,1-S:S), &
                                               qas=qas(:,1-S:S), fint=f9(:,1-S:S-1,:), er=er, mu=mu)
    case(7)
-      call ig_fields(ch=CH, gamma=1._R8P, d=d, S=S, is_characteristic=.true., qs=qs(:,1-S:S), qas=qas(:,1-S:S),           &
+      call ig_fields(ch=CH, gamma=1._R8P, d=d, S=S, is_characteristic=.true., with_mu=.true., qs=qs(:,1-S:S), qas=qas(:,1-S:S), &
                      fint=f9(:,1-S:S-1,:), er=er, mu=mu)
    endselect
    do j=1-S, S-1

@@ -22,18 +22,21 @@
    real(R8P)                   :: fsplit(2,1-S:S-1,NV_K)                  !< Private split fields.
    real(R8P)                   :: er(NV_K,NV_K)                           !< Private right eigenvectors.
    real(R8P)                   :: mu(NV_K)                                !< Private magnitude of each split field.
+   logical                     :: with_mu                                 !< Descaler wanted (weno_sigma /= 0).
+   real(R8P)                   :: rmu                                     !< Private WENO weights ratio of one field.
    real(R8P)                   :: vp(1-S:S), vm(1-S:S)!< Private stencil of one field, left and right bias.
    real(R8P)                   :: vr(2,NV_K)                              !< Private reconstructed split fields.
    real(R8P)                   :: flux(NV_K)                              !< Private face flux.
    integer(I4P)                :: b, i, j, k, m, f, w                     !< Counters.
 
+   with_mu = weno_sigma /= 0._R8P
    !$acc parallel loop independent gang vector collapse(4)                                                        &
    !$acc& DEVICEVAR(q_gpu,q_aux_gpu,fl_gpu)                                                                        &
-   !$acc& firstprivate(d,di,dj,dk,ni,nj,nk,blocks_number,gamma,ch,is_characteristic,weno_zeps,weno_sigma)         &
-   !$acc& private(qs,qas,fsplit,er,mu,vp,vm,vr,flux)
+   !$acc& firstprivate(d,di,dj,dk,ni,nj,nk,blocks_number,gamma,ch,is_characteristic,weno_zeps,weno_sigma,with_mu)         &
+   !$acc& private(rmu,qs,qas,fsplit,er,mu,vp,vm,vr,flux)
    !$omp OMPLOOP collapse(4) DEVICEPTR(q_gpu,q_aux_gpu,fl_gpu)                                  &
-   !$omp& firstprivate(d,di,dj,dk,ni,nj,nk,blocks_number,gamma,ch,is_characteristic,weno_zeps,weno_sigma) &
-   !$omp& private(qs,qas,fsplit,er,mu,vp,vm,vr,flux)
+   !$omp& firstprivate(d,di,dj,dk,ni,nj,nk,blocks_number,gamma,ch,is_characteristic,weno_zeps,weno_sigma,with_mu) &
+   !$omp& private(rmu,qs,qas,fsplit,er,mu,vp,vm,vr,flux)
    do k=1-dk, nk
    do j=1-dj, nj
    do i=1-di, ni
@@ -49,7 +52,7 @@
             qas(w,m) = q_aux_gpu(b,i+m*di,j+m*dj,k+m*dk,w)
          enddo
       enddo
-      call face_split_fluxes(gamma=gamma, ch=ch, d=d, S=S, is_characteristic=is_characteristic, qs=qs, qas=qas, &
+      call face_split_fluxes(gamma=gamma, ch=ch, d=d, S=S, is_characteristic=is_characteristic, with_mu=with_mu, qs=qs, qas=qas, &
                              fsplit=fsplit, er=er, mu=mu)
       !$acc loop seq
       do f=1, NV_K
@@ -58,7 +61,9 @@
             vm(m+1) = fsplit(1,m,f)
             vp(m)   = fsplit(2,m,f)
          enddo
-         call weno_width(vp=vp, vm=vm, eps=weno_zeps, rmu=weno_sigma / mu(f) + (1._R8P - weno_sigma), &
+         rmu = 1._R8P
+         if (with_mu) rmu = weno_sigma / mu(f) + (1._R8P - weno_sigma)
+         call weno_width(vp=vp, vm=vm, eps=weno_zeps, rmu=rmu, &
                          rp=vr(2,f), rm=vr(1,f))
       enddo
       call compute_face_flux_back_projection(is_characteristic=is_characteristic, er=er, vr=vr, flux=flux)

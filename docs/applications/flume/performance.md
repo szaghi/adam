@@ -433,6 +433,16 @@ The HLLC profile also shows the AMD side of 2.2: with the pipeline not inlined, 
 the library routines carry run-time strides (`compute_face_interpolation_fields` 1076 → 1139 instructions, 146 → 174
 scratch accesses) and the HLLC face kernel is 1.11 of the base's, where the flux-splitting profile moved +2 %.
 
+**Step 2.4, the WENO descaler only when `weno_sigma /= 0`** (`perf(flume): skip the WENO descaler when weno_sigma = 0`):
+the library's split and interpolation routines take `with_mu`; false skips the state magnitudes, the `a` accumulation
+and the `mu` reduction and returns `mu = 1`, and the kernels pass `rmu = 1` to SETH's kernel, which is exactly what
+`0 / mu + 1` gave. On the default link the guards sit inside the inner loops of called routines and cost time (flux
+splitting 1.075, HLLC 1.27 of the base); on the inlined link, with `with_mu` a constant, the branch state 2.2 + 2.5 +
+2.4 is 0.885 (flux splitting) and 0.936 (HLLC) of the inlined base and the windows 0.94 (the table above). Bitwise is
+read on no-FMA builds (`-ffp-contract=off` on both executables): with contraction on, `tgv-small` (the one regression
+case with `weights = si`) moved in the last digit of its field maxima, the contraction pattern following the code shape,
+as the plan's risk table says.
+
 **Why the stack of the kernel is not the whole story on AMD.** The base image keeps `compute_face_split_fluxes`,
 `compute_face_interpolation_fields`, RUTH's solvers and SETH's WENO kernels as separate device functions: the Euler
 WENO-5 face kernel is 936 instructions with one call, and the split routine alone holds 198 scratch instructions, HLLC

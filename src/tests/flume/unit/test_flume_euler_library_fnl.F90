@@ -67,8 +67,8 @@ contains
          c = c + 1 ; res(c) = er(i,j)
       enddo
    enddo
-   call compute_face_split_fluxes(gamma=GAMMA, d=d, S=S, is_characteristic=.true., qs=qs(:,1-S:S), qas=qas(:,1-S:S),    &
-                                  fsplit=fsplit, er=er, mu=mu)
+   call compute_face_split_fluxes(gamma=GAMMA, d=d, S=S, is_characteristic=.true., with_mu=.true., qs=qs(:,1-S:S), &
+                                  qas=qas(:,1-S:S), fsplit=fsplit, er=er, mu=mu)
    split = 0._R8P
    c = 0
    do k=1, NV_EULER

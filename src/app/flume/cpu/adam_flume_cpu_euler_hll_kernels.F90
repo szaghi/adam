@@ -25,13 +25,14 @@ contains
 #include "adam_flume_cpu_riemann_face_kernels_agnostic.INC"
 
    ! private procedures
-   pure subroutine face_interpolation_fields(gamma, ch, d, S, is_characteristic, qs, qas, fint, er, mu)
+   pure subroutine face_interpolation_fields(gamma, ch, d, S, is_characteristic, with_mu, qs, qas, fint, er, mu)
    !< Interpolation-fields adapter of the shared face kernel: the Euler fields, `ch` unused.
    real(R8P),    intent(in)  :: gamma                        !< Specific heats ratio.
    real(R8P),    intent(in)  :: ch                           !< GLM cleaning speed.
    integer(I4P), intent(in)  :: d                            !< Direction, 1=x, 2=y, 3=z.
    integer(I4P), intent(in)  :: S                            !< WENO stencil half-width, S <= S_MAX.
    logical,      intent(in)  :: is_characteristic            !< Characteristic (or primitive) variables.
+   logical,      intent(in)  :: with_mu                      !< Descaler wanted (false: `mu` = 1).
    real(R8P),    intent(in)  :: qs(NV_K,1-S:S)               !< Stencil conservative variables.
    real(R8P),    intent(in)  :: qas(NV_AUX_K,1-S:S)          !< Stencil auxiliary variables.
    real(R8P),    intent(out) :: fint(2,1-S:S-1,NV_K)         !< Fields in the WENO upwind layout.
@@ -40,8 +41,8 @@ contains
    !$acc routine seq
    !$omp declare target
 
-   call compute_face_interpolation_fields(gamma=gamma, d=d, S=S, is_characteristic=is_characteristic, qs=qs, qas=qas, &
-                                          fint=fint, er=er, mu=mu)
+   call compute_face_interpolation_fields(gamma=gamma, d=d, S=S, is_characteristic=is_characteristic, with_mu=with_mu, qs=qs, &
+                                          qas=qas, fint=fint, er=er, mu=mu)
    endsubroutine face_interpolation_fields
 
    pure subroutine face_states(gamma, ch, is_characteristic, er, vr, q0, q1, qL, qR)
