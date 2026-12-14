@@ -372,11 +372,29 @@ blocks of the regression input made 3-D, 4 rounds, spreads at most 0.34 %; jobs 
 | isothermal MHD flux splitting | `iso-mhd-tube2`, 24³ | 0.9993 / 1.0002 |
 | barotropic Euler HLLC | `baro-collide-hllc`, 32³ | 0.9724 |
 | barotropic MHD-GLM HLLD | `baro-mhd-glm-hlld`, 24³ | 1.0042 |
-| ideal MHD HLLD | `rj2a-hlld`, 24³ | **1.0347 / 1.0349** (forest loop 1.023) |
+| ideal MHD HLLD | `rj2a-hlld`, 24³ | **1.0347 / 1.0349** (forest loop 1.023); accepted, #176 D2, below |
 
 The ideal-MHD HLLD face kernel is the one that moved, and the only kernel of its run that did: the same floating-point
 operations, local loads and stores and calls in both executables (registers 255, stack 4688 against 4672 bytes), about a
 fifth of the instructions scheduled in another order. Writing RUTH's zero ties as one compare per term changed nothing.
+
+**The other MHD face kernels on RUTH, and the ideal HLLD accepted**
+([#176](https://github.com/szaghi/adam/issues/176) 2.1, 2.2; one A30, the same method: develop 634b1c39 against the swap,
+`rj2a-hlld` made 3-D with 512 blocks of 24³ and each overlay, 4 rounds alternating, the mean time per launch of the
+face kernel; job 1373557):
+
+| Face kernel | develop | RUTH | RUTH / develop | spread over the rounds | forest loop |
+|---|---|---|---|---|---|
+| ideal MHD HLLD (the control) | 31.780 ms | 32.848 ms | 1.0336 | 0.83 % | 1.014 |
+| MHD-GLM HLLD | 43.829 ms | 43.410 ms | 0.9904 | 0.56 % | 0.989 |
+| MHD-EGLM HLLD | 44.977 ms | 44.639 ms | 0.9925 | 0.23 % | 0.992 |
+| ideal MHD LLF | 29.727 ms | 29.737 ms | 1.0003 | 0.29 % | 0.992 |
+| ideal MHD HLL | 30.249 ms | 30.238 ms | 0.9996 | 0.31 % | 1.002 |
+
+RUTH's `frame_hlld` runs faster than ADAM's own under the GLM and EGLM wrappers, and the LLF and HLL kernels are even:
+the ideal HLLD's 3.4 % (1.0347 in the first measure, 1.0336 here) is the schedule of that one kernel, not RUTH's HLLD.
+It is **accepted** (#176 D2 A, 2026-12-14: its rule, all four other kernels within 1.03, taken in the night on the
+owner's behalf): about 1.4 % of the ideal-MHD forest loop of this case, for one source of the solver (#167 D1).
 
 **RUTH's run-time dispatcher** (`ruth_euler_riemann(id, nv, ...)`, RUTH's D4) in the fused HLLC kernel instead of the
 named instance, the id a run-time value: 0.980 of the named instance at width 5 and 0.989 at width 10 (4 rounds,
