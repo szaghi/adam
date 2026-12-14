@@ -17,7 +17,9 @@ momentum alone, and `eos_oracle.py` constructs it independently of the code; the
 What the case catches:
 - **a wrong table or segment lookup:** the plateau at a break density, which a rarefaction through a convex break
   leaves between its two fans, and the shocks that jump across segments;
-- **a wrong Roe speed:** the HLL and HLLC speeds use the secant $\sqrt{[P]/[\rho]}$;
+- **a wrong Roe speed:** the HLL and HLLC speeds use the secant $\sqrt{[P]/[\rho]}$, or $c$ at the mean density where
+  the relative density gap is below $10^{-6}$ (RUTH's rule, `ruth_euler_baro_secant_ok`, with the table's $c^2$:
+  [#176](https://github.com/szaghi/adam/issues/176));
 - **a wrong $c^2 = P'(\rho)$:** the acoustic wave's speed, hence its order;
 - **a table that disagrees with the closed form:** the one-segment table $\Gamma = 1$ against the isothermal gas;
 - **a scheme that does not converge** where no exact solution is available, across a non-convex break;

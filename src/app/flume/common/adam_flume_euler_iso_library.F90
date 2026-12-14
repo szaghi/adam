@@ -5,7 +5,9 @@ module adam_flume_euler_iso_library
 !< Every routine is `pure`, takes explicit-size dummies and is tagged `!$acc routine seq` + `!$omp declare target`,
 !< like adam_flume_euler_library, whose public interface it repeats routine by routine (the model-agnostic kernel
 !< bodies call either one). Isothermal gas, `p = c0^2 rho`, `a = c0`: the energy slot is inert (D-M13-1), and the EOS
-!< argument named `gamma` carries c0^2. The eigensystem, the Roe average and the fluxes are RUTH's (bound in the body).
+!< argument named `gamma` carries c0^2. The eigensystem is RUTH's barotropic one (bound in the body), the Roe average, the
+!< conversion and the fluxes RUTH's isothermal entry points, `ruth_euler_iso_*` with `c02 = gamma` (issue #176, 3.3): the
+!< isothermal closure is RUTH's, and this module has no EOS hook.
 
 ! FLUME modules
 use :: adam_flume_parameters, only : IA_A, IA_H, IA_P, IA_R, IA_S, IA_T, IA_U, IA_V, IA_W, IQ_R, IQ_RE, IQ_RU, IQ_RV, &
@@ -13,11 +15,12 @@ use :: adam_flume_parameters, only : IA_A, IA_H, IA_P, IA_R, IA_S, IA_T, IA_U, I
                                      NV_POSITIVE=>NV_EULER, S_MAX
 ! third party modules
 use :: penf,                  only : I4P, R8P
-! RUTH's barotropic Euler system layer and solvers (issue #167): two under ADAM's names, the rest bound in the body
+! RUTH's barotropic Euler system layer (issue #167): two under ADAM's names, the rest bound in the body; the Roe average,
+! the conversion and the LLF, HLL and HLLC fluxes are RUTH's isothermal entry points, which hold the closure (issue #176)
 use :: ruth,                  only : compute_eigenvalues=>ruth_euler_baro_eigenvalues, compute_flux=>ruth_euler_baro_flux, &
-                                     ruth_euler_baro_conservative_to_auxiliary, ruth_euler_baro_eigenvectors,               &
-                                     ruth_euler_baro_hll, ruth_euler_baro_hllc, ruth_euler_baro_llf,                         &
-                                     ruth_euler_baro_primitive_to_conservative, ruth_euler_baro_roe_average
+                                     ruth_euler_baro_eigenvectors, ruth_euler_baro_primitive_to_conservative,              &
+                                     ruth_euler_iso_conservative_to_auxiliary, ruth_euler_iso_hll, ruth_euler_iso_hllc,    &
+                                     ruth_euler_iso_llf, ruth_euler_iso_roe_average
 
 implicit none
 private
@@ -38,50 +41,67 @@ public :: primitive_to_conservative
 contains
 #include "adam_flume_euler_iso_library_body.INC"
 
-   ! EOS hooks of the body: the isothermal gas, `gamma` = c0^2
-   pure function eos_pressure(gamma, rho) result(p)
-   !< P = c0^2 rho.
-   real(R8P), intent(in) :: gamma !< c0^2.
-   real(R8P), intent(in) :: rho   !< Density.
-   real(R8P)             :: p     !< Pressure.
+   ! RUTH's isothermal entry points under ADAM's names and dummies (issue #176, 3.3)
+   pure subroutine compute_roe_average(gamma, qaL, qaR, roe)
+   !< Compute the Roe average of two isothermal states (RUTH's): sound speed c0, pressure `c0^2 sqrt(rho_L rho_R)`.
+   real(R8P), intent(in)  :: gamma         !< c0^2 (eos_arg).
+   real(R8P), intent(in)  :: qaL(NV_AUX_K) !< Left state auxiliary variables.
+   real(R8P), intent(in)  :: qaR(NV_AUX_K) !< Right state auxiliary variables.
+   real(R8P), intent(out) :: roe(NV_AUX_K) !< Roe average.
    !$acc routine seq
    !$omp declare target
 
-   p = gamma * rho
-   endfunction eos_pressure
+   call ruth_euler_iso_roe_average(c02=gamma, qaL=qaL, qaR=qaR, roe=roe)
+   endsubroutine compute_roe_average
 
-   pure function eos_temperature(gamma, R, rho) result(t)
-   !< T = P / (rho R) = c0^2 / R.
-   real(R8P), intent(in) :: gamma !< c0^2.
-   real(R8P), intent(in) :: R     !< Gas constant.
-   real(R8P), intent(in) :: rho   !< Density (unused: T is uniform).
-   real(R8P)             :: t     !< Temperature.
+   pure subroutine compute_riemann_hll(gamma, d, qL, qR, f)
+   !< Compute the HLL flux of two isothermal states in direction `d` (RUTH's, Einfeldt's speeds with `a~ = c0`).
+   real(R8P),    intent(in)  :: gamma    !< c0^2 (eos_arg).
+   integer(I4P), intent(in)  :: d        !< Direction, 1=x, 2=y, 3=z.
+   real(R8P),    intent(in)  :: qL(NV_K) !< Left state.
+   real(R8P),    intent(in)  :: qR(NV_K) !< Right state.
+   real(R8P),    intent(out) :: f(NV_K)  !< Flux.
    !$acc routine seq
    !$omp declare target
 
-   t = gamma / R
-   endfunction eos_temperature
+   call ruth_euler_iso_hll(c02=gamma, d=d, qL=qL, qR=qR, f=f)
+   endsubroutine compute_riemann_hll
 
-   pure function eos_sound_speed(gamma, rho) result(a)
-   !< a = c0.
-   real(R8P), intent(in) :: gamma !< c0^2.
-   real(R8P), intent(in) :: rho   !< Density (unused: a is uniform).
-   real(R8P)             :: a     !< Speed of sound.
+   pure subroutine compute_riemann_hllc(gamma, d, qL, qR, f)
+   !< Compute the HLLC flux of two isothermal states in direction `d` (RUTH's, Einfeldt's speeds with `a~ = c0`).
+   real(R8P),    intent(in)  :: gamma    !< c0^2 (eos_arg).
+   integer(I4P), intent(in)  :: d        !< Direction, 1=x, 2=y, 3=z.
+   real(R8P),    intent(in)  :: qL(NV_K) !< Left state.
+   real(R8P),    intent(in)  :: qR(NV_K) !< Right state.
+   real(R8P),    intent(out) :: f(NV_K)  !< Flux.
    !$acc routine seq
    !$omp declare target
 
-   a = sqrt(gamma)
-   endfunction eos_sound_speed
+   call ruth_euler_iso_hllc(c02=gamma, d=d, qL=qL, qR=qR, f=f)
+   endsubroutine compute_riemann_hllc
 
-   pure function eos_roe_sound_speed(gamma, rhoL, rhoR, pL, pR) result(a)
-   !< The speed of the Roe average: c0 (the secant [P] / [rho] is c0^2 exactly).
-   real(R8P), intent(in) :: gamma      !< c0^2.
-   real(R8P), intent(in) :: rhoL, rhoR !< Densities (unused).
-   real(R8P), intent(in) :: pL, pR     !< Pressures (unused).
-   real(R8P)             :: a          !< Speed of sound of the average.
+   pure subroutine compute_riemann_llf(gamma, d, qL, qR, f)
+   !< Compute the local Lax-Friedrichs (Rusanov) flux of two isothermal states in direction `d` (RUTH's, `max|u_n| + c0`).
+   real(R8P),    intent(in)  :: gamma    !< c0^2 (eos_arg).
+   integer(I4P), intent(in)  :: d        !< Direction, 1=x, 2=y, 3=z.
+   real(R8P),    intent(in)  :: qL(NV_K) !< Left state.
+   real(R8P),    intent(in)  :: qR(NV_K) !< Right state.
+   real(R8P),    intent(out) :: f(NV_K)  !< Flux.
    !$acc routine seq
    !$omp declare target
 
-   a = sqrt(gamma)
-   endfunction eos_roe_sound_speed
+   call ruth_euler_iso_llf(c02=gamma, d=d, qL=qL, qR=qR, f=f)
+   endsubroutine compute_riemann_llf
+
+   pure subroutine conservative_to_auxiliary(gamma, R, q, qa)
+   !< Compute the auxiliary variables of a cell (RUTH's): `p = c0^2 rho`, `T = c0^2 / R`, `a = c0`, `H = 0`.
+   real(R8P), intent(in)  :: gamma        !< c0^2 (eos_arg).
+   real(R8P), intent(in)  :: R            !< Gas constant.
+   real(R8P), intent(in)  :: q(NV_K)      !< Conservative variables.
+   real(R8P), intent(out) :: qa(NV_AUX_K) !< Auxiliary variables.
+   !$acc routine seq
+   !$omp declare target
+
+   call ruth_euler_iso_conservative_to_auxiliary(c02=gamma, R=R, q=q, qa=qa)
+   endsubroutine conservative_to_auxiliary
 endmodule adam_flume_euler_iso_library

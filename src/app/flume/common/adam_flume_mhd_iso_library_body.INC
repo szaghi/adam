@@ -29,8 +29,8 @@
    ! module imports `mhd_eigenvalues`, `mhd_fast_speed`, `mhd_flux`, `mhd_glm_eigenvalues` and `mhd_glm_flux` under these
    ! names, and every other routine RUTH holds is a binding here, with this interface, that evaluates the EOS hooks as
    ! FLUME's own body did (pressure and sound speed of each state, of the average density) and passes them to RUTH.
-   ! `mhd_frame_indexes` and `mhd_sum3` stay here (RUTH keeps its barotropic copies private), with the face routines and
-   ! the descaler magnitudes.
+   ! `mhd_frame_indexes` and `mhd_sum3` are RUTH's MHD ones, `ruth_mhd_frame_indexes` and `ruth_mhd_sum3`, imported under
+   ! these names by the including module (issue #176, 3.1); the face routines and the descaler magnitudes stay here.
 
    ! public procedures
    pure subroutine mhd_conservative_to_auxiliary(gamma, R, q, qa)
@@ -197,27 +197,6 @@
    mu = max(mu / real(2*S, R8P), tiny(1._R8P))
    endsubroutine mhd_face_split_fluxes
 
-   pure subroutine mhd_frame_indexes(d, pv)
-   !< Return the conservative variables in the frame order of direction `d`, `(rho, rho u_n, rho u_t1, rho u_t2, slot5,
-   !< B_n, B_t1, B_t2)`, tangents cyclic (bitwise rotation invariance, issue #41, MV-4).
-   integer(I4P), intent(in)  :: d          !< Direction, 1=x, 2=y, 3=z.
-   integer(I4P), intent(out) :: pv(NV_MHD) !< Full-state index of each frame variable.
-   integer(I4P)              :: d1, d2     !< Tangential directions.
-   !$acc routine seq
-   !$omp declare target
-
-   d1 = mod(d, 3) + 1
-   d2 = mod(d + 1, 3) + 1
-   pv(1) = IQ_R
-   pv(2) = IQ_RU + d  - 1
-   pv(3) = IQ_RU + d1 - 1
-   pv(4) = IQ_RU + d2 - 1
-   pv(5) = IQ_RE
-   pv(6) = IQ_BX + d  - 1
-   pv(7) = IQ_BX + d1 - 1
-   pv(8) = IQ_BX + d2 - 1
-   endsubroutine mhd_frame_indexes
-
    pure subroutine mhd_glm_eigenvectors(ch, gamma, d, qa, el, er)
    !< Compute the left (rows) and right (columns) eigenvectors with GLM cleaning in direction `d` (RUTH's): block-diagonal,
    !< the core, the energy slot and the `(B_n, psi)` pair of the flux `(psi, c_h^2 B_n)`.
@@ -368,17 +347,6 @@
 
    call ruth_mhd_baro_primitive_to_conservative(r=r, u=u, v=v, w=w, bx=bx, by=by, bz=bz, q=q)
    endsubroutine mhd_primitive_to_conservative
-
-   pure function mhd_sum3(a, b, c) result(s)
-   !< Return `a + b + c` summed as (smallest + largest) + median, as the adiabatic library's: rotation-invariant (issue
-   !< #41, MV-4) and odd under negation (issue #166), bit for bit.
-   real(R8P), intent(in) :: a, b, c !< Terms.
-   real(R8P)             :: s       !< Sum.
-   !$acc routine seq
-   !$omp declare target
-
-   s = (min(a, b, c) + max(a, b, c)) + max(min(a, b), min(max(a, b), c))
-   endfunction mhd_sum3
 
    pure subroutine mhd_state_magnitudes(q, qa, qm)
    !< Return the reference magnitude of each conservative variable of a cell (the WENO descaler scales, as the adiabatic

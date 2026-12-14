@@ -15,10 +15,12 @@ use :: adam_flume_parameters, only : IA_A, IA_BX, IA_BY, IA_BZ, IA_H, IA_P, IA_R
                                      NV_MHD_GLM, S_MAX
 ! third party modules
 use :: penf,                  only : I4P, R8P
-! RUTH's barotropic MHD system layer and solvers (issue #167): five under ADAM's names, the rest bound in the body
+! RUTH's barotropic MHD system layer and solvers (issue #167): five under ADAM's names, the rest bound in the body; the
+! frame order and the three-term sum are RUTH's MHD ones (issue #176, 3.1)
 use :: ruth,                  only : mhd_eigenvalues=>ruth_mhd_baro_eigenvalues, mhd_fast_speed=>ruth_mhd_baro_fast_speed, &
                                      mhd_flux=>ruth_mhd_baro_flux, mhd_glm_eigenvalues=>ruth_mhd_baro_glm_eigenvalues,     &
-                                     mhd_glm_flux=>ruth_mhd_baro_glm_flux, ruth_mhd_baro_backbone_flux,                    &
+                                     mhd_glm_flux=>ruth_mhd_baro_glm_flux, mhd_frame_indexes=>ruth_mhd_frame_indexes,      &
+                                     mhd_sum3=>ruth_mhd_sum3, ruth_mhd_baro_backbone_flux,                                 &
                                      ruth_mhd_baro_conservative_to_auxiliary, ruth_mhd_baro_eigenvectors,                  &
                                      ruth_mhd_baro_face_average, ruth_mhd_baro_glm_eigenvectors, ruth_mhd_baro_glm_hll,    &
                                      ruth_mhd_baro_glm_hlld, ruth_mhd_baro_glm_llf, ruth_mhd_baro_hll, ruth_mhd_baro_hlld,  &

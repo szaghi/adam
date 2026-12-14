@@ -221,8 +221,10 @@ $s \in \{0, 1\}$ a per-face sensor:
    imports RUTH's instance of its width (5, 6, 9, 10) under ADAM's name, bitwise ADAM's former kernels
    ([RUTH's verification](https://szaghi.github.io/RUTH/verification/adam)). The isothermal and barotropic Euler
    solvers and every MHD solver (LLF, HLL, HLLD, with and without GLM or EGLM, the positivity backbones) are RUTH's too:
-   the adiabatic MHD routines under ADAM's names, the barotropic ones through thin bindings that evaluate the equation of
-   state with FLUME's hooks and pass the pressures and sound speeds to RUTH (RUTH keeps no equation of state).
+   the adiabatic MHD routines under ADAM's names; the isothermal Euler solvers are RUTH's isothermal entry points
+   (`ruth_euler_iso_*`, the closure `p = c0^2 rho` is RUTH's, [#176](https://github.com/szaghi/adam/issues/176)); the
+   tabulated barotropic Euler solvers and the barotropic MHD ones go through thin bindings that evaluate the equation of
+   state with FLUME's hooks and pass the pressures and sound speeds to RUTH (the table is FLUME's).
 3. **Correction** (`flux_correction`), coefficients derived with sympy so that the flux difference approximates the
    derivative of point values:
 

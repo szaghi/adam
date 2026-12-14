@@ -263,7 +263,8 @@ The barotropic Euler and the MHD libraries followed (#167): FLUME keeps no Riema
 
 | Library | RUTH's module | How |
 |---|---|---|
-| `adam_flume_euler_iso_library`, `adam_flume_euler_baro_library` | `ruth_euler_baro` (width 5) | `compute_eigenvalues`, `compute_flux` renamed; the other seven bound in `adam_flume_euler_iso_library_body.INC` |
+| `adam_flume_euler_iso_library` | `ruth_euler_baro` (width 5) | `compute_eigenvalues`, `compute_flux` renamed; eigenvectors and primitive conversion bound in `adam_flume_euler_iso_library_body.INC`; the Roe average, the auxiliary conversion and the LLF, HLL, HLLC fluxes bound to RUTH's isothermal entry points `ruth_euler_iso_*` (`c02 = gamma`, no EOS hook, [#176](https://github.com/szaghi/adam/issues/176) 3.3) |
+| `adam_flume_euler_baro_library` | `ruth_euler_baro` (width 5) | as the isothermal library, the body shared; the Roe average, the auxiliary conversion and the three fluxes bound to `ruth_euler_baro_*` through the table's EOS hooks; the Roe sound speed is RUTH's rule (`ruth_euler_baro_secant_ok`, `_secant`, `_mean_density`) with the table's `c^2` on the mean branch (#176 3.2) |
 | `adam_flume_mhd_library` | `ruth_mhd` | the 15 system routines and `EPS_BT`, `EPS_FS` renamed |
 | `adam_flume_mhd_riemann_library` | `ruth_mhd_solvers` | the 11 solvers and backbones and `EPS_HLLD` renamed |
 | `adam_flume_mhd_iso_library`, `adam_flume_mhd_baro_library` | `ruth_mhd_baro` | five routines renamed; the other twelve bound in `adam_flume_mhd_iso_library_body.INC` |
@@ -272,10 +273,11 @@ RUTH holds no equation of state (its decision D5): its barotropic kernels take e
 (and the Roe sound speed, or those of the face-average density) from the caller. A binding keeps ADAM's name and
 dummies, evaluates the module's EOS hooks (`eos_pressure`, `eos_sound_speed`, `eos_temperature`,
 `eos_roe_sound_speed`) as ADAM's former body did and calls RUTH, so the isothermal and the barotropic library share one
-body as before. RUTH proved these kernels bitwise against frozen copies of ADAM's (`ruth_test_adam_baro`,
+body as before. The isothermal Euler library has no hook since #176: its closure is RUTH's (`ruth_euler_iso_*`). RUTH proved these kernels bitwise against frozen copies of ADAM's (`ruth_test_adam_baro`,
 `ruth_test_adam_mhd`, `ruth_test_adam_glm`, `ruth_test_adam_mhd_baro`) through exactly these bindings. The face
-routines, the descaler magnitudes, the face-state admissibility tests and, in the barotropic MHD body,
-`mhd_frame_indexes` and `mhd_sum3` (RUTH keeps its barotropic copies private) stay ADAM's.
+routines, the descaler magnitudes and the face-state admissibility tests stay ADAM's; the barotropic MHD body takes the
+frame order and the three-term sum from RUTH's MHD layer, `mhd_frame_indexes=>ruth_mhd_frame_indexes` and
+`mhd_sum3=>ruth_mhd_sum3`, as the ideal library does ([#176](https://github.com/szaghi/adam/issues/176) 3.1).
 
 ## Numerical methods: temporal
 
