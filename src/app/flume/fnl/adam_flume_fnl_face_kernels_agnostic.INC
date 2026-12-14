@@ -15,6 +15,13 @@
    ! device routines with that constant: on one A30 the face kernel is 33% (WENO-9) to 65% (WENO-3) faster than the
    ! generic one, 56 ms instead of 103 ms per launch at WENO-5 (src/tests/flume/speedup/profile-couette3d/README.md,
    ! "One face-flux kernel per stencil width").
+   !
+   ! Since issue #175 (the AMD step) the per-face work is a device routine per width, `face_flux_point_s<N>`
+   ! (`adam_flume_fnl_face_flux_point_body.INC`), whose locals are the stencil and the reconstruction arrays: the
+   ! kernels own no array, so a launch maps nothing per thread (flang maps a `private` array of a target region to and
+   ! from the host at every launch, LCOMPILER-3473). The kernel bodies name the routines of their width through the
+   ! macros `FACE_FLUX_STORE` (the face fluxes) and `FACE_FLUX_MASS` (the gravity edge correction), defined per width
+   ! below.
 
    subroutine compute_face_fluxes_dev(d, di, dj, dk, ni, nj, nk, ngc, blocks_number, S, gamma, ch, is_characteristic,  &
                                       weno_zeps, weno_sigma, q_gpu, q_aux_gpu, fl_gpu)
@@ -52,47 +59,6 @@
    case default ; error stop 'compute_face_fluxes_dev: the WENO half-width S must be 1 to 5'
    endselect
    endsubroutine compute_face_fluxes_dev
-
-   subroutine compute_face_fluxes_s1_dev(d, di, dj, dk, ni, nj, nk, ngc, blocks_number, gamma, ch, is_characteristic,  &
-                                         weno_zeps, weno_sigma, q_gpu, q_aux_gpu, fl_gpu)
-   !< `compute_face_fluxes_dev` for WENO-1: the stencil half-width S = 1 is a compile-time constant.
-   use :: seth, only : weno_width => seth_weno1_js
-   integer(I4P), parameter :: S = 1_I4P !< WENO stencil half-width.
-#include "adam_flume_fnl_face_fluxes_kernel_body.INC"
-   endsubroutine compute_face_fluxes_s1_dev
-
-   subroutine compute_face_fluxes_s2_dev(d, di, dj, dk, ni, nj, nk, ngc, blocks_number, gamma, ch, is_characteristic,  &
-                                         weno_zeps, weno_sigma, q_gpu, q_aux_gpu, fl_gpu)
-   !< `compute_face_fluxes_dev` for WENO-3: the stencil half-width S = 2 is a compile-time constant.
-   use :: seth, only : weno_width => seth_weno3_js
-   integer(I4P), parameter :: S = 2_I4P !< WENO stencil half-width.
-#include "adam_flume_fnl_face_fluxes_kernel_body.INC"
-   endsubroutine compute_face_fluxes_s2_dev
-
-   subroutine compute_face_fluxes_s3_dev(d, di, dj, dk, ni, nj, nk, ngc, blocks_number, gamma, ch, is_characteristic,  &
-                                         weno_zeps, weno_sigma, q_gpu, q_aux_gpu, fl_gpu)
-   !< `compute_face_fluxes_dev` for WENO-5: the stencil half-width S = 3 is a compile-time constant.
-   use :: seth, only : weno_width => seth_weno5_js
-   integer(I4P), parameter :: S = 3_I4P !< WENO stencil half-width.
-#include "adam_flume_fnl_face_fluxes_kernel_body.INC"
-   endsubroutine compute_face_fluxes_s3_dev
-
-   subroutine compute_face_fluxes_s4_dev(d, di, dj, dk, ni, nj, nk, ngc, blocks_number, gamma, ch, is_characteristic,  &
-                                         weno_zeps, weno_sigma, q_gpu, q_aux_gpu, fl_gpu)
-   !< `compute_face_fluxes_dev` for WENO-7: the stencil half-width S = 4 is a compile-time constant.
-   use :: seth, only : weno_width => seth_weno7_js
-   integer(I4P), parameter :: S = 4_I4P !< WENO stencil half-width.
-#include "adam_flume_fnl_face_fluxes_kernel_body.INC"
-   endsubroutine compute_face_fluxes_s4_dev
-
-   subroutine compute_face_fluxes_s5_dev(d, di, dj, dk, ni, nj, nk, ngc, blocks_number, gamma, ch, is_characteristic,  &
-                                         weno_zeps, weno_sigma, q_gpu, q_aux_gpu, fl_gpu)
-   !< `compute_face_fluxes_dev` for WENO-9: the stencil half-width S = 5 is a compile-time constant.
-   use :: seth, only : weno_width => seth_weno9_js
-   integer(I4P), parameter :: S = 5_I4P !< WENO stencil half-width.
-#include "adam_flume_fnl_face_fluxes_kernel_body.INC"
-   endsubroutine compute_face_fluxes_s5_dev
-
 
    subroutine add_gravity_edge_correction_dev(d, di, dj, dk, ni, nj, nk, ngc, blocks_number, S, gamma, ch,             &
                                               is_characteristic, weno_zeps, weno_sigma, ir, gd, q_gpu, q_aux_gpu,      &
@@ -137,48 +103,197 @@
    endselect
    endsubroutine add_gravity_edge_correction_dev
 
+#define FACE_FLUX_POINT face_flux_point_s1
+#define FACE_FLUX_STORE face_flux_store_s1
+#define FACE_FLUX_MASS face_flux_mass_s1
+   subroutine compute_face_fluxes_s1_dev(d, di, dj, dk, ni, nj, nk, ngc, blocks_number, gamma, ch, is_characteristic,  &
+                                         weno_zeps, weno_sigma, q_gpu, q_aux_gpu, fl_gpu)
+   !< `compute_face_fluxes_dev` for WENO-1: the kernel calling the per-face device routine of the half-width S = 1.
+#include "adam_flume_fnl_face_fluxes_kernel_body.INC"
+   endsubroutine compute_face_fluxes_s1_dev
+
    subroutine add_gravity_edge_correction_s1_dev(d, di, dj, dk, ni, nj, nk, ngc, blocks_number, gamma, ch,             &
                                                  is_characteristic, weno_zeps, weno_sigma, ir, gd, q_gpu, q_aux_gpu,   &
                                                  gc_gpu)
-   !< `add_gravity_edge_correction_dev` for WENO-1: the stencil half-width S = 1 is a compile-time constant.
-   use :: seth, only : weno_width => seth_weno1_js
-   integer(I4P), parameter :: S = 1_I4P !< WENO stencil half-width.
+   !< `add_gravity_edge_correction_dev` for WENO-1: the kernel calling the per-face device routine of S = 1.
 #include "adam_flume_fnl_gravity_edge_kernel_body.INC"
    endsubroutine add_gravity_edge_correction_s1_dev
+
+   pure subroutine FACE_FLUX_POINT(d, di, dj, dk, ngc, b, i, j, k, gamma, ch, is_characteristic, with_mu, weno_zeps,   &
+                                   weno_sigma, q_gpu, q_aux_gpu, flux)
+   !< The WENO-1 flux of one face (the per-face body of the two kernels above): S = 1 a named constant.
+   use :: seth, only : weno_width => seth_weno1_js
+   integer(I4P), parameter :: S = 1_I4P !< WENO stencil half-width.
+#include "adam_flume_fnl_face_flux_point_body.INC"
+   endsubroutine FACE_FLUX_POINT
+
+   pure subroutine FACE_FLUX_STORE(d, di, dj, dk, ngc, b, i, j, k, gamma, ch, is_characteristic, with_mu, weno_zeps,   &
+                                   weno_sigma, q_gpu, q_aux_gpu, fl_gpu)
+   !< The WENO-1 flux of one face written into the face array.
+#include "adam_flume_fnl_face_flux_store_body.INC"
+   endsubroutine FACE_FLUX_STORE
+
+   pure function FACE_FLUX_MASS(d, di, dj, dk, ngc, b, i, j, k, gamma, ch, is_characteristic, with_mu, weno_zeps,     &
+                                weno_sigma, ir, q_gpu, q_aux_gpu) result(fm)
+   !< The mass component of the WENO-1 flux of one face (the gravity edge correction).
+#include "adam_flume_fnl_face_flux_mass_body.INC"
+   endfunction FACE_FLUX_MASS
+#undef FACE_FLUX_POINT
+#undef FACE_FLUX_STORE
+#undef FACE_FLUX_MASS
+
+#define FACE_FLUX_POINT face_flux_point_s2
+#define FACE_FLUX_STORE face_flux_store_s2
+#define FACE_FLUX_MASS face_flux_mass_s2
+   subroutine compute_face_fluxes_s2_dev(d, di, dj, dk, ni, nj, nk, ngc, blocks_number, gamma, ch, is_characteristic,  &
+                                         weno_zeps, weno_sigma, q_gpu, q_aux_gpu, fl_gpu)
+   !< `compute_face_fluxes_dev` for WENO-3: the kernel calling the per-face device routine of the half-width S = 2.
+#include "adam_flume_fnl_face_fluxes_kernel_body.INC"
+   endsubroutine compute_face_fluxes_s2_dev
 
    subroutine add_gravity_edge_correction_s2_dev(d, di, dj, dk, ni, nj, nk, ngc, blocks_number, gamma, ch,             &
                                                  is_characteristic, weno_zeps, weno_sigma, ir, gd, q_gpu, q_aux_gpu,   &
                                                  gc_gpu)
-   !< `add_gravity_edge_correction_dev` for WENO-3: the stencil half-width S = 2 is a compile-time constant.
-   use :: seth, only : weno_width => seth_weno3_js
-   integer(I4P), parameter :: S = 2_I4P !< WENO stencil half-width.
+   !< `add_gravity_edge_correction_dev` for WENO-3: the kernel calling the per-face device routine of S = 2.
 #include "adam_flume_fnl_gravity_edge_kernel_body.INC"
    endsubroutine add_gravity_edge_correction_s2_dev
+
+   pure subroutine FACE_FLUX_POINT(d, di, dj, dk, ngc, b, i, j, k, gamma, ch, is_characteristic, with_mu, weno_zeps,   &
+                                   weno_sigma, q_gpu, q_aux_gpu, flux)
+   !< The WENO-3 flux of one face (the per-face body of the two kernels above): S = 2 a named constant.
+   use :: seth, only : weno_width => seth_weno3_js
+   integer(I4P), parameter :: S = 2_I4P !< WENO stencil half-width.
+#include "adam_flume_fnl_face_flux_point_body.INC"
+   endsubroutine FACE_FLUX_POINT
+
+   pure subroutine FACE_FLUX_STORE(d, di, dj, dk, ngc, b, i, j, k, gamma, ch, is_characteristic, with_mu, weno_zeps,   &
+                                   weno_sigma, q_gpu, q_aux_gpu, fl_gpu)
+   !< The WENO-3 flux of one face written into the face array.
+#include "adam_flume_fnl_face_flux_store_body.INC"
+   endsubroutine FACE_FLUX_STORE
+
+   pure function FACE_FLUX_MASS(d, di, dj, dk, ngc, b, i, j, k, gamma, ch, is_characteristic, with_mu, weno_zeps,     &
+                                weno_sigma, ir, q_gpu, q_aux_gpu) result(fm)
+   !< The mass component of the WENO-3 flux of one face (the gravity edge correction).
+#include "adam_flume_fnl_face_flux_mass_body.INC"
+   endfunction FACE_FLUX_MASS
+#undef FACE_FLUX_POINT
+#undef FACE_FLUX_STORE
+#undef FACE_FLUX_MASS
+
+#define FACE_FLUX_POINT face_flux_point_s3
+#define FACE_FLUX_STORE face_flux_store_s3
+#define FACE_FLUX_MASS face_flux_mass_s3
+   subroutine compute_face_fluxes_s3_dev(d, di, dj, dk, ni, nj, nk, ngc, blocks_number, gamma, ch, is_characteristic,  &
+                                         weno_zeps, weno_sigma, q_gpu, q_aux_gpu, fl_gpu)
+   !< `compute_face_fluxes_dev` for WENO-5: the kernel calling the per-face device routine of the half-width S = 3.
+#include "adam_flume_fnl_face_fluxes_kernel_body.INC"
+   endsubroutine compute_face_fluxes_s3_dev
 
    subroutine add_gravity_edge_correction_s3_dev(d, di, dj, dk, ni, nj, nk, ngc, blocks_number, gamma, ch,             &
                                                  is_characteristic, weno_zeps, weno_sigma, ir, gd, q_gpu, q_aux_gpu,   &
                                                  gc_gpu)
-   !< `add_gravity_edge_correction_dev` for WENO-5: the stencil half-width S = 3 is a compile-time constant.
-   use :: seth, only : weno_width => seth_weno5_js
-   integer(I4P), parameter :: S = 3_I4P !< WENO stencil half-width.
+   !< `add_gravity_edge_correction_dev` for WENO-5: the kernel calling the per-face device routine of S = 3.
 #include "adam_flume_fnl_gravity_edge_kernel_body.INC"
    endsubroutine add_gravity_edge_correction_s3_dev
+
+   pure subroutine FACE_FLUX_POINT(d, di, dj, dk, ngc, b, i, j, k, gamma, ch, is_characteristic, with_mu, weno_zeps,   &
+                                   weno_sigma, q_gpu, q_aux_gpu, flux)
+   !< The WENO-5 flux of one face (the per-face body of the two kernels above): S = 3 a named constant.
+   use :: seth, only : weno_width => seth_weno5_js
+   integer(I4P), parameter :: S = 3_I4P !< WENO stencil half-width.
+#include "adam_flume_fnl_face_flux_point_body.INC"
+   endsubroutine FACE_FLUX_POINT
+
+   pure subroutine FACE_FLUX_STORE(d, di, dj, dk, ngc, b, i, j, k, gamma, ch, is_characteristic, with_mu, weno_zeps,   &
+                                   weno_sigma, q_gpu, q_aux_gpu, fl_gpu)
+   !< The WENO-5 flux of one face written into the face array.
+#include "adam_flume_fnl_face_flux_store_body.INC"
+   endsubroutine FACE_FLUX_STORE
+
+   pure function FACE_FLUX_MASS(d, di, dj, dk, ngc, b, i, j, k, gamma, ch, is_characteristic, with_mu, weno_zeps,     &
+                                weno_sigma, ir, q_gpu, q_aux_gpu) result(fm)
+   !< The mass component of the WENO-5 flux of one face (the gravity edge correction).
+#include "adam_flume_fnl_face_flux_mass_body.INC"
+   endfunction FACE_FLUX_MASS
+#undef FACE_FLUX_POINT
+#undef FACE_FLUX_STORE
+#undef FACE_FLUX_MASS
+
+#define FACE_FLUX_POINT face_flux_point_s4
+#define FACE_FLUX_STORE face_flux_store_s4
+#define FACE_FLUX_MASS face_flux_mass_s4
+   subroutine compute_face_fluxes_s4_dev(d, di, dj, dk, ni, nj, nk, ngc, blocks_number, gamma, ch, is_characteristic,  &
+                                         weno_zeps, weno_sigma, q_gpu, q_aux_gpu, fl_gpu)
+   !< `compute_face_fluxes_dev` for WENO-7: the kernel calling the per-face device routine of the half-width S = 4.
+#include "adam_flume_fnl_face_fluxes_kernel_body.INC"
+   endsubroutine compute_face_fluxes_s4_dev
 
    subroutine add_gravity_edge_correction_s4_dev(d, di, dj, dk, ni, nj, nk, ngc, blocks_number, gamma, ch,             &
                                                  is_characteristic, weno_zeps, weno_sigma, ir, gd, q_gpu, q_aux_gpu,   &
                                                  gc_gpu)
-   !< `add_gravity_edge_correction_dev` for WENO-7: the stencil half-width S = 4 is a compile-time constant.
-   use :: seth, only : weno_width => seth_weno7_js
-   integer(I4P), parameter :: S = 4_I4P !< WENO stencil half-width.
+   !< `add_gravity_edge_correction_dev` for WENO-7: the kernel calling the per-face device routine of S = 4.
 #include "adam_flume_fnl_gravity_edge_kernel_body.INC"
    endsubroutine add_gravity_edge_correction_s4_dev
+
+   pure subroutine FACE_FLUX_POINT(d, di, dj, dk, ngc, b, i, j, k, gamma, ch, is_characteristic, with_mu, weno_zeps,   &
+                                   weno_sigma, q_gpu, q_aux_gpu, flux)
+   !< The WENO-7 flux of one face (the per-face body of the two kernels above): S = 4 a named constant.
+   use :: seth, only : weno_width => seth_weno7_js
+   integer(I4P), parameter :: S = 4_I4P !< WENO stencil half-width.
+#include "adam_flume_fnl_face_flux_point_body.INC"
+   endsubroutine FACE_FLUX_POINT
+
+   pure subroutine FACE_FLUX_STORE(d, di, dj, dk, ngc, b, i, j, k, gamma, ch, is_characteristic, with_mu, weno_zeps,   &
+                                   weno_sigma, q_gpu, q_aux_gpu, fl_gpu)
+   !< The WENO-7 flux of one face written into the face array.
+#include "adam_flume_fnl_face_flux_store_body.INC"
+   endsubroutine FACE_FLUX_STORE
+
+   pure function FACE_FLUX_MASS(d, di, dj, dk, ngc, b, i, j, k, gamma, ch, is_characteristic, with_mu, weno_zeps,     &
+                                weno_sigma, ir, q_gpu, q_aux_gpu) result(fm)
+   !< The mass component of the WENO-7 flux of one face (the gravity edge correction).
+#include "adam_flume_fnl_face_flux_mass_body.INC"
+   endfunction FACE_FLUX_MASS
+#undef FACE_FLUX_POINT
+#undef FACE_FLUX_STORE
+#undef FACE_FLUX_MASS
+
+#define FACE_FLUX_POINT face_flux_point_s5
+#define FACE_FLUX_STORE face_flux_store_s5
+#define FACE_FLUX_MASS face_flux_mass_s5
+   subroutine compute_face_fluxes_s5_dev(d, di, dj, dk, ni, nj, nk, ngc, blocks_number, gamma, ch, is_characteristic,  &
+                                         weno_zeps, weno_sigma, q_gpu, q_aux_gpu, fl_gpu)
+   !< `compute_face_fluxes_dev` for WENO-9: the kernel calling the per-face device routine of the half-width S = 5.
+#include "adam_flume_fnl_face_fluxes_kernel_body.INC"
+   endsubroutine compute_face_fluxes_s5_dev
 
    subroutine add_gravity_edge_correction_s5_dev(d, di, dj, dk, ni, nj, nk, ngc, blocks_number, gamma, ch,             &
                                                  is_characteristic, weno_zeps, weno_sigma, ir, gd, q_gpu, q_aux_gpu,   &
                                                  gc_gpu)
-   !< `add_gravity_edge_correction_dev` for WENO-9: the stencil half-width S = 5 is a compile-time constant.
-   use :: seth, only : weno_width => seth_weno9_js
-   integer(I4P), parameter :: S = 5_I4P !< WENO stencil half-width.
+   !< `add_gravity_edge_correction_dev` for WENO-9: the kernel calling the per-face device routine of S = 5.
 #include "adam_flume_fnl_gravity_edge_kernel_body.INC"
    endsubroutine add_gravity_edge_correction_s5_dev
 
+   pure subroutine FACE_FLUX_POINT(d, di, dj, dk, ngc, b, i, j, k, gamma, ch, is_characteristic, with_mu, weno_zeps,   &
+                                   weno_sigma, q_gpu, q_aux_gpu, flux)
+   !< The WENO-9 flux of one face (the per-face body of the two kernels above): S = 5 a named constant.
+   use :: seth, only : weno_width => seth_weno9_js
+   integer(I4P), parameter :: S = 5_I4P !< WENO stencil half-width.
+#include "adam_flume_fnl_face_flux_point_body.INC"
+   endsubroutine FACE_FLUX_POINT
+
+   pure subroutine FACE_FLUX_STORE(d, di, dj, dk, ngc, b, i, j, k, gamma, ch, is_characteristic, with_mu, weno_zeps,   &
+                                   weno_sigma, q_gpu, q_aux_gpu, fl_gpu)
+   !< The WENO-9 flux of one face written into the face array.
+#include "adam_flume_fnl_face_flux_store_body.INC"
+   endsubroutine FACE_FLUX_STORE
+
+   pure function FACE_FLUX_MASS(d, di, dj, dk, ngc, b, i, j, k, gamma, ch, is_characteristic, with_mu, weno_zeps,     &
+                                weno_sigma, ir, q_gpu, q_aux_gpu) result(fm)
+   !< The mass component of the WENO-9 flux of one face (the gravity edge correction).
+#include "adam_flume_fnl_face_flux_mass_body.INC"
+   endfunction FACE_FLUX_MASS
+#undef FACE_FLUX_POINT
+#undef FACE_FLUX_STORE
+#undef FACE_FLUX_MASS

@@ -612,6 +612,30 @@ bitwise on the no-FMA builds, restarts identical. With the interpolation routine
 to 350 VGPRs (one wave per SIMD instead of two) and 1.16 of its time while the flux-splitting numbers stayed the same:
 the Riemann path keeps the run-time direction until its kernel is instantiated per direction.
 
+**The per-face work as device routines** (`perf(flume): the face kernels' per-face work as device routines, no array in
+the kernels`; the AMD step of #175, for LCOMPILER-3473): the four face kernels (flux splitting, `weno-riemann`, their
+gravity-edge twins) call a device routine per stencil width, `face_flux_point_s<N>` and `riemann_face_point_s<N>`,
+whose locals are the stencil, the split or interpolated fields, the face states and the flux vectors; the kernels keep
+only launch-uniform scalars and the device arrays in their clauses. flang maps a `private` array of a target region to
+and from the host at every launch and keeps it in scratch; a local of a device routine it keeps in registers where the
+constant bounds allow. Against the inlined base (the branch state through 2.3 plus this step), one MI355X:
+
+| measurement | base | device routines | ratio |
+|---|---|---|---|
+| Euler WENO-5 flux-splitting kernel, stack per thread | 2432 B | 0 B | |
+| Euler HLLC WENO-5 kernel, stack per thread | 2688 B | 1160 B | |
+| face kernels, flux-splitting Couette 24^3, step 2 | 100.8 ms | 13.0 ms | 0.13 |
+| face kernels, HLLC Couette | 102.1 ms | 48.1 ms | 0.47 |
+| device busy, flux splitting | 196.2 ms | 107.9 ms | 0.55 |
+| `wg-b16` step (2.1e6 cells) | 0.0578 s | 0.0394 s | 0.68 |
+| `wg-b24` step (7.1e6 cells) | 0.1087 s | 0.0524 s | 0.48 |
+| `wg-b54` step (8.1e7 cells) | 0.8106 s | 0.1962 s | 0.24 |
+
+Restarts bitwise on the three windows, 72 of 72 regression cases bitwise on the no-FMA builds (two hang re-runs). The
+flux-splitting kernel's HBM write stream, 61 times its payload in the roofline of #168, was the scratch of its private
+arrays; with the arrays in registers the kernel runs at about a third of the FP64 roof. Against develop's default link
+the `wg-b54` step is 0.869 → 0.196 s, 4.4 times faster, and the one-GPU grind cost 10.3 → 2.4 ns per cell-step.
+
 **Why the stack of the kernel is not the whole story on AMD.** The base image keeps `compute_face_split_fluxes`,
 `compute_face_interpolation_fields`, RUTH's solvers and SETH's WENO kernels as separate device functions: the Euler
 WENO-5 face kernel is 936 instructions with one call, and the split routine alone holds 198 scratch instructions, HLLC
