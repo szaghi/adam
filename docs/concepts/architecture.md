@@ -50,7 +50,6 @@ The SDK provides physics-agnostic building blocks reused identically by every ap
 | `mpih` (`adam_mpih_global`) | The MPI handler, an instance of [HERALD](https://github.com/szaghi/HERALD)'s `mpih_object` ([#158](https://github.com/szaghi/adam/issues/158)): ranks and node topology, `error_stop` (every rank stops), barrier, the host memory budget (`host_memory_avail()` for the block capacity), timers |
 | `adam_elliptic_object` | The elliptic adapter: ADAM's grid and field onto [ELISHA](https://github.com/szaghi/ELISHA)'s spectral (FFT) and hierarchical (AMR multigrid) Poisson solvers ([#136](https://github.com/szaghi/adam/issues/136)) |
 | GIDEON (`use gideon`) | The finite difference/volume operators (derivatives, face values, curl, divergence, gradient), [GIDEON](https://github.com/szaghi/GIDEON)'s since [#159](https://github.com/szaghi/adam/issues/159) |
-| `adam_riemann_euler_library` | Riemann solvers for the Euler equations (library only: used by no maintained application) |
 
 ### Object ownership: the realm
 

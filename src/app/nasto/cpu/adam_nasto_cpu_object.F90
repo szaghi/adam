@@ -3,7 +3,6 @@ module adam_nasto_cpu_object
 !< ADAM, Navier-Stokes equations system class definition, CPU backend.
 
 use adam_common_library
-use adam_riemann_euler_library, only : compute_fluxes_convective_interface=>compute_riemann_euler_llf
 use adam_nasto_common_library
 use adam_nasto_cpu_cns
 use penf
@@ -821,10 +820,6 @@ contains
       !       fluxes(v,i,j,k,b) = fluxes(v,i,j,k,b) + er(vv,v) * (fpmr(1,vv) + fpmr(2,vv))
       !    enddo
       ! enddo
-      ! call compute_fluxes_convective_interface(si=si,sir=sir,uni=uni,ut1=ut1,ut2=ut2,nv=nv, &
-      !                                          q_aux1=q_aux(:,i      ,j      ,k      ,b),   &
-      !                                          q_aux4=q_aux(:,i+si(1),j+si(2),k+si(3),b),   &
-      !                                          F=fluxes(:,i,j,k,b))
       call compute_max_eigenvalues(si=si,sir=sir,weno_s=weno_s,b=b,i=i,j=j,k=k,ngc=ngc,nv=nv,q_aux=q_aux,evmax=evmax)
       call decompose_fluxes_convective_llf(sir=sir, nv=nv, q_aux=q_aux(:,i      ,j      ,k      ,b), evmax=evmax, fmp=fmp)
       call decompose_fluxes_convective_llf(sir=sir, nv=nv, q_aux=q_aux(:,i+si(1),j+si(2),k+si(3),b), evmax=evmax, fmp=fpmr)

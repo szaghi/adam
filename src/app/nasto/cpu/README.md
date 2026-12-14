@@ -150,6 +150,13 @@ all ranks.
 6. compute_fluxes_difference(…)      ! flux divergence → dq; IB masking if solids present
 ```
 
+The interface flux is the LLF flux splitting above. A Riemann-solver interface flux, commented out in
+`compute_fluxes_convective`, used the normal-frame library `adam_riemann_euler_library`, deleted in
+[#177](https://github.com/szaghi/adam/issues/177) (nothing called it). A revived NASTO calls
+[RUTH](https://github.com/szaghi/RUTH) directly: the frame is the Cartesian axis, so
+`ruth_euler_<solver>(5, g, uni - 1, q(:,i,j,k,b), q(:,i+si(1),j+si(2),k+si(3),b), f)` with the one-species
+conservative layout, which is RUTH's.
+
 ### Integration loop
 
 `integrate` supports two Runge-Kutta families:

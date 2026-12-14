@@ -277,20 +277,6 @@ body as before. RUTH proved these kernels bitwise against frozen copies of ADAM'
 routines, the descaler magnitudes, the face-state admissibility tests and, in the barotropic MHD body,
 `mhd_frame_indexes` and `mhd_sum3` (RUTH keeps its barotropic copies private) stay ADAM's.
 
-### `adam_riemann_euler_library`
-
-Euler Riemann solvers on left/right primitive states, with the optional maximum wave speed `lmax`. No maintained
-application calls them.
-
-| Procedure | Solver |
-|-----------|--------|
-| `compute_riemann_euler_exact` | Exact (Newton iteration) |
-| `compute_riemann_euler_hllc` | HLLC |
-| `compute_riemann_euler_hllc_lm` | HLLC with low-Mach correction |
-| `compute_riemann_euler_hllem` | HLLEM |
-| `compute_riemann_euler_llf` | Local Lax–Friedrichs |
-| `compute_riemann_euler_ts` | First-order upwind |
-
 ## Numerical methods: temporal
 
 ### `adam_stepper_object`
@@ -680,7 +666,6 @@ The keys live on `adam_io_object`. The monitor covers intra-realm 2:1 faces and 
 | `adam_field_object` | Grid/field | `adam_field_object.F90` |
 | `adam_maps_object` | Communication | `adam_maps_object.F90` |
 | `adam_weno_object` | Numerics, spatial | `adam_weno_object.F90` |
-| `adam_riemann_euler_library` | Numerics, spatial (unused) | `adam_riemann_euler_library.F90` |
 | `adam_stepper_object` | Numerics, temporal (SELAH adapter) | `adam_stepper_object.F90` |
 | `adam_eos_ic_object` | Physics (unused) | `adam_eos_ic_object.F90` |
 | `adam_ib_object` | Physics | `adam_ib_object.F90` |
