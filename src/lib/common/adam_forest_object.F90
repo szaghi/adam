@@ -44,7 +44,8 @@ use :: adam_flux_register_object, only : flux_register_object, SEAM_KIND_INTER_R
                                          SEAM_KIND_INTRA_REALM_AMR
 use :: adam_parameters,           only : BC_SEAM, FEC_1_6_ARRAY, TO_BE_REFINED, TO_BE_DEREFINED, TO_NOT_TOUCH
 use :: adam_seam_exchange,        only : seam_fill_batch, SEAM_ROW_COPY, SEAM_ROW_INTERPOLATE, SEAM_ROW_RESTRICT
-use :: adam_seam_interpolation_library, only : SEAM_SUB_COINCIDENT, seam_meta_pack, seam_shift_anchor_pos, seam_tricubic_centered_pos, &
+use :: adam_seam_interpolation_library, only : SEAM_SUB_COINCIDENT, seam_meta_pack, seam_shift_anchor_pos, &
+                                               seam_tricubic_centered_pos, &
                                                seam_quintic_centered_pos, SEAM_FILL_QUINTIC, &
                                                seam_compatible_centered_pos, SEAM_RESTRICT_MEAN, &
                                                seam_restriction_code, seam_restriction_meta_pack
