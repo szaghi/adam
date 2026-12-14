@@ -60,6 +60,18 @@ tangential components directly, $R \leftarrow R - \gamma\,q$. It exists as a tes
 A PML caps the time step at $\Delta t \le C_\gamma/\gamma_{\max}^{\rm eff}$, with $\gamma_{\max}^{\rm eff}$ the largest
 damping over the layer cells and `C_gamma` (default 0.1) the safety factor.
 
+### Particles in the layer
+
+Particles cross the PML and are removed at the PEC wall behind it, where the absorbing closure takes them (a grounded
+sink); in the layer they deposit their current as in the interior, so the continuity of the charge holds everywhere.
+The physics of the layer is of no interest, and its fields are not physical: with `[PML] particle_ballistic = .true.` a
+particle whose centre is at least `particle_ballistic_depth` cells inside a layer (along any axis) feels no field, its
+acceleration is zero in every Runge–Kutta stage, and it keeps the velocity it crossed that depth with. There is no
+velocity jump (no spurious radiation into the interior) and, since it crossed the depth outwards, its normal velocity
+stays positive: it cannot come back to the interior and reaches the wall. With the default depth (10 cells) the
+footprint of a TSC particle with the esirkepov_Q10 filter (8 cells) is inside the layer, so the interior sees no current
+of the ballistic motion. A particle with a small normal velocity takes long to reach the wall.
+
 ### Constraints
 
 The PML runs only with `fd_centered`, an SSP Runge–Kutta scheme and no divergence correction; the full list per

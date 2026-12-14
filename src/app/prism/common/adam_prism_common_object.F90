@@ -731,6 +731,12 @@ contains
                   tree=self%adam%tree, file_parameters=file_parameters, physics=self%physics)
    call self%pml%initialize(field=self%adam%field, grid=self%adam%grid, tree=self%adam%tree, &
                             file_parameters=file_parameters, physics=self%physics)
+   call self%pml%set_ballistic(domain_emin=self%adam%grid%domain_emin, domain_emax=self%adam%grid%domain_emax, &
+                               dxyz=self%adam%field%dxyz(:,1))
+   if (self%pml%particle_ballistic .and. is_pic_model(self%physics%physical_model)) then
+      if (trim(self%pic%current_weighting_model) /= CONSERVING_CURRENT_WEIGHTING_MODEL) &
+         call mpih%error_stop(msg=': [PML].(particle_ballistic) needs the conserving current')
+   endif
    ! the auxiliary fields as SELAH companions of the field stepper, on the host face arrays (the FNL backend rebuilds them
    ! on its device arrays, initialize_pml_fnl)
    call self%pml_st%destroy

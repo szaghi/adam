@@ -229,6 +229,8 @@ off.
 | `alfa_max` | real | `CFS` | — | `>= 0`, otherwise fatal | CFS frequency shift (spelled `alfa`). |
 | `k_max` | real | `CFS` | — | `> 0`, otherwise fatal | CFS stretching. |
 | `beta` | real | `BERMUDEZ` | — | `>= 0`, otherwise fatal | Bermúdez profile coefficient. |
+| `particle_ballistic` | logical | no | `.false.` | PIC with the conserving current, otherwise fatal | Particles deep in the layer feel no field and keep their velocity ([particles in the layer](./pml#particles-in-the-layer)). |
+| `particle_ballistic_depth` | real | no | `10` | `>= 0`, otherwise fatal | Depth of the ballistic zone, cells from the PML interface (default: the TSC + Q10 footprint, 8 cells, plus 2). |
 
 The backend constraints are in the [PML hazards](./hazards#pml-constraints).
 

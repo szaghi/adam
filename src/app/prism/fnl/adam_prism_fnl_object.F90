@@ -5755,15 +5755,18 @@ contains
    real(R8P), pointer                     :: f(:,:)  !< Fields at the particles.
    real(R8P)                              :: inv_eps !< D to E.
    real(R8P)                              :: vx, vy, vz, ex, ey, ez, bx, by, bz, fx, fy, fz, charge, mass !< Particle.
+   real(R8P)                              :: lo1, lo2, lo3, hi1, hi2, hi3 !< Thresholds of the ballistic zone.
    integer(I4P)                           :: n, np   !< Counter, particles.
 
    inv_eps = 1._R8P / EPS0 ; if (is_adim_model(self%physics%physical_model)) inv_eps = 1._R8P
    call self%pic_st%rhs_register_view(r)
    f => self%pic_fnl%pic_fields_gpu
    np = self%pic%particle_number
-   !$acc parallel loop independent DEVICEVAR(up, r, f) &
+   lo1 = self%pml%ballistic_lo(1) ; lo2 = self%pml%ballistic_lo(2) ; lo3 = self%pml%ballistic_lo(3)
+   hi1 = self%pml%ballistic_hi(1) ; hi2 = self%pml%ballistic_hi(2) ; hi3 = self%pml%ballistic_hi(3)
+   !$acc parallel loop independent DEVICEVAR(up, r, f) firstprivate(lo1, lo2, lo3, hi1, hi2, hi3) &
    !$acc& private(vx, vy, vz, ex, ey, ez, bx, by, bz, fx, fy, fz, charge, mass)
-   !$omp OMPLOOP DEVICEPTR(up, r, f) &
+   !$omp OMPLOOP DEVICEPTR(up, r, f) firstprivate(lo1, lo2, lo3, hi1, hi2, hi3) &
    !$omp& private(vx, vy, vz, ex, ey, ez, bx, by, bz, fx, fy, fz, charge, mass)
    do n=1, np
       vx = up(n,4) ; vy = up(n,5) ; vz = up(n,6)
@@ -5774,6 +5777,11 @@ contains
       fy = charge * (ey + (vz * bx - vx * bz))
       fz = charge * (ez + (vx * by - vy * bx))
       r(n,1) = vx ; r(n,2) = vy ; r(n,3) = vz
+      ! ballistic zone deep in the PML (prism_pml_object%set_ballistic): no field acts on the particle
+      if (up(n,1) <= lo1 .or. up(n,2) <= lo2 .or. up(n,3) <= lo3 .or. &
+          up(n,1) >= hi1 .or. up(n,2) >= hi2 .or. up(n,3) >= hi3) then
+         fx = 0._R8P ; fy = 0._R8P ; fz = 0._R8P
+      endif
       r(n,4) = fx / mass ; r(n,5) = fy / mass ; r(n,6) = fz / mass
       r(n,7) = 0._R8P ; r(n,8) = 0._R8P ; r(n,9) = 0._R8P ! charge, mass and identifier are constant
    enddo

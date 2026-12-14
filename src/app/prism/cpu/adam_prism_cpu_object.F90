@@ -4189,10 +4189,12 @@ contains
    real(R8P), pointer                     :: r(:,:)    !< Residual register.
    real(R8P)                              :: inv_eps   !< D to E.
    real(R8P)                              :: v(3), e(3), b(3), f(3) !< Velocity, fields, force.
+   real(R8P)                              :: lo(3), hi(3) !< Thresholds of the ballistic zone.
    integer(I4P)                           :: p         !< Counter.
 
    inv_eps = 1._R8P / EPS0 ; if (is_adim_model(self%physics%physical_model)) inv_eps = 1._R8P
    call self%pic_st%rhs_register_view(r)
+   lo = self%pml%ballistic_lo ; hi = self%pml%ballistic_hi
    !$omp parallel do default(shared) private(p, v, e, b, f)
    do p=1, self%pic%particle_number
       v = up(4:6,p)
@@ -4201,6 +4203,8 @@ contains
       f(1) = up(7,p) * (e(1) + (v(2) * b(3) - v(3) * b(2)))
       f(2) = up(7,p) * (e(2) + (v(3) * b(1) - v(1) * b(3)))
       f(3) = up(7,p) * (e(3) + (v(1) * b(2) - v(2) * b(1)))
+      ! ballistic zone deep in the PML (prism_pml_object%set_ballistic): no field acts on the particle
+      if (any(up(1:3,p) <= lo) .or. any(up(1:3,p) >= hi)) f = 0._R8P
       r(1:3,p) = v
       r(4:6,p) = f / up(8,p)
       r(7:PIC_VARIABLES,p) = 0._R8P ! charge, mass and identifier are constant

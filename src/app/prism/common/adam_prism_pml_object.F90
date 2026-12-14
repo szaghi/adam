@@ -58,6 +58,14 @@ type :: prism_pml_object
    real(R8P)                 :: beta      = 0._R8P
    real(R8P)                 :: bermudez_eps = BERMUDEZ_EPS
    real(R8P)                 :: profile_span(6) = 0._R8P !< Face-wise maximum center distance inside the PML.
+   ! ballistic motion of the particles deep in the layer (the physics of the layer is of no interest): a particle whose
+   ! centre is at least particle_ballistic_depth cells inside a layer feels no field (no acceleration in the stages) and
+   ! keeps the velocity it crossed that depth with: no velocity jump (no spurious radiation), and since it crossed it
+   ! outwards its normal velocity stays positive, so it cannot come back to the interior; it reaches the outer wall (sink)
+   logical                   :: particle_ballistic = .false.        !< Ballistic particles deep in the layer.
+   real(R8P)                 :: particle_ballistic_depth = 10._R8P  !< Depth of the ballistic zone, cells.
+   real(R8P)                 :: ballistic_lo(3) = -huge(1._R8P)     !< x <= lo(a): ballistic, low face of axis a.
+   real(R8P)                 :: ballistic_hi(3) = huge(1._R8P)      !< x >= hi(a): ballistic, high face of axis a.
    integer(I4P), allocatable :: ni_pml(:,:,:)  !< Local i-range of active PML support [2,nb,6].
    integer(I4P), allocatable :: nj_pml(:,:,:)  !< Local j-range of active PML support [2,nb,6].
    integer(I4P), allocatable :: nk_pml(:,:,:)  !< Local k-range of active PML support [2,nb,6].
@@ -80,6 +88,7 @@ contains
    procedure, pass(self) :: description
    procedure, pass(self) :: initialize
    procedure, pass(self) :: load_from_file
+   procedure, pass(self) :: set_ballistic !< Thresholds of the ballistic zone of the particles.
 endtype prism_pml_object
 
 contains
@@ -113,6 +122,9 @@ contains
       desc = desc//NL//mpih%myrankstr//'      beta:      '//trim(str(self%beta))
       desc = desc//NL//mpih%myrankstr//'      gamma exponent: '//trim(str(self%gamma_exponent))
    endselect
+   if (self%particle_ballistic) &
+      desc = desc//NL//mpih%myrankstr//'      ballistic particles deeper than '//trim(str(self%particle_ballistic_depth))// &
+                   ' cells into the layer'
 
    do face=1, 6
       desc = desc//NL//mpih%myrankstr//'      Layer on '//FACE_LABEL(face)//' side: '//trim(str(self%layer(face)))
@@ -317,6 +329,13 @@ contains
       if (self%gamma_exponent <= 0._R8P) &
          call mpih%error_stop(msg=': invalid ['//INI_SECTION_NAME//'].(gamma_exponent), must be > 0')
    endselect
+
+   ! ballistic particles deep in the layer (opt-in)
+   call ini_get(file_parameters, INI_SECTION_NAME, 'particle_ballistic', self%particle_ballistic, default=.false.)
+   call ini_get(file_parameters, INI_SECTION_NAME, 'particle_ballistic_depth', self%particle_ballistic_depth, &
+                default=10._R8P)
+   if (self%particle_ballistic .and. self%particle_ballistic_depth < 0._R8P) &
+      call mpih%error_stop(msg=': invalid ['//INI_SECTION_NAME//'].(particle_ballistic_depth), must be >= 0')
 
    self%enabled = .true.
    endsubroutine load_from_file
@@ -539,6 +558,26 @@ contains
    endselect
    endfunction compute_gamma_profile
 
+   subroutine set_ballistic(self, domain_emin, domain_emax, dxyz)
+   !< The thresholds of the ballistic zone: along each axis the layer holds ceiling(width/dx) cells (as
+   !< compute_absorbing_face_range), its interface is that many cells inside the outer wall, and the zone starts
+   !< particle_ballistic_depth cells further in. A face without a layer keeps the infinite threshold.
+   class(prism_pml_object), intent(inout) :: self           !< PML object.
+   real(R8P),               intent(in)    :: domain_emin(3) !< Domain minimum.
+   real(R8P),               intent(in)    :: domain_emax(3) !< Domain maximum.
+   real(R8P),               intent(in)    :: dxyz(3)        !< Cell sizes (single refinement level).
+   real(R8P)                              :: w
+   integer(I4P)                           :: a
+
+   self%ballistic_lo = -huge(1._R8P) ; self%ballistic_hi = huge(1._R8P)
+   if (.not.(self%enabled .and. self%particle_ballistic)) return
+   do a=1, 3
+      w = real(ceiling(self%width/dxyz(a) - 1.e-9_R8P, I4P), R8P)*dxyz(a)
+      if (self%layer(2*a-1)) self%ballistic_lo(a) = domain_emin(a) + w - self%particle_ballistic_depth*dxyz(a)
+      if (self%layer(2*a))   self%ballistic_hi(a) = domain_emax(a) - w + self%particle_ballistic_depth*dxyz(a)
+   enddo
+   endsubroutine set_ballistic
+
    subroutine reset_pml_configuration(self)
    !< Reset the input-driven configuration, leaving storage handling to reset_pml_object.
    class(prism_pml_object), intent(inout) :: self
@@ -557,6 +596,10 @@ contains
    self%beta      = 0._R8P
    self%bermudez_eps = BERMUDEZ_EPS
    self%profile_span = 0._R8P
+   self%particle_ballistic = .false.
+   self%particle_ballistic_depth = 10._R8P
+   self%ballistic_lo = -huge(1._R8P)
+   self%ballistic_hi = huge(1._R8P)
    endsubroutine reset_pml_configuration
 
    subroutine reset_pml_object(self)
