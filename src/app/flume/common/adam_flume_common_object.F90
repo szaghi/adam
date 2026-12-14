@@ -14,12 +14,13 @@ use :: adam_amr_object,               only : amr_marker_object, AMR_DELTA_T_MAX,
                                              AMR_JEANS, AMR_KOLMOGOROV, AMR_LOHNER, AMR_TV, AMR_USER, prolongation_name
 use :: adam_amr_criterion_object,     only : amr_criterion_object, amr_criterion_pointer
 use :: gideon,                        only : gideon_fd_d1_c
-use :: adam_flux_register_object,     only : face_tangential_ratios, flux_register_object, restrict_fine_face_to_quadrant, &
-                                             SEAM_KIND_INTER_REALM, SEAM_KIND_INTRA_REALM_AMR
+use :: adam_flux_register_object,     only : face_tangential_ratios, flux_register_object, reflux_cell_destination,       &
+                                             reflux_cell_residuals,                                                       &
+                                             restrict_fine_face_to_quadrant, SEAM_KIND_INTER_REALM, SEAM_KIND_INTRA_REALM_AMR
 use :: adam_parameters,               only : AMR_PROLONGATION_CONSERVATIVE, TO_BE_DEREFINED, TO_BE_REFINED, TO_NOT_TOUCH
 use :: adam_elliptic_object,          only : ELISHA_PATH_AUTO, ELISHA_PATH_HIERARCHICAL, ELISHA_PATH_SPECTRAL, &
                                              MG_SEAM_GHOST_SCALE
-use :: adam_maps_object,              only : maps_object
+use :: adam_maps_object,              only : face_axis_sign, maps_object
 use :: adam_realm_object,             only : realm_object
 use :: adam_turbulence_object,        only : turbulence_object
 use :: adam_tree_object,              only : NODE_BOUNDARY_CONDITION, NODE_STANDARD
@@ -203,6 +204,7 @@ type, extends(realm_object) :: flume_common_object
       procedure, pass(self) :: nonfinite_total       !< Sum the non-finite values count over the ranks.
       procedure, pass(self) :: stop_nonfinite        !< Stop on a non-finite state, locating it on every rank.
       procedure, pass(self) :: load_restart_files    !< Load restart files.
+      procedure, pass(self) :: reflux_cell_check     !< Check each coarse cell's reflux correction (issue #172).
       procedure, pass(self) :: save_restart_files    !< Save restart files.
       procedure, pass(self) :: load_wm_filter        !< Load the wall-model input filter averages of a restart (issue #119).
       procedure, pass(self) :: save_wm_filter        !< Save the wall-model input filter averages (issue #119).
@@ -2121,6 +2123,128 @@ contains
    !< Bring the committed state to the host for the wall-model history: there already on the CPU backend (FNL overrides it).
    class(flume_common_object), intent(inout) :: self !< The equation.
    endsubroutine wall_history_to_host
+
+   subroutine reflux_cell_check(self, flux_register, q0, q1)
+   !< Check, cell by cell, the end-of-step reflux this realm applied on this rank (`[numerics] reflux_check`, issue #172).
+   !<
+   !< `q0` and `q1` are the interior states before and after the reflux, `(nv, ni, nj, nk, blocks_number)`. For every
+   !< register face whose coarse side this realm and this rank own, the owed mismatch is `F_coarse - F_fine_sum` with
+   !< the reflux policies of the application (EGLM leaves B out; `troubled` corrects only the flagged face cells), and
+   !< `reflux_cell_residuals` (flux register library) compares every interior cell's applied correction `V (q1 - q0)`
+   !< with the sum its faces owe it, `sgn dt A delta`, `dt` the step the update used. A cell passes when its residual
+   !< is within 8 units of round-off, `eps (V max(|q0|, |q1|) + sum |owed|)`; a cell no face owes anything must not change
+   !< at all. The log reports per step (rank 0, over the ranks) the face cells, the coarse cells they correct (those with
+   !< 2 and 3 faces apart), the largest residual in round-off units and the unexpected cells; a failing cell stops the
+   !< run, its rank printing the step, the variable, the block and cell, the applied and owed corrections and the
+   !< register faces (index and face cell) that owe it. The global conservation check cannot see an error that moves a
+   !< correction from one cell to another; this one does.
+   class(flume_common_object),  intent(in) :: self          !< The equation.
+   class(flux_register_object), intent(in) :: flux_register !< Forest's flux register.
+   real(R8P),                   intent(in) :: q0(:,:,:,:,:) !< Interior state before the reflux.
+   real(R8P),                   intent(in) :: q1(:,:,:,:,:) !< Interior state after the reflux.
+   real(R8P),    parameter    :: ULP_MAX = 8._R8P          !< Largest residual accepted, in units of round-off.
+   integer(I4P), allocatable  :: fid(:), fb(:), fax(:), fsg(:), fc(:) !< Owned faces: register index, block, axis, side, cells.
+   real(R8P),    allocatable  :: d(:,:,:)                  !< Owed mismatch (nv, face cells, owned faces).
+   real(R8P),    allocatable  :: expected(:,:,:,:,:), expected_abs(:,:,:,:,:), residual(:,:,:,:,:) !< Per cell.
+   integer(I4P), allocatable  :: ncon(:,:,:,:)             !< Contributions per cell.
+   integer(I4P)               :: nf, maxc, f, ff, c, b, i, j, k, v, nb, axis, sgn, ijk(3) !< Counters.
+   integer(I8P)               :: counts(5)                 !< Face cells, cells with 1, 2, 3+ faces, unexpected cells.
+   real(R8P)                  :: ulp, worst, worst_all     !< Residual in round-off units: a cell, this rank, all ranks.
+   integer(I4P)               :: wv, wb, wi, wj, wk        !< Worst cell.
+   logical                    :: unexpected                !< The worst cell is one no face owes anything.
+   real(R8P)                  :: vol, bound                !< Cell volume, round-off bound.
+   integer(I4P)               :: ierr                      !< MPI error.
+
+   nb = size(q0, 5)
+   nf = 0_I4P ; maxc = 1_I4P
+   do f=1, flux_register%nfaces
+      associate(face=>flux_register%face(f))
+      if (face%coarse_realm /= self%realm_index .or. face%coarse_rank /= mpih%myrank) cycle
+      if (.not.(allocated(face%F_coarse) .and. allocated(face%F_fine_sum))) cycle
+      nf = nf + 1_I4P ; maxc = max(maxc, face%nface_cells)
+      endassociate
+   enddo
+   allocate(fid(nf), fb(nf), fax(nf), fsg(nf), fc(nf), d(self%nv,maxc,max(nf,1_I4P)))
+   d = 0._R8P
+   ff = 0_I4P
+   do f=1, flux_register%nfaces
+      associate(face=>flux_register%face(f))
+      if (face%coarse_realm /= self%realm_index .or. face%coarse_rank /= mpih%myrank) cycle
+      if (.not.(allocated(face%F_coarse) .and. allocated(face%F_fine_sum))) cycle
+      ff = ff + 1_I4P
+      fid(ff) = f ; fb(ff) = face%coarse_block ; fc(ff) = face%nface_cells
+      call face_axis_sign(face_code=face%coarse_face, axis=fax(ff), sgn=fsg(ff))
+      d(:,1:fc(ff),ff) = face%F_coarse(1:self%nv,1:fc(ff),1) - face%F_fine_sum(1:self%nv,1:fc(ff),1)
+      if (self%physics%model == MODEL_MHD_EGLM) d(IQ_BX:IQ_BZ,1:fc(ff),ff) = 0._R8P
+      if (self%numerics%reflux_policy == REFLUX_POLICY_TROUBLED) then
+         do c=1, fc(ff)
+            if (.not.face%troubled(c)) d(:,c,ff) = 0._R8P
+         enddo
+      endif
+      endassociate
+   enddo
+   allocate(expected, expected_abs, residual, mold=q0)
+   allocate(ncon(self%ni,self%nj,self%nk,nb))
+   call reflux_cell_residuals(nv=self%nv, n=[self%ni, self%nj, self%nk], nb=nb, nf=nf, f_block=fb, f_axis=fax, f_sgn=fsg, &
+                              f_cells=fc, delta=d, dt=self%time%dt, dxyz=self%adam%field%dxyz(:,1:nb), q0=q0, q1=q1,       &
+                              expected=expected, expected_abs=expected_abs, residual=residual, contributions=ncon)
+   counts = 0_I8P
+   counts(1) = sum(int(fc, I8P))
+   worst = 0._R8P ; wv = 0 ; wb = 0 ; wi = 0 ; wj = 0 ; wk = 0 ; unexpected = .false.
+   do b=1, nb
+      vol = self%adam%field%dxyz(1,b) * self%adam%field%dxyz(2,b) * self%adam%field%dxyz(3,b)
+      do k=1, self%nk
+         do j=1, self%nj
+            do i=1, self%ni
+               if (ncon(i,j,k,b) > 0_I4P) counts(1+min(ncon(i,j,k,b), 3_I4P)) = counts(1+min(ncon(i,j,k,b), 3_I4P)) + 1_I8P
+               if (ncon(i,j,k,b) == 0_I4P .and. any(residual(:,i,j,k,b) /= 0._R8P)) counts(5) = counts(5) + 1_I8P
+               do v=1, self%nv
+                  if (ncon(i,j,k,b) == 0_I4P) then
+                     ulp = merge(huge(1._R8P), 0._R8P, residual(v,i,j,k,b) /= 0._R8P)
+                  else
+                     bound = epsilon(1._R8P) * (vol * max(abs(q0(v,i,j,k,b)), abs(q1(v,i,j,k,b))) + expected_abs(v,i,j,k,b))
+                     ulp = abs(residual(v,i,j,k,b)) / max(bound, tiny(1._R8P))
+                  endif
+                  if (ulp > worst) then
+                     worst = ulp ; wv = v ; wb = b ; wi = i ; wj = j ; wk = k ; unexpected = ncon(i,j,k,b) == 0_I4P
+                  endif
+               enddo
+            enddo
+         enddo
+      enddo
+   enddo
+   call MPI_ALLREDUCE(MPI_IN_PLACE, counts, 5, MPI_INTEGER8, MPI_SUM, MPI_COMM_WORLD, ierr)
+   call MPI_ALLREDUCE(worst, worst_all, 1, MPI_DOUBLE_PRECISION, MPI_MAX, MPI_COMM_WORLD, ierr)
+   if (mpih%myrank == 0) print '(A)', mpih%myrankstr//'reflux cell check: step '//trim(str(self%time%it, .true.))//', '// &
+      trim(str(counts(1), .true.))//' face cells into '//trim(str(counts(2)+counts(3)+counts(4), .true.))//              &
+      ' coarse cells ('//trim(str(counts(3), .true.))//' with 2 faces, '//trim(str(counts(4), .true.))//' with 3), '//  &
+      'largest residual '//trim(str(min(worst_all, 1.e30_R8P)))//' round-off units, '//trim(str(counts(5), .true.))//   &
+      ' unexpected cells'
+   if (worst > ULP_MAX) then
+      print '(A)', mpih%myrankstr//'reflux cell check FAILED at step '//trim(str(self%time%it, .true.))//': variable '// &
+         trim(str(wv, .true.))//', block '//trim(str(wb, .true.))//' cell ('//trim(str(wi, .true.))//','//              &
+         trim(str(wj, .true.))//','//trim(str(wk, .true.))//'), applied '//trim(str(residual(wv,wi,wj,wk,wb) +           &
+         expected(wv,wi,wj,wk,wb)))//', owed '//trim(str(expected(wv,wi,wj,wk,wb)))//                                     &
+         trim(merge(' (no face owes this cell anything)', '                                  ', unexpected))
+      do ff=1, nf
+         do c=1, fc(ff)
+            call reflux_cell_destination_local(fax(ff), fsg(ff), c, ijk)
+            if (fb(ff) == wb .and. all(ijk == [wi, wj, wk])) &
+               print '(A)', mpih%myrankstr//'   owed by register face '//trim(str(fid(ff), .true.))//', face cell '// &
+                            trim(str(c, .true.))//': '//trim(str(real(fsg(ff), R8P) * d(wv,c,ff)))//' x dt A'
+         enddo
+      enddo
+   endif
+   if (worst_all > ULP_MAX) call mpih%error_stop(msg=': reflux cell check failed at step '//trim(str(self%time%it, .true.))// &
+                                                     ' (see the rank messages above; issue #172)')
+   contains
+      subroutine reflux_cell_destination_local(axis_, sgn_, c_, ijk_)
+      !< The library's destination of a face cell, for the report.
+      integer(I4P), intent(in)  :: axis_, sgn_, c_ !< Face axis, side, cell.
+      integer(I4P), intent(out) :: ijk_(3)         !< Destination.
+      call reflux_cell_destination(axis=axis_, sgn=sgn_, n=[self%ni, self%nj, self%nk], c=c_, ijk=ijk_)
+      endsubroutine reflux_cell_destination_local
+   endsubroutine reflux_cell_check
 
    subroutine save_restart_files(self)
    !< Save restart files.

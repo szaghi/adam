@@ -74,6 +74,8 @@ private
 public :: flux_register_object
 public :: restrict_fine_face_to_quadrant
 public :: face_tangential_ratios
+public :: reflux_cell_destination
+public :: reflux_cell_residuals
 public :: flux_register_face_t
 public :: SEAM_KIND_INTRA_REALM_AMR, SEAM_KIND_INTER_REALM, SEAM_KIND_INTER_REALM_REFINED
 
@@ -440,6 +442,93 @@ contains
    self%nfaces = 0_I4P
    self%is_initialized_ = .false.
    endsubroutine destroy
+   pure subroutine reflux_cell_destination(axis, sgn, n, c, ijk)
+   !< Return the coarse cell `ijk` that register face cell `c` corrects, on the face of normal `axis` and side `sgn` of a
+   !< block of `n` interior cells (issue #172).
+   !<
+   !< The face's cells are numbered as the register lays out its skins: the inner tangential axis (the lower-numbered of
+   !< the two: y on x faces, x on y and z faces) fastest; the destination is the interior cell next to the face. This is
+   !< a second implementation of that layout, written from the register's documentation and not calling the reflux
+   !< application's own mapping, so that a reflux check built on it is not blind to a mapping error of the application.
+   integer(I4P), intent(in)  :: axis   !< Face normal axis, 1..3.
+   integer(I4P), intent(in)  :: sgn    !< Face side, +1 maximum, -1 minimum.
+   integer(I4P), intent(in)  :: n(3)   !< Interior cells of the block per axis.
+   integer(I4P), intent(in)  :: c      !< Face cell, 1..n(t1)*n(t2).
+   integer(I4P), intent(out) :: ijk(3) !< Destination cell.
+   integer(I4P)              :: t1, t2 !< Inner and outer tangential axes.
+
+   t1 = merge(2_I4P, 1_I4P, axis == 1_I4P)
+   t2 = merge(2_I4P, 3_I4P, axis == 3_I4P)
+   ijk(axis) = merge(n(axis), 1_I4P, sgn > 0_I4P)
+   ijk(t1)   = 1_I4P + mod(c - 1_I4P, n(t1))
+   ijk(t2)   = 1_I4P + (c - 1_I4P) / n(t1)
+   endsubroutine reflux_cell_destination
+
+   pure subroutine reflux_cell_residuals(nv, n, nb, nf, f_block, f_axis, f_sgn, f_cells, delta, dt, dxyz, q0, q1, &
+                                         expected, expected_abs, residual, contributions)
+   !< Compare, cell by cell, the reflux correction a coarse cell received with the one its seam faces owe it (issue #172).
+   !<
+   !< For each face `f` (block `f_block(f)`, normal `f_axis(f)`, side `f_sgn(f)`, `f_cells(f)` face cells) and each of
+   !< its cells `c`, the destination is `reflux_cell_destination` and the owed correction, integrated over the cell, is
+   !< `f_sgn dt A delta(:,c,f)`, with `A` the face area (the product of the two tangential spacings of the block) and
+   !< `delta` the flux mismatch `F_coarse - F_fine` the reflux corrects (the caller's policies applied). A cell with
+   !< several seam faces (an edge cell, a corner cell) sums them. The applied correction is `V (q1 - q0)`, `V` the cell
+   !< volume, from the states before and after the reflux; `residual` is applied minus owed, on every interior cell of
+   !< every block, so a correction that reaches a cell no face owes anything shows up where `contributions` is 0.
+   !< `expected_abs` sums the magnitudes of the owed corrections, for a round-off bound. A global sum cannot see an equal
+   !< and opposite error (a correction scaled by the wrong step on two cells of opposite sign, two destinations swapped):
+   !< this comparison does.
+   integer(I4P), intent(in)  :: nv                                   !< Variables number.
+   integer(I4P), intent(in)  :: n(3)                                 !< Interior cells per block, per axis.
+   integer(I4P), intent(in)  :: nb                                   !< Blocks number.
+   integer(I4P), intent(in)  :: nf                                   !< Faces number.
+   integer(I4P), intent(in)  :: f_block(nf)                          !< Coarse block of each face.
+   integer(I4P), intent(in)  :: f_axis(nf)                           !< Normal axis of each face.
+   integer(I4P), intent(in)  :: f_sgn(nf)                            !< Side of each face, +1 maximum, -1 minimum.
+   integer(I4P), intent(in)  :: f_cells(nf)                          !< Face cells of each face.
+   real(R8P),    intent(in)  :: delta(:,:,:)                         !< Flux mismatch (nv, face cells, nf).
+   real(R8P),    intent(in)  :: dt                                   !< Time step the update used.
+   real(R8P),    intent(in)  :: dxyz(3,nb)                           !< Cell spacings of each block.
+   real(R8P),    intent(in)  :: q0(nv,n(1),n(2),n(3),nb)             !< State before the reflux, interior cells.
+   real(R8P),    intent(in)  :: q1(nv,n(1),n(2),n(3),nb)             !< State after the reflux, interior cells.
+   real(R8P),    intent(out) :: expected(nv,n(1),n(2),n(3),nb)       !< Owed correction, integrated over the cell.
+   real(R8P),    intent(out) :: expected_abs(nv,n(1),n(2),n(3),nb)   !< Sum of the magnitudes of the owed corrections.
+   real(R8P),    intent(out) :: residual(nv,n(1),n(2),n(3),nb)       !< Applied minus owed, integrated over the cell.
+   integer(I4P), intent(out) :: contributions(n(1),n(2),n(3),nb)     !< Face cells owing a correction to each cell.
+   integer(I4P)              :: ijk(3)                               !< Destination cell.
+   real(R8P)                 :: area, vol                            !< Face area, cell volume.
+   integer(I4P)              :: f, c, b, i, j, k                     !< Counters.
+
+   expected = 0._R8P
+   expected_abs = 0._R8P
+   contributions = 0_I4P
+   do f=1, nf
+      b = f_block(f)
+      area = 1._R8P
+      do i=1, 3
+         if (i /= f_axis(f)) area = area * dxyz(i,b)
+      enddo
+      do c=1, f_cells(f)
+         call reflux_cell_destination(axis=f_axis(f), sgn=f_sgn(f), n=n, c=c, ijk=ijk)
+         expected(:,ijk(1),ijk(2),ijk(3),b) = expected(:,ijk(1),ijk(2),ijk(3),b) + &
+                                              real(f_sgn(f), R8P) * dt * area * delta(1:nv,c,f)
+         expected_abs(:,ijk(1),ijk(2),ijk(3),b) = expected_abs(:,ijk(1),ijk(2),ijk(3),b) + &
+                                                  abs(dt * area * delta(1:nv,c,f))
+         contributions(ijk(1),ijk(2),ijk(3),b) = contributions(ijk(1),ijk(2),ijk(3),b) + 1_I4P
+      enddo
+   enddo
+   do b=1, nb
+      vol = dxyz(1,b) * dxyz(2,b) * dxyz(3,b)
+      do k=1, n(3)
+         do j=1, n(2)
+            do i=1, n(1)
+               residual(:,i,j,k,b) = vol * (q1(:,i,j,k,b) - q0(:,i,j,k,b)) - expected(:,i,j,k,b)
+            enddo
+         enddo
+      enddo
+   enddo
+   endsubroutine reflux_cell_residuals
+
    pure function face_tangential_ratios(fec, refine_ratio) result(ratios)
    !< Refinement ratios of the (inner, outer) tangential axes of face `fec` (1..6: -x, +x, -y, +y, -z, +z), the axis
    !< order of the face skins (x faces: y, z; y faces: x, z; z faces: x, y) and of `restrict_fine_face_to_quadrant`.

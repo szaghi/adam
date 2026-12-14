@@ -2948,6 +2948,7 @@ contains
    logical                                    :: limit          !< Keep the corrected cells admissible (issue #88).
    real(R8P)                                  :: mag_w, psi_w   !< Magnetic and psi energy weights of the model.
    integer(I4P)                               :: nclip, nclip_f !< Cells whose correction was limited: all, a face.
+   real(R8P), allocatable                     :: q0(:,:,:,:,:)  !< Interior state before the reflux (reflux_check, #172).
 
    if (.not.self%numerics%reflux) return
    if (.not.flux_register%is_initialized_) return
@@ -2955,6 +2956,13 @@ contains
    if (.not.allocated(flux_register%face)) return
    if (stage /= self%ts%stages()) return
    if (self%numerics%reflux_cadence == REFLUX_CADENCE_STAGE) return ! corrected at every stage (reflux_stage)
+   if (self%numerics%reflux_check) then ! the cell-by-cell check (issue #172): the device state before the correction
+      if (allocated(self%seam_e)) call mpih%error_stop(msg=': [numerics].(reflux_check) is not available with the '// &
+                                                           'well-balanced seam mismatch ([gravity] equilibrium)')
+      call copy_blocks_transposed(blocks_number=self%blocks_number, ni=self%ni, nj=self%nj, nk=self%nk, ngc=self%ngc, &
+                                  nv=self%nv, a=self%q, a_gpu=self%q_gpu, to_device=.false.)
+      q0 = self%q(:,1:self%ni,1:self%nj,1:self%nk,1:self%blocks_number)
+   endif
    troubled_only = self%numerics%reflux_policy == REFLUX_POLICY_TROUBLED
    nflag = 0_I4P
    ncell = 0_I4P
@@ -3008,6 +3016,12 @@ contains
                                                                       ' of +'//trim(str(ncell, .true.))//' face cells')
    if (nclip > 0_I4P) call mpih%print_message('reflux positivity: +'//trim(str(nclip, .true.))//' coarse cells '// &
                                                   'limited at step '//trim(str(self%time%it, .true.)))
+   if (self%numerics%reflux_check) then ! the device state after the correction, against the one before (issue #172)
+      call copy_blocks_transposed(blocks_number=self%blocks_number, ni=self%ni, nj=self%nj, nk=self%nk, ngc=self%ngc, &
+                                  nv=self%nv, a=self%q, a_gpu=self%q_gpu, to_device=.false.)
+      call self%reflux_cell_check(flux_register=flux_register, q0=q0, &
+                                  q1=self%q(:,1:self%ni,1:self%nj,1:self%nk,1:self%blocks_number))
+   endif
    endsubroutine apply_reflux_to_stage_forest
 
    subroutine begin_stage_forest(self, k, K_total, dt, realm)

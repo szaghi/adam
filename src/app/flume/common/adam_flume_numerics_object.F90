@@ -11,6 +11,10 @@ module adam_flume_numerics_object
 !< corrects the coarse cells' residual at every Runge-Kutta stage from that stage's fluxes, so every stage advances the
 !< coarse cells with the fine fluxes and the scheme is the conservative composite one at every stage (the time
 !< integration then keeps its order on what the step cadence makes first order, e.g. the E + W of self-gravity).
+!< `reflux_check` (optional, default `.false.`, issue #172) is a verification diagnostic: after each end-of-step reflux
+!< every coarse cell's correction is compared with the one its seam faces owe it (`reflux_cell_residuals` of the flux
+!< register library), and a mismatch stops the run naming the cell, the step, the variable and the faces; it needs the
+!< `step` cadence and no positivity limiter (a limited cell receives a fraction of its correction by design).
 !<
 !< `scheme_space = weno-riemann` (issue #47) interpolates the `reconstruction_variables` (`characteristic` or
 !< `primitive`) to the faces by WENO, takes the `riemann_solver` flux of the two face states and adds the
@@ -51,6 +55,7 @@ type :: flume_numerics_object
    character(:), allocatable :: positivity_limiter       !< Positivity limiter: none or cell.
    character(:), allocatable :: reflux_policy            !< Reflux policy (with reflux on): always or troubled (#68 E1).
    character(:), allocatable :: reflux_cadence           !< Reflux cadence (with reflux on): step or stage (#81 P5c).
+   logical                   :: reflux_check=.false.     !< Cell-by-cell check of the reflux corrections (#172).
    integer(I4P)              :: dissipative_order=4_I4P  !< Order of the dissipative face fluxes, 2 or 4 (issue #65).
    logical                   :: is_hybrid=.false.        !< Hybrid central/WENO on the `weno` operator (issue #119, T2).
    real(R8P)                 :: hybrid_threshold=0.2_R8P !< Hybrid: Ducros sensor threshold.
@@ -113,6 +118,7 @@ contains
    desc = desc//mpih%myrankstr//'  reflux:                   '//trim(merge('.true. ', '.false.', self%reflux))
    if (self%reflux) desc = desc//NL//mpih%myrankstr//'  reflux_policy:            '//self%reflux_policy
    if (self%reflux) desc = desc//NL//mpih%myrankstr//'  reflux_cadence:           '//self%reflux_cadence
+   if (self%reflux_check) desc = desc//NL//mpih%myrankstr//'  reflux_check:             .true.'
    desc = desc//NL//mpih%myrankstr//'  positivity_limiter:       '//self%positivity_limiter
    desc = desc//NL//mpih%myrankstr//'  dissipative_order:        '//trim(str(self%dissipative_order))
    if (self%scheme_space == SCHEME_SPACE_WENO_RIEMANN) then
@@ -217,6 +223,20 @@ contains
    call load_choice(key='positivity_limiter', val=self%positivity_limiter,                                    &
                     accepted=[character(4) :: POSITIVITY_LIMITER_NONE, POSITIVITY_LIMITER_CELL],                   &
                     default=POSITIVITY_LIMITER_NONE)
+
+   ! optional (default .false., issue #172): the cell-by-cell check of the end-of-step reflux, a verification diagnostic
+   call ini_get(file_parameters, INI_SECTION_NAME, 'reflux_check', self%reflux_check, default=.false.)
+   call ini_check()
+   if (self%reflux_check) then
+      if (.not.self%reflux) &
+         call mpih%error_stop(msg=': ['//INI_SECTION_NAME//'].(reflux_check) = .true. needs reflux = .true.')
+      if (self%reflux_cadence /= REFLUX_CADENCE_STEP) &
+         call mpih%error_stop(msg=': ['//INI_SECTION_NAME//'].(reflux_check) checks the end-of-step reflux: it needs '// &
+                                  'reflux_cadence = '//REFLUX_CADENCE_STEP)
+      if (self%positivity_limiter /= POSITIVITY_LIMITER_NONE) &
+         call mpih%error_stop(msg=': ['//INI_SECTION_NAME//'].(reflux_check) needs positivity_limiter = '// &
+                                  POSITIVITY_LIMITER_NONE//': the limiter gives a cell a fraction of its correction')
+   endif
 
    ! optional (default 4): the order of the dissipative face fluxes (issue #65, D-M4-2), read only by the dissipative
    ! kernels

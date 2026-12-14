@@ -534,6 +534,40 @@ def fig_conservation(out: Path, runs: Path) -> None:
     plt.close(fig)
 
 
+def fig_reflux_cells(out: Path, runs: Path) -> None:
+    """V3, leg v3-cells (issue #172): the largest residual of the cell-by-cell reflux check at every step, in units of
+    its round-off bound, for the octant and the seven-octant cases (check.sh work directories, CPU solid, FNL dashed)."""
+    import re as _re
+    pat = _re.compile(r"reflux cell check: step \+?(\d+),.*largest residual ([-+0-9.eE]+) round-off units")
+    fig, ax = plt.subplots(figsize=(7, 4), constrained_layout=True)
+    found = False
+    for exe, ls in (("cpu", "-"), ("fnl", "--")):
+        for case, label in (("amr-periodic", "one refined octant (single-face cells)"),
+                            ("amr-periodic-cells", "seven refined octants (72 edge, 8 corner cells)")):
+            log = HERE / "conservation" / f"work-adam_flume_{exe}-np2-cells-{case}" / "log.txt"
+            if not log.is_file():
+                continue
+            rows = [(int(m[1]), float(m[2])) for m in pat.finditer(log.read_text(errors="replace"))]
+            if not rows:
+                continue
+            found = True
+            st, res = zip(*rows, strict=True)
+            ax.plot(st, res, ls, marker="o", ms=3, label=f"{label}, {exe.upper()}")
+    if not found:
+        print("fig_reflux_cells: no v3-cells log found (run conservation/check.sh --legs v3-cells), skipped")
+        plt.close(fig)
+        return
+    ax.axhline(8.0, color="0.4", lw=0.8, ls=":", label="failure threshold (8 round-off units)")
+    ax.set_xlabel("step")
+    ax.set_ylabel("largest cell residual / round-off bound")
+    ax.set_ylim(0.0, 9.0)
+    ax.grid(alpha=0.3)
+    ax.legend(fontsize=7)
+    ax.set_title("cell-by-cell reflux check: applied against owed correction, every coarse cell")
+    fig.savefig(out / "reflux-cells.png", dpi=DPI)
+    plt.close(fig)
+
+
 def mhd_field_figure(out: Path, name: str, work: Path, panels: tuple, title: str, outline: bool = False) -> None:
     """Draw 2-D MHD fields of a run, one panel per (field key, label, colour map)."""
     ini = read_ini(next(work.glob("*.ini")))
@@ -5476,6 +5510,7 @@ FIGURES = {"sod": fig_sod, "lax": fig_lax, "shu-osher": fig_shu_osher, "vortex":
            "taylor-maccoll-cone": fig_taylor_maccoll_cone,
            "album-fig241": fig_album_fig241,
            "conservation": fig_conservation,
+           "reflux-cells": fig_reflux_cells,
            "orszag-tang": fig_orszag_tang,
            "rotor": fig_rotor, "field-loop": fig_field_loop, "mhd-riemann": fig_mhd_riemann, "glm-pulse": fig_glm_pulse,
            "blast": fig_blast, "near-vacuum": fig_vacuum, "eglm-energy": fig_eglm_energy, "order": fig_order,

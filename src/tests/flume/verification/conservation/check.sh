@@ -10,14 +10,19 @@
 #   3. (issue #39) the case with ni = 7, an odd block cell count along a refined axis, must be refused at
 #      initialization by the library check (it used to give NaN silently);
 #   4. the case with ni = 4, even but below 2*ngc along a refined axis, must be refused too (the outer coarse ghost
-#      layers would read the fine block's stale ghosts, silently).
+#      layers would read the fine block's stale ghosts, silently);
+#   5. (issue #172) the cell-by-cell reflux check ([numerics] reflux_check): the global sums of leg 1 cannot see an
+#      error that moves a correction from one coarse cell to another (a step scaled on two cells of opposite sign, two
+#      destinations swapped). The case with the check on, and amr-periodic-cells.ini (seven octants refined: the coarse
+#      octant's corner cells take a correction from 3 faces, its edge cells from 2), must pass the check at every step
+#      (the run stops on a mismatch) and report 0 unexpected cells; the second case's integrals must be conserved too.
 #
 # FLUME accumulates the seam fluxes of every Runge-Kutta stage weighted by its SSP coefficient, so the register holds
 # the flux the committed step actually used; measured (P5): drift <= 6e-15 CPU, 2.2e-16 FNL, with reflux; 2.2e-5
 # without, on np 1 and np 2.
 #
-# Usage: ./check.sh [--build] [--np N] [--legs v3-reflux,v3-odd,v3-thin|all]   (default: all three)
-#   v3-reflux: legs 1 and 2 (one oracle judges both runs); v3-odd: leg 3; v3-thin: leg 4.
+# Usage: ./check.sh [--build] [--np N] [--legs v3-reflux,v3-odd,v3-thin,v3-cells|all]   (default: all four)
+#   v3-reflux: legs 1 and 2 (one oracle judges both runs); v3-odd: leg 3; v3-thin: leg 4; v3-cells: leg 5.
 #
 # FLUME_EXE overrides the executable under test, e.g. FLUME_EXE=$REPO/exe/adam_flume_fnl ./check.sh
 # The caller owns the matching environment (FNL: nvhpc mpirun on PATH and, on WSL, the UCX knobs of issue #12);
@@ -28,7 +33,7 @@ CASE_DIR="$(cd "$(dirname "$0")" && pwd)"
 VERIF_DIR="$(cd "$CASE_DIR/.." && pwd)"
 REPO_ROOT="$(cd "$CASE_DIR/../../../../.." && pwd)"
 source "$VERIF_DIR/legs.sh"
-legs_declare "v3-reflux v3-odd v3-thin" "v3-reflux v3-odd v3-thin"
+legs_declare "v3-reflux v3-odd v3-thin v3-cells" "v3-reflux v3-odd v3-thin v3-cells"
 EXE="${FLUME_EXE:-$REPO_ROOT/exe/adam_flume_cpu}"
 MAX_DRIFT="1.0e-13"
 MIN_DRIFT="1.0e-10"
@@ -120,5 +125,38 @@ if has_leg v3-thin; then
       exit 1
    fi
    echo "   refused as expected"
+fi
+# The cell-by-cell reflux check (issue #172): the octant case with the check on, then the seven-octant case.
+if has_leg v3-cells; then
+   for c in amr-periodic amr-periodic-cells; do
+      work="$CASE_DIR/work-$TAG-cells-$c"
+      rm -rf "$work" ; mkdir -p "$work"
+      if [[ $c == amr-periodic ]]; then
+         sed 's/^reflux                   = .true./reflux                   = .true.\nreflux_check             = .true./' \
+             "$CASE_DIR/amr-periodic.ini" > "$work/$c.ini"
+      else
+         cp "$CASE_DIR/$c.ini" "$work/$c.ini"
+      fi
+      echo ">> $c with reflux_check: mpirun -np $NP $(basename "$EXE")"
+      if ! (cd "$work" && mpirun -np "$NP" "$EXE" "$c.ini" > log.txt 2>&1); then
+         echo "check.sh: $c with reflux_check failed (a mismatch stops the run), see $work/log.txt" >&2
+         grep -a 'reflux cell check FAILED\|owed by register face' "$work/log.txt" | head -8 >&2
+         exit 1
+      fi
+      nsteps=$(grep -ac 'reflux cell check: step' "$work/log.txt")
+      last=$(grep -a 'reflux cell check: step' "$work/log.txt" | tail -1)
+      echo "   $nsteps checked steps; last: ${last#*reflux cell check: }"
+      if [[ $nsteps -ne 20 ]] || ! grep -q 'registered intra-realm AMR seam faces: +6' "$work/log.txt" || \
+         [[ "$last" != *", 0 unexpected cells" ]]; then
+         echo "check.sh: $c: expected 20 checked steps, 6 seam faces and 0 unexpected cells, see $work/log.txt" >&2
+         exit 1
+      fi
+      if [[ $c == amr-periodic-cells && "$last" != *"(72 with 2 faces, 8 with 3)"* ]]; then
+         echo "check.sh: amr-periodic-cells must correct 72 edge cells from 2 faces and 8 corner cells from 3" >&2
+         exit 1
+      fi
+   done
+   "$VENV_PY" "$CASE_DIR/conservation_oracle.py" --conserved "$CASE_DIR/work-$TAG-cells-amr-periodic-cells" \
+      --max-drift "$MAX_DRIFT"
 fi
 echo "V3 PASSED ($TAG, legs: $LEGS)"

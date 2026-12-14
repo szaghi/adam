@@ -8,6 +8,7 @@ modes = test-amr-geo-box-gnu                          test-amr-geo-box-gnu-debug
         test-amr-regrid-roundtrip-gnu                  test-amr-regrid-roundtrip-gnu-debug
         test-tree-balance-gnu                          test-tree-balance-gnu-debug
         test-tree-restart-maps-gnu                     test-tree-restart-maps-gnu-debug
+        test-reflux-cell-check-gnu                     test-reflux-cell-check-gnu-debug
         test-quadtree-seam-ghost-fnl-nvf
         test-seam-interpolation-fnl-nvf
         test-seam-interpolation-fnl-omp-amd
@@ -121,6 +122,16 @@ target   = test_tree_restart_maps.F90
 template = template-gnu-debug
 preproc  = -D_MPI_ -w
 target   = test_tree_restart_maps.F90
+
+[test-reflux-cell-check-gnu]
+template = template-gnu
+preproc  = -D_MPI_ -w
+target   = test_reflux_cell_check.F90
+
+[test-reflux-cell-check-gnu-debug]
+template = template-gnu-debug
+preproc  = -D_MPI_ -w
+target   = test_reflux_cell_check.F90
 
 [test-quadtree-seam-ghost-fnl-nvf]
 template = template-nvf
