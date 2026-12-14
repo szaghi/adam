@@ -26,7 +26,7 @@ module adam_flume_euler_ps_library
 ! FLUME modules
 use :: adam_flume_parameters, only : IA_A, IA_H, IA_P, IA_R, IA_S, IA_T, IA_U, IA_V, IA_W, IQ_R, IQ_RE, IQ_RU, IQ_RV, &
                                      IQ_RW, NV_AUX_K=>NV_AUX_PS, NV_AUX_BASE=>NV_AUX, NV_BASE=>NV_EULER, NV_K=>NV_EULER_PS, &
-                                     NV_POSITIVE=>NV_EULER, S_MAX
+                                     NV_POSITIVE=>NV_EULER
 ! third party modules
 use :: penf,                  only : I4P, R8P
 ! RUTH's system layer and solvers at this module's width, under ADAM's names (issue #167, D1 B1, D2 R)

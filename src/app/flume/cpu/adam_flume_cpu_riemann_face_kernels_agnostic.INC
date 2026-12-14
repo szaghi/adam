@@ -2,7 +2,7 @@
    ! per-(model, solver) kernel module.
    !
    ! Included in the `contains` part of `adam_flume_cpu_<model>_<solver>_kernels`, which provides, by use association:
-   ! `NV_K`, `NV_AUX_K` (compile-time constants sizing every local array), `S_MAX`, `weno_object` (the WENO
+   ! `NV_K`, `NV_AUX_K` (compile-time constants sizing every local array), `weno_object` (the WENO
    ! configuration), and four adapters with one argument list for every model (the GLM cleaning speed
    ! `ch` is ignored by the models without cleaning): `face_interpolation_fields` (the stencil fields to interpolate, in
    ! the WENO upwind layout), `face_states` (the conservative face states, with the first-order fallback),

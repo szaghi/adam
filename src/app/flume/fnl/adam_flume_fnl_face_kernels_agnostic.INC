@@ -1,7 +1,7 @@
    ! Model-agnostic FNL face-flux kernels (flux splitting): included in the `contains` part of every per-model kernel
    ! module `adam_flume_fnl_<model>_kernels` (issue #41, section 4), which provides, by use association:
    ! `NV_K`, `NV_AUX_K` (the model's conservative and auxiliary variables numbers, compile-time constants that size
-   ! every private array: no model branching and no maximum-model buffers in the kernels), `S_MAX`, the model's
+   ! every private array: no model branching and no maximum-model buffers in the kernels), the model's
    ! split adapter `face_split_fluxes(gamma, ch, ...)` (one argument list for every model: the GLM cleaning speed `ch` is
    ! ignored by the models without cleaning), and `compute_face_flux_back_projection`. The host selects the model's
    ! module by `select case`, outside the kernels.

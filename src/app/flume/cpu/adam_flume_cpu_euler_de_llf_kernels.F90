@@ -32,9 +32,9 @@ contains
    integer(I4P), intent(in)  :: d                            !< Direction, 1=x, 2=y, 3=z.
    integer(I4P), intent(in)  :: S                            !< WENO stencil half-width, S <= S_MAX.
    logical,      intent(in)  :: is_characteristic            !< Characteristic (or primitive) variables.
-   real(R8P),    intent(in)  :: qs(NV_K,1-S_MAX:S_MAX)       !< Stencil conservative variables.
-   real(R8P),    intent(in)  :: qas(NV_AUX_K,1-S_MAX:S_MAX)  !< Stencil auxiliary variables.
-   real(R8P),    intent(out) :: fint(2,1-S_MAX:S_MAX-1,NV_K) !< Fields in the WENO upwind layout.
+   real(R8P),    intent(in)  :: qs(NV_K,1-S:S)               !< Stencil conservative variables.
+   real(R8P),    intent(in)  :: qas(NV_AUX_K,1-S:S)          !< Stencil auxiliary variables.
+   real(R8P),    intent(out) :: fint(2,1-S:S-1,NV_K)         !< Fields in the WENO upwind layout.
    real(R8P),    intent(out) :: er(NV_K,NV_K)                !< Right eigenvectors.
    real(R8P),    intent(out) :: mu(NV_K)                     !< Magnitude of each field (WENO descaler).
    !$acc routine seq
