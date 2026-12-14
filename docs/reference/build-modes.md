@@ -137,6 +137,8 @@ Status: does not build (superseded by FLUME).
 | `test-amr-regrid-roundtrip-gnu-debug` | CPU (gfortran) | debug flags | default |
 | `test-tree-balance-gnu` | CPU (gfortran) | — | default |
 | `test-tree-balance-gnu-debug` | CPU (gfortran) | debug flags | default |
+| `test-tree-restart-maps-gnu` | CPU (gfortran) | — | default |
+| `test-tree-restart-maps-gnu-debug` | CPU (gfortran) | debug flags | default |
 | `test-quadtree-seam-ghost-fnl-nvf` | FNL, OpenACC (nvfortran) | — | NVF |
 | `test-seam-interpolation-fnl-nvf` | FNL, OpenACC (nvfortran) | — | NVF |
 | `test-seam-interpolation-fnl-omp-amd` | FNL, OpenMP offload (amdflang) | — | AMD |

@@ -616,6 +616,10 @@ contains
    !< Note: the tree is made empty before lading nodes data. A restart needs the rank count it was saved with: a node
    !< owned by a rank that does not exist stops the run (on fewer ranks the missing ranks' blocks would be dropped, issue
    !< #109; more ranks stop in `field%load_blocks`, which finds no file of its own). A missing file stops the run too.
+   !<
+   !< A loaded tree has no pending migration: each node's target rank and block index (`myrank_new`, `block_index_new`)
+   !< are set to the loaded ones, so a `maps_object%initialize` on it keeps every block where it is (issue #171: they
+   !< kept the node defaults, -1 and 0, and the maps wrote `comm_map_n_send(-1)`).
    class(tree_object), intent(inout) :: self             !< The tree.
    type(grid_object),  intent(in) :: grid !< Grid (sibling realm component, threaded in).
    character(*),       intent(in)    :: file_name        !< Output file name.
@@ -626,6 +630,7 @@ contains
    integer(I4P)                      :: node_rank        !< MPI rank of current node.
    integer(I8P)                      :: node_block_index !< Block index of current node.
    integer(I8P)                      :: c                !< Counter.
+   type(tree_node_object), pointer   :: node_ptr         !< Pointer to the loaded node.
 
    inquire(file=trim(adjustl(file_name)), exist=file_exist)
    if (file_exist) then
@@ -643,6 +648,9 @@ contains
                                         trim(str(mpih%procs_number, .true.))//' of this run: restart on the rank '// &
                                         'count it was saved with')
             call self%add_node(code=node_code, rank=node_rank, block_index=node_block_index)
+            node_ptr => self%node(code=node_code)
+            node_ptr%myrank_new      = node_rank
+            node_ptr%block_index_new = node_block_index
          enddo
       endif
       close(file_unit)

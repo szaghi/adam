@@ -519,6 +519,12 @@ contains
    iter%b = 1_I4P ; iter%p => null()
    do while(tree%loop(iter, node_ptr=node_ptr))
       if (node_ptr%myrank==mpih%myrank) my_nodes_number = my_nodes_number + 1_I8P
+      ! a node of mine without a target rank (`myrank_new` keeps its default, -1) would index comm_map_n_send(-1)
+      ! (issue #171): every path that builds a tree sets it (mpi_redistribute, load_nodes), so this is a broken tree
+      if (node_ptr%myrank==mpih%myrank .and. node_ptr%myrank_new < 0_I4P) &
+         call mpih%error_stop(msg=': maps_object%make_comm_local_maps: node '//trim(str(node_ptr%code))// &
+                                  ' of rank '//trim(str(node_ptr%myrank, .true.))//' has no target rank (myrank_new '// &
+                                  trim(str(node_ptr%myrank_new))//'); the tree was built without mpi_redistribute')
       if     (is_node_to_send(n=node_ptr)) then
          ! I have this node that must be sent to node_ptr%myrank_new
          self%comm_map_n_send(node_ptr%myrank_new) = self%comm_map_n_send(node_ptr%myrank_new) + 1
