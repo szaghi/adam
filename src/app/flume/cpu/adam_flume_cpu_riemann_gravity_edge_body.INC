@@ -17,9 +17,10 @@
    real(R8P),         intent(in)    :: q(1:,1-ngc:,1-ngc:,1-ngc:,1:)     !< Conservative variables.
    real(R8P),         intent(in)    :: q_aux(1:,1-ngc:,1-ngc:,1-ngc:,1:) !< Auxiliary variables.
    real(R8P),         intent(inout) :: gc(1:,1-ngc:,1-ngc:,1-ngc:,1:)    !< Gravity energy correction [1, ...].
-   real(R8P)                        :: qs(NV_K,1-S_MAX:S_MAX)            !< Stencil conservative variables.
-   real(R8P)                        :: qas(NV_AUX_K,1-S_MAX:S_MAX)       !< Stencil auxiliary variables.
-   real(R8P)                        :: fint(2,1-S_MAX:S_MAX-1,NV_K)      !< Fields to interpolate.
+   integer(I4P), parameter          :: ML = min(1-S,-1), MH = max(S,2) !< Gathered cells: stencil and correction cells -1 ... 2.
+   real(R8P)                        :: qs(NV_K,ML:MH)                    !< Stencil conservative variables.
+   real(R8P)                        :: qas(NV_AUX_K,ML:MH)               !< Stencil auxiliary variables.
+   real(R8P)                        :: fint(2,1-S:S-1,NV_K)              !< Fields to interpolate.
    real(R8P)                        :: er(NV_K,NV_K)                     !< Right eigenvectors.
    real(R8P)                        :: mu(NV_K)                          !< Magnitude of each field (WENO descaler).
    real(R8P)                        :: vp(1-S:S), vm(1-S:S)              !< Stencil of one field, left and right bias.
@@ -50,12 +51,12 @@
                i = di * fd + (1 - di) * t1
                j = dj * fd + di * t1 + dk * t2
                k = dk * fd + (1 - dk) * t2
-               do m=min(1-S,-1), max(S,2)
+               do m=ML, MH
                   qs(:,m)  = q(1:NV_K,i+m*di,j+m*dj,k+m*dk,b)
                   qas(:,m) = q_aux(1:NV_AUX_K,i+m*di,j+m*dj,k+m*dk,b)
                enddo
                call face_interpolation_fields(gamma=gamma, ch=ch, d=d, S=S, is_characteristic=is_characteristic, &
-                                              qs=qs, qas=qas, fint=fint, er=er, mu=mu)
+                                              qs=qs(:,1-S:S), qas=qas(:,1-S:S), fint=fint, er=er, mu=mu)
                wmin = 1._R8P
                do f=1, NV_K
                   do m=1-S, S-1

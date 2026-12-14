@@ -14,7 +14,7 @@ module adam_flume_mhd_baro_library
 use :: adam_flume_eos_tables_library, only : barotropic_c2, barotropic_pressure
 use :: adam_flume_parameters, only : IA_A, IA_BX, IA_BY, IA_BZ, IA_H, IA_P, IA_R, IA_T, IA_U, IA_V, IA_W, IQ_BX, &
                                      IQ_BY, IQ_BZ, IQ_PSI, IQ_R, IQ_RE, IQ_RU, IQ_RV, IQ_RW, NV_AUX_MHD, NV_MHD,      &
-                                     NV_MHD_GLM, S_MAX
+                                     NV_MHD_GLM
 ! third party modules
 use :: penf,                  only : I4P, R8P
 ! RUTH's barotropic MHD system layer and solvers (issue #167): five under ADAM's names, the rest bound in the body

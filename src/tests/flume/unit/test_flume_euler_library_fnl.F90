@@ -40,7 +40,7 @@ contains
    real(R8P)                 :: mu(NV_EULER)                       !< Field magnitudes (WENO descaler).
    real(R8P)                 :: lambda(NV_EULER)                   !< Eigenvalues.
    real(R8P)                 :: f(NV_EULER)                        !< Physical flux.
-   real(R8P)                 :: fsplit(2,1-S_MAX:S_MAX-1,NV_EULER) !< Split fields.
+   real(R8P)                 :: fsplit(2,1-S:S-1,NV_EULER)         !< Split fields.
    integer(I4P)              :: m, i, j, k, c                      !< Counters.
    !$acc routine seq
    !$omp declare target
@@ -67,8 +67,8 @@ contains
          c = c + 1 ; res(c) = er(i,j)
       enddo
    enddo
-   call compute_face_split_fluxes(gamma=GAMMA, d=d, S=S, is_characteristic=.true., qs=qs, qas=qas, fsplit=fsplit, er=er, &
-                                  mu=mu)
+   call compute_face_split_fluxes(gamma=GAMMA, d=d, S=S, is_characteristic=.true., qs=qs(:,1-S:S), qas=qas(:,1-S:S),    &
+                                  fsplit=fsplit, er=er, mu=mu)
    split = 0._R8P
    c = 0
    do k=1, NV_EULER

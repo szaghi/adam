@@ -19,9 +19,10 @@
    real(R8P),    intent(in)    :: q_gpu(1:,1-ngc:,1-ngc:,1-ngc:,1:)       !< Conservative variables.
    real(R8P),    intent(in)    :: q_aux_gpu(1:,1-ngc:,1-ngc:,1-ngc:,1:)   !< Auxiliary variables.
    real(R8P),    intent(inout) :: gc_gpu(1:,1-ngc:,1-ngc:,1-ngc:,1:)      !< Gravity energy correction [..., 1].
-   real(R8P)                   :: qs(NV_K,1-S_MAX:S_MAX)                  !< Private stencil conservative variables.
-   real(R8P)                   :: qas(NV_AUX_K,1-S_MAX:S_MAX)             !< Private stencil auxiliary variables.
-   real(R8P)                   :: fint(2,1-S_MAX:S_MAX-1,NV_K)            !< Private fields to interpolate.
+   integer(I4P), parameter     :: ML = min(1-S,-1), MH = max(S,2) !< Gathered cells: stencil and correction cells -1 ... 2.
+   real(R8P)                   :: qs(NV_K,ML:MH)                          !< Private stencil conservative variables.
+   real(R8P)                   :: qas(NV_AUX_K,ML:MH)                     !< Private stencil auxiliary variables.
+   real(R8P)                   :: fint(2,1-S:S-1,NV_K)                    !< Private fields to interpolate.
    real(R8P)                   :: er(NV_K,NV_K)                           !< Private right eigenvectors.
    real(R8P)                   :: mu(NV_K)                                !< Private magnitude of each field.
    real(R8P)                   :: vp(1-S:S), vm(1-S:S)!< Private stencil of one field, left and right bias.
@@ -64,7 +65,7 @@
          j = dj * fd + di * t1 + dk * t2
          k = dk * fd + (1 - dk) * t2
          !$acc loop seq
-         do m=min(1-S,-1), max(S,2)
+         do m=ML, MH
             !$acc loop seq
             do w=1, NV_K
                qs(w,m) = q_gpu(b,i+m*di,j+m*dj,k+m*dk,w)
@@ -74,8 +75,8 @@
                qas(w,m) = q_aux_gpu(b,i+m*di,j+m*dj,k+m*dk,w)
             enddo
          enddo
-         call face_interpolation_fields(gamma=gamma, ch=ch, d=d, S=S, is_characteristic=is_characteristic, qs=qs, &
-                                        qas=qas, fint=fint, er=er, mu=mu)
+         call face_interpolation_fields(gamma=gamma, ch=ch, d=d, S=S, is_characteristic=is_characteristic, qs=qs(:,1-S:S), &
+                                        qas=qas(:,1-S:S), fint=fint, er=er, mu=mu)
          wmin = 1._R8P
          !$acc loop seq
          do f=1, NV_K

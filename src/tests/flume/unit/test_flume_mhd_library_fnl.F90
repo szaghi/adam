@@ -43,8 +43,8 @@ contains
    real(R8P)                 :: er9(NV_MHD_GLM,NV_MHD_GLM)             !< Right eigenvectors, GLM.
    real(R8P)                 :: lam8(NV_MHD), lam9(NV_MHD_GLM)         !< Eigenvalues.
    real(R8P)                 :: f8(NV_MHD), f9(NV_MHD_GLM)             !< Fluxes.
-   real(R8P)                 :: fs8(2,1-S_MAX:S_MAX-1,NV_MHD)          !< Split fields, no cleaning.
-   real(R8P)                 :: fs9(2,1-S_MAX:S_MAX-1,NV_MHD_GLM)      !< Split fields, GLM.
+   real(R8P)                 :: fs8(2,1-S:S-1,NV_MHD)                  !< Split fields, no cleaning.
+   real(R8P)                 :: fs9(2,1-S:S-1,NV_MHD_GLM)              !< Split fields, GLM.
    real(R8P)                 :: qse(NV_MHD_EGLM,1-S_MAX:S_MAX)         !< Stencil, EGLM.
    real(R8P)                 :: qase(NV_AUX_MHD,1-S_MAX:S_MAX)         !< Stencil auxiliary variables, EGLM.
    real(R8P)                 :: ele(NV_MHD_EGLM,NV_MHD_EGLM)           !< Left eigenvectors, EGLM.
@@ -52,7 +52,7 @@ contains
    real(R8P)                 :: mu8(NV_MHD), mu9(NV_MHD_GLM)           !< Field magnitudes (WENO descaler).
    real(R8P)                 :: mue(NV_MHD_EGLM)                       !< Field magnitudes, EGLM.
    real(R8P)                 :: fe(NV_MHD_EGLM)                        !< Flux, EGLM.
-   real(R8P)                 :: fse(2,1-S_MAX:S_MAX-1,NV_MHD_EGLM)     !< Split fields, EGLM.
+   real(R8P)                 :: fse(2,1-S:S-1,NV_MHD_EGLM)             !< Split fields, EGLM.
    integer(I4P)              :: m, i, j, k, c                          !< Counters.
    !$acc routine seq
    !$omp declare target
@@ -115,12 +115,12 @@ contains
          c = c + 1 ; res(c) = ere(i,j)
       enddo
    enddo
-   call mhd_face_split_fluxes(gamma=GAMMA, d=d, S=S, is_characteristic=.true., qs=qs8, qas=qas, fsplit=fs8, er=er8, &
-                              mu=mu8)
-   call mhd_glm_face_split_fluxes(ch=ch, gamma=GAMMA, d=d, S=S, is_characteristic=.true., qs=qs9, qas=qas, &
-                                  fsplit=fs9, er=er9, mu=mu9)
-   call mhd_eglm_face_split_fluxes(ch=ch, gamma=GAMMA, d=d, S=S, is_characteristic=.true., qs=qse, qas=qase, &
-                                   fsplit=fse, er=ere, mu=mue)
+   call mhd_face_split_fluxes(gamma=GAMMA, d=d, S=S, is_characteristic=.true., qs=qs8(:,1-S:S), qas=qas(:,1-S:S),    &
+                              fsplit=fs8, er=er8, mu=mu8)
+   call mhd_glm_face_split_fluxes(ch=ch, gamma=GAMMA, d=d, S=S, is_characteristic=.true., qs=qs9(:,1-S:S), &
+                                  qas=qas(:,1-S:S), fsplit=fs9, er=er9, mu=mu9)
+   call mhd_eglm_face_split_fluxes(ch=ch, gamma=GAMMA, d=d, S=S, is_characteristic=.true., qs=qse(:,1-S:S), &
+                                   qas=qase(:,1-S:S), fsplit=fse, er=ere, mu=mue)
    split = 0._R8P
    c = 0
    do k=1, NV_MHD

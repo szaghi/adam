@@ -13,9 +13,9 @@
    real(R8P),         intent(in)    :: q(1:,1-ngc:,1-ngc:,1-ngc:,1:)         !< Conservative variables.
    real(R8P),         intent(in)    :: q_aux(1:,1-ngc:,1-ngc:,1-ngc:,1:)     !< Auxiliary variables.
    real(R8P),         intent(inout) :: fl(1:,1-di:,1-dj:,1-dk:,1:)           !< Face fluxes of direction `d`.
-   real(R8P)                        :: qs(NV_K,1-S_MAX:S_MAX)                !< Stencil conservative variables.
-   real(R8P)                        :: qas(NV_AUX_K,1-S_MAX:S_MAX)           !< Stencil auxiliary variables.
-   real(R8P)                        :: fsplit(2,1-S_MAX:S_MAX-1,NV_K)        !< Split fields.
+   real(R8P)                        :: qs(NV_K,1-S:S)                        !< Stencil conservative variables.
+   real(R8P)                        :: qas(NV_AUX_K,1-S:S)                   !< Stencil auxiliary variables.
+   real(R8P)                        :: fsplit(2,1-S:S-1,NV_K)                !< Split fields.
    real(R8P)                        :: er(NV_K,NV_K)                         !< Right eigenvectors.
    real(R8P)                        :: mu(NV_K)                              !< Magnitude of each split field (WENO descaler).
    real(R8P)                        :: vp(1-S:S), vm(1-S:S)                  !< Stencil of one field, left and right bias.

@@ -383,6 +383,55 @@ named instance, the id a run-time value: 0.980 of the named instance at width 5 
 spreads ≤ 0.4 %, results bitwise; job 1371576). FLUME keeps the named instances (D2 R); the dispatcher costs nothing
 here.
 
+## Face-kernel registers and local memory on an AMD GPU
+
+[#175](https://github.com/szaghi/adam/issues/175) measures every face-kernel instance's registers and stack before and
+after each of its steps. On the NVIDIA builds the gate is `resource-usage.sh` (cuobjdump); on the AMD builds it is
+`src/tests/flume/speedup/resource-usage-amd.py`, which reads the AMDGPU metadata of the code object embedded in the
+executable (`llvm-readelf --notes`): VGPRs, SGPRs, the private segment (the stack, bytes per thread: the private arrays
+and callee frames that did not fit in registers, i.e. the kernel's scratch traffic) and the spill counts, with no GPU.
+The tables below are one MI355X (gfx950, AFAR drop 23.2.1 of flang, OpenMP offload, `--varset "thera_amd gfx950"`), the
+branch `amd_performance_175` against its base (develop `9cd7d262`), clean builds, the two executables alternated on the
+same node; the committed tables are in `src/tests/flume/speedup/results/2026-12-14-i175-amd/`.
+
+**Step 2.2, the private stencils sized by `S`** (`perf(flume): size the face kernels' private stencils by S instead of
+S_MAX`): the stencil arrays of the kernel bodies and the explicit-shape dummies of the library routines take `1-S:S`
+(`1-S:S-1` for the split and interpolation fields) from the `S` of the kernel instance; the CPU bodies, the 104
+adapter modules and the unit tests follow, since the library interface is one.
+
+| kernel instance (gfx950) | VGPR base → 2.2 | stack B base → 2.2 |
+|---|---|---|
+| Euler flux splitting, WENO-1 (`s1`) | 130 → 130 | 2568 → 1128 |
+| Euler flux splitting, WENO-5 (`s3`) | 162 → 162 | 2712 → 1976 |
+| Euler flux splitting, WENO-9 (`s5`) | 164 → 164 | 2712 → 2744 |
+| Euler HLLC (`weno-riemann`), WENO-5 | 172 → 172 | 3176 → 2480 |
+| Euler HLLC, WENO-9 | 180 → 180 | 3176 → 3248 |
+| Euler-de with 2 passive scalars, flux splitting, WENO-5 | 132 → 134 | 7040 → 5288 |
+| MHD EGLM flux splitting, WENO-5 | 136 → 136 | 7704 → 6560 |
+| MHD GLM HLLD, WENO-5 | 142 → 142 | 5736 → 4872 |
+
+412 of the 992 kernel instances of the executable have a smaller stack; the WENO-9 instances, whose arrays were already
+`S_MAX`-sized, move by +32 to +250 B with the compiler's layout, and a few barotropic instances gain 4 to 14 VGPRs.
+Time: the Couette `medium` uniform profile (one GPU, step 2, two traces each) gives the face kernels 114.7 → 117.2 ms
+and the device busy 210.2 → 212.6 ms; the one-GPU windows `wg-b24` 0.1192 → 0.1182 s and `wg-b54` 0.8857 → 0.8922 s
+per step (two passes): neutral within 1 %. Bitwise: the 10-step restarts of both windows and the digests and logs of
+71 of the 72 FLUME regression cases are identical to the base's (the 72nd, `glm-pulse`, hit the intermittent device
+hang of [#168](https://github.com/szaghi/adam/issues/168) in the base run and passed its golden in the step run); the
+same 65 cases pass the committed goldens on both builds, the same 7 stop on `ELISHA_ERR_NO_FFT` (the AMD mode links no
+FFT library).
+
+**Why the stack of the kernel is not the whole story on AMD.** The base image keeps `compute_face_split_fluxes`,
+`compute_face_interpolation_fields`, RUTH's solvers and SETH's WENO kernels as separate device functions: the Euler
+WENO-5 face kernel is 936 instructions with one call, and the split routine alone holds 198 scratch instructions, HLLC
+363. The device link of the AMD toolchain does not inline the face pipeline into the kernels, where nvfortran's
+`-gpu=lto` does (the +33 % to +65 % of the per-width kernels measured on the A30, the `-35 %` of the device LTO). The
+same base source linked with `-Xoffload-linker -mllvm -Xoffload-linker -inline-threshold=100000` inlines it (the face
+kernels have no call left, 2583 instructions for the Euler WENO-5 one, VGPRs 162 → 263, stack 2712 → 2432 B, the MHD
+EGLM instance at 512 VGPRs with 235 spills, the executable +22 %, the link 1242 s instead of 1018 s): face kernels
+112.9 → 102.6 ms (0.91), device busy 206.5 → 198.0 ms, `wg-b24` 0.1181 → 0.1080 s and `wg-b54` 0.8687 → 0.8102 s per
+step (0.91 and 0.93), restarts bitwise. On this toolchain the inlining of the device link is the first lever of the
+face kernels; the steps of #175 act on the part of the stack the kernel owns.
+
 ## Limits
 
 - Two machines: the full matrix on medooza (A30, Xeon Gold 6338), the uniform sphere only on ESA SpaceHPC (H100, no

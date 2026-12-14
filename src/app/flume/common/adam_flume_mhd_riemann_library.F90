@@ -54,8 +54,7 @@ module adam_flume_mhd_riemann_library
 use :: adam_flume_mhd_library, only : mhd_eglm_eigenvectors, mhd_eigenvectors, mhd_face_average, mhd_frame_indexes, &
                                       mhd_glm_eigenvectors, mhd_primitive_to_conservative, mhd_state_magnitudes, mhd_sum3
 use :: adam_flume_parameters,  only : IA_BX, IA_BY, IA_BZ, IA_P, IA_R, IA_U, IA_V, IA_W, IQ_BX, IQ_BY, IQ_BZ, IQ_PSI, &
-                                      IQ_R, IQ_RE, IQ_RU, IQ_RV, IQ_RW, NV_AUX_MHD, NV_MHD, NV_MHD_EGLM, NV_MHD_GLM,  &
-                                      S_MAX
+                                      IQ_R, IQ_RE, IQ_RU, IQ_RV, IQ_RW, NV_AUX_MHD, NV_MHD, NV_MHD_EGLM, NV_MHD_GLM
 ! third party modules
 use :: penf,                   only : I4P, R8P
 ! RUTH's ideal MHD solvers and positivity backbones under ADAM's names (issue #167), and the HLLD threshold
@@ -103,9 +102,9 @@ contains
    integer(I4P), intent(in)  :: d                                   !< Direction, 1=x, 2=y, 3=z.
    integer(I4P), intent(in)  :: S                                   !< WENO stencil half-width, S <= S_MAX.
    logical,      intent(in)  :: is_characteristic                   !< Characteristic (or primitive) variables.
-   real(R8P),    intent(in)  :: qs(NV_MHD_EGLM,1-S_MAX:S_MAX)       !< Stencil conservative variables.
-   real(R8P),    intent(in)  :: qas(NV_AUX_MHD,1-S_MAX:S_MAX)       !< Stencil auxiliary variables.
-   real(R8P),    intent(out) :: fint(2,1-S_MAX:S_MAX-1,NV_MHD_EGLM) !< Fields in the WENO upwind layout.
+   real(R8P),    intent(in)  :: qs(NV_MHD_EGLM,1-S:S)               !< Stencil conservative variables.
+   real(R8P),    intent(in)  :: qas(NV_AUX_MHD,1-S:S)               !< Stencil auxiliary variables.
+   real(R8P),    intent(out) :: fint(2,1-S:S-1,NV_MHD_EGLM)         !< Fields in the WENO upwind layout.
    real(R8P),    intent(out) :: er(NV_MHD_EGLM,NV_MHD_EGLM)          !< Right eigenvectors (unused if primitive).
    real(R8P),    intent(out) :: mu(NV_MHD_EGLM)                      !< Magnitude of each field (WENO descaler).
    real(R8P)                 :: el(NV_MHD_EGLM,NV_MHD_EGLM)          !< Left eigenvectors.
@@ -223,9 +222,9 @@ contains
    integer(I4P), intent(in)  :: d                              !< Direction, 1=x, 2=y, 3=z.
    integer(I4P), intent(in)  :: S                              !< WENO stencil half-width, S <= S_MAX.
    logical,      intent(in)  :: is_characteristic              !< Characteristic (or primitive) variables.
-   real(R8P),    intent(in)  :: qs(NV_MHD,1-S_MAX:S_MAX)       !< Stencil conservative variables.
-   real(R8P),    intent(in)  :: qas(NV_AUX_MHD,1-S_MAX:S_MAX)  !< Stencil auxiliary variables.
-   real(R8P),    intent(out) :: fint(2,1-S_MAX:S_MAX-1,NV_MHD) !< Fields in the WENO upwind layout.
+   real(R8P),    intent(in)  :: qs(NV_MHD,1-S:S)                    !< Stencil conservative variables.
+   real(R8P),    intent(in)  :: qas(NV_AUX_MHD,1-S:S)               !< Stencil auxiliary variables.
+   real(R8P),    intent(out) :: fint(2,1-S:S-1,NV_MHD)              !< Fields in the WENO upwind layout.
    real(R8P),    intent(out) :: er(NV_MHD,NV_MHD)              !< Right eigenvectors (unused if primitive).
    real(R8P),    intent(out) :: mu(NV_MHD)                     !< Magnitude of each field (WENO descaler).
    real(R8P)                 :: el(NV_MHD,NV_MHD)              !< Left eigenvectors.
@@ -336,9 +335,9 @@ contains
    integer(I4P), intent(in)  :: d                                  !< Direction, 1=x, 2=y, 3=z.
    integer(I4P), intent(in)  :: S                                  !< WENO stencil half-width, S <= S_MAX.
    logical,      intent(in)  :: is_characteristic                  !< Characteristic (or primitive) variables.
-   real(R8P),    intent(in)  :: qs(NV_MHD_GLM,1-S_MAX:S_MAX)       !< Stencil conservative variables.
-   real(R8P),    intent(in)  :: qas(NV_AUX_MHD,1-S_MAX:S_MAX)      !< Stencil auxiliary variables.
-   real(R8P),    intent(out) :: fint(2,1-S_MAX:S_MAX-1,NV_MHD_GLM) !< Fields in the WENO upwind layout.
+   real(R8P),    intent(in)  :: qs(NV_MHD_GLM,1-S:S)                !< Stencil conservative variables.
+   real(R8P),    intent(in)  :: qas(NV_AUX_MHD,1-S:S)               !< Stencil auxiliary variables.
+   real(R8P),    intent(out) :: fint(2,1-S:S-1,NV_MHD_GLM)          !< Fields in the WENO upwind layout.
    real(R8P),    intent(out) :: er(NV_MHD_GLM,NV_MHD_GLM)          !< Right eigenvectors (unused if primitive).
    real(R8P),    intent(out) :: mu(NV_MHD_GLM)                     !< Magnitude of each field (WENO descaler).
    real(R8P)                 :: el(NV_MHD_GLM,NV_MHD_GLM)          !< Left eigenvectors.
