@@ -350,11 +350,14 @@ contains
    qg = q0
    select case(model)
    case(1)
-      call ghosts_euler(ni=NC, nj=NC, nk=NC, ngc=NGC, blocks_number=1, is_null=is_null, q=qg, blended=blended)
+      call ghosts_euler(ni=NC, nj=NC, nk=NC, ngc=NGC, blocks_number=1, is_null=is_null, q=qg, to_anchor=.false., &
+                        blended=blended)
    case(2)
-      call ghosts_mhd(ni=NC, nj=NC, nk=NC, ngc=NGC, blocks_number=1, is_null=is_null, q=qg, blended=blended)
+      call ghosts_mhd(ni=NC, nj=NC, nk=NC, ngc=NGC, blocks_number=1, is_null=is_null, q=qg, to_anchor=.false., &
+                      blended=blended)
    case default
-      call ghosts_eglm(ni=NC, nj=NC, nk=NC, ngc=NGC, blocks_number=1, is_null=is_null, q=qg, blended=blended)
+      call ghosts_eglm(ni=NC, nj=NC, nk=NC, ngc=NGC, blocks_number=1, is_null=is_null, q=qg, to_anchor=.false., &
+                       blended=blended)
    endselect
    if (blended /= 3_I4P) gfail = gfail + 1_I4P
    do n=1, 3
