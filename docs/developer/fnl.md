@@ -91,6 +91,15 @@ on the MI300X). Two rules come from that port ([#157](https://github.com/szaghi/
   `!$omp declare target` and in the loop nests of kernel directives.
 - **No call to an internal procedure (a `contains` of a program or procedure) from a target region**: flang does not
   lower it (`'fir.call' op using value defined outside the region`). Device routines live in modules.
+- **No `private` array in a target region: the per-thread work goes in a device routine.** flang maps every array of a
+  `private` or `firstprivate` clause of a target region to and from the host at each launch (a synchronous
+  device-to-host copy per array, 20 to 270 µs; LCOMPILER-3473) and keeps it in scratch; a local of a `!$omp declare
+  target` / `!$acc routine seq` module procedure costs nothing per launch and lives in registers where its bounds are
+  constant. The FLUME face kernels follow this since [#175](https://github.com/szaghi/adam/issues/175): the per-face
+  body is `face_flux_point_s<N>` / `riemann_face_point_s<N>` (one instance per stencil width, named through cpp macros
+  in the agnostic includes), the kernels hold only scalars; measured on the MI355X: the Euler WENO-5 flux-splitting
+  kernel from 2432 B of stack per thread to none and from 100.8 to 13.0 ms per step on the Couette profile, the step
+  of the 8.1e7-cell window 0.81 → 0.20 s, bitwise. Keep the `private` clause for scalars only.
 - **Direction-indexed private arrays want a compile-time direction.** A face routine that reads `qa(IA_U+d-1)` or the
   frame order `pv(:)` of the direction `d` indexes its private arrays with a run-time value, which keeps them in
   scratch. Since [#175](https://github.com/szaghi/adam/issues/175) step 2.3 the flux-splitting routines of the FLUME
