@@ -1122,16 +1122,30 @@ contains
       enddo
       if (ns == 0) return
       allocate(ds(ns), ts(ns), f2s(na,ns))
+      ! on the device path the tie search runs on the device too (FOSSIL #119, issue #170 3.3): the geometry is already
+      ! mapped by the primary query, the subset is staged by the call; the outputs are those of the host search
       if (na == 3) then
          allocate(ps(ns))
          ps = p(idx(1:ns))
-         call self%fossil(solid)%surface%query_many(points=ps, distances=ds, is_signed=.true., sign_algorithm=SIGN_PSEUDO_NORMAL, &
-                                    ambiguous=ts, second_foot_points=f2s)
+         if (self%fossil_device) then
+            call self%fossil(solid)%surface%query_many_device(points=ps, distances=ds, is_signed=.true.,                 &
+                                                              sign_algorithm=SIGN_PSEUDO_NORMAL, ambiguous=ts,         &
+                                                              second_foot_points=f2s)
+         else
+            call self%fossil(solid)%surface%query_many(points=ps, distances=ds, is_signed=.true.,                        &
+                                                       sign_algorithm=SIGN_PSEUDO_NORMAL, ambiguous=ts, second_foot_points=f2s)
+         endif
       else
          allocate(uvs(2,ns))
          uvs = uv(:,idx(1:ns))
-         call self%fossil(solid)%curve%query_many(points=uvs, distances=ds, is_signed=.true., sign_algorithm=SIGN_PSEUDO_NORMAL, &
-                                  ambiguous=ts, second_foot_points=f2s)
+         if (self%fossil_device) then
+            call self%fossil(solid)%curve%query_many_device(points=uvs, distances=ds, is_signed=.true.,                  &
+                                                            sign_algorithm=SIGN_PSEUDO_NORMAL, ambiguous=ts,           &
+                                                            second_foot_points=f2s)
+         else
+            call self%fossil(solid)%curve%query_many(points=uvs, distances=ds, is_signed=.true.,                         &
+                                                     sign_algorithm=SIGN_PSEUDO_NORMAL, ambiguous=ts, second_foot_points=f2s)
+         endif
       endif
       tie(idx(1:ns)) = ts
       foot2(:,idx(1:ns)) = f2s

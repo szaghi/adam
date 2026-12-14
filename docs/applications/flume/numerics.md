@@ -759,8 +759,10 @@ kernel per solid, so no kernel branches on the solid's kind. The analytic invers
 guard as the host.
 
 `[solids] fossil_device = .true.` (step 3.2, off by default) runs the distance queries of `compute_phi` on the device
-through FOSSIL's `query_many_device` (the geometry is mapped once; the cell centres are staged from the host, the tie
-search of the medial-axis cells stays on the host). The two paths are bitwise equal only when the host code is built
+through FOSSIL's `query_many_device` (the geometry is mapped once; the cell centres are staged from the host). The
+medial-axis ties of the solid cells the extension reaches are a second `query_many_device` call on that subset, with
+FOSSIL's tie outputs (`ambiguous`, `second_foot_points`, FOSSIL #119; step 3.3): until 3.3 they were a second host
+query. The two paths are bitwise equal only when the host code is built
 without FMA contraction (`test-ib-fossil-phi-fnl-nvf-nofma`): with the template's `-fast` the host's distances differ
 from the device's by 1 ulp (4.4e-16 on the sphere of `test_ib_fossil_phi`), the normals are equal, and a FLUME run
 differs from the host-query run at round-off (`shock-sphere-stl` and `shock-cylinder-curve` FNL within their goldens'
@@ -789,7 +791,23 @@ STL) on one A30, 200 steps with a regrid every 10, the forest's regrid timer (`A
 | 4 (162–239 blocks) | 87.06 s → 34.46 s (2.5×) | 10.2 s → 3.6 s (2.8×) | 438 s → 370 s (−16 %) |
 
 The rest of a regrid (marking, the device↔host copies, [#149](https://github.com/szaghi/adam/issues/149)) does not
-change with the queries. The default stays the host path: the device's distances differ from the host's by 1 ulp under
+change with the queries.
+
+With the ties on the device too (step 3.3; FOSSIL `b82eab7`), the same setup, three alternated warmed pairs per level
+after one warm-up each (medooza job 1373500, one A30), against the host tie search of the same FOSSIL:
+
+| Finest level | Regrid timer, host ties → device ties | Paired saving (2 MAD) | Run wall time |
+|---|---|---|---|
+| 3 | 4.115 s → 3.568 s | 0.549 s, −13.3 % (0.017 s) | 108.9 s → 107.6–109.0 s (−1.0 %, one device run disturbed: 125.6 s) |
+| 4 | 33.82 s → 23.80 s | 10.09 s, −29.8 % (0.081 s) | 359.0 s → 347.9 s (−3.1 %) |
+
+The tie outputs are the host's: `test_ib_fossil_phi` (no-FMA host build) compares φ and the normals of the two paths on
+an icosphere, an N-gon, a wedge (ties on its symmetry line) and a cone, 0 mismatches on each; a FLUME run of
+`shock-sphere-stl` and of `shock-cylinder-curve` with `fossil_device` gives the same checkpoints bit for bit with the
+host tie search and with the device one (`regression-ab.sh`). With the ties, `compute_phi` of the test's sphere takes
+0.200 s on the device against 13.30 s on the host.
+
+The default stays the host path: the device's distances differ from the host's by 1 ulp under
 `-fast`, so switching it would move the FNL goldens of the FOSSIL cases at round-off. The Album's production runs
 (figs. 257–261) set `fossil_device = .true.`.
 
