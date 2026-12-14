@@ -5,6 +5,8 @@
    ! `NV_K`, `NV_AUX_K` and the four device adapters
    ! `face_interpolation_fields`, `face_states`, `riemann_flux`, `cell_flux` (see the CPU twin). The host selects the
    ! module by `select case` on the model and the solver, outside the kernels.
+   ! A module whose solver can fall back (HLLD) defines `FNL_RIEMANN_FALLBACKS` before this include: its face kernel
+   ! reduces the `fallbacks` count; the other modules compile the kernel without the reduction (issue #175, 2.5).
    !
    ! One kernel per stencil width, as for the flux-splitting kernels (`adam_flume_fnl_face_kernels_agnostic.INC`): each
    ! public routine is a host dispatcher that selects, by the WENO half-width S, the kernel compiled with S a named

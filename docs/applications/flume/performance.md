@@ -578,6 +578,19 @@ hang of [#168](https://github.com/szaghi/adam/issues/168) in the base run and pa
 same 65 cases pass the committed goldens on both builds, the same 7 stop on `ELISHA_ERR_NO_FFT` (the AMD mode links no
 FFT library).
 
+**Step 2.5, the Riemann fallback reduction only in the HLLD modules** (`perf(flume): Riemann fallback reduction only
+where a solver can fall back`): the `weno-riemann` face kernels of LLF, HLL and HLLC compile without the
+`reduction(+:fallbacks)` (the seven HLLD modules define `FNL_RIEMANN_FALLBACKS` and keep it), and the FNL object
+reports the count at the residual-log cadence instead of at every stage. On this toolchain the reduction was never a
+separate kernel: the Euler HLLC WENO-5 kernel loses its epilogue (2267 → 1880 instructions, registers and stack
+unchanged), the launch counts of a step are the same, and the Couette profile on HLLC (`roofline/input-hllc.ini`)
+gives face kernels 1.138 of the base against 1.113 for 2.2 alone, i.e. neutral within the trace spread. The two HLLD
+regression cases print the same (empty) fallback report, 72 of 72 digests are bitwise.
+
+The HLLC profile also shows the AMD side of 2.2: with the pipeline not inlined, the S-sized explicit-shape dummies of
+the library routines carry run-time strides (`compute_face_interpolation_fields` 1076 → 1139 instructions, 146 → 174
+scratch accesses) and the HLLC face kernel is 1.11 of the base's, where the flux-splitting profile moved +2 %.
+
 **Why the stack of the kernel is not the whole story on AMD.** The base image keeps `compute_face_split_fluxes`,
 `compute_face_interpolation_fields`, RUTH's solvers and SETH's WENO kernels as separate device functions: the Euler
 WENO-5 face kernel is 936 instructions with one call, and the split routine alone holds 198 scratch instructions, HLLC
