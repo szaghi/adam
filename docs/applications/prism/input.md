@@ -265,6 +265,8 @@ The backend constraints are in the [PML hazards](./hazards#pml-constraints).
 | `omega_dt_max` | real | no | `0.05` | `> 0`, otherwise fatal | Accuracy threshold on ω_max Δt: when the field step gives ω_max Δt ≥ `omega_dt_max` (ω_max the R cutoff of the plasma frequencies), Δt = `omega_dt_max`/ω_max or less ([numerics](./numerics#time-integration)). |
 | `particle_capacity_factor` | real | no | `0` (global capacity) | `>= 1` when given, otherwise fatal | Particle-array capacity of every rank, in units of global particles / ranks, fixed at initialization; a rank that has to hold more stops the run ([#112](https://github.com/szaghi/adam/issues/112)). |
 | `charge_conservation_save` | int | no | `0` (no history) | `>= 0`, otherwise fatal | Write `<basename>-charge_conservation_history.dat` every N steps; 0 skips the diagnostic and its ghost exchange per stage ([#111](https://github.com/szaghi/adam/issues/111)). |
+| `snapshot_save` | int | no | `0` (no snapshot) | `>= 0`, otherwise fatal | Write the light particle snapshot `<basename>-particles-<it>-proc<rank>.ppd` every N steps ([particle snapshots](./pic#particle-identifier-and-snapshots)). |
+| `snapshot_stride` | int | no | `1` | `>= 1`, otherwise fatal | Keep one particle every N in the snapshots, chosen by identifier (the same particles in every frame). |
 
 The particle closure at the domain faces is not an input key: it follows the field `[bc_*] type` (periodic faces wrap
 the particles, every other kind keeps the legacy closure, where a particle leaving the domain stops the run).

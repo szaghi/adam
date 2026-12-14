@@ -162,6 +162,7 @@ type, extends(realm_object) :: prism_common_object
       procedure, pass(self) :: sample_probes           !< Sample the fields at the probes (backend override).
       procedure, pass(self) :: sync_probes             !< Sync the probe stencils with the backend (backend override).
       procedure, pass(self) :: save_restart_files      !< Save restart files.
+      procedure, pass(self) :: save_pic_snapshot       !< Save the light particle snapshot (.ppd).
       procedure, pass(self) :: save_slices             !< Save the slices on their cadence.
       procedure, pass(self) :: save_xh5f               !< Save simulation data in XH5F format.
       ! coils initialization methods
@@ -393,7 +394,7 @@ contains
    if (is_pic_model(self%physics%physical_model)) then
       ! allocate(q_pic_name(:))
       call allocate_variable(var=self%q_pic,                          &
-                             ulb=reshape([1,8,                        &
+                             ulb=reshape([1,PIC_VARIABLES,            &
                                           1,particle_number],[2,2]),  &
                              msg=mpih%myrankstr//'prism_common_object%allocate_common(q_pic) ', verbose=.true.)
       self%q_pic = 0._R8P
@@ -584,14 +585,15 @@ contains
                                   grid=self%adam%grid)
    endif
    ! the particles advance with the field stages as a SELAH companion of the field stepper (#134 D5): the particle array
-   ! q_pic(8, capacity) of the CPU backend here, the FNL backend's q_pic_gpu(capacity, 8) in its own initialization;
+   ! q_pic(PIC_VARIABLES, capacity) of the CPU backend here, the FNL backend's q_pic_gpu(capacity, PIC_VARIABLES) in its
+   ! own initialization;
    ! the box of each step is the active particles (the PIC integrators refuse a form other than Butcher's)
    call self%pic_st%destroy
    if (is_pic_model(self%physics%physical_model) .and. self%selah_layout == LAYOUT_V_FIRST) then
       if (self%pic%scheme_time == NUM_SCHEME_TIME_PIC_RUNGE_KUTTA .and. self%ts%is_butcher()) then
          if (self%pic%particle_capacity < 1_I4P) &
             call mpih%error_stop(msg=': a PIC model with no particles (the particle problem gives none): use the EM model')
-         call self%pic_st%initialize_companion(self%ts%st, lb=[1_I4P, 1_I4P], ub=[8_I4P, self%pic%particle_capacity], &
+         call self%pic_st%initialize_companion(self%ts%st, lb=[1_I4P, 1_I4P], ub=[PIC_VARIABLES, self%pic%particle_capacity], &
                                                components=.true.)
       endif
    endif
@@ -789,12 +791,17 @@ contains
       !< Inject the whole set (rank 0's sequence on every rank), scale it, write the injection tables and keep the
       !< particles owned by this rank in q(:,1:particle_number).
       real(R8P), intent(inout), contiguous :: q(1:,1:) !< Particles, the whole set on entry.
+      integer(I4P)                         :: p        !< Counter.
 
       call self%particle_injection%set_particle_initial_injection(field=self%adam%field, grid=self%adam%grid, &
                                                                   pic=self%pic, q_pic=q)
       ! the random sequence may differ between processes (gfortran seeds each one differently): the set of rank 0 is the set
       if (mpih%procs_number > 1_I4P) &
          call MPI_BCAST(q, size(q), MPI_REAL8, 0, MPI_COMM_WORLD, mpih%error)
+      ! the identifier: the index in the injected set (every rank holds the whole set here), unique over the ranks
+      do p=1, self%pic%particle_number
+         q(PIC_VAR_ID,p) = real(p, R8P)
+      enddo
       if (is_adim_model(self%physics%physical_model)) then
          ! Positions are already in grid units; thermal velocities, charges and masses come from SI input.
          q(4:6,:) = q(4:6,:)/C0
@@ -1594,6 +1601,52 @@ contains
       if (allocated(q)) read(unit=file_unit) q
       endsubroutine read_face
    endsubroutine load_pml_restart_files
+
+   subroutine save_pic_snapshot(self)
+   !< Light particle snapshot of this rank, <output_basename>-particles-<it, 9 digits>-proc<rank, 6 digits>.ppd: the active
+   !< particles of the rank (one every pic%snapshot_stride, by identifier), stream (little endian on the cluster):
+   !<+ header: 'PPD1' (4 chars), version (int32, 1), rank (int32), n (int32, particles written), stride (int32),
+   !<   it (int64), time (float64), adimensional (int32, 1 if the positions are in grid units and the velocities in C0);
+   !<+ id(n) int64 (the index in the injected set), species(n) int8 (1 positive charge, 2 negative, 3 neutral),
+   !<   position(3,n) float32 (x,y,z of each particle in turn), velocity(3,n) float32: 33 bytes per particle.
+   !< The host q_pic must be current (the FNL backend copies it from the device first). Reader: scripts/read_ppd.py.
+   class(prism_common_object), intent(in) :: self   !< The equation.
+   character(:), allocatable              :: filename
+   integer(I4P), allocatable              :: sel(:)
+   integer(I8P), allocatable              :: id(:)
+   integer(I1P), allocatable              :: species(:)
+   real(R4P),    allocatable              :: pos(:,:), vel(:,:)
+   integer(I4P)                           :: file_unit, n, p, k, stride, adim
+   integer(I8P)                           :: pid
+
+   if (.not. is_pic_model(self%physics%physical_model)) return
+   stride = max(1_I4P, self%pic%snapshot_stride)
+   allocate(sel(self%pic%particle_number))
+   n = 0_I4P
+   do p=1, self%pic%particle_number
+      pid = nint(self%q_pic(PIC_VAR_ID,p), I8P)
+      if (mod(pid - 1_I8P, int(stride, I8P)) == 0_I8P) then
+         n = n + 1_I4P ; sel(n) = p
+      endif
+   enddo
+   allocate(id(n), species(n), pos(3,n), vel(3,n))
+   do k=1, n
+      p = sel(k)
+      id(k) = nint(self%q_pic(PIC_VAR_ID,p), I8P)
+      species(k) = 3_I1P
+      if (self%q_pic(7,p) > 0._R8P) species(k) = 1_I1P
+      if (self%q_pic(7,p) < 0._R8P) species(k) = 2_I1P
+      pos(:,k) = real(self%q_pic(1:3,p), R4P)
+      vel(:,k) = real(self%q_pic(4:6,p), R4P)
+   enddo
+   adim = 0_I4P ; if (is_adim_model(self%physics%physical_model)) adim = 1_I4P
+   filename = trim(adjustl(self%io%output_basename))//'-particles-'//trim(strz(self%time%it,9))// &
+              '-proc'//trim(strz(mpih%myrank,6))//'.ppd'
+   open(newunit=file_unit, file=filename, form='UNFORMATTED', access='STREAM', status='replace', action='write')
+   write(unit=file_unit) 'PPD1', 1_I4P, int(mpih%myrank, I4P), n, stride, int(self%time%it, I8P), self%time%time, adim
+   if (n > 0_I4P) write(unit=file_unit) id, species, pos, vel
+   close(file_unit)
+   endsubroutine save_pic_snapshot
 
    subroutine save_pic_restart_files(self)
    !< Save PIC restart data stored outside the ADAM field restart.

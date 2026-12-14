@@ -148,6 +148,8 @@ type :: prism_pic_object
    real(R8P)                 :: particle_capacity_factor = 0._R8P !< Capacity in units of global/ranks; 0: global.
    real(R8P)                 :: omega_dt_max = 0.05_R8P         !< Accuracy threshold on omega_max dt (plasma frequencies).
    integer(I4P)              :: charge_conservation_save = 0_I4P !< Charge-conservation history every N steps; 0: none.
+   integer(I4P)              :: snapshot_save = 0_I4P   !< Particle snapshot (.ppd) every N steps; 0: none.
+   integer(I4P)              :: snapshot_stride = 1_I4P !< Snapshot: one particle every snapshot_stride (by identifier).
 	integer(I4P)				  :: n_ions = 0_I4P              !< Total ions number
 	integer(I4P)				  :: n_electrons = 0_I4P         !< Total electrons number
 	integer(I4P)				  :: n_neutrals = 0_I4P          !< Total neutrals number
@@ -1029,6 +1031,19 @@ contains
    if (self%charge_conservation_save < 0_I4P) &
       call mpih%error_stop(msg=': ['//INI_SECTION_NAME//'].(charge_conservation_save) must be >= 0, got '// &
                                trim(str(self%charge_conservation_save)))
+
+   ! optional: a light snapshot of the particles every N steps (<output_basename>-particles-<it>-proc<rank>.ppd, the
+   ! active particles only: identifier, species, position and velocity in single precision; save_pic_snapshot), one
+   ! particle every snapshot_stride, chosen by identifier so that the same particles are kept in every frame
+   self%snapshot_save = 0_I4P ; self%snapshot_stride = 1_I4P
+   call ini_get(file_parameters, INI_SECTION_NAME, 'snapshot_save', self%snapshot_save, default=0_I4P)
+   call ini_get(file_parameters, INI_SECTION_NAME, 'snapshot_stride', self%snapshot_stride, default=1_I4P)
+   call ini_check()
+   if (self%snapshot_save < 0_I4P) &
+      call mpih%error_stop(msg=': ['//INI_SECTION_NAME//'].(snapshot_save) must be >= 0, got '//trim(str(self%snapshot_save)))
+   if (self%snapshot_stride < 1_I4P) &
+      call mpih%error_stop(msg=': ['//INI_SECTION_NAME//'].(snapshot_stride) must be >= 1, got '// &
+                               trim(str(self%snapshot_stride)))
 
    self%esirkepov_tail_cleanup = .false.
    call ini_get(file_parameters, INI_SECTION_NAME, 'esirkepov_tail_cleanup', self%esirkepov_tail_cleanup, default=.false.)

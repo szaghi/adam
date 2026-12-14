@@ -25,7 +25,8 @@ public :: bspline_closed_weights_dev
 public :: PIC_VARIABLES_NUMBER, PIC_FIELDS_NUMBER, PIC_NEIGHBOURS_NUMBER
 public :: pic_fnl_device_bytes
 
-integer(I4P), parameter :: PIC_VARIABLES_NUMBER   = 8_I4P !< Width of the device particle arrays (q_pic_gpu and its copies).
+integer(I4P), parameter :: PIC_VARIABLES_NUMBER   = PIC_VARIABLES !< Width of the device particle arrays (q_pic_gpu and
+                                                                   !< its copies): adam_prism_parameters.
 integer(I4P), parameter :: PIC_FIELDS_NUMBER      = 6_I4P !< Width of pic_fields_gpu: the fields at a particle.
 integer(I4P), parameter :: PIC_NEIGHBOURS_NUMBER  = 4_I4P !< Width of neighbour_list_gpu: the particle-cell map.
 

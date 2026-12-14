@@ -1028,6 +1028,13 @@ contains
          call self%save_restart_files
       endif
    endif
+   ! the light particle snapshot: the particles alone from the device (not the fields)
+   if (is_pic_model(self%physics%physical_model) .and. self%pic%snapshot_save > 0_I4P) then
+      if (self%time%is_to_save(cadence=self%pic%snapshot_save)) then
+         call self%pic_fnl%copy_gpu_cpu(pic=self%pic, q_pic=self%q_pic, pic_fields=self%pic_fields)
+         call self%save_pic_snapshot
+      endif
+   endif
    if (self%pic%problem_type == SINGLE_PARTICLE_TYPE_PROBLEM .and. &
        (.not. self%single_particle_output_written .or. self%time%time /= self%single_particle_output_last_time)) then
       ! the step leaves the ghosts of q as the last stage refilled them: refresh them, the gather reads interface/wall ghosts
@@ -5719,7 +5726,7 @@ contains
    class(prism_fnl_object), intent(in) :: self !< The equation.
    type(box)                           :: bx   !< Box.
 
-   bx = box_interior(lb=[1_I4P, 1_I4P], ub=[self%pic%particle_number, 8_I4P], ngc=0_I4P, components=.false.)
+   bx = box_interior(lb=[1_I4P, 1_I4P], ub=[self%pic%particle_number, PIC_VARIABLES_NUMBER], ngc=0_I4P, components=.false.)
    endfunction pic_box
 
    subroutine pic_begin_step(self)
@@ -5768,7 +5775,7 @@ contains
       fz = charge * (ez + (vx * by - vy * bx))
       r(n,1) = vx ; r(n,2) = vy ; r(n,3) = vz
       r(n,4) = fx / mass ; r(n,5) = fy / mass ; r(n,6) = fz / mass
-      r(n,7) = 0._R8P ; r(n,8) = 0._R8P
+      r(n,7) = 0._R8P ; r(n,8) = 0._R8P ; r(n,9) = 0._R8P ! charge, mass and identifier are constant
    enddo
    endsubroutine pic_residual
 

@@ -1350,7 +1350,7 @@ contains
 	  error stop
 	end if
 	do i = 1, np
-	  write(iu,'(ES24.16,7(a,ES24.16))') q_pic(1,i), (TAB, q_pic(j,i), j=2,l)
+	  write(iu,'(ES24.16,99(a,ES24.16))') q_pic(1,i), (TAB, q_pic(j,i), j=2,l)
 	end do
 	close(iu)
 	endsubroutine write_initial_injection_tab

@@ -121,6 +121,22 @@ the first moment of the current shift the whole field off open space by a unifor
 space of the operator (a net charge without a Dirichlet face, or a checkerboard) cannot be reached by the solve: it is
 measured and warned, and a checkerboard under a matched deposit stops the run as a deposit error.
 
+## Particle identifier and snapshots
+
+Every macroparticle carries an identifier, the ninth row of `q_pic` (x, y, z, vx, vy, vz, charge, mass, identifier):
+its index in the injected set, assigned at injection before the distribution over the ranks, so unique over the ranks
+and independent of their number. It has no time derivative and travels with the particle through the Runge–Kutta stages,
+the ordering by cell, the migration between ranks, the removal at an absorbing face and the restart (the restart `.pbd`
+holds the nine rows; a restart written with eight is refused).
+
+With `[PIC] snapshot_save = N > 0` every N-th step writes a light snapshot of the active particles of each rank,
+`<basename>-particles-<it>-proc<rank>.ppd`: a 40-byte header (`PPD1`, version, rank, count, stride, iteration, time,
+non-dimensional flag) and, per particle, the identifier (int64), the species (int8: 1 positive charge, 2 negative,
+3 neutral), the position and the velocity (float32): 33 bytes per particle. `[PIC] snapshot_stride = k` keeps one
+particle every k by identifier. `scripts/read_ppd.py` reads a frame over all the ranks, sorted by identifier
+(`read_frame`), and follows given identifiers over the frames (`track_ids`). The FNL backend copies only the particles
+from the device for a snapshot.
+
 ## Charge conservation diagnostic
 
 With `[PIC] charge_conservation_save = N > 0` every N-th step writes `<basename>-charge_conservation_history.dat`

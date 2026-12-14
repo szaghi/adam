@@ -472,6 +472,10 @@ contains
       ! not on the iteration just restarted from: its restart files are those just read (issue #129, R6)
       if (self%time%is_on_cadence(self%io%restart_save) .and. self%time%it /= self%restarted_at) call self%save_restart_files
    endif
+   ! the light particle snapshot
+   if (is_pic_model(self%physics%physical_model) .and. self%pic%snapshot_save > 0_I4P) then
+      if (self%time%is_to_save(cadence=self%pic%snapshot_save)) call self%save_pic_snapshot
+   endif
    if (self%pic%problem_type == SINGLE_PARTICLE_TYPE_PROBLEM .and. &
        (.not. self%single_particle_output_written .or. self%time%time /= self%single_particle_output_last_time)) then
       ! the step leaves the ghosts of q as the last stage refilled them: refresh them, the gather reads interface/wall ghosts
@@ -4157,7 +4161,7 @@ contains
    class(prism_cpu_object), intent(in) :: self !< The equation.
    type(box)                           :: bx   !< Box.
 
-   bx = box_interior(lb=[1_I4P, 1_I4P], ub=[8_I4P, self%pic%particle_number], ngc=0_I4P, components=.true.)
+   bx = box_interior(lb=[1_I4P, 1_I4P], ub=[PIC_VARIABLES, self%pic%particle_number], ngc=0_I4P, components=.true.)
    endfunction pic_box
 
    subroutine pic_begin_step(self)
@@ -4199,7 +4203,7 @@ contains
       f(3) = up(7,p) * (e(3) + (v(1) * b(2) - v(2) * b(1)))
       r(1:3,p) = v
       r(4:6,p) = f / up(8,p)
-      r(7:8,p) = 0._R8P
+      r(7:PIC_VARIABLES,p) = 0._R8P ! charge, mass and identifier are constant
    enddo
    !$omp end parallel do
    endsubroutine pic_residual
@@ -4445,11 +4449,11 @@ contains
                                        1,self%nb],[2,5]),           &
                           msg=mpih%myrankstr//'integrate_rk_ssp_pic_charge_conserving allocate q_stage')
    ! the look-ahead state has the particle array's shape (the companion's field), only the active particles set
-   allocate(q_pic_next(1:8, 1:size(self%q_pic, dim=2))) ; q_pic_next = 0._R8P
+   allocate(q_pic_next(1:PIC_VARIABLES, 1:size(self%q_pic, dim=2))) ; q_pic_next = 0._R8P
    if (self%pic%esirkepov_tail_cleanup) then
       if (.not.self%pic%matched_current()) &
          call mpih%error_stop(msg=': esirkepov_tail_cleanup requires totorica or an esirkepov_Q<N> solver')
-      allocate(q_pic_to_stage(1:8,1:np,1:nrk))
+      allocate(q_pic_to_stage(1:PIC_VARIABLES,1:np,1:nrk))
       allocate(q_pic_ref,source=self%q_pic)
    endif
    if (box_current) then
@@ -5805,7 +5809,7 @@ contains
    if (self%pic%esirkepov_tail_cleanup) then
       if (.not.self%pic%matched_current()) &
          call mpih%error_stop(msg=': esirkepov_tail_cleanup requires totorica or an esirkepov_Q<N> solver')
-      allocate(q_plus_history(1:8,1:self%pic%particle_number,1:1))
+      allocate(q_plus_history(1:PIC_VARIABLES,1:self%pic%particle_number,1:1))
       q_plus_history(:,:,1) = q_plus
       call solve_modified_current_with_cleanup(self=self, q=self%q, q_ref=q_minus, &
                                                q_to_history=q_plus_history, active_stage=0_I4P, mixed_source=h_dir)
