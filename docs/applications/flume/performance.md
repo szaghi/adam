@@ -443,6 +443,17 @@ read on no-FMA builds (`-ffp-contract=off` on both executables): with contractio
 case with `weights = si`) moved in the last digit of its field maxima, the contraction pattern following the code shape,
 as the plan's risk table says.
 
+**Step 2.3, the compile-time direction in the flux-splitting routines** (`perf(flume): compile-time direction in the
+flux-splitting face routines`): the seven split routines of the libraries dispatch `select case(d)` once, each case
+calling the body with a literal direction; the seven interpolation routines of `weno-riemann` keep the run-time `d`.
+Against the inlined base (branch state 2.2 + 2.5 + 2.4 + the dispatchers): Euler WENO-5 flux splitting 2432 → 1152 B
+of stack per thread and 263 → 212 VGPRs, the `euler-de` with 2 scalars instance 512 → 340 VGPRs and 5400 → 2072 B,
+MHD EGLM 512 → 136 VGPRs; Couette face kernels 102.6 → 70.0 ms (flux splitting, 0.68) and 106.7 → 105.1 ms (HLLC,
+0.985); `wg-b24` 0.1085 → 0.0889 s and `wg-b54` 0.8086 → 0.603 s per step (0.82 and 0.75); 72 of 72 regression cases
+bitwise on the no-FMA builds, restarts identical. With the interpolation routines dispatched too, the HLLC kernel went
+to 350 VGPRs (one wave per SIMD instead of two) and 1.16 of its time while the flux-splitting numbers stayed the same:
+the Riemann path keeps the run-time direction until its kernel is instantiated per direction.
+
 **Why the stack of the kernel is not the whole story on AMD.** The base image keeps `compute_face_split_fluxes`,
 `compute_face_interpolation_fields`, RUTH's solvers and SETH's WENO kernels as separate device functions: the Euler
 WENO-5 face kernel is 936 instructions with one call, and the split routine alone holds 198 scratch instructions, HLLC

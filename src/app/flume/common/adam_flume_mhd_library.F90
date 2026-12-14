@@ -77,6 +77,34 @@ public :: mhd_sum3
 contains
    ! public procedures
    pure subroutine mhd_eglm_face_split_fluxes(ch, gamma, d, S, is_characteristic, with_mu, qs, qas, fsplit, er, mu)
+   !< `mhd_eglm_face_split_fluxes_d` for the direction `d` (#175, 2.3): `d` is launch-uniform in the face kernels, and each
+   !< case calls the body with a literal, so the direction-indexed accesses of the inlined body (the eigensystem's
+   !< frame, the normal velocity, the MHD frame order) are resolved at compile time.
+   real(R8P),    intent(in)  :: ch                                    !< GLM cleaning speed.
+   real(R8P),    intent(in)  :: gamma                                 !< Specific heats ratio.
+   integer(I4P), intent(in)  :: d                                     !< Direction, 1=x, 2=y, 3=z.
+   integer(I4P), intent(in)  :: S                                     !< WENO stencil half-width, S <= S_MAX.
+   logical,      intent(in)  :: is_characteristic                     !< Characteristic (or conservative) variables.
+   logical,      intent(in)  :: with_mu                               !< Descaler wanted (false: `mu` = 1).
+   real(R8P),    intent(in)  :: qs(NV_MHD_EGLM,1-S:S)                 !< Stencil conservative variables.
+   real(R8P),    intent(in)  :: qas(NV_AUX_MHD,1-S:S)                 !< Stencil auxiliary variables.
+   real(R8P),    intent(out) :: fsplit(2,1-S:S-1,NV_MHD_EGLM)         !< Split fields in the WENO upwind layout.
+   real(R8P),    intent(out) :: er(NV_MHD_EGLM,NV_MHD_EGLM)            !< Right eigenvectors (identity if conservative).
+   real(R8P),    intent(out) :: mu(NV_MHD_EGLM)                        !< Magnitude of each field (WENO descaler).
+   !$acc routine seq
+   !$omp declare target
+
+   select case(d)
+   case(1)      ; call mhd_eglm_face_split_fluxes_d(ch=ch, gamma=gamma, d=1_I4P, S=S, is_characteristic=is_characteristic, &
+                                                    with_mu=with_mu, qs=qs, qas=qas, fsplit=fsplit, er=er, mu=mu)
+   case(2)      ; call mhd_eglm_face_split_fluxes_d(ch=ch, gamma=gamma, d=2_I4P, S=S, is_characteristic=is_characteristic, &
+                                                    with_mu=with_mu, qs=qs, qas=qas, fsplit=fsplit, er=er, mu=mu)
+   case default ; call mhd_eglm_face_split_fluxes_d(ch=ch, gamma=gamma, d=3_I4P, S=S, is_characteristic=is_characteristic, &
+                                                    with_mu=with_mu, qs=qs, qas=qas, fsplit=fsplit, er=er, mu=mu)
+   endselect
+   endsubroutine mhd_eglm_face_split_fluxes
+
+   pure subroutine mhd_eglm_face_split_fluxes_d(ch, gamma, d, S, is_characteristic, with_mu, qs, qas, fsplit, er, mu)
    !< Project and Lax-Friedrichs-split the stencil of face `i+1/2` (MHD with EGLM cleaning): as
    !< `mhd_glm_face_split_fluxes`, with the EGLM flux and eigenvectors (`psi` the average of cells 0 and 1).
    !< With `with_mu` false the descaler is skipped and `mu` = 1: the kernels use it when `weno_sigma = 0`, where the
@@ -176,7 +204,7 @@ contains
    else
       mu = 1._R8P
    endif
-   endsubroutine mhd_eglm_face_split_fluxes
+   endsubroutine mhd_eglm_face_split_fluxes_d
 
    pure subroutine mhd_face_flux_back_projection(is_characteristic, er, vr, flux)
    !< Return the face flux in conservative variables from the reconstructed split fields, `F = R (f+ + f-)`.
@@ -207,6 +235,33 @@ contains
    endsubroutine mhd_face_flux_back_projection
 
    pure subroutine mhd_face_split_fluxes(gamma, d, S, is_characteristic, with_mu, qs, qas, fsplit, er, mu)
+   !< `mhd_face_split_fluxes_d` for the direction `d` (#175, 2.3): `d` is launch-uniform in the face kernels, and each
+   !< case calls the body with a literal, so the direction-indexed accesses of the inlined body (the eigensystem's
+   !< frame, the normal velocity, the MHD frame order) are resolved at compile time.
+   real(R8P),    intent(in)  :: gamma                            !< Specific heats ratio.
+   integer(I4P), intent(in)  :: d                                !< Direction, 1=x, 2=y, 3=z.
+   integer(I4P), intent(in)  :: S                                !< WENO stencil half-width, S <= S_MAX.
+   logical,      intent(in)  :: is_characteristic                !< Characteristic (or conservative) variables.
+   logical,      intent(in)  :: with_mu                          !< Descaler wanted (false: `mu` = 1).
+   real(R8P),    intent(in)  :: qs(NV_MHD,1-S:S)                      !< Stencil conservative variables.
+   real(R8P),    intent(in)  :: qas(NV_AUX_MHD,1-S:S)                 !< Stencil auxiliary variables.
+   real(R8P),    intent(out) :: fsplit(2,1-S:S-1,NV_MHD)              !< Split fields in the WENO upwind layout.
+   real(R8P),    intent(out) :: er(NV_MHD,NV_MHD)                !< Right eigenvectors (identity if conservative).
+   real(R8P),    intent(out) :: mu(NV_MHD)                       !< Magnitude of each field (WENO descaler).
+   !$acc routine seq
+   !$omp declare target
+
+   select case(d)
+   case(1)      ; call mhd_face_split_fluxes_d(gamma=gamma, d=1_I4P, S=S, is_characteristic=is_characteristic, with_mu=with_mu, &
+                                               qs=qs, qas=qas, fsplit=fsplit, er=er, mu=mu)
+   case(2)      ; call mhd_face_split_fluxes_d(gamma=gamma, d=2_I4P, S=S, is_characteristic=is_characteristic, with_mu=with_mu, &
+                                               qs=qs, qas=qas, fsplit=fsplit, er=er, mu=mu)
+   case default ; call mhd_face_split_fluxes_d(gamma=gamma, d=3_I4P, S=S, is_characteristic=is_characteristic, with_mu=with_mu, &
+                                               qs=qs, qas=qas, fsplit=fsplit, er=er, mu=mu)
+   endselect
+   endsubroutine mhd_face_split_fluxes
+
+   pure subroutine mhd_face_split_fluxes_d(gamma, d, S, is_characteristic, with_mu, qs, qas, fsplit, er, mu)
    !< Project and Lax-Friedrichs-split the stencil of face `i+1/2` (MHD without divergence control), ready for the WENO
    !< upwind reconstruction: the algorithm and layout of the Euler `compute_face_split_fluxes`, with the eigenvectors of
    !< the arithmetic face average. The `B_n` row has speed 0 in both variants, so its face flux is exactly zero.
@@ -308,7 +363,7 @@ contains
    else
       mu = 1._R8P
    endif
-   endsubroutine mhd_face_split_fluxes
+   endsubroutine mhd_face_split_fluxes_d
 
    pure subroutine mhd_glm_face_flux_back_projection(is_characteristic, er, vr, flux)
    !< Return the face flux in conservative variables from the reconstructed split fields, `F = R (f+ + f-)` (GLM).
@@ -339,6 +394,34 @@ contains
    endsubroutine mhd_glm_face_flux_back_projection
 
    pure subroutine mhd_glm_face_split_fluxes(ch, gamma, d, S, is_characteristic, with_mu, qs, qas, fsplit, er, mu)
+   !< `mhd_glm_face_split_fluxes_d` for the direction `d` (#175, 2.3): `d` is launch-uniform in the face kernels, and each
+   !< case calls the body with a literal, so the direction-indexed accesses of the inlined body (the eigensystem's
+   !< frame, the normal velocity, the MHD frame order) are resolved at compile time.
+   real(R8P),    intent(in)  :: ch                                   !< GLM cleaning speed.
+   real(R8P),    intent(in)  :: gamma                                !< Specific heats ratio.
+   integer(I4P), intent(in)  :: d                                    !< Direction, 1=x, 2=y, 3=z.
+   integer(I4P), intent(in)  :: S                                    !< WENO stencil half-width, S <= S_MAX.
+   logical,      intent(in)  :: is_characteristic                    !< Characteristic (or conservative) variables.
+   logical,      intent(in)  :: with_mu                              !< Descaler wanted (false: `mu` = 1).
+   real(R8P),    intent(in)  :: qs(NV_MHD_GLM,1-S:S)                  !< Stencil conservative variables.
+   real(R8P),    intent(in)  :: qas(NV_AUX_MHD,1-S:S)                 !< Stencil auxiliary variables.
+   real(R8P),    intent(out) :: fsplit(2,1-S:S-1,NV_MHD_GLM)          !< Split fields in the WENO upwind layout.
+   real(R8P),    intent(out) :: er(NV_MHD_GLM,NV_MHD_GLM)            !< Right eigenvectors (identity if conservative).
+   real(R8P),    intent(out) :: mu(NV_MHD_GLM)                       !< Magnitude of each field (WENO descaler).
+   !$acc routine seq
+   !$omp declare target
+
+   select case(d)
+   case(1)      ; call mhd_glm_face_split_fluxes_d(ch=ch, gamma=gamma, d=1_I4P, S=S, is_characteristic=is_characteristic, &
+                                                   with_mu=with_mu, qs=qs, qas=qas, fsplit=fsplit, er=er, mu=mu)
+   case(2)      ; call mhd_glm_face_split_fluxes_d(ch=ch, gamma=gamma, d=2_I4P, S=S, is_characteristic=is_characteristic, &
+                                                   with_mu=with_mu, qs=qs, qas=qas, fsplit=fsplit, er=er, mu=mu)
+   case default ; call mhd_glm_face_split_fluxes_d(ch=ch, gamma=gamma, d=3_I4P, S=S, is_characteristic=is_characteristic, &
+                                                   with_mu=with_mu, qs=qs, qas=qas, fsplit=fsplit, er=er, mu=mu)
+   endselect
+   endsubroutine mhd_glm_face_split_fluxes
+
+   pure subroutine mhd_glm_face_split_fluxes_d(ch, gamma, d, S, is_characteristic, with_mu, qs, qas, fsplit, er, mu)
    !< Project and Lax-Friedrichs-split the stencil of face `i+1/2` (MHD with GLM cleaning): as `mhd_face_split_fluxes`,
    !< with the `(B_n, psi)` pair at speeds `-+c_h` (conservative variant: one speed, `max(|u_n| + c_f, c_h)`).
    !< With `with_mu` false the descaler is skipped and `mu` = 1: the kernels use it when `weno_sigma = 0`, where the
@@ -438,7 +521,7 @@ contains
    else
       mu = 1._R8P
    endif
-   endsubroutine mhd_glm_face_split_fluxes
+   endsubroutine mhd_glm_face_split_fluxes_d
 
    pure subroutine mhd_state_magnitudes(q, qa, qm)
    !< Return the reference magnitude of each conservative variable of a cell (MHD core variables, without `psi`), the
