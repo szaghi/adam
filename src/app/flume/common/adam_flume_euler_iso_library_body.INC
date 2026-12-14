@@ -155,6 +155,33 @@
    endsubroutine compute_face_interpolation_fields
 
    pure subroutine compute_face_split_fluxes(gamma, d, S, is_characteristic, with_mu, qs, qas, fsplit, er, mu)
+   !< `compute_face_split_fluxes_d` for the direction `d` (#175, 2.3): `d` is launch-uniform in the face kernels, and each
+   !< case calls the body with a literal, so the direction-indexed accesses of the inlined body (the eigensystem's
+   !< frame, the normal velocity, the MHD frame order) are resolved at compile time.
+   real(R8P),    intent(in)  :: gamma                          !< Isothermal sound speed squared c0^2.
+   integer(I4P), intent(in)  :: d                              !< Direction, 1=x, 2=y, 3=z.
+   integer(I4P), intent(in)  :: S                              !< WENO stencil half-width, S <= S_MAX.
+   logical,      intent(in)  :: is_characteristic              !< Characteristic (or conservative) variables.
+   logical,      intent(in)  :: with_mu                        !< Descaler wanted (false: `mu` = 1).
+   real(R8P),    intent(in)  :: qs(NV_K,1-S:S)                !< Stencil conservative variables.
+   real(R8P),    intent(in)  :: qas(NV_AUX_K,1-S:S)           !< Stencil auxiliary variables.
+   real(R8P),    intent(out) :: fsplit(2,1-S:S-1,NV_K)         !< Split fields in the WENO upwind layout.
+   real(R8P),    intent(out) :: er(NV_K,NV_K)                  !< Right eigenvectors (identity if conservative).
+   real(R8P),    intent(out) :: mu(NV_K)                       !< Magnitude of each field (WENO descaler).
+   !$acc routine seq
+   !$omp declare target
+
+   select case(d)
+   case(1)      ; call compute_face_split_fluxes_d(gamma=gamma, d=1_I4P, S=S, is_characteristic=is_characteristic, &
+                                                   with_mu=with_mu, qs=qs, qas=qas, fsplit=fsplit, er=er, mu=mu)
+   case(2)      ; call compute_face_split_fluxes_d(gamma=gamma, d=2_I4P, S=S, is_characteristic=is_characteristic, &
+                                                   with_mu=with_mu, qs=qs, qas=qas, fsplit=fsplit, er=er, mu=mu)
+   case default ; call compute_face_split_fluxes_d(gamma=gamma, d=3_I4P, S=S, is_characteristic=is_characteristic, &
+                                                   with_mu=with_mu, qs=qs, qas=qas, fsplit=fsplit, er=er, mu=mu)
+   endselect
+   endsubroutine compute_face_split_fluxes
+
+   pure subroutine compute_face_split_fluxes_d(gamma, d, S, is_characteristic, with_mu, qs, qas, fsplit, er, mu)
    !< Project and Lax-Friedrichs-split the stencil of face `i+1/2`, ready for the WENO upwind reconstruction: the Euler
    !< body's algorithm on the isothermal eigensystem (the inert field has speed 0, state 0 and flux 0: it splits to 0).
    !< With `with_mu` false the descaler is skipped and `mu` = 1: the kernels use it when `weno_sigma = 0`, where the
@@ -245,7 +272,7 @@
    else
       mu = 1._R8P
    endif
-   endsubroutine compute_face_split_fluxes
+   endsubroutine compute_face_split_fluxes_d
 
    pure subroutine compute_face_states(gamma, is_characteristic, er, vr, q0, q1, qL, qR)
    !< Return the conservative left and right states of face `i+1/2` from the WENO-interpolated fields. A state with a

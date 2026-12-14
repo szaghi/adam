@@ -91,6 +91,15 @@ on the MI300X). Two rules come from that port ([#157](https://github.com/szaghi/
   `!$omp declare target` and in the loop nests of kernel directives.
 - **No call to an internal procedure (a `contains` of a program or procedure) from a target region**: flang does not
   lower it (`'fir.call' op using value defined outside the region`). Device routines live in modules.
+- **Direction-indexed private arrays want a compile-time direction.** A face routine that reads `qa(IA_U+d-1)` or the
+  frame order `pv(:)` of the direction `d` indexes its private arrays with a run-time value, which keeps them in
+  scratch. Since [#175](https://github.com/szaghi/adam/issues/175) step 2.3 the flux-splitting routines of the FLUME
+  libraries (`compute_face_split_fluxes` and the MHD ones) are dispatchers: `select case(d)` on the launch-uniform
+  kernel argument, each case calling the `_d` body with a literal, so the inlined body sees a constant. Measured on the
+  MI355X with the inlined device link: the Euler WENO-5 flux-splitting kernel 2432 → 1152 B of stack and 263 → 212
+  VGPRs, the width-10 one off the 512-VGPR ceiling (340), face kernels 0.68, the step 0.75 to 0.82. The interpolation
+  routines of the `weno-riemann` path keep the run-time `d`: dispatched the same way, the HLLC kernel went to 350 VGPRs
+  (half the occupancy) and 1.16 of its time, since its Riemann solver still takes the run-time direction.
 
 ### Device heap temporaries of nvfortran
 
