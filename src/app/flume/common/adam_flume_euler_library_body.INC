@@ -40,7 +40,7 @@
    endif
    endsubroutine compute_face_flux_back_projection
 
-   pure subroutine compute_face_interpolation_fields(gamma, d, S, is_characteristic, qs, qas, fint, er, mu)
+   pure subroutine compute_face_interpolation_fields(gamma, d, S, is_characteristic, with_mu, qs, qas, fint, er, mu)
    !< Return the fields of the stencil of face `i+1/2` to be WENO-interpolated to the face (scheme `weno-riemann`).
    !<
    !< The stencil holds cells `m = 1-S ... S` relative to cell `i` (cell `i+1` is `m = 1`). Characteristic variant: the
@@ -52,10 +52,13 @@
    !< `compute_state_magnitudes`; `|w_k|` for the primitive fields), floored at `tiny`: the descaler of the
    !< scale-invariant WENO weights (issue #49). It scales exactly like the field and, unlike the field, does not vanish
    !< where the projection on the local state does.
+   !< With `with_mu` false the descaler is skipped and `mu` = 1: the kernels use it when `weno_sigma = 0`, where the
+   !< weights ratio is exactly 1 (szaghi/adam#175, 2.4).
    real(R8P),    intent(in)  :: gamma                              !< Specific heats ratio.
    integer(I4P), intent(in)  :: d                                  !< Direction, 1=x, 2=y, 3=z.
    integer(I4P), intent(in)  :: S                                  !< WENO stencil half-width, S <= S_MAX.
    logical,      intent(in)  :: is_characteristic                  !< Characteristic (or primitive) variables.
+   logical,      intent(in)  :: with_mu                            !< Descaler wanted (false: `mu` = 1).
    real(R8P),    intent(in)  :: qs(NV_K,1-S:S)                 !< Stencil conservative variables.
    real(R8P),    intent(in)  :: qas(NV_AUX_K,1-S:S)                  !< Stencil auxiliary variables.
    real(R8P),    intent(out) :: fint(2,1-S:S-1,NV_K)           !< Fields in the WENO upwind layout.
@@ -86,12 +89,12 @@
       m = ip + ih*(1 - 2*ip) ! cell ip, then its mirror image 1-ip
       mu_c = 0._R8P
       if (is_characteristic) then
-         call compute_state_magnitudes(q=qs(:,m), qa=qas(:,m), qm=qm)
+         if (with_mu) call compute_state_magnitudes(q=qs(:,m), qa=qas(:,m), qm=qm)
          do k=1, NV_K
             w(k) = 0._R8P
             do v=1, NV_K
                w(k) = w(k) + el(k,v) * qs(v,m)
-               mu_c(k) = mu_c(k) + abs(el(k,v)) * qm(v)
+               if (with_mu) mu_c(k) = mu_c(k) + abs(el(k,v)) * qm(v)
             enddo
          enddo
       else
@@ -107,7 +110,7 @@
       do k=1, NV_K
          if (m < S)     fint(2,m,k)   = w(k)
          if (m > 1 - S) fint(1,m-1,k) = w(k)
-         if (.not.is_characteristic) mu_c(k) = abs(w(k))
+         if (with_mu .and. .not.is_characteristic) mu_c(k) = abs(w(k))
       enddo
       if (ih == 0) then
          mu_p = mu_c
@@ -116,10 +119,14 @@
       endif
    enddo
    enddo
-   mu = max(mu / real(2*S, R8P), tiny(1._R8P))
+   if (with_mu) then
+      mu = max(mu / real(2*S, R8P), tiny(1._R8P))
+   else
+      mu = 1._R8P
+   endif
    endsubroutine compute_face_interpolation_fields
 
-   pure subroutine compute_face_split_fluxes(gamma, d, S, is_characteristic, qs, qas, fsplit, er, mu)
+   pure subroutine compute_face_split_fluxes(gamma, d, S, is_characteristic, with_mu, qs, qas, fsplit, er, mu)
    !< Project and Lax-Friedrichs-split the stencil of face `i+1/2`, ready for the WENO upwind reconstruction.
    !<
    !< The stencil holds cells `m = 1-S ... S` relative to cell `i` (cell `i+1` is `m = 1`). Characteristic variant:
@@ -132,10 +139,13 @@
    !< `compute_state_magnitudes`: an upper bound of `|f+-|` cell by cell, floored at `tiny`, the descaler of the
    !< scale-invariant WENO weights (issue #49). It is exact under power-of-two scaling and never zero on a physical state,
    !< even for a field that vanishes identically or travels at zero speed, so round-off is never weighted as data.
+   !< With `with_mu` false the descaler is skipped and `mu` = 1: the kernels use it when `weno_sigma = 0`, where the
+   !< weights ratio is exactly 1 (szaghi/adam#175, 2.4).
    real(R8P),    intent(in)  :: gamma                                !< Specific heats ratio.
    integer(I4P), intent(in)  :: d                                    !< Direction, 1=x, 2=y, 3=z.
    integer(I4P), intent(in)  :: S                                    !< WENO stencil half-width, S <= S_MAX.
    logical,      intent(in)  :: is_characteristic                    !< Characteristic (or conservative) variables.
+   logical,      intent(in)  :: with_mu                              !< Descaler wanted (false: `mu` = 1).
    real(R8P),    intent(in)  :: qs(NV_K,1-S:S)                 !< Stencil conservative variables.
    real(R8P),    intent(in)  :: qas(NV_AUX_K,1-S:S)                  !< Stencil auxiliary variables.
    real(R8P),    intent(out) :: fsplit(2,1-S:S-1,NV_K)           !< Split fields in the WENO upwind layout.
@@ -190,7 +200,7 @@
       m = ip + ih*(1 - 2*ip) ! cell ip, then its mirror image 1-ip
       mu_c = 0._R8P
       call compute_flux(d=d, q=qs(:,m), qa=qas(:,m), f=f)
-      call compute_state_magnitudes(q=qs(:,m), qa=qas(:,m), qm=qm)
+      if (with_mu) call compute_state_magnitudes(q=qs(:,m), qa=qas(:,m), qm=qm)
       do k=1, NV_K
          w = 0._R8P
          g = 0._R8P
@@ -198,7 +208,7 @@
          do v=1, NV_K
             w = w + el(k,v) * qs(v,m)
             g = g + el(k,v) * f(v)
-            a = a + abs(el(k,v)) * (abs(f(v)) + amax * qm(v))
+            if (with_mu) a = a + abs(el(k,v)) * (abs(f(v)) + amax * qm(v))
          enddo
          fp = 0.5_R8P * (g + alpha(k) * w)
          if (m < S)     fsplit(2,m,k)   = fp
@@ -212,7 +222,11 @@
       endif
    enddo
    enddo
-   mu = max(mu / real(2*S, R8P), tiny(1._R8P))
+   if (with_mu) then
+      mu = max(mu / real(2*S, R8P), tiny(1._R8P))
+   else
+      mu = 1._R8P
+   endif
    endsubroutine compute_face_split_fluxes
 
    pure subroutine compute_face_states(gamma, is_characteristic, er, vr, q0, q1, qL, qR)

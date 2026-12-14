@@ -25,6 +25,8 @@
    real(R8P)                   :: fint(2,1-S:S-1,NV_K)                    !< Private fields to interpolate.
    real(R8P)                   :: er(NV_K,NV_K)                           !< Private right eigenvectors.
    real(R8P)                   :: mu(NV_K)                                !< Private magnitude of each field.
+   logical                     :: with_mu                                 !< Descaler wanted (weno_sigma /= 0).
+   real(R8P)                   :: rmu                                     !< Private WENO weights ratio of one field.
    real(R8P)                   :: vp(1-S:S), vm(1-S:S)!< Private stencil of one field, left and right bias.
    real(R8P)                   :: wr(2)                                   !< Private WENO weights ratio of one field.
    real(R8P)                   :: vr(2,NV_K)                              !< Private interpolated fields.
@@ -42,14 +44,15 @@
    nd = di * ni + dj * nj + dk * nk
    n1 = merge(nj, ni, di == 1_I4P)
    n2 = merge(nj, nk, dk == 1_I4P)
+   with_mu = weno_sigma /= 0._R8P
    !$acc parallel loop independent gang vector collapse(3)                                                        &
    !$acc& DEVICEVAR(q_gpu,q_aux_gpu,gc_gpu)                                                                        &
-   !$acc& firstprivate(d,di,dj,dk,nd,n1,n2,blocks_number,gamma,ch,is_characteristic,weno_zeps,weno_sigma,cc,tau, &
-   !$acc& ir,gd) private(qs,qas,fint,er,mu,vp,vm,wr,vr,qL,qR,fr,fc,wmin,sensor,fm,fallback,fd,cd,i,j,k)
+   !$acc& firstprivate(d,di,dj,dk,nd,n1,n2,blocks_number,gamma,ch,is_characteristic,weno_zeps,weno_sigma,with_mu,cc,tau, &
+   !$acc& ir,gd) private(rmu,qs,qas,fint,er,mu,vp,vm,wr,vr,qL,qR,fr,fc,wmin,sensor,fm,fallback,fd,cd,i,j,k)
    !$omp OMPLOOP collapse(3) DEVICEPTR(q_gpu,q_aux_gpu,gc_gpu)                                  &
    !$omp& map(to:cc) &
-   !$omp& firstprivate(d,di,dj,dk,nd,n1,n2,blocks_number,gamma,ch,is_characteristic,weno_zeps,weno_sigma,tau,ir,gd) &
-   !$omp& private(qs,qas,fint,er,mu,vp,vm,wr,vr,qL,qR,fr,fc,wmin,sensor,fm,fallback,fd,cd,i,j,k)
+   !$omp& firstprivate(d,di,dj,dk,nd,n1,n2,blocks_number,gamma,ch,is_characteristic,weno_zeps,weno_sigma,with_mu,tau,ir,gd) &
+   !$omp& private(rmu,qs,qas,fint,er,mu,vp,vm,wr,vr,qL,qR,fr,fc,wmin,sensor,fm,fallback,fd,cd,i,j,k)
    do t2=1, n2
    do t1=1, n1
    do b=1, blocks_number
@@ -75,8 +78,8 @@
                qas(w,m) = q_aux_gpu(b,i+m*di,j+m*dj,k+m*dk,w)
             enddo
          enddo
-         call face_interpolation_fields(gamma=gamma, ch=ch, d=d, S=S, is_characteristic=is_characteristic, qs=qs(:,1-S:S), &
-                                        qas=qas(:,1-S:S), fint=fint, er=er, mu=mu)
+         call face_interpolation_fields(gamma=gamma, ch=ch, d=d, S=S, is_characteristic=is_characteristic, with_mu=with_mu, &
+                                        qs=qs(:,1-S:S), qas=qas(:,1-S:S), fint=fint, er=er, mu=mu)
          wmin = 1._R8P
          !$acc loop seq
          do f=1, NV_K
@@ -85,7 +88,9 @@
                vm(m+1) = fint(1,m,f)
                vp(m)   = fint(2,m,f)
             enddo
-         call weno_width(vp=vp, vm=vm, eps=weno_zeps, rmu=weno_sigma / mu(f) + (1._R8P - weno_sigma), &
+         rmu = 1._R8P
+         if (with_mu) rmu = weno_sigma / mu(f) + (1._R8P - weno_sigma)
+         call weno_width(vp=vp, vm=vm, eps=weno_zeps, rmu=rmu, &
                          rp=vr(2,f), rm=vr(1,f), wrp=wr(2), wrm=wr(1))
             wmin = min(wmin, wr(1), wr(2))
          enddo

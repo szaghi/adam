@@ -60,11 +60,11 @@ contains
       qse(IQ_RE,m) = qse(IQ_RE,m) + 0.5_R8P * prim(9,m)**2
       call mhd_eglm_conservative_to_auxiliary(gamma=GAMMA, R=R, q=qse(:,m), qa=qase(:,m))
    enddo
-   call mhd_face_split_fluxes(gamma=GAMMA, d=d, S=S, is_characteristic=.true., qs=qs8(:,1-S:S), qas=qas(:,1-S:S),    &
+   call mhd_face_split_fluxes(gamma=GAMMA, d=d, S=S, is_characteristic=.true., with_mu=.true., qs=qs8(:,1-S:S), qas=qas(:,1-S:S), &
                               fsplit=fs8, er=er8, mu=mu8)
-   call mhd_glm_face_split_fluxes(ch=ch, gamma=GAMMA, d=d, S=S, is_characteristic=.true., qs=qs9(:,1-S:S), &
+   call mhd_glm_face_split_fluxes(ch=ch, gamma=GAMMA, d=d, S=S, is_characteristic=.true., with_mu=.true., qs=qs9(:,1-S:S), &
                                   qas=qas(:,1-S:S), fsplit=fs9, er=er9, mu=mu9)
-   call mhd_eglm_face_split_fluxes(ch=ch, gamma=GAMMA, d=d, S=S, is_characteristic=.true., qs=qse(:,1-S:S), &
+   call mhd_eglm_face_split_fluxes(ch=ch, gamma=GAMMA, d=d, S=S, is_characteristic=.true., with_mu=.true., qs=qse(:,1-S:S), &
                                    qas=qase(:,1-S:S), fsplit=fse, er=ere, mu=mue)
    split = 0._R8P
    c = 0

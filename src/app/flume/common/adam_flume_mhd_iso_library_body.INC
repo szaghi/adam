@@ -106,13 +106,16 @@
    endif
    endsubroutine mhd_face_flux_back_projection
 
-   pure subroutine mhd_face_split_fluxes(gamma, d, S, is_characteristic, qs, qas, fsplit, er, mu)
+   pure subroutine mhd_face_split_fluxes(gamma, d, S, is_characteristic, with_mu, qs, qas, fsplit, er, mu)
    !< Project and Lax-Friedrichs-split the stencil of face `i+1/2` (no divergence control), as the adiabatic library:
    !< the eigenvectors of the arithmetic face average; the energy slot and the `B_n` row have speed 0 and zero flux.
+   !< With `with_mu` false the descaler is skipped and `mu` = 1: the kernels use it when `weno_sigma = 0`, where the
+   !< weights ratio is exactly 1 (szaghi/adam#175, 2.4).
    real(R8P),    intent(in)  :: gamma                            !< EOS parameter.
    integer(I4P), intent(in)  :: d                                !< Direction, 1=x, 2=y, 3=z.
    integer(I4P), intent(in)  :: S                                !< WENO stencil half-width, S <= S_MAX.
    logical,      intent(in)  :: is_characteristic                !< Characteristic (or conservative) variables.
+   logical,      intent(in)  :: with_mu                          !< Descaler wanted (false: `mu` = 1).
    real(R8P),    intent(in)  :: qs(NV_MHD,1-S:S)                 !< Stencil conservative variables.
    real(R8P),    intent(in)  :: qas(NV_AUX_MHD,1-S:S)            !< Stencil auxiliary variables.
    real(R8P),    intent(out) :: fsplit(2,1-S:S-1,NV_MHD)         !< Split fields in the WENO upwind layout.
@@ -160,10 +163,12 @@
       alpha = a1
       alpha(IQ_BX+d-1) = 0._R8P
    endif
-   amax = 0._R8P
-   do m=1-S, S
-      amax = max(amax, abs(qas(IA_U+d-1,m)) + mhd_fast_speed(d=d, qa=qas(:,m)))
-   enddo
+   if (with_mu) then ! the fast speed bound of the stencil is read by the descaler only
+      amax = 0._R8P
+      do m=1-S, S
+         amax = max(amax, abs(qas(IA_U+d-1,m)) + mhd_fast_speed(d=d, qa=qas(:,m)))
+      enddo
+   endif
    ! the descaler sums the stencil's cells in mirror pairs (ip, 1-ip), ip = 1 ... S, as SETH's descalers do: a face
    ! and its mirror image (cells m <-> 1-m) give the same mu bit for bit, so the scale-invariant weights keep the
    ! mirror symmetry of SETH's kernels (issue #138)
@@ -173,7 +178,7 @@
       m = ip + ih*(1 - 2*ip) ! cell ip, then its mirror image 1-ip
       mu_c = 0._R8P
       call mhd_flux(d=d, q=qs(:,m), qa=qas(:,m), f=f)
-      call mhd_state_magnitudes(q=qs(:,m), qa=qas(:,m), qm=qm)
+      if (with_mu) call mhd_state_magnitudes(q=qs(:,m), qa=qas(:,m), qm=qm)
       do k=1, NV_MHD
          w = 0._R8P
          g = 0._R8P
@@ -181,7 +186,7 @@
          do v=1, NV_MHD
             w = w + el(k,pv(v)) * qs(pv(v),m)
             g = g + el(k,pv(v)) * f(pv(v))
-            a = a + abs(el(k,pv(v))) * (abs(f(pv(v))) + amax * qm(pv(v)))
+            if (with_mu) a = a + abs(el(k,pv(v))) * (abs(f(pv(v))) + amax * qm(pv(v)))
          enddo
          fp = 0.5_R8P * (g + alpha(k) * w)
          if (m < S)     fsplit(2,m,k)   = fp
@@ -195,7 +200,11 @@
       endif
    enddo
    enddo
-   mu = max(mu / real(2*S, R8P), tiny(1._R8P))
+   if (with_mu) then
+      mu = max(mu / real(2*S, R8P), tiny(1._R8P))
+   else
+      mu = 1._R8P
+   endif
    endsubroutine mhd_face_split_fluxes
 
    pure subroutine mhd_glm_eigenvectors(ch, gamma, d, qa, el, er)
@@ -241,14 +250,17 @@
    endif
    endsubroutine mhd_glm_face_flux_back_projection
 
-   pure subroutine mhd_glm_face_split_fluxes(ch, gamma, d, S, is_characteristic, qs, qas, fsplit, er, mu)
+   pure subroutine mhd_glm_face_split_fluxes(ch, gamma, d, S, is_characteristic, with_mu, qs, qas, fsplit, er, mu)
    !< Project and Lax-Friedrichs-split the stencil of face `i+1/2` (GLM cleaning): as `mhd_face_split_fluxes`, with the
    !< `(B_n, psi)` pair at speeds `-+c_h` (conservative variant: one speed, `max(|u_n| + c_f, c_h)`).
+   !< With `with_mu` false the descaler is skipped and `mu` = 1: the kernels use it when `weno_sigma = 0`, where the
+   !< weights ratio is exactly 1 (szaghi/adam#175, 2.4).
    real(R8P),    intent(in)  :: ch                                   !< GLM cleaning speed.
    real(R8P),    intent(in)  :: gamma                                !< EOS parameter.
    integer(I4P), intent(in)  :: d                                    !< Direction, 1=x, 2=y, 3=z.
    integer(I4P), intent(in)  :: S                                    !< WENO stencil half-width, S <= S_MAX.
    logical,      intent(in)  :: is_characteristic                    !< Characteristic (or conservative) variables.
+   logical,      intent(in)  :: with_mu                              !< Descaler wanted (false: `mu` = 1).
    real(R8P),    intent(in)  :: qs(NV_MHD_GLM,1-S:S)             !< Stencil conservative variables.
    real(R8P),    intent(in)  :: qas(NV_AUX_MHD,1-S:S)            !< Stencil auxiliary variables.
    real(R8P),    intent(out) :: fsplit(2,1-S:S-1,NV_MHD_GLM)     !< Split fields in the WENO upwind layout.
@@ -296,10 +308,12 @@
       enddo
       alpha = a1
    endif
-   amax = 0._R8P
-   do m=1-S, S
-      amax = max(amax, abs(qas(IA_U+d-1,m)) + mhd_fast_speed(d=d, qa=qas(:,m)))
-   enddo
+   if (with_mu) then ! the fast speed bound of the stencil is read by the descaler only
+      amax = 0._R8P
+      do m=1-S, S
+         amax = max(amax, abs(qas(IA_U+d-1,m)) + mhd_fast_speed(d=d, qa=qas(:,m)))
+      enddo
+   endif
    ! the descaler sums the stencil's cells in mirror pairs (ip, 1-ip), ip = 1 ... S, as SETH's descalers do: a face
    ! and its mirror image (cells m <-> 1-m) give the same mu bit for bit, so the scale-invariant weights keep the
    ! mirror symmetry of SETH's kernels (issue #138)
@@ -309,8 +323,8 @@
       m = ip + ih*(1 - 2*ip) ! cell ip, then its mirror image 1-ip
       mu_c = 0._R8P
       call mhd_glm_flux(ch=ch, d=d, q=qs(:,m), qa=qas(:,m), f=f)
-      call mhd_state_magnitudes(q=qs(1:NV_MHD,m), qa=qas(:,m), qm=qm(1:NV_MHD))
-      qm(IQ_PSI) = abs(qs(IQ_PSI,m)) + ch * qm(IQ_BX)
+      if (with_mu) call mhd_state_magnitudes(q=qs(1:NV_MHD,m), qa=qas(:,m), qm=qm(1:NV_MHD))
+      if (with_mu) qm(IQ_PSI) = abs(qs(IQ_PSI,m)) + ch * qm(IQ_BX)
       do k=1, NV_MHD_GLM
          w = 0._R8P
          g = 0._R8P
@@ -318,7 +332,7 @@
          do v=1, NV_MHD_GLM
             w = w + el(k,pv(v)) * qs(pv(v),m)
             g = g + el(k,pv(v)) * f(pv(v))
-            a = a + abs(el(k,pv(v))) * (abs(f(pv(v))) + amax * qm(pv(v)))
+            if (with_mu) a = a + abs(el(k,pv(v))) * (abs(f(pv(v))) + amax * qm(pv(v)))
          enddo
          fp = 0.5_R8P * (g + alpha(k) * w)
          if (m < S)     fsplit(2,m,k)   = fp
@@ -332,7 +346,11 @@
       endif
    enddo
    enddo
-   mu = max(mu / real(2*S, R8P), tiny(1._R8P))
+   if (with_mu) then
+      mu = max(mu / real(2*S, R8P), tiny(1._R8P))
+   else
+      mu = 1._R8P
+   endif
    endsubroutine mhd_glm_face_split_fluxes
 
    pure subroutine mhd_primitive_to_conservative(gamma, r, u, v, w, p, bx, by, bz, q)
@@ -393,13 +411,16 @@
    call ruth_mhd_baro_backbone_flux(d=d, qL=qL, qR=qR, pL=pL, pR=pR, aL=aL, aR=aR, f=f)
    endsubroutine mhd_backbone_flux
 
-   pure subroutine mhd_face_interpolation_fields(gamma, d, S, is_characteristic, qs, qas, fint, er, mu)
+   pure subroutine mhd_face_interpolation_fields(gamma, d, S, is_characteristic, with_mu, qs, qas, fint, er, mu)
    !< Compute the fields of the stencil of face `i+1/2` to interpolate (no divergence control), in the WENO upwind
    !< layout: characteristic, or primitive `(rho, u, v, w, 0, B_x, B_y, B_z)` (the inert slot in place of `p`).
+   !< With `with_mu` false the descaler is skipped and `mu` = 1: the kernels use it when `weno_sigma = 0`, where the
+   !< weights ratio is exactly 1 (szaghi/adam#175, 2.4).
    real(R8P),    intent(in)  :: gamma                          !< EOS parameter.
    integer(I4P), intent(in)  :: d                              !< Direction, 1=x, 2=y, 3=z.
    integer(I4P), intent(in)  :: S                              !< WENO stencil half-width, S <= S_MAX.
    logical,      intent(in)  :: is_characteristic              !< Characteristic (or primitive) variables.
+   logical,      intent(in)  :: with_mu                        !< Descaler wanted (false: `mu` = 1).
    real(R8P),    intent(in)  :: qs(NV_MHD,1-S:S)                 !< Stencil conservative variables.
    real(R8P),    intent(in)  :: qas(NV_AUX_MHD,1-S:S)            !< Stencil auxiliary variables.
    real(R8P),    intent(out) :: fint(2,1-S:S-1,NV_MHD)         !< Fields in the WENO upwind layout.
@@ -432,12 +453,12 @@
       m = ip + ih*(1 - 2*ip) ! cell ip, then its mirror image 1-ip
       mu_c = 0._R8P
       if (is_characteristic) then
-         call mhd_state_magnitudes(q=qs(:,m), qa=qas(:,m), qm=qm)
+         if (with_mu) call mhd_state_magnitudes(q=qs(:,m), qa=qas(:,m), qm=qm)
          do k=1, NV_MHD
             w(k) = 0._R8P
             do v=1, NV_MHD
                w(k) = w(k) + el(k,pv(v)) * qs(pv(v),m)
-               mu_c(k) = mu_c(k) + abs(el(k,pv(v))) * qm(pv(v))
+               if (with_mu) mu_c(k) = mu_c(k) + abs(el(k,pv(v))) * qm(pv(v))
             enddo
          enddo
       else
@@ -453,7 +474,7 @@
       do k=1, NV_MHD
          if (m < S)     fint(2,m,k)   = w(k)
          if (m > 1 - S) fint(1,m-1,k) = w(k)
-         if (.not.is_characteristic) mu_c(k) = abs(w(k))
+         if (with_mu .and. .not.is_characteristic) mu_c(k) = abs(w(k))
       enddo
       if (ih == 0) then
          mu_p = mu_c
@@ -462,7 +483,11 @@
       endif
    enddo
    enddo
-   mu = max(mu / real(2*S, R8P), tiny(1._R8P))
+   if (with_mu) then
+      mu = max(mu / real(2*S, R8P), tiny(1._R8P))
+   else
+      mu = 1._R8P
+   endif
    endsubroutine mhd_face_interpolation_fields
 
    pure subroutine mhd_face_states(gamma, is_characteristic, er, vr, q0, q1, qL, qR)
@@ -505,14 +530,17 @@
    if (.not.is_admissible(q=qR)) qR = q1
    endsubroutine mhd_face_states
 
-   pure subroutine mhd_glm_face_interpolation_fields(ch, gamma, d, S, is_characteristic, qs, qas, fint, er, mu)
+   pure subroutine mhd_glm_face_interpolation_fields(ch, gamma, d, S, is_characteristic, with_mu, qs, qas, fint, er, mu)
    !< Compute the fields of the stencil of face `i+1/2` to interpolate (GLM): as `mhd_face_interpolation_fields`, `psi`
    !< the ninth field (primitive) or the GLM eigenvectors (characteristic).
+   !< With `with_mu` false the descaler is skipped and `mu` = 1: the kernels use it when `weno_sigma = 0`, where the
+   !< weights ratio is exactly 1 (szaghi/adam#175, 2.4).
    real(R8P),    intent(in)  :: ch                                 !< GLM cleaning speed.
    real(R8P),    intent(in)  :: gamma                              !< EOS parameter.
    integer(I4P), intent(in)  :: d                                  !< Direction, 1=x, 2=y, 3=z.
    integer(I4P), intent(in)  :: S                                  !< WENO stencil half-width, S <= S_MAX.
    logical,      intent(in)  :: is_characteristic                  !< Characteristic (or primitive) variables.
+   logical,      intent(in)  :: with_mu                            !< Descaler wanted (false: `mu` = 1).
    real(R8P),    intent(in)  :: qs(NV_MHD_GLM,1-S:S)             !< Stencil conservative variables.
    real(R8P),    intent(in)  :: qas(NV_AUX_MHD,1-S:S)            !< Stencil auxiliary variables.
    real(R8P),    intent(out) :: fint(2,1-S:S-1,NV_MHD_GLM)     !< Fields in the WENO upwind layout.
@@ -546,13 +574,13 @@
       m = ip + ih*(1 - 2*ip) ! cell ip, then its mirror image 1-ip
       mu_c = 0._R8P
       if (is_characteristic) then
-         call mhd_state_magnitudes(q=qs(1:NV_MHD,m), qa=qas(:,m), qm=qm(1:NV_MHD))
-         qm(IQ_PSI) = abs(qs(IQ_PSI,m)) + ch * qm(IQ_BX)
+         if (with_mu) call mhd_state_magnitudes(q=qs(1:NV_MHD,m), qa=qas(:,m), qm=qm(1:NV_MHD))
+         if (with_mu) qm(IQ_PSI) = abs(qs(IQ_PSI,m)) + ch * qm(IQ_BX)
          do k=1, NV_MHD_GLM
             w(k) = 0._R8P
             do v=1, NV_MHD_GLM
                w(k) = w(k) + el(k,pv(v)) * qs(pv(v),m)
-               mu_c(k) = mu_c(k) + abs(el(k,pv(v))) * qm(pv(v))
+               if (with_mu) mu_c(k) = mu_c(k) + abs(el(k,pv(v))) * qm(pv(v))
             enddo
          enddo
       else
@@ -569,7 +597,7 @@
       do k=1, NV_MHD_GLM
          if (m < S)     fint(2,m,k)   = w(k)
          if (m > 1 - S) fint(1,m-1,k) = w(k)
-         if (.not.is_characteristic) mu_c(k) = abs(w(k))
+         if (with_mu .and. .not.is_characteristic) mu_c(k) = abs(w(k))
       enddo
       if (ih == 0) then
          mu_p = mu_c
@@ -578,7 +606,11 @@
       endif
    enddo
    enddo
-   mu = max(mu / real(2*S, R8P), tiny(1._R8P))
+   if (with_mu) then
+      mu = max(mu / real(2*S, R8P), tiny(1._R8P))
+   else
+      mu = 1._R8P
+   endif
    endsubroutine mhd_glm_face_interpolation_fields
 
    pure subroutine mhd_glm_face_states(gamma, is_characteristic, er, vr, q0, q1, qL, qR)

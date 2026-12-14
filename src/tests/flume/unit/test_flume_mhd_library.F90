@@ -137,11 +137,11 @@ contains
       call mhd_glm_flux(ch=ch, d=d, q=q9, qa=qa, f=f9)
       do variant=1, 2
          do S=1, S_MAX
-            call mhd_face_split_fluxes(gamma=GAMMA, d=d, S=S, is_characteristic=(variant == 1), qs=qs8(:,1-S:S),            &
+            call mhd_face_split_fluxes(gamma=GAMMA, d=d, S=S, is_characteristic=(variant == 1), with_mu=.true., qs=qs8(:,1-S:S), &
                                        qas=qas(:,1-S:S), fsplit=fs8(:,1-S:S-1,:), er=er8, mu=mu8)
             call mhd_face_flux_back_projection(is_characteristic=(variant == 1), er=er8, vr=fs8(:,0,:), flux=fl8)
-            call mhd_glm_face_split_fluxes(ch=ch, gamma=GAMMA, d=d, S=S, is_characteristic=(variant == 1), qs=qs9(:,1-S:S), &
-                                           qas=qas(:,1-S:S), fsplit=fs9(:,1-S:S-1,:), er=er9, mu=mu9)
+            call mhd_glm_face_split_fluxes(ch=ch, gamma=GAMMA, d=d, S=S, is_characteristic=(variant == 1), with_mu=.true., &
+                                           qs=qs9(:,1-S:S), qas=qas(:,1-S:S), fsplit=fs9(:,1-S:S-1,:), er=er9, mu=mu9)
             call mhd_glm_face_flux_back_projection(is_characteristic=(variant == 1), er=er9, vr=fs9(:,0,:), flux=fl9)
             e = max(e, maxval(abs(fl8 - f8)) / maxval(abs(f8)), maxval(abs(fl9 - f9)) / maxval(abs(f9)))
          enddo
@@ -186,11 +186,11 @@ contains
       enddo
       do d=1, 3
          do variant=1, 2
-            call mhd_face_split_fluxes(gamma=GAMMA, d=d, S=3, is_characteristic=(variant == 1), qs=qs8(:,-2:3),             &
+            call mhd_face_split_fluxes(gamma=GAMMA, d=d, S=3, is_characteristic=(variant == 1), with_mu=.true., qs=qs8(:,-2:3), &
                                        qas=qas(:,-2:3), fsplit=fs8(:,-2:2,:), er=er8, mu=mu8)
-            call mhd_glm_face_split_fluxes(ch=2._R8P, gamma=GAMMA, d=d, S=3, is_characteristic=(variant == 1), qs=qs9(:,-2:3), &
-                                           qas=qas(:,-2:3), fsplit=fs9(:,-2:2,:), er=er9, mu=mu9)
-            call mhd_eglm_face_split_fluxes(ch=2._R8P, gamma=GAMMA, d=d, S=3, is_characteristic=(variant == 1), &
+            call mhd_glm_face_split_fluxes(ch=2._R8P, gamma=GAMMA, d=d, S=3, is_characteristic=(variant == 1), with_mu=.true., &
+                                           qs=qs9(:,-2:3), qas=qas(:,-2:3), fsplit=fs9(:,-2:2,:), er=er9, mu=mu9)
+            call mhd_eglm_face_split_fluxes(ch=2._R8P, gamma=GAMMA, d=d, S=3, is_characteristic=(variant == 1), with_mu=.true., &
                                             qs=qse(:,-2:3), qas=qas(:,-2:3), fsplit=fse(:,-2:2,:), er=ere, mu=mue)
             e = max(e, maxval(mu8) / minval(mu8), maxval(mu9) / minval(mu9), maxval(mue) / minval(mue))
          enddo
@@ -228,8 +228,8 @@ contains
       call mhd_eglm_flux(ch=ch, d=d, q=qe, qa=qae, f=fe)
       do variant=1, 2
          do S=1, S_MAX
-            call mhd_eglm_face_split_fluxes(ch=ch, gamma=GAMMA, d=d, S=S, is_characteristic=(variant == 1), qs=qs(:,1-S:S), &
-                                            qas=qas(:,1-S:S), fsplit=fs(:,1-S:S-1,:), er=ere, mu=mue)
+            call mhd_eglm_face_split_fluxes(ch=ch, gamma=GAMMA, d=d, S=S, is_characteristic=(variant == 1), with_mu=.true., &
+                                            qs=qs(:,1-S:S), qas=qas(:,1-S:S), fsplit=fs(:,1-S:S-1,:), er=ere, mu=mue)
             call mhd_glm_face_flux_back_projection(is_characteristic=(variant == 1), er=ere, vr=fs(:,0,:), flux=fl)
             e = max(e, maxval(abs(fl - fe)) / max(1._R8P, maxval(abs(fe))))
          enddo
