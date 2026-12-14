@@ -112,6 +112,17 @@
 #   sod-amr-troubled         sod-amr with reflux_policy = troubled: the seam WENO-5 sensor (#139)
 #   sod-hll                  sod-hllc with riemann_solver = hll: HLL, which no other case runs (#167, D3 B)
 #   sod-hllc-de-ps           sod-hllc with euler-de and passive_scalars = 2: HLLC at width 10 (#167, D3 B)
+#   iso-collide-hll, baro-collide-hll  iso/baro-collide-hllc with riemann_solver = hll: RUTH's barotropic HLL under the
+#                            isothermal and the tabulated gas (#176, 1.2)
+#   baro-collide-llf         baro-collide-hllc with riemann_solver = llf: the barotropic LLF with a table (#176, 1.2)
+#   rj2a-glm-hll, rj2a-eglm-llf  rj2a-hlld with GLM and HLL, with EGLM and LLF: RUTH's frame_hll, hll_select, frame_llf
+#                            and the GLM and EGLM wrappers of ruth_mhd_solvers (#176, 1.3)
+#   blast-limiter-none       blast-limiter without cleaning: the ideal-MHD positivity backbone ruth_mhd_backbone_flux
+#                            (#176, 1.3); per-backend goldens
+#   iso-mhd-tube2-llf, iso-mhd-tube2-glm-hll  iso-mhd-tube2 on weno-riemann, LLF without cleaning and HLL with GLM: the
+#                            private cores of ruth_mhd_baro (#176, 1.3)
+#   iso-mhd-tube2-limiter    iso-mhd-tube2 with positivity_limiter = cell: ruth_mhd_baro_backbone_flux (#176, 1.3);
+#                            per-backend goldens
 #
 # A private Python venv (exe/.regression-venv/, gitignored) is created on first run to provide h5py for digest.py.
 

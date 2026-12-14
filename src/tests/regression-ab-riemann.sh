@@ -12,9 +12,13 @@
 # --family baro: the barotropic and isothermal Euler solvers (iso-collide-hllc, baro-collide-hllc, each with llf, hll,
 #   hllc): 6 variants. --family mhd: ideal MHD on rj2a-hlld with divergence_control none, glm, eglm, each with llf,
 #   hll, hlld (9); isothermal MHD on iso-mhd-tube2 moved to weno-riemann, without and with GLM, each solver (6), and
-#   its positivity backbone (1); barotropic MHD on baro-mhd-glm-hlld, with GLM and without, each solver (6): 22. The
-#   case without GLM keeps the case's glm_* keys, so its runs read the unused-key check as a warning
-#   (ADAM_UNUSED_KEYS=warn, that variant only).
+#   its positivity backbone on iso-mhd-tube2-limiter (1); barotropic MHD on baro-mhd-glm-hlld, with GLM and without,
+#   each solver (6); the ideal MHD positivity backbone without cleaning, ruth_mhd_backbone_flux, on blast-limiter-none
+#   (1): 23. The case without GLM keeps the case's glm_* keys, so its runs read the unused-key check as a warning
+#   (ADAM_UNUSED_KEYS=warn, that variant only). A backbone variant covers its backbone only on the faces the limiter
+#   limits: its summary line reports their number over the run (`faces limited N`, from run A's log). The two backbone
+#   variants run the cases #176 (1.1, 1.3) made for that: iso-mhd-tube2 with the limiter, and blast-limiter without
+#   cleaning, limit no face.
 #   --family ideal (the default) is the matrix above; all runs every family.
 #
 # Usage (from the repository root):
@@ -82,7 +86,8 @@ variants() {
       for m in riemann riemann-glm; do
          for s in llf hll hlld; do echo "iso-mhd-tube2:$m:$s"; done
       done
-      echo "iso-mhd-tube2:limiter:backbone"
+      echo "iso-mhd-tube2-limiter:as-committed:backbone"
+      echo "blast-limiter-none:as-committed:backbone"
       for m in as-committed noglm; do
          for s in llf hll hlld; do echo "baro-mhd-glm-hlld:$m:$s"; done
       done
@@ -101,9 +106,12 @@ one() { # $1 = case:model:solver
    "$ROOT/src/tests/regression-ab.sh" --case "$REG/$case" --exe-a "$EA/adam_flume_${BK}$sfx" \
       --exe-b "$EB/adam_flume_${BK}$sfx" --np 2 --work "$w" "${args[@]}" > "$w.log" 2>&1
    rc=$?
-   # the variant's own record: the model and solver the runs reported
+   # the variant's own record: the model and solver the runs reported (and, for a backbone, the faces it limited)
+   local lim=""
+   [[ "$s" == backbone ]] && lim="; faces limited $(grep -ho '[0-9]* faces limited' "$w/a/run.log" 2>/dev/null | \
+awk '{n+=$1} END {print n+0}')"
    echo "RIEMANN-AB $case-$m-$s rc $rc ($(grep -m1 -E 'nv, nv_aux:' "$w/a/run.log" 2>/dev/null | tr -s ' ' | sed 's/^ *//'); \
-$(grep -m1 -E 'riemann_solver:' "$w/a/run.log" 2>/dev/null | tr -s ' ' | sed 's/^ *//'))"
+$(grep -m1 -E 'riemann_solver:' "$w/a/run.log" 2>/dev/null | tr -s ' ' | sed 's/^ *//')$lim)"
    rm -rf "$w"
 }
 export -f one

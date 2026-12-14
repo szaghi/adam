@@ -7,7 +7,7 @@ conservation property) and run for the part a change touches. This page is the r
 
 | Suite | Directory | Cases | Backends | Built modes |
 |---|---|---|---|---|
-| FLUME | `src/tests/flume/regression/` | 69 | CPU (CI), FNL (workstation) | `flume-cpu-gnu` + `flume-cpu-gnu-fft`, `flume-fnl-nvf` + `flume-fnl-nvf-fft` |
+| FLUME | `src/tests/flume/regression/` | 81 | CPU (CI), FNL (workstation) | `flume-cpu-gnu` + `flume-cpu-gnu-fft`, `flume-fnl-nvf` + `flume-fnl-nvf-fft` |
 | PRISM | `src/tests/prism/regression/` | 24 | CPU (CI), FNL (workstation) | `prism-cpu-gnu`, `prism-fnl-nvf` |
 
 ## The harness
@@ -132,9 +132,13 @@ src/tests/regression-ab-riemann.sh --backend cpu --exe-a exe-develop --exe-b exe
 `iso-collide-hllc`, `baro-collide-hllc`, each with `llf`, `hll`, `hllc`: 6 variants), `mhd` (ideal MHD on `rj2a-hlld` without
 divergence control, with GLM and with EGLM, each with `llf`, `hll`, `hlld`; isothermal MHD on `iso-mhd-tube2` moved to
 `weno-riemann`, without and with GLM, and its positivity backbone; barotropic MHD on `baro-mhd-glm-hlld` with and without
-GLM: 22 variants) and `all` (44). A model may carry an environment token, `env:NAME=VALUE`: the barotropic MHD case
-without GLM keeps its `glm_*` keys, so its runs read them as unused-key warnings (`ADAM_UNUSED_KEYS=warn`, that variant
-only).
+GLM; the ideal-MHD positivity backbone without cleaning, `ruth_mhd_backbone_flux`, on `blast-limiter-none`
+([#176](https://github.com/szaghi/adam/issues/176) 1.1): 23 variants) and `all` (45). A model may carry an environment
+token, `env:NAME=VALUE`: the barotropic MHD case without GLM keeps its `glm_*` keys, so its runs read them as unused-key
+warnings (`ADAM_UNUSED_KEYS=warn`, that variant only). A backbone enters the results only on the faces the limiter
+limits, so a backbone variant's line also reports `faces limited N`, summed over the steps of run A: N = 0 means the
+variant does not cover its backbone. The two MHD backbone variants run `iso-mhd-tube2-limiter` and `blast-limiter-none`
+(#176 1.3): `iso-mhd-tube2` with the limiter, the former variant, and `blast-limiter` without cleaning limit no face.
 
 `exe-develop` and `exe` hold `adam_flume_<backend>` and `adam_flume_<backend>_fft`. Each variant prints
 `RIEMANN-AB <case>-<model>-<solver> rc <rc>` with the width and the solver its run reported; the exit status is 0 when
@@ -226,6 +230,38 @@ cuFFT on FNL), since every self-gravity solve needs an FFT; the CI job installs 
 | `sod-amr-troubled` | `sod-amr` with `[numerics] reflux_policy = troubled`: the seam WENO-5 sensor that selects the corrected faces; per-backend goldens | [#139](https://github.com/szaghi/adam/issues/139) S0 |
 | `sod-hll` | `sod-hllc` with `riemann_solver = hll`: the HLL flux, which no other case runs | [#167](https://github.com/szaghi/adam/issues/167) D3 |
 | `sod-hllc-de-ps` | `sod-hllc` with `physical_model = euler-de` and `passive_scalars = 2` (`s1 = s2 = 1` left of the diaphragm): HLLC at width 10, the largest ideal-gas width. With `sod-hll` it keeps RUTH's solvers under the regression although RUTH is fetched from its `main` | [#167](https://github.com/szaghi/adam/issues/167) D3 |
+| `iso-collide-hll` | `iso-collide-hllc` with `riemann_solver = hll`: RUTH's isothermal HLL, `ruth_euler_iso_hll` (`ruth_euler_baro_hll` through the EOS hooks before #176 3.3) | [#176](https://github.com/szaghi/adam/issues/176) 1.2 |
+| `baro-collide-hll` | `baro-collide-hllc` with `riemann_solver = hll`: `ruth_euler_baro_hll` with the table `POLY` | [#176](https://github.com/szaghi/adam/issues/176) 1.2 |
+| `baro-collide-llf` | `baro-collide-hllc` with `riemann_solver = llf`: `ruth_euler_baro_llf` with a table (`iso-sinks-shu` runs it under the isothermal gas only) | [#176](https://github.com/szaghi/adam/issues/176) 1.2 |
+| `rj2a-glm-hll` | `rj2a-hlld` with `divergence_control = glm` and `riemann_solver = hll`: `ruth_mhd_glm_hll`, the ideal `frame_hll` and `hll_select` | [#176](https://github.com/szaghi/adam/issues/176) 1.3 |
+| `rj2a-eglm-llf` | `rj2a-hlld` with `divergence_control = eglm` and `riemann_solver = llf`: `ruth_mhd_eglm_llf`, the ideal `frame_llf` | [#176](https://github.com/szaghi/adam/issues/176) 1.3 |
+| `blast-limiter-none` | `blast-limiter` without cleaning (its GLM keys dropped) and with Wu & Shu's stronger blast ($p = 10^4$ in the disk, $\lvert B\rvert = 1000/\sqrt{4\pi}$, $\beta = 2.5\cdot10^{-6}$): the ideal positivity backbone `ruth_mhd_backbone_flux` on 41392 limited faces over its 100 steps (with `blast-limiter`'s own field the limiter limits none); per-backend goldens | [#176](https://github.com/szaghi/adam/issues/176) 1.3 |
+| `iso-mhd-tube2-llf` | `iso-mhd-tube2` on `weno-riemann` (characteristic, 6th-order correction, WENO sensor) with `llf`, no cleaning: `ruth_mhd_baro_llf`, the private `frame_llf` of `ruth_mhd_baro` | [#176](https://github.com/szaghi/adam/issues/176) 1.3 |
+| `iso-mhd-tube2-glm-hll` | the same with `divergence_control = glm` and `hll`: `ruth_mhd_baro_glm_hll`, the private `frame_hll` and `hll_select` of `ruth_mhd_baro` | [#176](https://github.com/szaghi/adam/issues/176) 1.3 |
+| `iso-mhd-tube2-limiter` | `iso-mhd-tube2` with `positivity_limiter = cell` and the right density $10^{-6}$ (an expansion into near vacuum), 100 steps: `ruth_mhd_baro_backbone_flux` on 6640 limited faces (with the tube's own states the limiter limits none); per-backend goldens | [#176](https://github.com/szaghi/adam/issues/176) 1.3 |
+
+**RUTH's Riemann cores under a golden** ([#176](https://github.com/szaghi/adam/issues/176), phase 1). RUTH is fetched from its `main` with no pin, so only a golden
+sees a change of its results between two fetches. Each RUTH Riemann core FLUME calls (frame solver, wrapper, positivity
+backbone, Euler entry point) runs in at least one golden of its own module:
+
+| RUTH core | Module | Golden |
+|---|---|---|
+| `frame_hlld`, no-cleaning HLLD wrapper | `ruth_mhd_solvers` | `rj2a-hlld` |
+| `frame_hll`, `hll_select`, GLM wrapper | `ruth_mhd_solvers` | `rj2a-glm-hll` |
+| `frame_llf`, EGLM wrapper | `ruth_mhd_solvers` | `rj2a-eglm-llf` |
+| EGLM positivity backbone | `ruth_mhd_solvers` | `blast-limiter`, `blast-amr-limiter`, `blast3d-limiter` |
+| no-cleaning positivity backbone `ruth_mhd_backbone_flux` | `ruth_mhd_solvers` | `blast-limiter-none` |
+| `frame_hlld`, GLM HLLD wrapper | `ruth_mhd_baro` | `baro-mhd-glm-hlld` |
+| `frame_llf`, no-cleaning LLF wrapper | `ruth_mhd_baro` | `iso-mhd-tube2-llf` |
+| `frame_hll`, `hll_select`, GLM HLL wrapper | `ruth_mhd_baro` | `iso-mhd-tube2-glm-hll` |
+| `ruth_mhd_baro_backbone_flux` | `ruth_mhd_baro` | `iso-mhd-tube2-limiter` |
+| `ruth_euler_baro_hllc`, `ruth_euler_iso_hllc` | `ruth_euler_baro` | `baro-collide-hllc`, `iso-collide-hllc` |
+| `ruth_euler_baro_hll`, `ruth_euler_iso_hll` | `ruth_euler_baro` | `baro-collide-hll`, `iso-collide-hll` |
+| `ruth_euler_baro_llf`, `ruth_euler_iso_llf` | `ruth_euler_baro` | `baro-collide-llf`, `iso-sinks-shu` |
+
+Wrapper combinations that run in the [Riemann matrix](#a-b-two-executables-bit-for-bit) only, their cores being under a golden
+above: the ideal LLF and HLL without cleaning, the GLM HLLD, the EGLM HLL and HLLD, the barotropic HLLD without cleaning
+and the barotropic GLM LLF.
 
 The self-gravity goldens agree across the backends to $9\cdot10^{-14}$ relative in the volume integrals and $E + W$,
 and to $1.8\cdot10^{-18}$ absolute in the momentum, which is round-off.
