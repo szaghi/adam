@@ -2559,14 +2559,21 @@ contains
    endassociate
    endsubroutine seam_sync_blend_dev
 
-   subroutine save_residuals(self)
-   !< Save residuals history (L2 norm of dq on the device, MPI-reduced, rank 0 writes).
-   class(flume_fnl_object), intent(inout) :: self !< The equation.
-   integer(I4P)                           :: v    !< Counter.
+   subroutine save_residuals(self, dq)
+   !< Save residuals history (L2 norm of dq on the device, MPI-reduced, rank 0 writes): of `dq` when given (the stepper's
+   !< residual register inside a stage, #175 3.1), else of `dq_gpu` (the step residual).
+   class(flume_fnl_object), intent(inout)        :: self                                             !< The equation.
+   real(R8P),               intent(in), optional :: dq(1:,1-self%ngc:,1-self%ngc:,1-self%ngc:,1:) !< Residual to log.
+   integer(I4P)                                  :: v                                                !< Counter.
 
    if (.not.self%time%is_to_save(cadence=self%io%residuals_save)) return
-   call compute_normL2_residuals_dev(ni=self%ni, nj=self%nj, nk=self%nk, ngc=self%ngc, nv=self%nv, &
-                                     blocks_number=self%blocks_number, dq_gpu=self%dq_gpu, norm=self%adam%field%residuals)
+   if (present(dq)) then
+      call compute_normL2_residuals_dev(ni=self%ni, nj=self%nj, nk=self%nk, ngc=self%ngc, nv=self%nv, &
+                                        blocks_number=self%blocks_number, dq_gpu=dq, norm=self%adam%field%residuals)
+   else
+      call compute_normL2_residuals_dev(ni=self%ni, nj=self%nj, nk=self%nk, ngc=self%ngc, nv=self%nv, &
+                                        blocks_number=self%blocks_number, dq_gpu=self%dq_gpu, norm=self%adam%field%residuals)
+   endif
    do v=1, self%nv
       call MPI_ALLREDUCE(MPI_IN_PLACE, self%adam%field%residuals(v), 1, MPI_REAL8, MPI_SUM, MPI_COMM_WORLD, mpih%error)
       self%adam%field%residuals(v) = sqrt(self%adam%field%residuals(v)) / sqrt(real(self%ni*self%nj*self%nk, R8P))
@@ -3173,8 +3180,8 @@ contains
    endsubroutine compute_local_dt_forest
 
    subroutine end_stage_forest(self, k, K_total, dt, realm, flux_register)
-   !< End integrator stage `k` (staged path): the residual of the stage state into `dq_gpu` (the per-stage reflux
-   !< corrects it there), copied into the stepper's residual register, then the stepper closes the stage.
+   !< End integrator stage `k` (staged path): the residual of the stage state straight into the stepper's residual
+   !< register (the per-stage reflux corrects it there; no copy, #175 3.1), then the stepper closes the stage.
    class(flume_fnl_object),     intent(inout)                   :: self          !< The equation.
    integer(I4P),                intent(in)                      :: k             !< Stage index (1..K_total).
    integer(I4P),                intent(in)                      :: K_total       !< Forest-wide stage count.
@@ -3182,20 +3189,21 @@ contains
    type(realm_pointer),         intent(inout), optional, target :: realm(:)      !< Sibling realms (parity only).
    class(flux_register_object), intent(inout), optional         :: flux_register !< Forest's flux register.
    real(R8P), pointer                                           :: u(:,:,:,:,:)  !< State of the stage.
+   real(R8P), pointer                                           :: r(:,:,:,:,:)  !< Residual register of the stage.
 
    if (self%ts%state_is_q(k)) then
       u => self%q_gpu
    else
       u => self%ts%stage_state()
    endif
+   r => self%ts%rhs_register()
    if (present(flux_register)) then
-      call self%compute_residuals_dev(q_gpu=u, dq_gpu=self%dq_gpu, s=k, flux_register=flux_register)
+      call self%compute_residuals_dev(q_gpu=u, dq_gpu=r, s=k, flux_register=flux_register)
    else
-      call self%compute_residuals_dev(q_gpu=u, dq_gpu=self%dq_gpu, s=k)
+      call self%compute_residuals_dev(q_gpu=u, dq_gpu=r, s=k)
    endif
    if (present(flux_register) .and. self%numerics%reflux .and. self%numerics%reflux_cadence == REFLUX_CADENCE_STAGE) &
       call self%reflux_stage(s=k)
-   call self%ts%set_rhs(field=self%adam%field, dq=self%dq_gpu)
    call ts_end_stage(self, s=k)
    endsubroutine end_stage_forest
 
@@ -3244,7 +3252,7 @@ contains
                                  ngc=self%ngc, nv=self%nv, nface_cells=face%nface_cells,                      &
                                  scale=real(sgn, R8P) / self%adam%field%dxyz(axis,face%coarse_block),         &
                                  limit=.false., mag_w=0._R8P, psi_w=0._R8P, cs2_inert=0._R8P,                    &
-                                 delta_gpu=delta_gpu, q_gpu=self%dq_gpu, nclip=nclip_stage)
+                                 delta_gpu=delta_gpu, q_gpu=self%ts%rhs_register(), nclip=nclip_stage)
       call dev_free(delta_gpu, mydev)
       deallocate(delta)
       endassociate
@@ -4574,17 +4582,18 @@ contains
 
    subroutine integrate_rk_ls_dev(self)
    !< Integrate one time step with a low-storage Runge-Kutta scheme on the device: SELAH's two-register form, every stage
-   !< on `q_gpu`; the residual of each stage into `dq_gpu` (the residual log is stage 1's), copied into the stepper's
-   !< residual register.
-   class(flume_fnl_object), intent(inout) :: self !< The equation.
-   integer(I4P)                           :: s    !< Counter.
+   !< on `q_gpu`; the residual of each stage straight into the stepper's residual register (no copy, #175 3.1), the
+   !< residual log stage 1's.
+   class(flume_fnl_object), intent(inout) :: self         !< The equation.
+   real(R8P), pointer                     :: r(:,:,:,:,:) !< Residual register of the stage.
+   integer(I4P)                           :: s            !< Counter.
 
    call ts_begin_step(self)
    do s=1, self%ts%stages()
       call ts_begin_stage(self, s=s)
-      call self%compute_residuals_dev(q_gpu=self%q_gpu, dq_gpu=self%dq_gpu, s=s)
-      if (s == 1) call self%save_residuals
-      call self%ts%set_rhs(field=self%adam%field, dq=self%dq_gpu)
+      r => self%ts%rhs_register()
+      call self%compute_residuals_dev(q_gpu=self%q_gpu, dq_gpu=r, s=s)
+      if (s == 1) call self%save_residuals(dq=r)
       call ts_end_stage(self, s=s)
    enddo
    call ts_finish_step(self)
@@ -4592,18 +4601,19 @@ contains
 
    subroutine integrate_rk_ssp_dev(self)
    !< Integrate one time step with a strong stability preserving Runge-Kutta scheme on the device: SELAH's Butcher form,
-   !< each stage state on the stepper's register; the residual into `dq_gpu`, copied into the residual register; the
-   !< step closes with the step residual `dq = sum_s b_s R_s` (0 in the solid cells, #128 D4).
+   !< each stage state on the stepper's register; the residual straight into the residual register (no copy, #175 3.1);
+   !< the step closes with the step residual `dq = sum_s b_s R_s` in `dq_gpu` (0 in the solid cells, #128 D4).
    class(flume_fnl_object), intent(inout) :: self         !< The equation.
    real(R8P), pointer                     :: u(:,:,:,:,:) !< State of the stage.
+   real(R8P), pointer                     :: r(:,:,:,:,:) !< Residual register of the stage.
    integer(I4P)                           :: s            !< Counter.
 
    call ts_begin_step(self)
    do s=1, self%ts%stages()
       call ts_begin_stage(self, s=s)
       u => self%ts%stage_state()
-      call self%compute_residuals_dev(q_gpu=u, dq_gpu=self%dq_gpu, s=s)
-      call self%ts%set_rhs(field=self%adam%field, dq=self%dq_gpu)
+      r => self%ts%rhs_register()
+      call self%compute_residuals_dev(q_gpu=u, dq_gpu=r, s=s)
       call ts_end_stage(self, s=s)
    enddo
    call ts_finish_step(self)
