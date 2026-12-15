@@ -396,6 +396,24 @@ the ideal HLLD's 3.4 % (1.0347 in the first measure, 1.0336 here) is the schedul
 It is **accepted** (#176 D2 A, 2026-12-14: its rule, all four other kernels within 1.03, taken in the night on the
 owner's behalf): about 1.4 % of the ideal-MHD forest loop of this case, for one source of the solver (#167 D1).
 
+**The barotropic libraries on RUTH's pieces, on the CPU** ([#176](https://github.com/szaghi/adam/issues/176) 3.1-3.3:
+`mhd_frame_indexes` and `mhd_sum3` now RUTH's, in another module, which gfortran without link-time optimisation does
+not inline; one CPU node of medooza, `iac_gnu`, `-O2`, the job holding the node's 64 cores, 16 ranks bound to cores,
+the forest loop of the regression input made 3-D, 512 blocks of $8^3$; jobs 1373663, 1373669, 2026-12-14):
+
+| Case | head / develop 9cd7d262 | head / head without 3.1 |
+|---|---|---|
+| `iso-mhd-tube2` (isothermal MHD split), 3 rounds | 1.026 | |
+| the same, 5 rounds | 1.016 (fastest runs 1.018) | **1.004** (fastest runs 1.009) |
+| `baro-collide-hllc` (barotropic HLLC), 3 rounds | 0.996 | |
+| `iso-collide-hllc` (isothermal HLLC), 3 rounds | 0.979 | |
+
+3.1's own cost, the head against the head with the three barotropic MHD library files of 9cd7d262, is 0.4 % of the
+loop (0.9 % on the fastest runs), within its 1 % gate; the rest of the difference to 9cd7d262 is already there without
+3.1 (1.012), from the other commits since or the code layout of another build, not resolved further. Spreads over the
+rounds 0.7 to 1.4 % (3 rounds) and 1.1 to 2.3 % (5 rounds). On the A30 (device link-time optimisation inlines across
+modules) the same kernels are within 0.1 % (job 1373561).
+
 **RUTH's run-time dispatcher** (`ruth_euler_riemann(id, nv, ...)`, RUTH's D4) in the fused HLLC kernel instead of the
 named instance, the id a run-time value: 0.980 of the named instance at width 5 and 0.989 at width 10 (4 rounds,
 spreads ≤ 0.4 %, results bitwise; job 1371576). FLUME keeps the named instances (D2 R); the dispatcher costs nothing
