@@ -171,7 +171,9 @@ positive ρ and p.
 `adam_flume_mhd_riemann_library`: LLF, HLL and HLLD (Miyoshi & Kusano 2005) without divergence control and with GLM
 (the `(B_n, psi)` subsystem solved exactly at the face), working in the frame of the direction so that rotated problems
 run the same arithmetic; face states from primitive or characteristic fields (the MHD default since M3-P3c). Unit tests
-`src/tests/flume/unit/test_flume_mhd_riemann{,_fnl}.F90` (RV-0, 5000 random states × 3 directions, γ = 5/3):
+RV-0 (5000 random states × 3 directions, γ = 5/3; the measure of 2026-09-30, by ADAM's unit test of the time: the
+solvers are RUTH's since #167, and RV-0 is RUTH's `ruth_test_mhd_solver_properties` since #176 4.2, which deleted the
+ADAM test):
 
 | Check | Result |
 |---|---|

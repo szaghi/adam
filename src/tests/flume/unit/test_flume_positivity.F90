@@ -483,7 +483,8 @@ contains
    endsubroutine backbone
 
    pure function wu(d, qaL, qaR) result(sigma)
-   !< Return the Wu (2018) speed of two MHD states (as `adam_flume_mhd_riemann_library`, which keeps it private).
+   !< Return the Wu (2018) speed of two MHD states, written here from the paper as an independent oracle of the
+   !< backbone's speed (RUTH exports its own, `ruth_mhd_speed_wu`, which the backbone uses; issue #176 4.2).
    integer(I4P), intent(in) :: d               !< Direction.
    real(R8P),    intent(in) :: qaL(:), qaR(:)  !< Auxiliary variables.
    real(R8P)                :: sigma           !< Speed.

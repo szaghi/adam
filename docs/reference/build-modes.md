@@ -110,10 +110,6 @@ Status: does not build (superseded by FLUME).
 | `test-flume-mhd-library-gnu` | CPU (gfortran) | — | default |
 | `test-flume-mhd-library-fnl-nvf` | FNL, OpenACC (nvfortran) | — | NVF |
 | `test-flume-mhd-library-fnl-omp-amd` | FNL, OpenMP offload (amdflang) | — | AMD |
-| `test-flume-mhd-riemann-gnu` | CPU (gfortran) | — | default |
-| `test-flume-mhd-riemann-fnl-nvf` | FNL, OpenACC (nvfortran) | — | NVF |
-| `test-flume-mhd-riemann-fnl-omp-amd` | FNL, OpenMP offload (amdflang) | — | AMD |
-| `test-flume-mirror-riemann-gnu` | CPU (gfortran) | — | default |
 | `test-flume-mirror-projection-gnu` | CPU (gfortran) | — | default |
 | `test-flume-positivity-gnu` | CPU (gfortran) | — | default |
 | `test-flume-sensor-gnu` | CPU (gfortran) | — | default |

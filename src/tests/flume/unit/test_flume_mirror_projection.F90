@@ -9,7 +9,7 @@ program test_flume_mirror_projection
 !< characteristic run, 0 with primitive variables).
 !<
 !< **What it pins**, on N random stencils of half-width 3 per model (Euler, isothermal Euler, MHD, GLM, EGLM, isothermal
-!< MHD and GLM), under the mirrors of `test_flume_mirror_riemann` (the inversion and the reflection of the face normal,
+!< MHD and GLM), under the mirrors of RUTH's `ruth_test_mhd_mirror` (the inversion and the reflection of the face normal,
 !< for MHD also with `B -> -B`): with the waves of the image in the mirrored order and each eigenvector's sign as found,
 !<   1. `R`: the right eigenvectors are the mirrored ones (count per wave);
 !<   2. `w`: the projected fields of every cell are the mirrored ones (count per wave), so the left eigenvectors and the

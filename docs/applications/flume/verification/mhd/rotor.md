@@ -152,7 +152,8 @@ explains the two-point symmetry check; [multi-realm runs](../euler/multi-realm) 
   and at both CFLs (job 1371272), as the CPU does. Every bound of these five specs is the rule's floor, $10^{-8}$ (10
   times the larger defect, 0); a spec never measured keeps $10^{-4}$.
 - **The characteristic reconstruction is mirror-exact since #166.** Two drivers over random states,
-  `test_flume_mirror_projection` and `test_flume_mirror_riemann`, compare a face with its mirror image bit for bit. The
+  `test_flume_mirror_projection` and `test_flume_mirror_riemann` (the latter RUTH's `ruth_test_mhd_mirror` since
+  [#176](https://github.com/szaghi/adam/issues/176) 4.2, the solvers being RUTH's), compare a face with its mirror image bit for bit. The
   eigenvectors, the projected fields and the descaler were already exact; the back-projection summed the waves left to
   right, and the image, whose waves of each pair are swapped, rounded differently. Summed in mirror pairs, the CPU run is
   $0$ with HLLD and HLL characteristic at both CFLs. On the A30 the `nofma` build was still off ($3\cdot10^{-10}$): the same
