@@ -484,6 +484,12 @@ and its field pass are gone (the Couette profile: the SELAH copy launches 18 →
 2.48 → 1.53 ms per step; `wg-b54` 0.1962 → 0.1891 s, `wg-b24` 0.0524 → 0.0510 s); 72 of 72 regression cases bitwise on
 the no-FMA suite, restarts identical. PRISM FNL keeps `set_rhs` until its own pass.
 
+**Step 3.2, the hybrid sensor with one component** (`perf(flume): one-component hybrid sensor and its ghost
+exchange`): `psi_gpu` holds one component instead of `nv`; the local ghost fill sizes itself on the array and the MPI
+fill skips the rows of the other variables (`v_count = 1`), so the sensor's device traffic is 1/nv of the state's (the
+messages keep the state's layout until the comm maps are built per field). tgv-hybrid bitwise against the base on the
+no-FMA suite (72 of 72); the non-hybrid profiles unchanged.
+
 **Why the stack of the kernel is not the whole story on AMD.** The base image keeps `compute_face_split_fluxes`,
 `compute_face_interpolation_fields`, RUTH's solvers and SETH's WENO kernels as separate device functions: the Euler
 WENO-5 face kernel is 936 instructions with one call, and the split routine alone holds 198 scratch instructions, HLLC

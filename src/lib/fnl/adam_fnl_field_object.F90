@@ -353,7 +353,7 @@ contains
    endassociate
    endsubroutine reduce_ghost_mpi_gpu
 
-   subroutine update_ghost_mpi_gpu(self, comm_map_send_ptr_ghost, comm_map_recv_ptr_ghost, q_gpu, step, seam_guard)
+   subroutine update_ghost_mpi_gpu(self, comm_map_send_ptr_ghost, comm_map_recv_ptr_ghost, q_gpu, step, seam_guard, v_count)
    !< Update ghost cells within other processes.
    !<
    !< GPU-direct path: the device-resident send/recv buffers are handed straight to `MPI_Isend`/`MPI_Irecv`. On a
@@ -373,7 +373,11 @@ contains
    integer(I4P),            intent(in), optional :: step               !< Step to be perfordmed in asyncronous comp.
    logical,                 intent(in), optional :: seam_guard         !< Apply the seam fill guard (default):
                                                                        !< .false. for a field that is not the state.
+   integer(I4P),            intent(in), optional :: v_count            !< Variables exchanged (default all): a field of
+                                                                       !< fewer components than the state's maps reads
+                                                                       !< and writes its own only (#175 3.2).
    integer(I4P)                                  :: density_var        !< The guard's density index (0: off).
+   integer(I4P)                                  :: vc                 !< Variables exchanged, the kernels' count.
    logical                                       :: do_step(3)         !< Steps performed in async comp.
    integer(I4P)                                  :: p                  !< Counter.
    integer(I4P)                                  :: ptr_start, ptr_end !< Counter.
@@ -383,6 +387,8 @@ contains
    if (present(seam_guard)) then
       if (.not.seam_guard) density_var = 0_I4P
    endif
+   vc = huge(1_I4P)
+   if (present(v_count)) vc = v_count
    associate(procs_number=>mpih%procs_number,                                 &
              error=>mpih%error,                                               &
              req_send_recv=>mpih%req_send_recv,                               &
@@ -409,7 +415,7 @@ contains
                                               send_buffer_ghost_gpu=self%maps%send_buffer_ghost_gpu,               &
                                               q_gpu=q_gpu, seam_density_var=density_var,                           &
                                               density_rows_gpu=self%maps%comm_map_send_density_rows_gpu,           &
-                                              seam_rho_gpu=self%maps%seam_rho_send_gpu)
+                                              seam_rho_gpu=self%maps%seam_rho_send_gpu, v_count=vc)
    endif
 
    if (do_step(2)) then
@@ -442,7 +448,7 @@ contains
       call receive_recv_buffer_ghost_gpu_dev(ngc=ngc,                                                             &
                                              comm_map_recv_ghost_cell_gpu=self%maps%comm_map_recv_ghost_cell_gpu, &
                                              recv_buffer_ghost_gpu=self%maps%recv_buffer_ghost_gpu,               &
-                                             q_gpu=q_gpu)
+                                             q_gpu=q_gpu, v_count=vc)
    endif
    endassociate
    endsubroutine update_ghost_mpi_gpu
@@ -502,7 +508,7 @@ contains
                                               send_buffer_ghost_gpu=maps%send_buffer_ghost_gpu,             &
                                               q_gpu=q_gpu, seam_density_var=maps%seam_density_var,          &
                                               density_rows_gpu=maps%comm_map_send_density_rows_gpu,         &
-                                              seam_rho_gpu=maps%seam_rho_send_gpu)
+                                              seam_rho_gpu=maps%seam_rho_send_gpu, v_count=huge(1_I4P))
    do p=0, procs_number - 1_I4P
       ptr_start = comm_map_recv_ptr_ghost(p) + 1
       ptr_end   = comm_map_recv_ptr_ghost(p+1)
@@ -519,7 +525,8 @@ contains
    enddo
    call MPI_WAITALL(procs_number * 2, req_send_recv, MPI_STATUSES_IGNORE, error)
    call receive_recv_buffer_ghost_gpu_dev(ngc=self%ngc, comm_map_recv_ghost_cell_gpu=maps%comm_map_recv_ghost_cell_gpu, &
-                                          recv_buffer_ghost_gpu=maps%recv_buffer_ghost_gpu, q_gpu=q_gpu)
+                                          recv_buffer_ghost_gpu=maps%recv_buffer_ghost_gpu, q_gpu=q_gpu,         &
+                                          v_count=huge(1_I4P))
    endassociate
    endsubroutine update_ghost_mpi_gpu_maps
 
