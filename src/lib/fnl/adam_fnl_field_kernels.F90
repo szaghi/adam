@@ -335,7 +335,7 @@ contains
 
    subroutine populate_send_buffer_ghost_gpu_dev(ngc, seam_ghost_fill, seam_restriction, ri, rj, rk,              &
                                                  comm_map_send_ghost_cell_gpu, send_buffer_ghost_gpu, q_gpu,     &
-                                                 seam_density_var, density_rows_gpu, seam_rho_gpu)
+                                                 seam_density_var, density_rows_gpu, seam_rho_gpu, v_count)
    !< Polulate send buffer ghost GPU.
    !<
    !< A fine->coarse row averages the `ri*rj*rk` fine cells of its coarse ghost: 2 per refined axis, 1 on an axis the
@@ -354,6 +354,7 @@ contains
    integer(I8P), pointer, intent(in)    :: comm_map_send_ghost_cell_gpu(:,:)      !< Comm map, cell information.
    real(R8P),    pointer, intent(inout) :: send_buffer_ghost_gpu(:)               !< Send buffer of ghost cells.
    integer(I4P),          intent(in)    :: seam_density_var                       !< Seam fill density guard (#101).
+   integer(I4P),          intent(in)    :: v_count                                !< Variables exchanged (rows v > v_count skipped).
    integer(I4P), pointer, intent(in)    :: density_rows_gpu(:)                    !< The density rows of the flag-4 cells
                                                                                   !< (none: unassociated).
    real(R8P),    pointer, intent(in)    :: seam_rho_gpu(:)                        !< Clamped density per row (scratch,
@@ -403,6 +404,7 @@ contains
          j_send       = comm_map_send_ghost_cell_gpu(sf,3)
          k_send       = comm_map_send_ghost_cell_gpu(sf,4)
          v_send       = comm_map_send_ghost_cell_gpu(sf,5)
+         if (v_send > v_count) cycle
          c_recv       = comm_map_send_ghost_cell_gpu(sf,6)
          one_or_eight = comm_map_send_ghost_cell_gpu(sf,7)
          if (one_or_eight==1) then
@@ -445,6 +447,7 @@ contains
          j_send       = comm_map_send_ghost_cell_gpu(sf,3)
          k_send       = comm_map_send_ghost_cell_gpu(sf,4)
          v_send       = comm_map_send_ghost_cell_gpu(sf,5)
+         if (v_send > v_count) cycle
          c_recv       = comm_map_send_ghost_cell_gpu(sf,6)
          one_or_eight = comm_map_send_ghost_cell_gpu(sf,7)
          if (one_or_eight==1) then
@@ -473,7 +476,7 @@ contains
    endif
    endsubroutine populate_send_buffer_ghost_gpu_dev
 
-   subroutine receive_recv_buffer_ghost_gpu_dev(ngc, comm_map_recv_ghost_cell_gpu, recv_buffer_ghost_gpu, q_gpu)
+   subroutine receive_recv_buffer_ghost_gpu_dev(ngc, comm_map_recv_ghost_cell_gpu, recv_buffer_ghost_gpu, q_gpu, v_count)
    !< Receive recv buffer ghost GPU.
    integer(I4P),          intent(in)    :: ngc                                    !< Ghost cells number.
    integer(I8P), pointer, intent(in)    :: comm_map_recv_ghost_cell_gpu(:,:)      !< Comm map, cell information.
@@ -483,6 +486,7 @@ contains
                                                  1-ngc:,&
                                                  1-ngc:,&
                                                  1:)                              !< Field component to be updated.
+   integer(I4P),          intent(in)    :: v_count                                !< Variables exchanged (rows v > v_count skipped).
    integer(I4P)                         :: rf                                     !< Counter.
    integer(I4P)                         :: b_recv, i_recv, j_recv, k_recv, v_recv !< Receive indexes.
    integer(I4P)                         :: c_send                                 !< Counter.
@@ -497,6 +501,7 @@ contains
          j_recv = comm_map_recv_ghost_cell_gpu(rf,4)
          k_recv = comm_map_recv_ghost_cell_gpu(rf,5)
          v_recv = comm_map_recv_ghost_cell_gpu(rf,6)
+         if (v_recv > v_count) cycle
          q_gpu(b_recv,i_recv,j_recv,k_recv,v_recv) = recv_buffer_ghost_gpu(c_send)
       enddo
    endif

@@ -81,6 +81,16 @@ each launch visits the rows of its own pass only: the rows of every crown are gr
 device map is copied (`build_bc_pass_rows`), and an empty pass is not launched
 ([#90](https://github.com/szaghi/adam/issues/90)).
 
+## Fields of fewer components than the state
+
+The ghost-fill kernels serve any device field shaped like the state (`q_gpu(nb, i, j, k, nv)`). The local fills size
+their variable loop on the array itself (`size(q_gpu, dim=5)`), so a field of one component costs one. The MPI fill
+reads the state's comm maps, one row per cell and variable: `update_ghost_mpi_gpu(..., v_count)` makes its pack and
+unpack kernels skip the rows of the variables beyond `v_count`, so such a field reads and writes its own component
+only; the buffers and the messages keep the state's layout until the maps are built per field. Since
+[#175](https://github.com/szaghi/adam/issues/175) 3.2 the hybrid sensor `psi_gpu` is such a field: one component,
+exchanged with `v_count = 1` where the realm has flagged faces (`update_hybrid_sensor`).
+
 ## Inter-realm seam
 
 `set_boundary_conditions` leaves seam face rows untouched. The forest fills them through `fill_seam_from_peer_forest`,

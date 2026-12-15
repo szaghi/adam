@@ -401,7 +401,7 @@ type, extends(flume_common_object) :: flume_fnl_object
    real(R8P), pointer     :: wm_avg_x_gpu(:,:,:,:,:)=>null() !< Wall model input filter, x faces [nb, 2, nj, nk, 6] (one element without a filter).
    real(R8P), pointer     :: wm_avg_y_gpu(:,:,:,:,:)=>null() !< The same, y faces [nb, ni, 2, nk, 6].
    real(R8P), pointer     :: wm_avg_z_gpu(:,:,:,:,:)=>null() !< The same, z faces [nb, ni, nj, 2, 6].
-   real(R8P), pointer     :: psi_gpu(:,:,:,:,:)=>null()   !< Hybrid sensor [nb, i, j, k, nv], component 1, q-shaped.
+   real(R8P), pointer     :: psi_gpu(:,:,:,:,:)=>null()   !< Hybrid sensor [nb, i, j, k, 1] (one component, #175 3.2).
    real(R8P), pointer     :: mu_t_gpu(:,:,:,:,:)=>null()  !< Eddy viscosity [nb, i, j, k, 1], with a subgrid-scale model.
    real(R8P), pointer     :: flx_f_gpu(:,:,:,:,:)=>null() !< X-face fluxes [nb, 0:ni, 1:nj, 1:nk, nv].
    real(R8P), pointer     :: fly_f_gpu(:,:,:,:,:)=>null() !< Y-face fluxes [nb, 1:ni, 0:nj, 1:nk, nv].
@@ -898,7 +898,8 @@ contains
                   init_value=0._R8P, ierr=ierr)
    if (ierr /= 0_I4P) call mpih%error_stop(msg=': failed to allocate q_aux_gpu in flume_fnl_object%allocate_gpu')
    if (self%numerics%is_hybrid) then
-      call dev_alloc(fptr_dev=self%psi_gpu, ubounds=[nb,ni+ngc,nj+ngc,nk+ngc,nv], lbounds=[1,1-ngc,1-ngc,1-ngc,1], &
+      ! one component (#175 3.2): the local ghost fill sizes itself on the array, the MPI fill takes v_count = 1
+      call dev_alloc(fptr_dev=self%psi_gpu, ubounds=[nb,ni+ngc,nj+ngc,nk+ngc,1], lbounds=[1,1-ngc,1-ngc,1-ngc,1], &
                      init_value=0._R8P, ierr=ierr)
       if (ierr /= 0_I4P) call mpih%error_stop(msg=': failed to allocate psi_gpu in flume_fnl_object%allocate_gpu')
    endif
@@ -1147,7 +1148,9 @@ contains
    endsubroutine apply_forcing
 
    subroutine update_hybrid_sensor(self)
-   !< Compute the sensor; exchanged where the realm has flagged faces, its ghost cells then exact copies.
+   !< Compute the sensor; exchanged where the realm has flagged faces, its ghost cells then exact copies. The sensor has
+   !< one component (#175 3.2): the local fill sizes itself on the array, the MPI fill on the state's maps skips the
+   !< rows of the other variables (`v_count = 1`; the buffers keep the state's layout until the maps are built per field).
    class(flume_fnl_object), intent(inout) :: self !< The equation.
 
    call compute_hybrid_sensor_dev(ni=self%ni, nj=self%nj, nk=self%nk, ngc=self%ngc, blocks_number=self%blocks_number, floor=self%numerics%hybrid_floor, &
@@ -1157,7 +1160,7 @@ contains
       call self%field_fnl%update_ghost_local_gpu(q_gpu=self%psi_gpu, seam_guard=.false.)
       call self%field_fnl%update_ghost_mpi_gpu(comm_map_send_ptr_ghost=self%adam%maps%comm_map_send_ptr_ghost, &
                                                comm_map_recv_ptr_ghost=self%adam%maps%comm_map_recv_ptr_ghost, &
-                                               q_gpu=self%psi_gpu, seam_guard=.false.)
+                                               q_gpu=self%psi_gpu, seam_guard=.false., v_count=1_I4P)
    endif
    endsubroutine update_hybrid_sensor
 
