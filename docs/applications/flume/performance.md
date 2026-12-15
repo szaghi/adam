@@ -636,6 +636,12 @@ flux-splitting kernel's HBM write stream, 61 times its payload in the roofline o
 arrays; with the arrays in registers the kernel runs at about a third of the FP64 roof. Against develop's default link
 the `wg-b54` step is 0.869 → 0.196 s, 4.4 times faster, and the one-GPU grind cost 10.3 → 2.4 ns per cell-step.
 
+**Step 3.1, the residual written into SELAH's register** (`perf(adam): residuals written into SELAH's register, no
+per-stage copy`, FLUME FNL): the stage residual goes straight into `rhs_register()`; the per-stage `selah_copy` launch
+and its field pass are gone (the Couette profile: the SELAH copy launches 18 → 3 per 3-step run, the copy and ghost-fill group 11 → 6 launches and
+2.48 → 1.53 ms per step; `wg-b54` 0.1962 → 0.1891 s, `wg-b24` 0.0524 → 0.0510 s); 72 of 72 regression cases bitwise on
+the no-FMA suite, restarts identical. PRISM FNL keeps `set_rhs` until its own pass.
+
 **Why the stack of the kernel is not the whole story on AMD.** The base image keeps `compute_face_split_fluxes`,
 `compute_face_interpolation_fields`, RUTH's solvers and SETH's WENO kernels as separate device functions: the Euler
 WENO-5 face kernel is 936 instructions with one call, and the split routine alone holds 198 scratch instructions, HLLC

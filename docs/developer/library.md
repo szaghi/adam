@@ -311,7 +311,13 @@ registers, the stage kernels, the splittings and the companions (particles, PML 
 
 The same adapter serves the device fields of the FNL backends: `layout=LAYOUT_V_LAST` (`realm_object%selah_layout`), the
 registers in device memory (zeroed at allocation), its own masked-cell copy a FUNDAL kernel, and `set_rhs` (a residual
-computed into the application's own array copied into the residual register with SELAH's copy kernel). Tests:
+computed into the application's own array copied into the residual register with SELAH's copy kernel). Who writes the
+register: since [#175](https://github.com/szaghi/adam/issues/175) 3.1 the FLUME FNL backend computes each stage's
+residual straight into `rhs_register()` (the three integrators and the forest stage; the per-stage reflux corrects the
+register; the low-storage log reads it through `save_residuals(dq=)`), one field pass and one `selah_copy` launch
+fewer per stage; its first residual kernel (`compute_flux_difference_dev`, or the immersed-boundary one) assigns every
+interior cell and every variable before the others accumulate, so no stale register value survives. `set_rhs` stays for
+the CPU backends and for PRISM FNL. Tests:
 `test-stepper-object-gnu` (the mapping, the stored fields, one step per scheme, masked and unmasked, the scratch
 registers) and `test-stepper-object-xfail-gnu` (an unknown scheme stops the run).
 
