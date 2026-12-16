@@ -91,6 +91,11 @@ type :: ib_object
    type(fossil_solid_object),         allocatable :: fossil(:)       !< FOSSIL solid (STL or curve, issue #170).
    integer(I4P)                                   :: n_eikonal=2     !< Number of eikonal integration steps: default
                                                                      !< ngc + 1, at least ngc (issue #178 0.2).
+   character(6)                                   :: closure='legacy' !< Wall closure: `legacy` (the extension sweeps and the
+                                                                      !< inversion) or `silw` (the sharp closure, #178 3.1).
+   real(R8P)                                      :: silw_alpha=1.25_R8P !< Auxiliary point parameter of the sharp closure.
+   character(7)                                   :: silw_extrapolation='linear' !< Extrapolation weights of the sharp
+                                                                      !< closure: `linear` or `mr-weno` (Lu et al. 2021).
    logical                                        :: fossil_device=.false. !< FOSSIL's distance queries on the device
                                                                            !< (`[solids] fossil_device`, issue #170 3.2).
    ! (field is accessed via the adam_field_global module-level singleton)
@@ -290,12 +295,38 @@ contains
    integer(I4P)                           :: c               !< Character counter.
    integer(I4P)                           :: err             !< Error status.
    character(99)                          :: inside          !< `[solid_N] inside`: solid or fluid.
+   character(99)                          :: buffer          !< A text option.
 
    call ini_get(file_parameters, INI_SECTION_NAME//'s', 'number', self%solids_number, &
                default=ini_count_sections(file_parameters, INI_SECTION_NAME//'_'))
    ! the eikonal sweeps act only on solids (issue #80: read on demand)
    if (self%solids_number >= 1_I4P) then
       call ini_get(file_parameters, INI_SECTION_NAME//'s', 'fossil_device', self%fossil_device, default=.false.)
+      ! issue #178 3.1: the wall closure; the sharp one reads its auxiliary point parameter
+      call ini_get(file_parameters, INI_SECTION_NAME//'s', 'closure', buffer, default='legacy')
+      select case(trim(adjustl(buffer)))
+      case('legacy', 'silw')
+         self%closure = trim(adjustl(buffer))
+      case default
+         call mpih%error_stop(msg=': unknown [solids].(closure) "'//trim(adjustl(buffer))//'"; accepted: legacy, silw')
+      endselect
+      if (self%closure == 'silw') then
+         call ini_get(file_parameters, INI_SECTION_NAME//'s', 'silw_alpha', self%silw_alpha, default=1.25_R8P)
+         ! the window where the closure is stable with WENO-5 for every cut fraction: SSP-33 at its CFL limit 1.435
+         ! ([0.928, 5.070]) within SSP-54's at CFL 0.8 ([0.508, 10]) (src/tests/flume/unit/silw, issue #178 2.2)
+         if (self%silw_alpha < 0.93_R8P .or. self%silw_alpha > 5.07_R8P) &
+            call mpih%error_stop(msg=': [solids].(silw_alpha) = '//trim(str(self%silw_alpha))// &
+                                     ' is outside the stable window [0.93, 5.07] of the sharp closure (#178 2.2)')
+         ! the published MR-WENO weights pick the degree-0 member on smooth walls with strong gradients (#178 3.1)
+         call ini_get(file_parameters, INI_SECTION_NAME//'s', 'silw_extrapolation', buffer, default='linear')
+         select case(trim(adjustl(buffer)))
+         case('linear', 'mr-weno')
+            self%silw_extrapolation = trim(adjustl(buffer))
+         case default
+            call mpih%error_stop(msg=': unknown [solids].(silw_extrapolation) "'//trim(adjustl(buffer))// &
+                                     '"; accepted: linear, mr-weno')
+         endselect
+      endif
    endif
 
    call ini_check()

@@ -1,0 +1,50 @@
+# silw_scan.py  sizes N=(60, 90) recheck N=(240, 360)  fixed-eigenvalue tol=1e-07  stability tol=1e-10
+SSP(5,4) from /home/stefano/fortran/adam/src/third_party/SELAH/src/lib/selah_schemes.F90 (case(SCHEME_SSP_54), Shu-Osher form):
+  Y2: a21=1.000000000000000, b21=0.391752226571890
+  Y3: a31=0.444370493651235, a32=0.555629506348765, b32=0.368410593050371
+  Y4: a41=0.620101851488403, a43=0.379898148511597, b43=0.251891774271694
+  Y5: a51=0.178079954393132, a54=0.821920045606868, b54=0.544974750228521
+  Y6: a63=0.517231671970585, a64=0.096059710526147, a65=0.386708617503268, b64=0.063692468666290, b65=0.226007483236906
+Butcher tableau derived from it (A, b, c = A 1):
+   0.000000000000000  0.000000000000000  0.000000000000000  0.000000000000000  0.000000000000000 | c = 0.000000000000000
+   0.391752226571890  0.000000000000000  0.000000000000000  0.000000000000000  0.000000000000000 | c = 0.391752226571890
+   0.217669096261169  0.368410593050371  0.000000000000000  0.000000000000000  0.000000000000000 | c = 0.586079689311540
+   0.082692086657811  0.139958502191895  0.251891774271694  0.000000000000000  0.000000000000000 | c = 0.474542363121400
+   0.067966283637115  0.115034698504632  0.207034898597386  0.544974750228521  0.000000000000000 | c = 0.935010630967653
+   0.146811876084786  0.248482909444976  0.104258830331981  0.274438900901350  0.226007483236906 | b
+R(z) coefficients: 1.000000000000000e+00, 9.999999999999994e-01, 4.999999999999997e-01, 1.666666666666665e-01, 4.166666666666664e-02, 4.477718303076006e-03
+1/k! for reference : 1.000000000000000e+00, 1.000000000000000e+00, 5.000000000000000e-01, 1.666666666666667e-01, 4.166666666666666e-02, 8.333333333333333e-03
+max |coef_k - 1/k!| for k <= 4: 5.55e-16
+== periodic max CFL of the d=5 interior per integrator (|R| <= 1 + 1e-10) ==
+  Euler: 0.0000
+  SSP22: 0.0996
+  SSP33: 1.4350
+  SSP54: 1.9896
+== d=5 kd=2 new SILW, right=zero ==
+  Euler paper RK3 CFL    CFL=1.4300: INTERIOR-UNSTABLE (max|R|-1=1.34e+00); boundary window [1.377, 1.891]  [93 s]
+  Euler FLUME CFL        CFL=0.8000: INTERIOR-UNSTABLE (max|R|-1=4.91e-01); boundary window [1.377, 1.891]  [91 s]
+  Euler own periodic max CFL=0.0000: interior-limited: no positive CFL is stable for the periodic problem
+  SSP22 paper RK3 CFL    CFL=1.4300: INTERIOR-UNSTABLE (max|R|-1=1.32e+00); boundary window [1.377, 1.891]  [90 s]
+  SSP22 FLUME CFL        CFL=0.8000: INTERIOR-UNSTABLE (max|R|-1=7.57e-02); boundary window [0.672, 7.093]  [108 s]
+  SSP22 own periodic max CFL=0.0996: interior stable; boundary window [0.363, 10.000]  [78 s]
+  SSP33 paper RK3 CFL    CFL=1.4300: interior stable; boundary window [0.919, 5.115]  [117 s]
+  SSP33 FLUME CFL        CFL=0.8000: interior stable; boundary window [0.634, 10.000]  [77 s]
+  SSP33 own periodic max CFL=1.4350: interior stable; boundary window [0.928, 5.070]  [104 s]
+  SSP54 paper RK3 CFL    CFL=1.4300: interior stable; boundary window [0.604, 10.000]  [77 s]
+  SSP54 FLUME CFL        CFL=0.8000: interior stable; boundary window [0.508, 10.000]  [78 s]
+  SSP54 own periodic max CFL=1.9896: interior stable; boundary window [1.028, 10.000]  [75 s]
+# elapsed 988 s
+== d=5 kd=3 new SILW, right=zero ==
+  Euler paper RK3 CFL    CFL=1.4300: INTERIOR-UNSTABLE (max|R|-1=1.34e+00); boundary window [0.907, 10.000]  [77 s]
+  Euler FLUME CFL        CFL=0.8000: INTERIOR-UNSTABLE (max|R|-1=4.91e-01); boundary window [0.893, 10.000]  [76 s]
+  Euler own periodic max CFL=0.0000: interior-limited: no positive CFL is stable for the periodic problem
+  SSP22 paper RK3 CFL    CFL=1.4300: INTERIOR-UNSTABLE (max|R|-1=1.32e+00); boundary window [0.907, 10.000]  [75 s]
+  SSP22 FLUME CFL        CFL=0.8000: INTERIOR-UNSTABLE (max|R|-1=7.57e-02); boundary window [0.893, 10.000]  [69 s]
+  SSP22 own periodic max CFL=0.0996: interior stable; boundary window [0.893, 10.000]  [68 s]
+  SSP33 paper RK3 CFL    CFL=1.4300: interior stable; boundary window [0.893, 10.000]  [68 s]
+  SSP33 FLUME CFL        CFL=0.8000: interior stable; boundary window [0.893, 10.000]  [76 s]
+  SSP33 own periodic max CFL=1.4350: interior stable; boundary window [0.893, 10.000]  [74 s]
+  SSP54 paper RK3 CFL    CFL=1.4300: interior stable; boundary window [0.893, 10.000]  [68 s]
+  SSP54 FLUME CFL        CFL=0.8000: interior stable; boundary window [0.893, 10.000]  [68 s]
+  SSP54 own periodic max CFL=1.9896: interior stable; boundary window [0.893, 10.000]  [69 s]
+# elapsed 789 s

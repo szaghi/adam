@@ -18,9 +18,10 @@
 #   r1      the input contract of the walls (#178 0.2, 0.3), on the coarsest level: an unknown `bc_type` (3), an unknown
 #           `inside`, and `n_eikonal` below `ngc` must each stop the run with its message
 #
-# Usage: ./check.sh [--np N] [--levels "064 128 ..."] [--order-min P] [--n-eikonal N] [--legs LIST]
+# Usage: ./check.sh [--np N] [--levels "064 128 ..."] [--order-min P] [--n-eikonal N] [--closure C] [--legs LIST]
 #        LIST: a1 defect r1, or all (default a1 defect r1). --n-eikonal sets [solids] n_eikonal (default: the code's,
-#        ngc + 1) in the a1 and defect inputs, and tags their work directories with it.
+#        ngc + 1) in the a1 and defect inputs, and tags their work directories with it. --closure legacy|silw sets
+#        [solids] closure (default: the code's) in the a1 inputs and tags their work directories (#178 3.1).
 #
 # FLUME_EXE overrides the executable under test (default exe/adam_flume_cpu); the caller owns the matching environment.
 set -euo pipefail
@@ -33,6 +34,7 @@ NP=4
 LEVELS="064 128 256 512"
 ORDER_MIN=""
 NEIK=""
+CLOSURE=""
 RATIO_MIN="10"
 source "$VERIF_DIR/legs.sh"
 legs_declare "a1 defect r1"
@@ -43,8 +45,9 @@ while [[ $# -gt 0 ]]; do
       --levels)      LEVELS="$2" ; shift 2 ;;
       --order-min)   ORDER_MIN="$2" ; shift 2 ;;
       --n-eikonal)   NEIK="$2" ; shift 2 ;;
+      --closure)     CLOSURE="$2" ; shift 2 ;;
       --legs)        legs_select "$2" ; shift 2 ;;
-      *)             echo "check.sh: unknown argument '$1' (accepted: --np N, --levels LIST, --order-min P, --n-eikonal N, --legs LIST)" >&2
+      *)             echo "check.sh: unknown argument '$1' (accepted: --np N, --levels LIST, --order-min P, --n-eikonal N, --closure C, --legs LIST)" >&2
                      exit 2 ;;
    esac
 done
@@ -63,7 +66,7 @@ if ! "$VENV_PY" -c 'import h5py, numpy' 2>/dev/null; then
    "$VENV_PY" -m pip install --quiet h5py numpy
 fi
 
-TAG="$(basename "$EXE")-np$NP${NEIK:+-ne$NEIK}"
+TAG="$(basename "$EXE")-np$NP${NEIK:+-ne$NEIK}${CLOSURE:+-$CLOSURE}"
 
 run_level() { # run_level <N> <outer bc_type> <work dir>: write the input from the template and run it
    local n=$1 outer_bc=$2 work=$3 ni
@@ -72,6 +75,7 @@ run_level() { # run_level <N> <outer bc_type> <work dir>: write the input from t
    mkdir -p "$work"
    sed -e "s/@NI@/$ni/g" -e "s/@N@/$n/g" -e "s/@OUTER_BC@/$outer_bc/g" "$CASE_DIR/annulus.ini.in" > "$work/annulus-n$n.ini"
    if [[ -n $NEIK ]]; then sed -i "/^number = 2/a n_eikonal = $NEIK" "$work/annulus-n$n.ini"; fi
+   if [[ -n $CLOSURE ]]; then sed -i "/^number = 2/a closure = $CLOSURE" "$work/annulus-n$n.ini"; fi
    echo ">> annulus-n$n (outer bc_type $outer_bc): mpirun -np $NP $(basename "$EXE")"
    local start
    start=$(date +%s)

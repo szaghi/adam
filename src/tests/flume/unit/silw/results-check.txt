@@ -1,0 +1,18 @@
+# silw_scan.py  sizes N=(60, 90) recheck N=(240, 360)  fixed-eigenvalue tol=1e-07  stability tol=1e-10
+d=5 kd=2 RK3 CFL=1.43 right=zero: [0.919, 5.115]
+  lo edge: alpha=0.9192 fails at Ca=0.422 |R|=1.000178
+  hi edge: alpha=5.1154 fails at Ca=0.704 |R|=1.000011
+CHECK vs [0.92, 5.11] +-0.02: PASS
+# elapsed 112 s
+# silw_scan.py  sizes N=(60, 90) recheck N=(240, 360)  fixed-eigenvalue tol=1e-07  stability tol=1e-10
+d=5 kd=2 RK3 CFL=1.43 right=extrap: [0.919, 5.115]
+  lo edge: alpha=0.9192 fails at Ca=0.422 |R|=1.000178
+  hi edge: alpha=5.1154 fails at Ca=0.704 |R|=1.000011
+CHECK vs [0.92, 5.11] +-0.02: PASS
+# elapsed 114 s
+# silw_scan.py  sizes N=(120, 180) recheck N=(400, 600)  fixed-eigenvalue tol=1e-07  stability tol=1e-10
+d=5 kd=2 RK3 CFL=1.43 right=zero: [0.919, 5.115]
+  lo edge: alpha=0.9192 fails at Ca=0.422 |R|=1.000178
+  hi edge: alpha=5.1154 fails at Ca=0.704 |R|=1.000011
+CHECK vs [0.92, 5.11] +-0.02: PASS
+# elapsed 538 s

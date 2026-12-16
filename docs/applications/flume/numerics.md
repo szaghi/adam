@@ -818,6 +818,50 @@ The default stays the host path: the device's distances differ from the host's b
 `-fast`, so switching it would move the FNL goldens of the FOSSIL cases at round-off. The Album's production runs
 (figs. 257–261) set `fossil_device = .true.`.
 
+### Sharp closure (`[solids] closure = silw`)
+
+The new simplified inverse Lax–Wendroff closure (SILW) of Liu, Li, Cheng, Jiang, Shu, Zhang (2024)
+([#178](https://github.com/szaghi/adam/issues/178), the method in [#64](https://github.com/szaghi/adam/issues/64)
+§4), opt-in, Euler slip walls (`bc_type = 2`), CPU backend (the FNL port is #178 phase 4). Every solid cell within `ngc`
+cells, along an axis, of a fluid cell is a ghost point; its value comes from the wall, not from a mirror:
+
+1. **Wall point and clouds** (`adam_ib_points_object`): the foot point $P_a$ on the wall and the normal $n$ into the
+   solid (exact for the analytic solids, FOSSIL's for STL and curves), a cloud of fluid cells within $5h$ of $P_a$ on the
+   fluid side of the tangent plane, grown until a degree-4 least-squares fit has full rank, and the weights of 11
+   functionals of that fit (values along $-n$ at $P_j = P_a - jhn$, $j = 0..4$; tangential derivatives at $P_a$; values
+   at the auxiliary points $A_k = P_a - k\alpha\delta n$, $\delta$ the cell diagonal, $\alpha$ = `silw_alpha`), built at
+   every change of $\phi$. Cloud cells on other ranks are gathered once per fill.
+2. **Wall state** (wall frame, $\hat U = (\rho, m\cdot n, m\cdot t_1, m\cdot t_2, E)$): the samples are extrapolated to the
+   wall, the left eigenvectors frozen there; with $u_n = 0$ only the family $u_n - a$ enters the fluid, so
+   $U^*(0)$ solves $m\cdot n = 0$ and $l_j\cdot U = V_{j,\mathrm{ext}}$, $j = 2..5$; its normal derivative solves the
+   normal momentum equation at the static wall, $a_2\cdot\partial_{\hat x}U = -\partial_{t_1}(m_n m_{t_1}/\rho) -
+   \partial_{t_2}(m_n m_{t_2}/\rho)$ (the tangential derivatives of the fit along the straight tangents: the curvature
+   enters through them, no $\kappa$ is formed), and $l_j\cdot\partial_{\hat x}U = \partial_{\hat x}V_{j,\mathrm{ext}}$.
+3. **Ghost value**: per component the degree-4 polynomial through $U^*(0)$, its normal derivative and the auxiliary
+   values (Liu et al. 2024, Algorithm 2), at the ghost point; a convex blend towards $U^*(0)$ where density or pressure
+   would fall below 0.1 of the wall's; rotated back. The cut spacing is not used.
+
+`silw_extrapolation` selects the extrapolation weights: `linear` (default; the degree-4 interpolant of the samples)
+or `mr-weno` (the multi-resolution WENO weights of Lu, Shu, Tan, Zhang 2021, computed on the data scaled to unit size so
+that they are free of units). The published nonlinear weights pick the constant member on smooth walls with strong
+gradients: on the [supersonic vortex](./verification/euler/annulus-vortex) up to 256 cells per side they make the
+closure first order, the linear weights fifth order. Their role at shocks is open (#178).
+
+**Stability.** The closure is stable for every cut fraction when $\alpha$ lies in a window that depends on the
+integrator and the CFL number (the 1-D eigenvalue analysis of `src/tests/flume/unit/silw/`, which reproduces Liu et al.
+2024, Tables 2.1–2.4, and Li, Shu, Zhang 2017, Tables 3.2–3.3): fifth-order upwind interior, two PDE-derived terms,
+
+| Integrator | CFL | stable $\alpha$ window |
+|---|---|---|
+| SSP-33 | 1.43 (the paper's) | [0.919, 5.115] |
+| SSP-33 | 1.435 (its limit) | [0.928, 5.070] |
+| SSP-33 | 0.8 | [0.634, 10] |
+| SSP-54 | 0.8 | [0.508, 10] |
+| SSP-54 | 1.99 (its limit) | [1.028, 10] |
+| Euler, SSP-22 | any | the interior itself is unstable |
+
+`silw_alpha` (default 1.25) must lie in [0.93, 5.07]; the closure refuses forward Euler and SSP-22 (decision D9).
+
 ## Multi-realm runs
 
 A forest manifest glues several realms, each with its own input file, through inter-realm seams (mirror coupling of

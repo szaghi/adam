@@ -27,7 +27,8 @@ use :: adam_tree_object,              only : NODE_BOUNDARY_CONDITION, NODE_STAND
 use :: adam_tree_node_object,         only : tree_node_object
 use :: adam_grid_object,              only : grid_object
 use :: adam_ib_points_object,         only : ib_points_object
-use :: adam_stepper_object,           only : stepper_stored_fields
+use :: adam_flume_silw_euler_library, only : silw_euler_ghost
+use :: adam_stepper_object,           only : stepper_stored_fields, RK_1, RK_2, RK_SSP_11, RK_SSP_22
 ! ADAM singleton objects
 use :: adam_ini_library, only : ini_check, ini_count_sections, ini_get
 use :: adam_mpih_global,              only : mpih
@@ -115,7 +116,10 @@ type, extends(realm_object) :: flume_common_object
                                                          !< (#156 L2): ghost layer 1 next to a solid cell, on a block face.
    integer(I4P)                   :: ib_maps_generation=0_I4P !< Builds of ib_maps so far (a backend copy follows it).
    type(ib_points_object)         :: ib_points           !< Point sets of the sharp closure (issue #178): built with phi
-                                                         !< when `ADAM_IB_POINTS_REPORT` is set (1.3; unused until 3.1).
+                                                         !< with `[solids] closure = silw` (3.1), or when
+                                                         !< `ADAM_IB_POINTS_REPORT` is set (1.3).
+   integer(I8P)                   :: silw_fallbacks=0_I8P !< Ghost points the sharp closure filled with the wall state
+                                                         !< only (an inadmissible extrapolated state), since the start.
    ! IO
    logical                        :: save_auxiliary_fields=.false. !< Save the auxiliary variables with the fields.
    ! GLM and div(B) monitors
@@ -192,6 +196,8 @@ type, extends(realm_object) :: flume_common_object
       procedure, pass(self) :: compute_phi           !< Compute the immersed solids distance function (host).
       procedure, pass(self) :: make_ib_maps          !< Build the ghost maps of the eikonal sweeps (#156 L2).
       procedure, pass(self) :: report_ib_points      !< Build the sharp closure's point sets and report them (#178 1.3).
+      procedure, pass(self) :: silw_fill             !< Fill the ghost points with the sharp closure (#178 3.1).
+      procedure, pass(self), private :: check_silw   !< Refuse what the sharp closure does not handle (#178 3.1).
       procedure, pass(self) :: destroy_common        !< Free common data.
       procedure, pass(self) :: glm_lambda            !< Return the GLM bound of the local dt, c_h max sum_d 1/dx_d.
       procedure, pass(self) :: initialize            !< Initialize the common data.
@@ -1292,9 +1298,15 @@ contains
    integer(I4P)                              :: g, c, f   !< Counters.
 
    call get_environment_variable('ADAM_IB_POINTS_REPORT', v, status=st)
-   if (st == 1) return ! not set
-   call self%ib_points%build(ib=self%ib, field=self%adam%field, grid=self%adam%grid, tree=self%adam%tree, alpha=1.25_R8P, &
-                             strict=.false.)
+   if (self%ib%closure == 'silw') then ! the closure's lists: strict
+      call self%ib_points%build(ib=self%ib, field=self%adam%field, grid=self%adam%grid, tree=self%adam%tree, &
+                                alpha=self%ib%silw_alpha, strict=.true.)
+      if (st == 1) return ! no report asked
+   else
+      if (st == 1) return ! not set
+      call self%ib_points%build(ib=self%ib, field=self%adam%field, grid=self%adam%grid, tree=self%adam%tree, &
+                                alpha=self%ib%silw_alpha, strict=.false.)
+   endif
    associate(p=>self%ib_points)
    counts = int([p%ngp, p%ncl, p%n_remote, p%nslots, p%n_ambiguous, p%n_rank_deficient, p%n_level], I8P)
    call p%gather(q=self%q, buffer=buffer)
@@ -1542,6 +1554,7 @@ contains
    call self%check_positivity_limiter
    call self%check_dissipation
    call self%check_hybrid
+   call self%check_silw
    self%has_wall_model = any(self%bc%wall_modelled)
    ! the inviscid fluxes through a no-slip wall face are closed (only the pressure crosses): the mirrored ghost of an isothermal wall has another density,
    ! so the split flux carried mass, energy and scalars through it at O(h^3) (+11 % mass over a coarse channel run). MHD walls keep their fluxes.
@@ -3947,6 +3960,65 @@ contains
    iterations = 0_I4P
    iterations = self%elliptic%iterations()
    endfunction poisson_iterations
+
+   subroutine check_silw(self)
+   !< Refuse what the sharp closure (`[solids] closure = silw`, issue #178 3.1) does not handle yet: models other than
+   !< `euler`, walls other than the Euler slip wall (`bc_type = 2`; the no-slip walls are #178 phase 6), and the
+   !< integrators with which the 5th-order upwind interior is already unstable (forward Euler and SSP-22: the stability
+   !< lab of #178 2.2, decision D9).
+   class(flume_common_object), intent(in) :: self !< The equation.
+
+   if (self%ib%solids_number < 1_I4P) return
+   if (self%ib%closure /= 'silw') return
+   if (self%physics%model /= MODEL_EULER) &
+      call mpih%error_stop(msg=': [solids].(closure) = silw requires [physics].(physical_model) = euler (#178)')
+   if (any(self%ib%bc_type /= 2_I4P)) &
+      call mpih%error_stop(msg=': [solids].(closure) = silw supports the Euler slip wall only ([solid_N].(bc_type) = 2); '// &
+                               'the no-slip walls are #178 phase 6')
+   if (any(trim(self%ts%scheme) == [character(len=20) :: RK_1, RK_2, RK_SSP_11, RK_SSP_22])) &
+      call mpih%error_stop(msg=': [solids].(closure) = silw refuses [runge_kutta].(scheme) = '//trim(self%ts%scheme)// &
+                               ': the 5th-order upwind interior is unstable with it (#178 2.2); use runge-kutta-ssp-33 or -54')
+   endsubroutine check_silw
+
+   subroutine silw_fill(self, q)
+   !< Fill the ghost points of the immersed solids with the sharp closure (issue #178 3.1), on the interior cells of q
+   !< (the caller publishes them with the ghost exchange): `silw_euler_ghost` on each ghost point's cloud (local cells
+   !< and the remote ones gathered from their ranks). A ghost point whose extrapolated wall state is inadmissible gets
+   !< its degree-0 state with m.n = 0 (counted in `silw_fallbacks`). Collective (the gather).
+   class(flume_common_object), intent(inout) :: self !< The equation.
+   real(R8P),                  intent(inout) :: q(1:,1-self%ngc:,1-self%ngc:,1-self%ngc:,1:) !< State.
+   real(R8P), allocatable                    :: buffer(:,:) !< Remote nodes' values.
+   real(R8P), allocatable                    :: qn(:,:)     !< One cloud's states.
+   real(R8P)                                 :: qg(5), theta, a !< Ghost state, blend, auxiliary spacing.
+   logical                                   :: ok          !< The closure applied.
+   integer(I4P)                              :: g, c, m     !< Counters, cloud size.
+
+   associate(p=>self%ib_points)
+   call p%gather(q=q, buffer=buffer)
+   do g=1, p%ngp
+      if (p%gp_solid(g) < 1) cycle
+      m = p%cl_off(g+1) - p%cl_off(g)
+      if (allocated(qn)) then
+         if (size(qn, dim=2) < m) deallocate(qn)
+      endif
+      if (.not.allocated(qn)) allocate(qn(5,max(m, 128)))
+      do c=p%cl_off(g), p%cl_off(g+1)-1
+         if (p%cl_slot(c) == 0) then
+            qn(:,c-p%cl_off(g)+1) = q(1:5,p%cl_cell(1,c),p%cl_cell(2,c),p%cl_cell(3,c),p%cl_cell(4,c))
+         else
+            qn(:,c-p%cl_off(g)+1) = buffer(1:5,p%cl_slot(c))
+         endif
+      enddo
+      a = p%alpha * sqrt(sum(self%adam%field%dxyz(:,p%gp_cell(4,g))**2, mask=.not.self%adam%grid%null_xyz))
+      call silw_euler_ghost(gamma=self%physics%gamma, n=p%gp_normal(:,g), t1=p%gp_tangent(:,1,g),          &
+                            t2=p%gp_tangent(:,2,g), h=p%gp_h(g), a=a, d=p%gp_dist(g), m=m, qn=qn(:,1:m),    &
+                            w=p%cl_w(:,p%cl_off(g):p%cl_off(g+1)-1), linear=self%ib%silw_extrapolation == 'linear', &
+                            qg=qg, theta=theta, ok=ok)
+      if (.not.ok) self%silw_fallbacks = self%silw_fallbacks + 1_I8P
+      q(1:5,p%gp_cell(1,g),p%gp_cell(2,g),p%gp_cell(3,g),p%gp_cell(4,g)) = qg
+   enddo
+   endassociate
+   endsubroutine silw_fill
 
    subroutine check_dissipation(self)
    !< Refuse the dissipative terms where they are not computed (issue #65): immersed solids, whose walls are inviscid

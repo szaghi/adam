@@ -3699,7 +3699,11 @@ contains
    logical                                              :: is_char       !< Characteristic reconstruction flag.
    integer(I4P)                                         :: e             !< Eikonal iterations counter.
 
-   if (self%ib%solids_number > 0_I4P) then
+   if (self%ib%solids_number > 0_I4P .and. self%ib%closure == 'silw') then
+      ! the sharp closure (issue #178 3.1): the clouds read interior cells only (local, or gathered from their ranks), so
+      ! no exchange precedes the fill; the main exchange below publishes the filled solid cells
+      call self%silw_fill(q=q)
+   elseif (self%ib%solids_number > 0_I4P) then
       ! the sweeps read only the ghost cells next to a solid cell on a block face: the exchanges before and between them
       ! fill those (ib_maps); the main exchange below fills every ghost (issue #156, lever 2)
       call self%update_ghost(q=q, ib_rows=.true.)
@@ -3906,10 +3910,16 @@ contains
       if (flux_register%nfaces > 0_I4P .and. self%numerics%reflux_policy == REFLUX_POLICY_TROUBLED) &
          call self%flag_troubled_seam_cells(flux_register=flux_register)
    endif
-   call compute_flux_difference(nv=self%physics%nv, ni=ni, nj=nj, nk=nk, ngc=ngc, blocks_number=nb, is_null=is_null,  &
-                                freeze=self%null_freeze(),                                                           &
-                                dxyz=self%adam%field%dxyz, flx=self%flx_f, fly=self%fly_f, flz=self%flz_f, dq=dq, &
-                                phi=self%ib%phi)
+   if (self%ib%closure == 'silw') then ! the sharp closure: no cut spacing (#178 D5)
+      call compute_flux_difference(nv=self%physics%nv, ni=ni, nj=nj, nk=nk, ngc=ngc, blocks_number=nb, is_null=is_null,  &
+                                   freeze=self%null_freeze(),                                                           &
+                                   dxyz=self%adam%field%dxyz, flx=self%flx_f, fly=self%fly_f, flz=self%flz_f, dq=dq)
+   else
+      call compute_flux_difference(nv=self%physics%nv, ni=ni, nj=nj, nk=nk, ngc=ngc, blocks_number=nb, is_null=is_null,  &
+                                   freeze=self%null_freeze(),                                                           &
+                                   dxyz=self%adam%field%dxyz, flx=self%flx_f, fly=self%fly_f, flz=self%flz_f, dq=dq, &
+                                   phi=self%ib%phi)
+   endif
    if (self%physics%gravity%is_active) call add_gravity_sources(ni=ni, nj=nj, nk=nk, ngc=ngc, blocks_number=nb,         &
                                                                 g=self%physics%gravity%g_uniform, q=q, flx=self%flx_f, &
                                                                 fly=self%fly_f, flz=self%flz_f, gc=self%gcor, dq=dq)
@@ -3969,7 +3979,11 @@ contains
    procedure(compute_riemann_face_fluxes_euler_llf), pointer :: face_fluxes !< Kernel of the (model, solver) pair.
    integer(I4P)                                         :: fallbacks(3)  !< Riemann solver fallbacks per direction.
 
-   if (self%ib%solids_number > 0_I4P) then
+   if (self%ib%solids_number > 0_I4P .and. self%ib%closure == 'silw') then
+      ! the sharp closure (issue #178 3.1): the clouds read interior cells only (local, or gathered from their ranks), so
+      ! no exchange precedes the fill; the main exchange below publishes the filled solid cells
+      call self%silw_fill(q=q)
+   elseif (self%ib%solids_number > 0_I4P) then
       ! the sweeps read only the ghost cells next to a solid cell on a block face: the exchanges before and between them
       ! fill those (ib_maps); the main exchange below fills every ghost (issue #156, lever 2)
       call self%update_ghost(q=q, ib_rows=.true.)
@@ -4147,10 +4161,16 @@ contains
       if (flux_register%nfaces > 0_I4P .and. self%numerics%reflux_policy == REFLUX_POLICY_TROUBLED) &
          call self%flag_troubled_seam_cells(flux_register=flux_register)
    endif
-   call compute_flux_difference(nv=self%physics%nv, ni=ni, nj=nj, nk=nk, ngc=ngc, blocks_number=nb, is_null=is_null,  &
-                                freeze=self%null_freeze(),                                                           &
-                                dxyz=self%adam%field%dxyz, flx=self%flx_f, fly=self%fly_f, flz=self%flz_f, dq=dq, &
-                                phi=self%ib%phi)
+   if (self%ib%closure == 'silw') then ! the sharp closure: no cut spacing (#178 D5)
+      call compute_flux_difference(nv=self%physics%nv, ni=ni, nj=nj, nk=nk, ngc=ngc, blocks_number=nb, is_null=is_null,  &
+                                   freeze=self%null_freeze(),                                                           &
+                                   dxyz=self%adam%field%dxyz, flx=self%flx_f, fly=self%fly_f, flz=self%flz_f, dq=dq)
+   else
+      call compute_flux_difference(nv=self%physics%nv, ni=ni, nj=nj, nk=nk, ngc=ngc, blocks_number=nb, is_null=is_null,  &
+                                   freeze=self%null_freeze(),                                                           &
+                                   dxyz=self%adam%field%dxyz, flx=self%flx_f, fly=self%fly_f, flz=self%flz_f, dq=dq, &
+                                   phi=self%ib%phi)
+   endif
    if (self%physics%gravity%is_active) call add_gravity_sources(ni=ni, nj=nj, nk=nk, ngc=ngc, blocks_number=nb,         &
                                                                 g=self%physics%gravity%g_uniform, q=q, flx=self%flx_f, &
                                                                 fly=self%fly_f, flz=self%flz_f, gc=self%gcor, dq=dq)

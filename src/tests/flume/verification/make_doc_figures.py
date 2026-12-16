@@ -347,7 +347,7 @@ def fig_annulus(out: Path, runs: Path) -> None:
     ladder = ("064", "128", "256", "512")
     dirs = []
     for n in ladder:
-        found = sorted(work_dir.glob(f"work-*-a1-n{n}"))
+        found = sorted(d for d in work_dir.glob(f"work-*-a1-n{n}") if "-silw-" not in d.name)
         dirs.append(rerun_or(runs, f"annulus-a1-n{n}", found[0] if found else work_dir / f"missing-n{n}"))
     if not all(d.is_dir() for d in dirs):
         print("annulus: a1 ladder incomplete, skipped")
@@ -380,13 +380,22 @@ def fig_annulus(out: Path, runs: Path) -> None:
     for var, fmt, lab in (("rho", "o-", r"$\rho$"), ("p", "s-", "$p$"), ("speed", "^-", "speed")):
         res = sorted(annulus_oracle.run_error(d, var) for d in dirs)
         axs[1].loglog([r[0] for r in res], [r[1] for r in res], fmt, mfc="none", label=f"legacy closure, {lab}")
+    # the sharp closure (issue #178 3.1): the `annulus-silw-n<N>` runs in --runs, else the a1 ladder with --closure silw
+    sharp = []
+    for n in ladder:
+        found = sorted(work_dir.glob(f"work-*-silw-a1-n{n}"))
+        sharp.append(rerun_or(runs, f"annulus-silw-n{n}", found[0] if found else work_dir / f"missing-silw-n{n}"))
+    if all(d.is_dir() for d in sharp):
+        for var, fmt, lab in (("rho", "o--", r"$\rho$"), ("p", "s--", "$p$"), ("speed", "^--", "speed")):
+            res = sorted(annulus_oracle.run_error(d, var) for d in sharp)
+            axs[1].loglog([r[0] for r in res], [r[1] for r in res], fmt, label=f"sharp closure, {lab}")
     n = np.array([64, 512])
     axs[1].loglog(n, 6e-2 * (64 / n), "k:", label="order 1")
-    axs[1].loglog(n, 6e-2 * (64 / n) ** 5, "k--", lw=0.8, label="order 5")
+    axs[1].loglog(n, 3e-3 * (64 / n) ** 5, "k--", lw=0.8, label="order 5")
     axs[1].set_xlabel("cells per side")
     axs[1].set_ylabel("$L_1$ error (mean over the fluid cells)")
     axs[1].grid(alpha=0.3, which="both")
-    axs[1].legend(fontsize=8)
+    axs[1].legend(fontsize=7, ncol=2)
     axs[1].set_title("convergence")
     fig.savefig(out / "annulus-vortex.png", dpi=DPI)
     plt.close(fig)

@@ -31,7 +31,7 @@ What the case catches:
 | Equations | compressible Euler, ideal gas, $\gamma = 1.4$ | [models](../../models#compressible-euler) |
 | Space | WENO5 (`weno-u-5`) flux splitting on characteristic variables | `compute_residuals_weno`, [`adam_flume_cpu_object.F90`](https://github.com/szaghi/adam/blob/develop/src/app/flume/cpu/adam_flume_cpu_object.F90) |
 | Time | SSP Runge–Kutta, 3 stages (`runge-kutta-ssp-33`), CFL 0.5 | [`adam_stepper_object.F90`](https://github.com/szaghi/adam/blob/develop/src/lib/common/adam_stepper_object.F90) (SELAH) |
-| Immersed boundary | two analytical circles, Euler walls (`bc_type = 2`), the outer one `inside = fluid`; the current closure: `n_eikonal` Jacobi extension sweeps, the normal momentum reflected, the cut spacing | `compute_phi`, `evolve_eikonal`, `invert_eikonal`, [`adam_ib_object.F90`](https://github.com/szaghi/adam/blob/develop/src/lib/common/adam_ib_object.F90); [numerics](../../numerics#immersed-boundary-euler) |
+| Immersed boundary | two analytical circles, Euler walls (`bc_type = 2`), the outer one `inside = fluid`; the legacy closure (the default): `n_eikonal` Jacobi extension sweeps, the normal momentum reflected, the cut spacing; or the sharp closure, `[solids] closure = silw` | `compute_phi`, `evolve_eikonal`, `invert_eikonal`, [`adam_ib_object.F90`](https://github.com/szaghi/adam/blob/develop/src/lib/common/adam_ib_object.F90); [numerics](../../numerics#immersed-boundary-euler) |
 | Initial condition | [`supersonic-vortex`](../../initial-conditions#supersonic-vortex) | `supersonic_vortex`, [`adam_flume_ic_object.F90`](https://github.com/szaghi/adam/blob/develop/src/app/flume/common/adam_flume_ic_object.F90) |
 
 ## Initial and boundary conditions
@@ -65,9 +65,10 @@ cd .. && python3 make_doc_figures.py --out ../../../../docs/public/flume --only 
 
 ![Supersonic vortex between immersed walls](/flume/annulus-vortex.png)
 
-*Left: the density error over the fluid cells at $t = 1$, 256 cells per side, the current closure (the extension sweeps
+*Left: the density error over the fluid cells at $t = 1$, 256 cells per side, the legacy closure (the extension sweeps
 and the inversion): it starts at both walls and runs along the Mach waves of the supersonic flow. Right: the $L_1$
-errors of density, pressure and speed against the resolution.*
+errors of density, pressure and speed against the resolution, the legacy closure (solid) and the sharp closure
+(`[solids] closure = silw`, dashed).*
 
 | $N$ | fluid cells | $L_1(\rho)$ | order | $L_\infty(\rho)$ | $L_1(p)$ | order | $L_1$(speed) | order |
 |---|---|---|---|---|---|---|---|---|
@@ -84,9 +85,28 @@ errors of density, pressure and speed against the resolution.*
 *Measured: ADAM `c9453e51` + the night-2026-12-15 tree (#178 0.1), CPU gfortran 16.2.0 + Open MPI 5.0.11
 (`iac_gnu`) on medooza (gnode02), 16 ranks, 2026-12-15 (`ib-annulus/check.sh --np 16`, job 1373734).*
 
+### The sharp closure
+
+`./check.sh --np 16 --closure silw --order-min 4.5` (the new simplified inverse Lax–Wendroff closure of
+[#178](https://github.com/szaghi/adam/issues/178), [numerics](../../numerics#sharp-closure-solids-closure-silw)):
+
+| $N$ | $L_1(\rho)$ | order | $L_\infty(\rho)$ | order | $L_1(p)$ | order | $L_1$(speed) | order |
+|---|---|---|---|---|---|---|---|---|
+| 64 | $2.79\cdot10^{-3}$ | | $2.17\cdot10^{-2}$ | | $8.47\cdot10^{-4}$ | | $8.82\cdot10^{-4}$ | |
+| 128 | $2.60\cdot10^{-5}$ | 6.75 | $2.16\cdot10^{-4}$ | 6.65 | $2.84\cdot10^{-5}$ | 4.90 | $1.65\cdot10^{-5}$ | 5.74 |
+| 256 | $9.78\cdot10^{-7}$ | 4.73 | $1.33\cdot10^{-5}$ | 4.03 | $9.73\cdot10^{-7}$ | 4.87 | $5.83\cdot10^{-7}$ | 4.82 |
+| 512 | $2.94\cdot10^{-8}$ | 5.05 | $8.73\cdot10^{-7}$ | 3.93 | $2.88\cdot10^{-8}$ | 5.08 | $1.99\cdot10^{-8}$ | 4.88 |
+
+*Measured: the night-2026-12-15 tree (#178 3.1), CPU, medooza gnode02, 16 ranks (jobs 1373746, 1373766). At $N = 512$
+the density error is $3\cdot10^{5}$ times the legacy closure's smaller; the finest-pair $L_1$ order (5.05) passes the
+gate of #178 3.3 ($\ge 4.5$, $L_\infty \ge 3.5$).*
+
 ## Findings
 
-- The current closure is first order at the walls: $L_1$ orders 0.7-1.1 for density and pressure, and the speed's
+- The sharp closure converges at the interior scheme's fifth order: the walls no longer limit the error. With the
+  published MR-WENO extrapolation weights (`silw_extrapolation = mr-weno`) it is first order on this flow up to 256
+  cells per side: the nonlinear weights pick the constant member on its strong smooth gradients (#178 3.1).
+- The legacy closure is first order at the walls: $L_1$ orders 0.7-1.1 for density and pressure, and the speed's
   $L_\infty$ does not converge on the finest pair (the error peaks next to the outer wall). This is the baseline the
   sharp closure of [#178](https://github.com/szaghi/adam/issues/178) is measured against.
 - The negative control separates a wrong wall law by more than an order of magnitude, and the gap grows with $N$ (the

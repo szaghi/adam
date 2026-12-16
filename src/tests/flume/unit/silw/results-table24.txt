@@ -1,0 +1,15 @@
+# silw_scan.py  sizes N=(60, 90) recheck N=(240, 360)  fixed-eigenvalue tol=1e-07  stability tol=1e-10
+== L24 Table 2.4: RK3 at the CFL of Table 2.2, Table 2.3 kd, right=zero ==
+  d=3 alpha=0.60 Ca=1e-06 : paper unstable computed unstable (max|R|=1.024948 at Ca=1e-06; worst Ca=0 max|R|=1.024952) 
+  d=3 alpha=1.00 all C_a  : paper stable   computed stable   (worst Ca=0 max|R|=0.000000) 
+  d=5 alpha=0.91 Ca=0.38  : paper unstable computed unstable (max|R|=1.005664 at Ca=0.38; worst Ca=0.418 max|R|=1.020021) 
+  d=5 alpha=1.00 all C_a  : paper stable   computed stable   (worst Ca=0.458 max|R|=0.852098) 
+  d=5 alpha=5.12 Ca=0.7   : paper unstable computed unstable (max|R|=1.001288 at Ca=0.7; worst Ca=0.704 max|R|=1.001459) 
+  d=7 alpha=1.33 Ca=0.4   : paper unstable computed unstable (max|R|=1.001498 at Ca=0.4; worst Ca=0.424 max|R|=1.003073) 
+  d=7 alpha=1.50 all C_a  : paper stable   computed stable   (worst Ca=0.424 max|R|=0.958295) 
+  d=7 alpha=2.00 Ca=0.4   : paper unstable computed unstable (max|R|=1.008724 at Ca=0.4; worst Ca=0.435 max|R|=1.025234) 
+  d=9 alpha=1.28 Ca=0.85  : paper unstable computed unstable (max|R|=1.005953 at Ca=0.85; worst Ca=0.889 max|R|=1.021548) 
+  d=9 alpha=1.50 all C_a  : paper stable   computed stable   (worst Ca=0 max|R|=0.704013) 
+  d=9 alpha=2.44 Ca=0.03  : paper unstable computed unstable (max|R|=1.000605 at Ca=0.03; worst Ca=0.031 max|R|=1.000610) 
+Table 2.4 agreement: ALL ROWS
+# elapsed 26 s

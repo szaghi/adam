@@ -1,0 +1,254 @@
+!< FLUME, the Euler slip wall of the sharp immersed-boundary closure: the wall state and its normal derivative (#178 3.1).
+module adam_flume_silw_euler_library
+!< FLUME, the Euler slip wall of the sharp immersed-boundary closure: the wall state and its normal derivative (#178 3.1).
+!<
+!< The new simplified inverse Lax-Wendroff closure (Liu et al. 2024; #64 section 4.2) at a static Euler slip wall, in the
+!< frame of the wall: x^ along the normal n into the solid, t1, t2 tangent, the rotated conservative state
+!< U^ = (rho, m.n, m.t1, m.t2, E). At the wall u.n = 0, so the eigenvalues in x^ are (-a, 0, 0, 0, +a): the family of -a
+!< runs into the fluid and needs the one boundary condition (m.n = 0); the other four (the zero-speed families and +a,
+!< towards the wall) come from the fluid, through the extrapolated characteristic values V_j = l_j . U^ (the left
+!< eigenvectors frozen at the extrapolated wall state).
+!<
+!< - **Point value** U*(0): (m.n) = 0 and l_j . U*(0) = V_j,ext, j = 2..5.
+!< - **Normal derivative** U*(1) = dU^/dx^ (the only inverse Lax-Wendroff step): the normal momentum equation at a static
+!<   wall, a_2(U*(0)) . U*(1) = Res_2 = -d/dt1 (m.n m.t1 / rho) - d/dt2 (m.n m.t2 / rho) (the tangential derivatives of
+!<   the fitted products along the straight tangent lines: the wall curvature enters through them, kappa is never formed),
+!<   with a_2 the row of the flux Jacobian of the normal momentum flux; and l_j . U*(1) = dV_j/dx^,ext, j = 2..5.
+!< The caller turns dU/dx^ into the derivative along s (into the fluid): d/ds = -d/dx^.
+!<
+!< Every routine is pure and device-callable (`!$acc routine seq`).
+use :: adam_ib_silw_library, only : hermite_fill, mr_weno_extrapolate
+use :: penf,                 only : I4P, R8P
+
+implicit none
+private
+public :: euler_wall_state
+public :: silw_euler_ghost
+public :: left_eigenvectors
+public :: rotate_to_wall
+public :: rotate_from_wall
+public :: solve5
+
+contains
+   pure subroutine rotate_to_wall(q, n, t1, t2, u)
+   !< Rotated state U^ = (rho, m.n, m.t1, m.t2, E) of the conservative q = (rho, m, E).
+   !$acc routine seq
+   real(R8P), intent(in)  :: q(5)              !< Conservative state.
+   real(R8P), intent(in)  :: n(3), t1(3), t2(3) !< Wall frame.
+   real(R8P), intent(out) :: u(5)              !< Rotated state.
+
+   u(1) = q(1)
+   u(2) = q(2) * n(1)  + q(3) * n(2)  + q(4) * n(3)
+   u(3) = q(2) * t1(1) + q(3) * t1(2) + q(4) * t1(3)
+   u(4) = q(2) * t2(1) + q(3) * t2(2) + q(4) * t2(3)
+   u(5) = q(5)
+   endsubroutine rotate_to_wall
+
+   pure subroutine rotate_from_wall(u, n, t1, t2, q)
+   !< Conservative state of the rotated U^.
+   !$acc routine seq
+   real(R8P), intent(in)  :: u(5)              !< Rotated state.
+   real(R8P), intent(in)  :: n(3), t1(3), t2(3) !< Wall frame.
+   real(R8P), intent(out) :: q(5)              !< Conservative state.
+
+   q(1) = u(1)
+   q(2) = u(2) * n(1) + u(3) * t1(1) + u(4) * t2(1)
+   q(3) = u(2) * n(2) + u(3) * t1(2) + u(4) * t2(2)
+   q(4) = u(2) * n(3) + u(3) * t1(3) + u(4) * t2(3)
+   q(5) = u(5)
+   endsubroutine rotate_from_wall
+
+   pure subroutine left_eigenvectors(gamma, u, el, ok)
+   !< Left eigenvectors of the Euler flux Jacobian along x^ at the rotated state u, rows l_1..l_5 for the eigenvalues
+   !< (u_n - a, u_n, u_n, u_n, u_n + a) (FLUME's convention, adam_flume_euler_library, with d = x^, t1, t2 the axes).
+   !< `ok = .false.` (and el = 0) when u has no sound speed (non-positive density or pressure).
+   !$acc routine seq
+   real(R8P), intent(in)  :: gamma    !< Specific heats ratio.
+   real(R8P), intent(in)  :: u(5)     !< Rotated state.
+   real(R8P), intent(out) :: el(5,5)  !< Rows l_k.
+   logical,   intent(out) :: ok       !< u is admissible.
+   real(R8P)              :: v(3), a2, a, b1, b2, p !< Velocity, sound speed, coefficients, pressure.
+
+   el = 0._R8P
+   ok = u(1) > 0._R8P
+   if (.not.ok) return
+   v = u(2:4) / u(1)
+   p = (gamma - 1._R8P) * (u(5) - 0.5_R8P * u(1) * (v(1)**2 + v(2)**2 + v(3)**2))
+   ok = p > 0._R8P
+   if (.not.ok) return
+   a2 = gamma * p / u(1)
+   a = sqrt(a2)
+   b2 = (gamma - 1._R8P) / a2
+   b1 = 0.5_R8P * b2 * (v(1)**2 + v(2)**2 + v(3)**2)
+   ! element by element: a variable array constructor is allocated on the device heap by flang (issue #157 lint)
+   el(1,1) = 0.5_R8P * (b1 + v(1) / a) ; el(1,2) = 0.5_R8P * (-b2 * v(1) - 1._R8P / a)
+   el(1,3) = -0.5_R8P * b2 * v(2)      ; el(1,4) = -0.5_R8P * b2 * v(3) ; el(1,5) = 0.5_R8P * b2
+   el(2,1) = 1._R8P - b1 ; el(2,2) = b2 * v(1) ; el(2,3) = b2 * v(2) ; el(2,4) = b2 * v(3) ; el(2,5) = -b2
+   el(3,1) = -v(2) ; el(3,3) = 1._R8P
+   el(4,1) = -v(3) ; el(4,4) = 1._R8P
+   el(5,1) = 0.5_R8P * (b1 - v(1) / a) ; el(5,2) = 0.5_R8P * (-b2 * v(1) + 1._R8P / a)
+   el(5,3) = -0.5_R8P * b2 * v(2)      ; el(5,4) = -0.5_R8P * b2 * v(3) ; el(5,5) = 0.5_R8P * b2
+   endsubroutine left_eigenvectors
+
+   pure subroutine euler_wall_state(gamma, el, v_ext, dv_ext, res2, u0, u1, ok)
+   !< The wall state U*(0) and its normal derivative U*(1) = dU^/dx^ of a static slip wall.
+   !<
+   !< `el` are the left eigenvectors frozen at the extrapolated wall state (`left_eigenvectors`), `v_ext`, `dv_ext` the
+   !< extrapolated characteristic values l_j . U^ and their x^ derivatives at the wall, `res2` the right-hand side of the
+   !< normal momentum equation. `ok = .false.` when a system is singular or the wall state has no positive density.
+   !$acc routine seq
+   real(R8P), intent(in)  :: gamma      !< Specific heats ratio.
+   real(R8P), intent(in)  :: el(5,5)    !< Left eigenvectors at the extrapolated wall state.
+   real(R8P), intent(in)  :: v_ext(5)   !< Extrapolated characteristic values at the wall.
+   real(R8P), intent(in)  :: dv_ext(5)  !< Their derivatives along x^.
+   real(R8P), intent(in)  :: res2       !< -d/dt1 (m.n m.t1/rho) - d/dt2 (m.n m.t2/rho) at the wall.
+   real(R8P), intent(out) :: u0(5)      !< Wall state U*(0).
+   real(R8P), intent(out) :: u1(5)      !< Normal derivative U*(1) = dU^/dx^.
+   logical,   intent(out) :: ok         !< The systems were solved.
+   real(R8P)              :: m(5,5), r(5), v2 !< System, right-hand side, |v|^2.
+
+   u1 = 0._R8P
+   ! U*(0): m.n = 0, then the four families that reach the wall from the fluid
+   m(1,:) = 0._R8P ; m(1,2) = 1._R8P ; r(1) = 0._R8P
+   m(2:5,:) = el(2:5,:) ; r(2:5) = v_ext(2:5)
+   call solve5(m, r, u0, ok)
+   if (.not.ok) return
+   ok = u0(1) > 0._R8P
+   if (.not.ok) return
+   ! U*(1): the normal momentum equation at the wall (u.n = 0), a_2 = d(m_n^2/rho + p)/dU^ at U*(0)
+   v2 = (u0(2)**2 + u0(3)**2 + u0(4)**2) / u0(1)**2
+   m(1,1) = 0.5_R8P * (gamma - 1._R8P) * v2 - (u0(2) / u0(1))**2
+   m(1,2) = 2._R8P * u0(2) / u0(1) - (gamma - 1._R8P) * u0(2) / u0(1)
+   m(1,3) = -(gamma - 1._R8P) * u0(3) / u0(1)
+   m(1,4) = -(gamma - 1._R8P) * u0(4) / u0(1)
+   m(1,5) = gamma - 1._R8P
+   r(1) = res2
+   m(2:5,:) = el(2:5,:) ; r(2:5) = dv_ext(2:5)
+   call solve5(m, r, u1, ok)
+   endsubroutine euler_wall_state
+
+   pure subroutine silw_euler_ghost(gamma, n, t1, t2, h, a, d, m, qn, w, linear, qg, theta, ok)
+   !< The ghost value of one ghost point of a static slip wall (issue #178 3.1; #64 sections 4.2-4.5), from its cloud.
+   !<
+   !< `qn(5, m)` are the conservative states of the m cloud nodes, `w(11, m)` their weights (the functionals of
+   !< `adam_ib_points_object`: P_0..P_4, Q0, d/dt1, d/dt2, A_1..A_3), `h` the spacing of the extrapolation samples, `a` the
+   !< auxiliary spacing alpha delta, `d` the ghost point's distance from the wall. In the wall frame:
+   !< 1. the samples U^(P_j), the degree-0 value, the auxiliary values, the tangential derivatives of m.n m.t / rho;
+   !< 2. the extrapolated wall state (MR-WENO per component), the left eigenvectors frozen there, the characteristic
+   !<    samples and their MR-WENO value and slope at the wall;
+   !< 3. the wall state U*(0) and its normal derivative from the slip condition and the normal momentum equation;
+   !< 4. per component the degree-4 Hermite polynomial through U*(0), dU/ds(0) and the auxiliary values, at s = -d; a
+   !<    convex blend towards U*(0) (`theta`, 1 when not needed) where density or pressure would fall below 0.1 of the
+   !<    wall's; rotated back.
+   !< `ok = .false.`: the extrapolated wall state is inadmissible, the ghost value is the degree-0 state with m.n = 0.
+   !$acc routine seq
+   real(R8P),    intent(in)  :: gamma              !< Specific heats ratio.
+   real(R8P),    intent(in)  :: n(3), t1(3), t2(3) !< Wall frame (n into the solid).
+   real(R8P),    intent(in)  :: h                  !< Spacing of the samples P_j.
+   real(R8P),    intent(in)  :: a                  !< Auxiliary spacing alpha delta.
+   real(R8P),    intent(in)  :: d                  !< Distance of the ghost point from the wall.
+   integer(I4P), intent(in)  :: m                  !< Cloud nodes.
+   real(R8P),    intent(in)  :: qn(5,m)            !< Cloud states (conservative).
+   real(R8P),    intent(in)  :: w(11,m)            !< Cloud weights.
+   logical,      intent(in)  :: linear             !< Linear extrapolation weights (`mr_weno_extrapolate`).
+   real(R8P),    intent(out) :: qg(5)              !< Ghost state (conservative).
+   real(R8P),    intent(out) :: theta              !< Positivity blend factor.
+   logical,      intent(out) :: ok                 !< The closure applied (not the fallback).
+   real(R8P)                 :: un(5), s(5,0:4), u_q0(5), ua(5,3), dt1, dt2, u_ext(5), slope, el(5,5), vs(0:4)
+   real(R8P)                 :: v_ext(5), dv_ext(5), vq0, u0(5), u1(5), ug(5), qb(5), gm1, p_wall
+   integer(I4P)              :: c, j, k, it        !< Counters.
+
+   gm1 = gamma - 1._R8P
+   s = 0._R8P ; u_q0 = 0._R8P ; ua = 0._R8P ; dt1 = 0._R8P ; dt2 = 0._R8P
+   do c=1, m
+      call rotate_to_wall(q=qn(:,c), n=n, t1=t1, t2=t2, u=un)
+      do j=0, 4
+         s(:,j) = s(:,j) + w(1+j,c) * un
+      enddo
+      u_q0 = u_q0 + w(6,c) * un
+      do j=1, 3
+         ua(:,j) = ua(:,j) + w(8+j,c) * un
+      enddo
+      dt1 = dt1 + w(7,c) * un(2) * un(3) / un(1)
+      dt2 = dt2 + w(8,c) * un(2) * un(4) / un(1)
+   enddo
+   do k=1, 5
+      call mr_weno_extrapolate(v=s(k,:), q0=u_q0(k), value=u_ext(k), slope=slope, linear=linear)
+   enddo
+   call left_eigenvectors(gamma=gamma, u=u_ext, el=el, ok=ok)
+   if (ok) then
+      do k=1, 5 ! the characteristic values and their x^ derivatives at the wall (x^ = -s, sigma = s / h)
+         do j=0, 4
+            vs(j) = dot_product(el(k,:), s(:,j))
+         enddo
+         vq0 = dot_product(el(k,:), u_q0)
+         call mr_weno_extrapolate(v=vs, q0=vq0, value=v_ext(k), slope=slope, linear=linear)
+         dv_ext(k) = -slope / h
+      enddo
+      call euler_wall_state(gamma=gamma, el=el, v_ext=v_ext, dv_ext=dv_ext, res2=-(dt1 + dt2), u0=u0, u1=u1, ok=ok)
+   endif
+   if (ok) then
+      p_wall = gm1 * (u0(5) - 0.5_R8P * (u0(2)**2 + u0(3)**2 + u0(4)**2) / u0(1))
+      ok = p_wall > 0._R8P
+   endif
+   theta = 1._R8P
+   if (.not.ok) then
+      ug = u_q0 ; ug(2) = 0._R8P
+   else
+      do k=1, 5 ! d/ds = -d/dx^
+         ug(k) = hermite_fill(q0=u0(k), q1=-u1(k), qa=ua(k,:), a=a, d=d)
+      enddo
+      if (ug(1) < 0.1_R8P * u0(1)) theta = min(theta, 0.9_R8P * u0(1) / (u0(1) - ug(1)))
+      do it=1, 40
+         qb = theta * ug + (1._R8P - theta) * u0
+         if (gm1 * (qb(5) - 0.5_R8P * (qb(2)**2 + qb(3)**2 + qb(4)**2) / qb(1)) >= 0.1_R8P * p_wall) exit
+         theta = 0.5_R8P * theta
+      enddo
+      if (it > 40) theta = 0._R8P
+      ug = theta * ug + (1._R8P - theta) * u0
+   endif
+   call rotate_from_wall(u=ug, n=n, t1=t1, t2=t2, q=qg)
+   endsubroutine silw_euler_ghost
+
+   pure subroutine solve5(a, b, x, ok)
+   !< Solve the 5 x 5 system a x = b by Gaussian elimination with partial pivoting; ok = .false. on a zero pivot.
+   !$acc routine seq
+   real(R8P), intent(in)  :: a(5,5) !< Matrix.
+   real(R8P), intent(in)  :: b(5)   !< Right-hand side.
+   real(R8P), intent(out) :: x(5)   !< Solution.
+   logical,   intent(out) :: ok     !< Solved.
+   real(R8P)              :: m(5,6), f, row(6) !< Augmented matrix, factor, swap row.
+   integer(I4P)           :: i, j, k, piv      !< Counters, pivot row.
+
+   m(:,1:5) = a
+   m(:,6) = b
+   ok = .true.
+   do k=1, 5
+      piv = k
+      do i=k+1, 5
+         if (abs(m(i,k)) > abs(m(piv,k))) piv = i
+      enddo
+      if (.not.(abs(m(piv,k)) > 0._R8P)) then
+         ok = .false.
+         x = 0._R8P
+         return
+      endif
+      if (piv /= k) then
+         row = m(k,:) ; m(k,:) = m(piv,:) ; m(piv,:) = row
+      endif
+      do i=k+1, 5
+         f = m(i,k) / m(k,k)
+         do j=k, 6
+            m(i,j) = m(i,j) - f * m(k,j)
+         enddo
+      enddo
+   enddo
+   do k=5, 1, -1
+      x(k) = m(k,6)
+      do j=k+1, 5
+         x(k) = x(k) - m(k,j) * x(j)
+      enddo
+      x(k) = x(k) / m(k,k)
+   enddo
+   endsubroutine solve5
+endmodule adam_flume_silw_euler_library

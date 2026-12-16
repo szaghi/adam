@@ -1,5 +1,17 @@
 [modes]
-modes = test-ib-points-gnu test-ib-points-gnu-debug test-ib-geometry-gnu test-ib-geometry-gnu-debug test-ib-hygiene-gnu test-ib-hygiene-gnu-debug test-ib-rectangle-phi-gnu test-ib-rectangle-phi-gnu-debug test-ib-fossil-query-gnu test-ib-fossil-query-fnl-nvf test-ib-fossil-bodies-gnu test-ib-fossil-load-gnu test-ib-fossil-phi-gnu test-ib-invert-guard-gnu test-ib-fossil-wedge-gnu test-ib-fossil-phi-fnl-nvf test-ib-fossil-phi-fnl-nvf-nofma
+modes = test-ib-silw-gnu test-ib-silw-gnu-debug test-ib-points-gnu test-ib-points-gnu-debug test-ib-geometry-gnu test-ib-geometry-gnu-debug test-ib-hygiene-gnu test-ib-hygiene-gnu-debug test-ib-rectangle-phi-gnu test-ib-rectangle-phi-gnu-debug test-ib-fossil-query-gnu test-ib-fossil-query-fnl-nvf test-ib-fossil-bodies-gnu test-ib-fossil-load-gnu test-ib-fossil-phi-gnu test-ib-invert-guard-gnu test-ib-fossil-wedge-gnu test-ib-fossil-phi-fnl-nvf test-ib-fossil-phi-fnl-nvf-nofma
+
+# The one-dimensional pieces of the sharp closure (issue #178 3.1): the Hermite fill exact on a quartic, the MR-WENO
+# extrapolation against the Python reference of the stability lab, its orders, its jump limit, its scale-free weights.
+[test-ib-silw-gnu]
+template = template-gnu
+preproc  = -w
+target   = test_ib_silw.F90
+
+[test-ib-silw-gnu-debug]
+template = template-gnu-debug
+preproc  = -w
+target   = test_ib_silw.F90
 
 # The point sets of the sharp closure (issue #178 1.2): ghost points, clouds and the weights of the degree-4 fit on a 2-D
 # annulus and a 3-D sphere, single block: the ghost set, the fluid side, a quartic reproduced, the weights free of lengths.

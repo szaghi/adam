@@ -317,6 +317,9 @@ their distance function to its Runge-Kutta stages, and no committed PRISM input 
 |-----|------|------|---------|---------|
 | `number` | int | no | the number of `[solid_N]` sections | Number of `[solid_N]` sections: omit it, the sections are counted ([#80](https://github.com/szaghi/adam/issues/80) F5). `0`: no immersed boundary. |
 | `n_eikonal` | int | no | `ngc + 1` | Extension sweeps per residual evaluation, filling the solid cells (one cell deeper per sweep). Fewer than `[grid] ngc` is fatal: the stencils of the fluid cells read `ngc` solid layers, and the layers no sweep reached kept stale data (an h-independent 0.2 % error of the wedge and the cone with 2 sweeps, [#170](https://github.com/szaghi/adam/issues/170) 4.1); the default was 2 until [#178](https://github.com/szaghi/adam/issues/178) 0.2. Read only when there are solids ([#80](https://github.com/szaghi/adam/issues/80)). |
+| `closure` | string | no | `legacy` | Wall closure ([#178](https://github.com/szaghi/adam/issues/178)): `legacy` (the extension sweeps and the inversion) or `silw` (the sharp closure: FLUME, Euler slip walls, CPU backend; [numerics](/applications/flume/numerics)). Any other value is fatal. |
+| `silw_alpha` | real | no | 1.25 | `closure = silw`: the auxiliary point parameter; outside the stable window [0.93, 5.07] it is fatal. |
+| `silw_extrapolation` | string | no | `linear` | `closure = silw`: the extrapolation weights, `linear` or `mr-weno` (Lu et al. 2021); any other value is fatal. |
 | `fossil_device` | logical | no | `.false.` | FOSSIL solids ([#170](https://github.com/szaghi/adam/issues/170)): run the distance queries of `compute_phi` on the device (FOSSIL's `query_many_device`; the geometry is mapped once). The tie search of the medial-axis cells stays on the host. On a CPU build FOSSIL runs the same loop on the host. |
 
 ### [solid_N] (N = 1..number)

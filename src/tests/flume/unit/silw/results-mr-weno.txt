@@ -1,0 +1,48 @@
+(a) observed orders, norm=paper, x_N = 1, h = 2^-2 .. 2^-9 (orders between consecutive h);
+    the minimum is taken over the pairs with h <= 2^-4; the value at Cb = 0 is the datum v_N (exact)
+  sin(x) Cb=0.0: deriv err 1.55e-12, orders 1.30 4.05 7.13 9.66 6.29 4.03 4.04
+  sin(x) Cb=0.5: value err 3.77e-15, orders 2.23 5.01 8.10 10.28 6.38 5.02 5.02
+  sin(x) Cb=0.5: deriv err 6.84e-12, orders 1.15 3.97 7.07 8.90 4.92 4.02 4.03
+  sin(x) Cb=0.999: value err 1.53e-14, orders 2.15 4.97 8.07 9.80 5.84 5.01 5.02
+  sin(x) Cb=0.999: deriv err 1.78e-11, orders 0.92 3.88 6.99 8.02 4.44 4.01 4.03
+  exp(x) Cb=0.0: deriv err 8.25e-12, orders 1.54 4.35 4.68 5.23 6.99 9.21 6.21
+  exp(x) Cb=0.5: value err 1.91e-14, orders 2.58 5.37 5.69 6.24 7.98 9.84 6.34
+  exp(x) Cb=0.5: deriv err 3.54e-11, orders 1.63 4.39 4.70 5.24 6.97 8.47 4.87
+  exp(x) Cb=0.999: value err 7.82e-14, orders 2.63 5.40 5.70 6.24 7.97 9.38 5.80
+  exp(x) Cb=0.999: deriv err 9.12e-11, orders 1.72 4.44 4.72 5.25 6.93 7.64 4.40
+  weights at h=2^-8 (sin): [0.066666666667 0.133333333333 0.2            0.266666666667
+ 0.333333333333]  vs d=[0.066666666667 0.133333333333 0.2            0.266666666667
+ 0.333333333333]
+  min order value 5.01, derivative 4.01: brief (both >= 4.8) FAIL; paper (value >= 4.8, derivative >= 3.8, eq. 2.15: order 5 - m) PASS
+(a) observed orders, norm=reference, x_N = 1, h = 2^-2 .. 2^-9 (orders between consecutive h);
+    the minimum is taken over the pairs with h <= 2^-4; the value at Cb = 0 is the datum v_N (exact)
+  sin(x) Cb=0.0: deriv err 1.55e-12, orders 1.39 4.09 7.19 9.79 6.73 4.04 4.04
+  sin(x) Cb=0.5: value err 3.77e-15, orders 2.31 5.05 8.17 10.50 6.73 5.02 5.02
+  sin(x) Cb=0.5: deriv err 6.84e-12, orders 1.22 4.01 7.14 9.19 5.21 4.02 4.03
+  sin(x) Cb=0.999: value err 1.53e-14, orders 2.22 5.01 8.14 10.11 6.11 5.02 5.02
+  sin(x) Cb=0.999: deriv err 1.78e-11, orders 0.97 3.92 7.08 8.42 4.59 4.01 4.03
+  exp(x) Cb=0.0: deriv err 9.64e-12, orders 0.37 2.74 4.42 5.17 6.97 9.48 8.87
+  exp(x) Cb=0.5: value err 2.04e-14, orders 1.41 3.76 5.43 6.18 7.97 10.43 8.82
+  exp(x) Cb=0.5: deriv err 3.68e-11, orders 0.46 2.78 4.44 5.18 6.97 9.36 7.07
+  exp(x) Cb=0.999: value err 8.08e-14, orders 1.46 3.78 5.44 6.18 7.97 10.34 7.93
+  exp(x) Cb=0.999: deriv err 9.26e-11, orders 0.55 2.83 4.46 5.19 6.97 9.13 5.98
+  weights at h=2^-8 (sin): [0.066666666667 0.133333333333 0.2            0.266666666667
+ 0.333333333333]  vs d=[0.066666666667 0.133333333333 0.2            0.266666666667
+ 0.333333333333]
+  min order value 5.02, derivative 4.01: brief (both >= 4.8) FAIL; paper (value >= 4.8, derivative >= 3.8, eq. 2.15: order 5 - m) PASS
+(b) jump of size 1 on smooth data 2 + sin(x), h=1/64, Cb=0.5, norm=paper: |p(x_b) - v_N| / |v_N|
+  jump in (x_{N-1}, x_N)       c0=0.1  : rel dev 4.008e-05  omega=[9.998e-01 2.003e-04 1.898e-06 3.319e-08 1.712e-09]
+  jump in (x_{N-1}, x_N)       c0=0.03 : rel dev 3.262e-07  omega=[1.000e+00 1.630e-06 1.545e-08 2.702e-10 1.393e-11]
+  jump in (x_{N-1}, x_N)       c0=0.01 : rel dev 4.080e-09  omega=[1.000e+00 2.039e-08 1.933e-10 3.379e-12 1.743e-13]
+  jump in (x_{N-2}, x_{N-1})   c0=0.1  : rel dev 1.436e-04  omega=[9.139e-01 8.607e-02 4.797e-18 2.646e-22 3.481e-25]
+  jump in (x_{N-2}, x_{N-1})   c0=0.03 : rel dev 1.015e-04  omega=[9.391e-01 6.086e-02 3.392e-18 1.871e-22 2.462e-25]
+  jump in (x_{N-2}, x_{N-1})   c0=0.01 : rel dev 9.123e-05  omega=[9.453e-01 5.469e-02 3.048e-18 1.681e-22 2.212e-25]
+  brief (rel dev <= 1e-6 with c0 = 0.1): FAIL; tends to constant (rel dev <= 1e-3 with c0 = 0.1): PASS
+(c) data scaled by 2^k, k = -10..10 (norm=paper): max |omega(2^k v) - omega(v)|
+  smooth: max dev 1.513e-02  bitwise invariant: False
+  jump: max dev 8.524e-01  bitwise invariant: False
+(c') dx scaled by 2^k, k = -6..6, same point values (self-similarity): omega bitwise equal?
+  norm=paper    : bitwise False  max dev 8.525e-05
+  norm=reference: bitwise True  max dev 0.000e+00
+  brief (bitwise under data scaling): FAIL (max dev 8.52e-01); self-similarity under dx scaling: paper norm FAIL, reference norm PASS
+exit status 0 (paper-consistent criteria only; brief-only failures are listed above)

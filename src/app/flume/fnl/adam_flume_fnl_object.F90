@@ -1836,6 +1836,9 @@ contains
    ! the time integrator is SELAH's (stepper_object, #132), on the (b, i, j, k, v) device fields
    self%selah_layout = LAYOUT_V_LAST
    call self%flume_common_object%initialize(filename=filename, memory_avail=memory_avail_, verbose=.true.)
+   ! issue #178: the sharp closure runs on the CPU backend; its device port is #178 phase 4
+   if (self%ib%solids_number > 0_I4P .and. self%ib%closure == 'silw') &
+      call mpih%error_stop(msg=': [solids].(closure) = silw runs on the CPU backend only (the FNL port is #178 phase 4)')
    ! the barotropic tables (issue #100, P3): registered on the host by the physics, read by the device kernels; the
    ! whole registry, so after the last realm every realm's table is on the device
    !$acc update device(eos_tables_segments, eos_tables_breaks, eos_tables_exponents, eos_tables_k)
