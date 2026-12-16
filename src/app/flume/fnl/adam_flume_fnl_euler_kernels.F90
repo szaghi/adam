@@ -13,6 +13,7 @@ module adam_flume_fnl_euler_kernels
 ! ADAM FNL classes, libraries
 ! FLUME modules
 use :: adam_flume_dissipation_library, only : dissipative_diffusivity
+use :: adam_flume_fnl_hybrid_kernels,  only : is_central_face_dev ! the hybrid face kernels (#175, 3.3)
 use :: adam_flume_euler_library, only : compute_face_flux_back_projection, compute_face_split_fluxes,                   &
                                         compute_riemann_llf, conservative_to_auxiliary
 use :: adam_flume_parameters,    only : IA_A, IA_R, IA_T, IA_U, IA_V, IA_W, IQ_R, IQ_RE, IQ_RU, IQ_RV, IQ_RW,                   &
@@ -29,6 +30,7 @@ public :: blend_positivity_fluxes_dev
 public :: compute_conservation_dev
 public :: add_gravity_edge_correction_dev
 public :: compute_face_fluxes_dev
+public :: compute_face_fluxes_hybrid_dev
 public :: compute_lambda_max_dev
 public :: compute_lambda_max_dissipative_dev
 public :: compute_backbone_fluxes_host
@@ -39,7 +41,10 @@ public :: count_nonfinite_dev
 
 contains
    ! public procedures
+! the hybrid scheme is the Euler model's: this module also compiles the face kernels that skip the central faces (#175, 3.3)
+#define FNL_FACE_HYBRID
 #include "adam_flume_fnl_face_kernels_agnostic.INC"
+#undef FNL_FACE_HYBRID
 
 #include "adam_flume_fnl_aux_kernels_agnostic.INC"
 

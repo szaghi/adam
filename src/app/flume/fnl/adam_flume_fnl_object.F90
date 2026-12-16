@@ -198,6 +198,7 @@ use :: adam_flume_fnl_euler_kernels,   only : blend_inadmissible_ghosts_euler_de
                                               compute_conservation_euler_dev=>compute_conservation_dev,                &
                                               compute_positivity_factors_euler_dev=>compute_positivity_factors_dev,    &
                                               compute_face_fluxes_euler_dev=>compute_face_fluxes_dev,                  &
+                                              compute_face_fluxes_hybrid_euler_dev=>compute_face_fluxes_hybrid_dev,    &
                                               add_gravity_edge_correction_euler_dev=>add_gravity_edge_correction_dev,  &
                                               compute_lambda_max_euler_dev=>compute_lambda_max_dev,                    &
                                               compute_lambda_max_dissipative_euler_dev=>                               &
@@ -1148,10 +1149,10 @@ contains
    endsubroutine update_hybrid_sensor
 
    subroutine overwrite_hybrid_fluxes(self)
-   !< Compute the sensor and replace the WENO flux by the central one where it allows it (issue #119, T2).
+   !< Replace the WENO flux by the central one where the sensor allows it (issue #119, T2); the sensor is the one
+   !< computed before the face kernels of the stage (`update_hybrid_sensor` in `compute_residuals_weno_dev`, #175 3.3).
    class(flume_fnl_object), intent(inout) :: self !< The equation.
 
-   call self%update_hybrid_sensor
    associate(ni=>self%ni, nj=>self%nj, nk=>self%nk, ngc=>self%ngc, nb=>self%blocks_number, gamma=>self%physics%gamma, &
              thr=>self%numerics%hybrid_threshold, is_null=>self%adam%grid%null_xyz)
    if (.not.is_null(1)) call overwrite_central_fluxes_dev(d=1_I4P, di=1_I4P, dj=0_I4P, dk=0_I4P, ni=ni, nj=nj, nk=nk, ngc=ngc, &
@@ -4013,6 +4014,7 @@ contains
    integer(I4P),                intent(in),    optional :: s                 !< Runge-Kutta stage.
    class(flux_register_object), intent(inout), optional :: flux_register     !< Forest's flux register for reflux.
    logical                                              :: is_char           !< Characteristic reconstruction flag.
+   logical                                              :: skip_central      !< Hybrid: no WENO on the central faces (#175, 3.3).
    integer(I4P)                                         :: e                 !< Eikonal iterations counter.
 
    if (self%ib%solids_number > 0_I4P) then
@@ -4036,6 +4038,14 @@ contains
    associate(ni=>self%ni, nj=>self%nj, nk=>self%nk, ngc=>self%ngc, nb=>self%blocks_number,                             &
              gamma=>self%physics%eos_arg, is_null=>self%adam%grid%null_xyz, weno_s=>self%weno%S, zeps=>self%weno%eps,  &
              sigma=>self%weno%sigma)
+   ! the hybrid sensor before the face kernels (#175, 3.3): the hybrid Euler kernels skip the central faces, which
+   ! overwrite_hybrid_fluxes writes afterwards; with gravity the WENO flux of every face stays (its correction reads
+   ! the mass fluxes before the overwrite) and the sensor only selects the faces to overwrite
+   skip_central = .false.
+   if (self%numerics%is_hybrid) then
+      call self%update_hybrid_sensor
+      skip_central = self%physics%model == MODEL_EULER .and. .not.self%physics%gravity%is_active
+   endif
    select case(self%physics%model)
    case(MODEL_EULER_ISO) ! issue #100
       if (.not.is_null(1)) call compute_face_fluxes_euler_iso_dev(d=1_I4P, di=1_I4P, dj=0_I4P, dk=0_I4P, ni=ni, nj=nj, &
@@ -4073,21 +4083,44 @@ contains
                                                               weno_sigma=sigma, q_gpu=q_gpu, q_aux_gpu=self%q_aux_gpu, &
                                                               fl_gpu=self%flz_f_gpu)
    case(MODEL_EULER)
-      if (.not.is_null(1)) call compute_face_fluxes_euler_dev(d=1_I4P, di=1_I4P, dj=0_I4P, dk=0_I4P, ni=ni, nj=nj,     &
-                                                              nk=nk, ngc=ngc, blocks_number=nb, S=weno_s, gamma=gamma, &
-                                                              ch=self%physics%mhd%glm_ch, is_characteristic=is_char,   &
-                                                              weno_zeps=zeps, weno_sigma=sigma, q_gpu=q_gpu,           &
-                                                              q_aux_gpu=self%q_aux_gpu, fl_gpu=self%flx_f_gpu)
-      if (.not.is_null(2)) call compute_face_fluxes_euler_dev(d=2_I4P, di=0_I4P, dj=1_I4P, dk=0_I4P, ni=ni, nj=nj,     &
-                                                              nk=nk, ngc=ngc, blocks_number=nb, S=weno_s, gamma=gamma, &
-                                                              ch=self%physics%mhd%glm_ch, is_characteristic=is_char,   &
-                                                              weno_zeps=zeps, weno_sigma=sigma, q_gpu=q_gpu,           &
-                                                              q_aux_gpu=self%q_aux_gpu, fl_gpu=self%fly_f_gpu)
-      if (.not.is_null(3)) call compute_face_fluxes_euler_dev(d=3_I4P, di=0_I4P, dj=0_I4P, dk=1_I4P, ni=ni, nj=nj,     &
-                                                              nk=nk, ngc=ngc, blocks_number=nb, S=weno_s, gamma=gamma, &
-                                                              ch=self%physics%mhd%glm_ch, is_characteristic=is_char,   &
-                                                              weno_zeps=zeps, weno_sigma=sigma, q_gpu=q_gpu,           &
-                                                              q_aux_gpu=self%q_aux_gpu, fl_gpu=self%flz_f_gpu)
+      if (skip_central) then
+         ! the hybrid scheme (#175, 3.3): the sensor is computed above, the WENO flux is skipped on the faces that
+         ! overwrite_hybrid_fluxes writes below; only without gravity, whose correction reads every WENO mass flux first
+         if (.not.is_null(1)) call compute_face_fluxes_hybrid_euler_dev(d=1_I4P, di=1_I4P, dj=0_I4P, dk=0_I4P, ni=ni,  &
+                                        nj=nj, nk=nk, ngc=ngc, blocks_number=nb, S=weno_s, gamma=gamma,               &
+                                        ch=self%physics%mhd%glm_ch, is_characteristic=is_char, weno_zeps=zeps,        &
+                                        weno_sigma=sigma, threshold=self%numerics%hybrid_threshold,                   &
+                                        faces_gpu=self%hybrid_faces_gpu, psi_gpu=self%psi_gpu, q_gpu=q_gpu,           &
+                                        q_aux_gpu=self%q_aux_gpu, fl_gpu=self%flx_f_gpu)
+         if (.not.is_null(2)) call compute_face_fluxes_hybrid_euler_dev(d=2_I4P, di=0_I4P, dj=1_I4P, dk=0_I4P, ni=ni,  &
+                                        nj=nj, nk=nk, ngc=ngc, blocks_number=nb, S=weno_s, gamma=gamma,               &
+                                        ch=self%physics%mhd%glm_ch, is_characteristic=is_char, weno_zeps=zeps,        &
+                                        weno_sigma=sigma, threshold=self%numerics%hybrid_threshold,                   &
+                                        faces_gpu=self%hybrid_faces_gpu, psi_gpu=self%psi_gpu, q_gpu=q_gpu,           &
+                                        q_aux_gpu=self%q_aux_gpu, fl_gpu=self%fly_f_gpu)
+         if (.not.is_null(3)) call compute_face_fluxes_hybrid_euler_dev(d=3_I4P, di=0_I4P, dj=0_I4P, dk=1_I4P, ni=ni,  &
+                                        nj=nj, nk=nk, ngc=ngc, blocks_number=nb, S=weno_s, gamma=gamma,               &
+                                        ch=self%physics%mhd%glm_ch, is_characteristic=is_char, weno_zeps=zeps,        &
+                                        weno_sigma=sigma, threshold=self%numerics%hybrid_threshold,                   &
+                                        faces_gpu=self%hybrid_faces_gpu, psi_gpu=self%psi_gpu, q_gpu=q_gpu,           &
+                                        q_aux_gpu=self%q_aux_gpu, fl_gpu=self%flz_f_gpu)
+      else
+         if (.not.is_null(1)) call compute_face_fluxes_euler_dev(d=1_I4P, di=1_I4P, dj=0_I4P, dk=0_I4P, ni=ni, nj=nj,     &
+                                                                 nk=nk, ngc=ngc, blocks_number=nb, S=weno_s, gamma=gamma, &
+                                                                 ch=self%physics%mhd%glm_ch, is_characteristic=is_char,   &
+                                                                 weno_zeps=zeps, weno_sigma=sigma, q_gpu=q_gpu,           &
+                                                                 q_aux_gpu=self%q_aux_gpu, fl_gpu=self%flx_f_gpu)
+         if (.not.is_null(2)) call compute_face_fluxes_euler_dev(d=2_I4P, di=0_I4P, dj=1_I4P, dk=0_I4P, ni=ni, nj=nj,     &
+                                                                 nk=nk, ngc=ngc, blocks_number=nb, S=weno_s, gamma=gamma, &
+                                                                 ch=self%physics%mhd%glm_ch, is_characteristic=is_char,   &
+                                                                 weno_zeps=zeps, weno_sigma=sigma, q_gpu=q_gpu,           &
+                                                                 q_aux_gpu=self%q_aux_gpu, fl_gpu=self%fly_f_gpu)
+         if (.not.is_null(3)) call compute_face_fluxes_euler_dev(d=3_I4P, di=0_I4P, dj=0_I4P, dk=1_I4P, ni=ni, nj=nj,     &
+                                                                 nk=nk, ngc=ngc, blocks_number=nb, S=weno_s, gamma=gamma, &
+                                                                 ch=self%physics%mhd%glm_ch, is_characteristic=is_char,   &
+                                                                 weno_zeps=zeps, weno_sigma=sigma, q_gpu=q_gpu,           &
+                                                                 q_aux_gpu=self%q_aux_gpu, fl_gpu=self%flz_f_gpu)
+      endif
    case(MODEL_EULER_PS)
       if (.not.is_null(1)) call compute_face_fluxes_euler_ps_dev(d=1_I4P, di=1_I4P, dj=0_I4P, dk=0_I4P, ni=ni, nj=nj,  &
                                                               nk=nk, ngc=ngc, blocks_number=nb, S=weno_s, gamma=gamma, &

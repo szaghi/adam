@@ -490,6 +490,13 @@ fill skips the rows of the other variables (`v_count = 1`), so the sensor's devi
 messages keep the state's layout until the comm maps are built per field). tgv-hybrid bitwise against the base on the
 no-FMA suite (72 of 72); the non-hybrid profiles unchanged.
 
+**Step 3.3, the hybrid scheme skips WENO on the central faces** (`perf(flume): hybrid skips WENO on central faces`):
+the sensor is computed before the face kernels, and for the Euler model without gravity the face kernel skips the
+faces the central-flux overwrite writes afterwards, through the predicate both kernels share. On the Couette profile
+on `hybrid-kep-weno` (a smooth flow, every face central) the WENO face kernels go from about 13 ms (the device-routine
+step) to 2.3 ms per step, the overwrite 28.7 ms and the sensor 1.7 ms stay; tgv-hybrid and the other 71 regression
+cases bitwise against the base on the no-FMA suite; the non-hybrid profiles and windows unchanged.
+
 **Why the stack of the kernel is not the whole story on AMD.** The base image keeps `compute_face_split_fluxes`,
 `compute_face_interpolation_fields`, RUTH's solvers and SETH's WENO kernels as separate device functions: the Euler
 WENO-5 face kernel is 936 instructions with one call, and the split routine alone holds 198 scratch instructions, HLLC
