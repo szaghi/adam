@@ -21,11 +21,25 @@ use :: penf, only : I4P, R8P
 
 implicit none
 private
+public :: convex_edge_tie
 public :: wall_point_circle
 public :: wall_point_rectangle
 public :: wall_point_sphere
 
 contains
+   pure function convex_edge_tie(a, b) result(ok)
+   !< True when the directions `a`, `b` from a point to its two tied feet are within 120 degrees: the bisector of a
+   !< convex edge (or vertex), not the two faces of a thin solid. A zero direction (the point on the wall) is a tie
+   !< of no consequence: accepted. The rule `ib_object%wall_points` applies to FOSSIL's ambiguous feet (issue #178 3.2).
+   real(R8P), intent(in) :: a(3), b(3) !< Directions to the two feet.
+   logical               :: ok         !< Accepted.
+   real(R8P)             :: la, lb     !< Lengths.
+
+   la = sqrt(dot_product(a, a)) ; lb = sqrt(dot_product(b, b))
+   ok = .true.
+   if (la > 0._R8P .and. lb > 0._R8P) ok = dot_product(a, b) > -0.5_R8P * la * lb
+   endfunction convex_edge_tie
+
    pure subroutine wall_point_sphere(center, radius, inside_fluid, x, foot, normal, distance, feature, found)
    !< Wall point of a sphere: the radial projection of x on the sphere.
    real(R8P),    intent(in)  :: center(3)    !< Centre.

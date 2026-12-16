@@ -3963,7 +3963,8 @@ contains
 
    subroutine check_silw(self)
    !< Refuse what the sharp closure (`[solids] closure = silw`, issue #178 3.1) does not handle yet: models other than
-   !< `euler`, walls other than the Euler slip wall (`bc_type = 2`; the no-slip walls are #178 phase 6), and the
+   !< `euler` and the dissipative terms (the time step and the walls of a viscous run: #178 phase 6), walls other than
+   !< the Euler slip wall (`bc_type = 2`; the no-slip walls are #178 phase 6), and the
    !< integrators with which the 5th-order upwind interior is already unstable (forward Euler and SSP-22: the stability
    !< lab of #178 2.2, decision D9).
    class(flume_common_object), intent(in) :: self !< The equation.
@@ -3972,6 +3973,9 @@ contains
    if (self%ib%closure /= 'silw') return
    if (self%physics%model /= MODEL_EULER) &
       call mpih%error_stop(msg=': [solids].(closure) = silw requires [physics].(physical_model) = euler (#178)')
+   if (self%physics%dissipation%is_active) &
+      call mpih%error_stop(msg=': [solids].(closure) = silw supports the inviscid Euler equations only; the viscous '// &
+                               'walls are #178 phase 6')
    if (any(self%ib%bc_type /= 2_I4P)) &
       call mpih%error_stop(msg=': [solids].(closure) = silw supports the Euler slip wall only ([solid_N].(bc_type) = 2); '// &
                                'the no-slip walls are #178 phase 6')

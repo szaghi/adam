@@ -1393,11 +1393,20 @@ contains
              has_phi=>self%physics%gravity%has_potential)
    select case(self%physics%model)
    case(MODEL_EULER)
-      call compute_positivity_factors_euler(ni=ni, nj=nj, nk=nk, ngc=ngc, blocks_number=nb, gamma=gamma, ch=ch,         &
-                                            damping=0._R8P, hs=hs, dt=dt, g=g, has_phi=has_phi, phi=self%phi_grav,     &
-                                            dxyz=dxyz, is_null=is_null, q=q,                                           &
-                                            q_aux=self%q_aux, flx=self%flx_f, fly=self%fly_f, flz=self%flz_f,          &
-                                            gc=self%gcor, lam=self%lam, bad=counts(1), nonfinite=counts(5))
+      if (self%ib%solids_number > 0_I4P .and. self%ib%closure == 'silw') then ! solid cells not limited (#178 3.2, D5)
+         call compute_positivity_factors_euler(ni=ni, nj=nj, nk=nk, ngc=ngc, blocks_number=nb, gamma=gamma, ch=ch,         &
+                                               damping=0._R8P, hs=hs, dt=dt, g=g, has_phi=has_phi, phi=self%phi_grav,     &
+                                               dxyz=dxyz, is_null=is_null, q=q,                                           &
+                                               q_aux=self%q_aux, flx=self%flx_f, fly=self%fly_f, flz=self%flz_f,          &
+                                               gc=self%gcor, lam=self%lam, bad=counts(1), nonfinite=counts(5),            &
+                                               ib_phi=self%ib%phi)
+      else
+         call compute_positivity_factors_euler(ni=ni, nj=nj, nk=nk, ngc=ngc, blocks_number=nb, gamma=gamma, ch=ch,         &
+                                               damping=0._R8P, hs=hs, dt=dt, g=g, has_phi=has_phi, phi=self%phi_grav,     &
+                                               dxyz=dxyz, is_null=is_null, q=q,                                           &
+                                               q_aux=self%q_aux, flx=self%flx_f, fly=self%fly_f, flz=self%flz_f,          &
+                                               gc=self%gcor, lam=self%lam, bad=counts(1), nonfinite=counts(5))
+      endif
    case(MODEL_EULER_PS)
       call compute_positivity_factors_euler_ps(ni=ni, nj=nj, nk=nk, ngc=ngc, blocks_number=nb, gamma=gamma, ch=ch,         &
                                             damping=0._R8P, hs=hs, dt=dt, g=g, has_phi=has_phi, phi=self%phi_grav,     &
@@ -2509,10 +2518,17 @@ contains
    else
       select case(self%physics%model)
       case(MODEL_EULER)
-         call compute_lambda_max_euler(ni=self%ni, nj=self%nj, nk=self%nk, ngc=self%ngc,                              &
-                                       blocks_number=self%blocks_number, gamma=self%physics%gamma, R=self%physics%R, &
-                                       dxyz=self%adam%field%dxyz, is_null=self%adam%grid%null_xyz, q=self%q,         &
-                                       lambda_max=lambda_max)
+         if (self%ib%solids_number > 0_I4P .and. self%ib%closure == 'silw') then ! fluid cells only (#178 3.2, D5)
+            call compute_lambda_max_euler(ni=self%ni, nj=self%nj, nk=self%nk, ngc=self%ngc,                              &
+                                          blocks_number=self%blocks_number, gamma=self%physics%gamma, R=self%physics%R, &
+                                          dxyz=self%adam%field%dxyz, is_null=self%adam%grid%null_xyz, q=self%q,         &
+                                          lambda_max=lambda_max, ib_phi=self%ib%phi)
+         else
+            call compute_lambda_max_euler(ni=self%ni, nj=self%nj, nk=self%nk, ngc=self%ngc,                              &
+                                          blocks_number=self%blocks_number, gamma=self%physics%gamma, R=self%physics%R, &
+                                          dxyz=self%adam%field%dxyz, is_null=self%adam%grid%null_xyz, q=self%q,         &
+                                          lambda_max=lambda_max)
+         endif
       case(MODEL_EULER_ISO)
          call compute_lambda_max_euler_iso(ni=self%ni, nj=self%nj, nk=self%nk, ngc=self%ngc,                          &
                                            blocks_number=self%blocks_number, gamma=self%physics%eos_arg, R=self%physics%R, &

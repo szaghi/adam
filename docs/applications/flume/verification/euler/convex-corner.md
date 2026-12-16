@@ -34,6 +34,12 @@ $t$ = 1.5; with `--limiter`, `[numerics] positivity_limiter = cell`.
 | with the limiter | CPU, 32 ranks (job 1372068) | $t$ = 1.490, step 580 | 22 faces at step 261, 0 inadmissible backbones | $0.18\,p_\infty$ |
 | with the limiter | FNL, 4 A30 (job 1372077) | $t$ = 1.490, step 580 | as on the CPU | $0.1805\,p_\infty$, the CPU's to 4 digits |
 | fig. 261 with its base, with the limiter | CPU (job 1372071) | $t$ = 1.479, step 560 | 12 faces at step 232 | $0.23\,p_\infty$ |
+| with the limiter, the sharp closure (`closure = silw`) | CPU, 16 ranks (job 1373805) | $t$ = 1.492, step 600 | limited faces at 64 steps | not measured |
+
+The sharp closure ([#178](https://github.com/szaghi/adam/issues/178) 3.2) masks the solid cells out of the limiter's
+factors and of the time step; its point sets on the final grid hold 7428 ghost points and 1.76 million cloud nodes, with
+no refused tie, no rank-deficient cloud and no node off its ghost point's level (`ADAM_IB_POINTS_REPORT=1`). Measured:
+the night-2026-12-15 tree, CPU, medooza gnode21.
 
 A smooth flow is untouched: the shock over the STL sphere (`shock-sphere-stl`, 20 steps, 2 ranks) with the limiter on
 equals the run without it bit for bit (512 checkpoint datasets), on both backends. The limiter is opt-in, so every
@@ -44,4 +50,5 @@ regression golden stands (FLUME 71/71, PRISM 18/18 on the CPU).
 ```bash
 src/tests/flume/verification/convex-corner/check.sh --np 32               # with the limiter: finite to t = 1.5
 src/tests/flume/verification/convex-corner/check.sh --without --np 32     # without: the non-finite values
+src/tests/flume/verification/convex-corner/check.sh --closure silw --np 32 # the sharp closure, with the limiter
 ```

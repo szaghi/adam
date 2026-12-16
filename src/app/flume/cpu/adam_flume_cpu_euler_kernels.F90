@@ -42,8 +42,10 @@ contains
 
 #include "adam_flume_cpu_ghost_kernels_agnostic.INC"
 
-   subroutine compute_lambda_max(ni, nj, nk, ngc, blocks_number, gamma, R, dxyz, is_null, q, lambda_max)
-   !< Compute `max(sum_d (|u_d| + a) / dx_d)` over the interior cells (null directions excluded).
+   subroutine compute_lambda_max(ni, nj, nk, ngc, blocks_number, gamma, R, dxyz, is_null, q, lambda_max, ib_phi)
+   !< Compute `max(sum_d (|u_d| + a) / dx_d)` over the interior cells (null directions excluded); with `ib_phi` (the
+   !< sharp immersed-boundary closure, issue #178 3.2, decision D5) over the fluid cells only, `ib_phi <= 0` in the
+   !< all-solids slot: the solid cells hold the closure's ghost values or, deeper, unused data.
    integer(I4P), intent(in)  :: ni, nj, nk, ngc               !< Grid dimensions.
    integer(I4P), intent(in)  :: blocks_number                 !< Actual blocks number.
    real(R8P),    intent(in)  :: gamma                         !< Specific heats ratio.
@@ -52,16 +54,22 @@ contains
    logical,      intent(in)  :: is_null(3)                    !< Null directions.
    real(R8P),    intent(in)  :: q(1:,1-ngc:,1-ngc:,1-ngc:,1:) !< Conservative variables.
    real(R8P),    intent(out) :: lambda_max                    !< Maximum of sum_d (|u_d| + a) / dx_d.
+   real(R8P),    intent(in), optional :: ib_phi(1:,1-ngc:,1-ngc:,1-ngc:,1:) !< Immersed solids' distance (sharp closure).
    real(R8P)                 :: qa(NV_AUX_K)                  !< Auxiliary variables of one cell.
    integer(I4P)              :: b, i, j, k                    !< Counters.
    integer(I4P)              :: d                             !< Direction counter.
+   integer(I4P)              :: ns                            !< All-solids slot of ib_phi, 0 without it.
 
    lambda_max = 0._R8P
-   !$omp parallel do collapse(4) default(firstprivate) shared(dxyz, q) reduction(max:lambda_max)
+   ns = 0_I4P ; if (present(ib_phi)) ns = ubound(ib_phi, dim=1)
+   !$omp parallel do collapse(4) default(firstprivate) shared(dxyz, q, ib_phi) reduction(max:lambda_max)
    do b=1, blocks_number
       do k=1, nk
          do j=1, nj
             do i=1, ni
+               if (ns > 0_I4P) then
+                  if (ib_phi(ns,i,j,k,b) > 0._R8P) cycle ! a solid cell under the sharp closure (#178 3.2)
+               endif
                call conservative_to_auxiliary(gamma=gamma, R=R, q=q(:,i,j,k,b), qa=qa)
                lambda_max = max(lambda_max, sum([((abs(qa(IA_U+d-1)) + qa(IA_A)) / dxyz(d,b), d=1, 3)], mask=.not.is_null))
             enddo

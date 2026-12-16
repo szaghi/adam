@@ -22,7 +22,7 @@ program test_ib_geometry
 !<    wall error and is not checked.
 !<
 !< No MPI run. Exit status 0 when every check passes, 1 otherwise.
-use :: adam_ib_geometry_library, only : wall_point_circle, wall_point_rectangle, wall_point_sphere
+use :: adam_ib_geometry_library, only : convex_edge_tie, wall_point_circle, wall_point_rectangle, wall_point_sphere
 use :: fossil,                   only : surface_stl_object, SIGN_PSEUDO_NORMAL, STATUS_OK
 use :: penf,                     only : I4P, R8P
 use :: vecfor,                   only : vector_R8P
@@ -56,6 +56,7 @@ call check_corners
 call check_ties
 ! 4. FOSSIL convergence
 call check_fossil
+call check_convex_ties
 
 if (failed == 0) then
    print '(A)', 'test_ib_geometry: all checks passed'
@@ -261,6 +262,65 @@ contains
    order = log(err_n(2) / err_n(3)) / log(ell(2) / ell(3))
    call check(order >= 0.8_R8P, 'FOSSIL normals: order in the facet size, finest pair (>= 0.8; measured 0.90)', order)
    endsubroutine check_fossil
+
+   subroutine check_convex_ties
+   !< FOSSIL's ambiguous feet and the rule that keeps them (issue #178 3.2): inside a cube, a point on the bisector of
+   !< an edge is ambiguous (two faces at the same distance) and accepted (its feet 90 degrees apart); at the middle of a
+   !< thin slab the point is ambiguous and refused (its feet on opposed faces).
+   type(surface_stl_object) :: surface               !< FOSSIL surface.
+   real(R8P), allocatable   :: tri(:,:,:)            !< Facets.
+   type(vector_R8P)         :: pts(1)                !< Query point.
+   real(R8P)                :: dd(1), foot(3,1), f2(3,1), x(3) !< Distance, feet, point.
+   logical                  :: amb(1), ok(2)         !< FOSSIL tie, the rule's answers.
+   integer(I4P)             :: st, c                 !< Status, case.
+   character(*), parameter  :: STL = 'test_ib_geometry_box.stl' !< Scratch file.
+
+   do c=1, 2
+      if (c == 1) then
+         call make_box(lo=[-1._R8P, -1._R8P, -1._R8P], hi=[1._R8P, 1._R8P, 1._R8P], tri=tri)
+         x = [0.875_R8P, 0.875_R8P, 0.125_R8P] ! the bisector of the edge x = y = 1
+      else
+         call make_box(lo=[-1._R8P, -1._R8P, -0.0625_R8P], hi=[1._R8P, 1._R8P, 0.0625_R8P], tri=tri)
+         x = [0.125_R8P, -0.25_R8P, 0._R8P]    ! the middle of the slab
+      endif
+      call write_stl(tri=tri, file_name=STL)
+      call surface%load_from_file(file_name=STL, guess_format=.true., status=st)
+      pts(1)%x = x(1) ; pts(1)%y = x(2) ; pts(1)%z = x(3)
+      call surface%query_many(points=pts, distances=dd, closest_points=foot, ambiguous=amb, second_foot_points=f2, &
+                              is_signed=.true., sign_algorithm=SIGN_PSEUDO_NORMAL, status=st)
+      ok(c) = amb(1) .and. (convex_edge_tie(a=foot(:,1) - x, b=f2(:,1) - x) .eqv. (c == 1))
+      call surface%destroy
+   enddo
+   open(newunit=st, file=STL) ; close(st, status='delete')
+   call check(ok(1), 'ties: a cube edge''s bisector is ambiguous in FOSSIL and kept (feet 90 degrees apart)', 0._R8P)
+   call check(ok(2), 'ties: a thin slab''s mid-plane is ambiguous in FOSSIL and refused (opposed feet)', 0._R8P)
+   endsubroutine check_convex_ties
+
+   subroutine make_box(lo, hi, tri)
+   !< The 12 facets of the box [lo, hi], outward oriented.
+   real(R8P),              intent(in)  :: lo(3), hi(3) !< Corners.
+   real(R8P), allocatable, intent(out) :: tri(:,:,:)   !< Facets [3, 3, 12].
+   real(R8P)                           :: q(3,4), nrm(3), e(3) !< Quad, its normal, the outward direction.
+   integer(I4P)                        :: a, s, f, b, c !< Axis, side, facet, tangent axes.
+
+   allocate(tri(3,3,12))
+   f = 0
+   do a=1, 3
+      b = mod(a, 3) + 1 ; c = mod(a + 1, 3) + 1
+      do s=0, 1
+         q(a,:) = merge(hi(a), lo(a), s == 1)
+         q(b,:) = [lo(b), hi(b), hi(b), lo(b)]
+         q(c,:) = [lo(c), lo(c), hi(c), hi(c)]
+         e = 0._R8P ; e(a) = merge(1._R8P, -1._R8P, s == 1)
+         nrm = [(q(2,2)-q(2,1))*(q(3,3)-q(3,1)) - (q(3,2)-q(3,1))*(q(2,3)-q(2,1)), &
+                (q(3,2)-q(3,1))*(q(1,3)-q(1,1)) - (q(1,2)-q(1,1))*(q(3,3)-q(3,1)), &
+                (q(1,2)-q(1,1))*(q(2,3)-q(2,1)) - (q(2,2)-q(2,1))*(q(1,3)-q(1,1))]
+         if (dot_product(nrm, e) < 0._R8P) q = q(:,[1, 4, 3, 2])
+         tri(:,:,f+1) = q(:,[1, 2, 3]) ; tri(:,:,f+2) = q(:,[1, 3, 4])
+         f = f + 2
+      enddo
+   enddo
+   endsubroutine make_box
 
    subroutine make_icosphere(levels, tri)
    !< Icosahedron subdivided `levels` times, vertices projected on the sphere, facets oriented outward.

@@ -862,6 +862,15 @@ integrator and the CFL number (the 1-D eigenvalue analysis of `src/tests/flume/u
 
 `silw_alpha` (default 1.25) must lie in [0.93, 5.07]; the closure refuses forward Euler and SSP-22 (decision D9).
 
+**What reads the solid cells** (#178 3.2, decision D5). Under the sharp closure the solid cells next to the fluid hold
+the closure's ghost values and the deeper ones data no fluid stencil reads. The flux difference uses the full cell
+spacing (the cut spacing of the legacy closure would count the wall offset twice), the time step's largest signal
+speed is taken over the fluid cells only, and the positivity limiter neither limits nor counts a solid cell (factor 1:
+a face between a fluid and a solid cell takes the fluid cell's factor). The closure covers the inviscid equations
+only: with the dissipative terms it stops at initialization (the viscous walls are #178 phase 6). On a faceted FOSSIL
+body a ghost point near a convex edge has two closest facets; it takes one of them (both are closest wall points), and
+only a ghost point between the two faces of a thin solid stops the run ([library](../../developer/library)).
+
 ## Multi-realm runs
 
 A forest manifest glues several realms, each with its own input file, through inter-realm seams (mirror coupling of

@@ -5,7 +5,7 @@ module adam_ib_object
 ! ADAM singleton objects
 use :: adam_field_object, only : field_object
 use :: adam_grid_object,  only : grid_object
-use :: adam_ib_geometry_library, only : wall_point_circle, wall_point_rectangle, wall_point_sphere
+use :: adam_ib_geometry_library, only : convex_edge_tie, wall_point_circle, wall_point_rectangle, wall_point_sphere
 use :: adam_ini_library, only : ini_check, ini_count_sections, ini_get
 use :: adam_mpih_global,  only : mpih
 ! third party modules
@@ -699,7 +699,11 @@ contains
    !< Return the wall points of solid `solid` for the points `x(3, n)` (issue #178 1.1): the foot point (the closest wall
    !< point), the unit normal into the solid (the gradient of phi), the distance and a feature flag (0 smooth, 1 an edge
    !< or a corner: of a rectangle, or a facet edge or vertex of a FOSSIL surface), with `found = .false.` where the foot
-   !< point is not unique (a medial axis). Exact for the analytic solids (`adam_ib_geometry_library`); for the FOSSIL
+   !< point is not unique (a medial axis). FOSSIL reports a point as ambiguous when a second facet (segment) is within a
+   !< relative 1e-6 of its distance; inside a faceted body that is every point near the bisector of a convex edge, where
+   !< either foot is a closest wall point and the closure along it is consistent: such a point keeps FOSSIL's foot, with
+   !< `feature = 1`, when the directions to its two feet are within 120 degrees (issue #178 3.2). Feet in opposed
+   !< directions (a thin solid, both faces at the same distance) stay `found = .false.`. Exact for the analytic solids (`adam_ib_geometry_library`); for the FOSSIL
    !< solids FOSSIL's closest point on the facets (`query_many`, body frame mapped back), whose wall position converges
    !< as O(l^2) in the facet size and the normal as O(l). `inside = fluid` solids are handled by both paths.
    class(ib_object), intent(in)  :: self             !< IB.
@@ -715,6 +719,7 @@ contains
    real(R8P),        allocatable :: uv(:,:), d(:), nb(:,:), fb(:,:) !< Curve points, distances, normals, feet (body).
    integer(I4P),     allocatable :: feat(:)          !< FOSSIL feature codes.
    logical,          allocatable :: amb(:)           !< FOSSIL ambiguous feet.
+   real(R8P),        allocatable :: f2(:,:)          !< FOSSIL second feet (body frame).
    integer(I4P)                  :: n, i, axis, ax(2) !< Points, counter, axes.
 
    n = size(x, dim=2)
@@ -743,31 +748,35 @@ contains
       enddo
    case(trim(IB_STL))
       associate(fs=>self%fossil(solid))
-      allocate(p(n), d(n), nb(3,n), fb(3,n), feat(n), amb(n))
+      allocate(p(n), d(n), nb(3,n), fb(3,n), feat(n), amb(n), f2(3,n))
       do i=1, n
          p(i)%x = (x(1,i) - fs%translate(1)) / fs%scale
          p(i)%y = (x(2,i) - fs%translate(2)) / fs%scale
          p(i)%z = (x(3,i) - fs%translate(3)) / fs%scale
       enddo
       call fs%surface%query_many(points=p, distances=d, closest_points=fb, normals=nb, features=feat, ambiguous=amb, &
-                                 is_signed=.true., sign_algorithm=SIGN_PSEUDO_NORMAL)
+                                 second_foot_points=f2, is_signed=.true., sign_algorithm=SIGN_PSEUDO_NORMAL)
       do i=1, n ! FOSSIL: outward normals, negative inside; the normal here points into the solid
          foot(:,i) = fs%scale * fb(:,i) + fs%translate
          normal(:,i) = -nb(:,i) / max(norm2(nb(:,i)), tiny(1._R8P))
          distance(i) = fs%scale * abs(d(i))
          feature(i) = merge(0_I4P, 1_I4P, feat(i) == FEATURE_FACE)
          found(i) = .not.amb(i)
+         if (amb(i)) then ! a convex edge's bisector, not a thin solid: keep the foot (issue #178 3.2)
+            found(i) = convex_edge_tie(a=fb(:,i) - [p(i)%x, p(i)%y, p(i)%z], b=f2(:,i) - [p(i)%x, p(i)%y, p(i)%z])
+            if (found(i)) feature(i) = 1_I4P
+         endif
       enddo
       endassociate
    case(trim(IB_CURVE))
       associate(fs=>self%fossil(solid))
       ax = PLANE_AXES(:,fs%normal_axis)
-      allocate(uv(2,n), d(n), nb(2,n), fb(2,n), feat(n), amb(n))
+      allocate(uv(2,n), d(n), nb(2,n), fb(2,n), feat(n), amb(n), f2(2,n))
       do i=1, n
          uv(:,i) = (x(ax,i) - fs%translate(ax)) / fs%scale
       enddo
       call fs%curve%query_many(points=uv, distances=d, closest_points=fb, normals=nb, vertices=feat, ambiguous=amb, &
-                               is_signed=.true., sign_algorithm=SIGN_PSEUDO_NORMAL)
+                               second_foot_points=f2, is_signed=.true., sign_algorithm=SIGN_PSEUDO_NORMAL)
       do i=1, n
          foot(:,i) = x(:,i)
          foot(ax,i) = fs%scale * fb(:,i) + fs%translate(ax)
@@ -776,6 +785,10 @@ contains
          distance(i) = fs%scale * abs(d(i))
          feature(i) = merge(0_I4P, 1_I4P, feat(i) == 0_I4P) ! the closest vertex, 0 inside a segment
          found(i) = .not.amb(i)
+         if (amb(i)) then ! a convex vertex's bisector, not a thin solid: keep the foot (issue #178 3.2)
+            found(i) = convex_edge_tie(a=[fb(:,i) - uv(:,i), 0._R8P], b=[f2(:,i) - uv(:,i), 0._R8P])
+            if (found(i)) feature(i) = 1_I4P
+         endif
       enddo
       endassociate
    endselect

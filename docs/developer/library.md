@@ -383,7 +383,10 @@ wall point (the foot point), the unit normal into the solid, the distance and a 
 corner), with `found = .false.` on a medial axis (no unique foot point). The analytic solids use the closed forms of
 `adam_ib_geometry_library` (exact, on either side of the wall: `inside = fluid` solids too); the FOSSIL solids FOSSIL's
 `query_many` (the wall position converges as $O(\ell^2)$ in the facet size, the normal as $O(\ell)$; `test_ib_geometry`,
-[#178](https://github.com/szaghi/adam/issues/178) 1.1).
+[#178](https://github.com/szaghi/adam/issues/178) 1.1). FOSSIL reports a tie when a second facet (segment) is within a
+relative $10^{-6}$ of the distance: inside a faceted body that is every point on the bisector of a convex edge, where
+either foot is a closest wall point. Such a tie keeps FOSSIL's foot (`feature = 1`) when the directions to the two feet
+are within 120° (`convex_edge_tie`); opposed feet, the two faces of a thin solid, stay `found = .false.` (#178 3.2).
 
 ### `adam_ib_points_object`
 

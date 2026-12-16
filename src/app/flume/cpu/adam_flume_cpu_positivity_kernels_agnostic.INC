@@ -50,11 +50,14 @@
    ! the largest step the stage's residual takes in the Shu-Osher form, of which every SSP stage is a convex combination.
 
    subroutine compute_positivity_factors(ni, nj, nk, ngc, blocks_number, gamma, ch, damping, hs, dt, g, has_phi, phi, &
-                                         dxyz, is_null, q, q_aux, flx, fly, flz, gc, lam, bad, nonfinite)
+                                         dxyz, is_null, q, q_aux, flx, fly, flz, gc, lam, bad, nonfinite, ib_phi)
    !< Compute the cell factor `Lambda` of every interior cell into `lam(1,:,:,:,:)` (the other components untouched) and
    !< count the cells whose backbone is not admissible (`Lambda = 0` there: the floors, if enabled, take over) and those
    !< with a non-finite high-order face flux (`Lambda = 0` too: a NaN or infinite flux carries no information, and every
    !< comparison with it is false, so the corner factors would keep it; tested on the bit pattern as `count_nonfinite`).
+   !< With `ib_phi` (the sharp immersed-boundary closure, issue #178 3.2, decision D5) a solid cell, `ib_phi > 0` in the
+   !< all-solids slot, is not limited and not counted: factor 1, so a face between a fluid and a solid cell takes the
+   !< fluid cell's factor; the solid cells hold the closure's ghost values (or, deeper, unused data).
    integer(I4P), intent(in)    :: ni, nj, nk, ngc                    !< Grid dimensions.
    integer(I4P), intent(in)    :: blocks_number                      !< Actual blocks number.
    real(R8P),    intent(in)    :: gamma                              !< Specific heats ratio.
@@ -76,6 +79,7 @@
    real(R8P),    intent(inout) :: lam(1:,1-ngc:,1-ngc:,1-ngc:,1:)    !< Cell factors (component 1).
    integer(I4P), intent(out)   :: bad                                !< Cells with an inadmissible backbone.
    integer(I4P), intent(out)   :: nonfinite                          !< Cells with a non-finite high-order face flux.
+   real(R8P),    intent(in), optional :: ib_phi(1:,1-ngc:,1-ngc:,1-ngc:,1:) !< Immersed solids' distance (sharp closure).
    real(R8P)                   :: qc(NV_K), qn(NV_K)                 !< Cell and neighbour states.
    real(R8P)                   :: flo(NV_K)                          !< Backbone face flux.
    real(R8P)                   :: dlt(NV_K,6)                        !< Antidiffusive difference of each active face.
@@ -89,16 +93,25 @@
    real(R8P)                   :: sl, cc                             !< Gravity: face-form backbone, time-centred energy.
    real(R8P)                   :: gfr, gfl, gfc(3)                   !< Gravity of the right, left faces and of the cell.
    integer(I4P)                :: b, i, j, k, d                      !< Counters.
+   integer(I4P)                :: ns                                 !< All-solids slot of ib_phi, 0 without it.
 
    ids = reshape([1, 0, 0, 0, 1, 0, 0, 0, 1], [3, 3])
    bad = 0_I4P
    nonfinite = 0_I4P
-   !$omp parallel do collapse(4) default(firstprivate) shared(dxyz, q, q_aux, flx, fly, flz, gc, lam, phi) &
+   ns = 0_I4P ; if (present(ib_phi)) ns = ubound(ib_phi, dim=1)
+   !$omp parallel do collapse(4) default(firstprivate) shared(dxyz, q, q_aux, flx, fly, flz, gc, lam, phi, ib_phi) &
    !$omp& reduction(+:bad, nonfinite)
    do b=1, blocks_number
       do k=1, nk
          do j=1, nj
             do i=1, ni
+               if (ns > 0_I4P) then
+                  if (ib_phi(ns,i,j,k,b) > 0._R8P) then ! a solid cell under the sharp closure (#178 3.2)
+                     lam(1,i,j,k,b) = 1._R8P
+                     lam(2,i,j,k,b) = 0._R8P
+                     cycle
+                  endif
+               endif
                qc = q(1:NV_K,i,j,k,b)
                qb = qc
                nf = 0
