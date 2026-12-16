@@ -709,9 +709,14 @@ All three read the parent's first ghost layer.
 Static rigid solids (`[solids]`, `[solid_N]`, e.g. `definition = analytical_circle`) are imposed as inviscid walls:
 
 1. a signed distance function $\phi$ marks the fluid and the solid cells;
-2. the fluid state is extended into the solid by `n_eikonal` sweeps of an eikonal extrapolation along the surface
-   normal $\nabla\phi$ (Jacobi sweeps: every increment is computed from the old state, so the result does not depend on the
-   loop order or the thread count, and the CPU and FNL backends agree);
+2. the fluid state is extended into the solid by `n_eikonal` sweeps (default `ngc + 1`, at least `ngc`) of a
+   first-order upwind extension along the surface normal $n = \nabla\phi/|\nabla\phi|$, $n\cdot\nabla q = 0$ (Jacobi sweeps:
+   every increment is computed from the old state, so the result does not depend on the loop order or the thread count,
+   and the CPU and FNL backends agree). The upwind weights are
+   $w_d = 0.9\,(|g_d|/\Delta_d) / \sum_e (|g_e|/\Delta_e)$, $g$ the gradient of $\phi$ and $\Delta$ the cell spacing, so a
+   sweep is the extension at pseudo-CFL 0.9 on any cell shape and involves no length
+   ([#178](https://github.com/szaghi/adam/issues/178) 0.3); a cell inside several solids is extended and inverted by its
+   owner only (the largest $\phi$);
 3. the extended state is inverted into the mirror state of a slip wall (the normal velocity reversed);
 4. the fluid cells cut by the surface use the cut spacing in the flux difference, and the solid cells are masked in the
    Runge–Kutta stages. The cut spacing of a fluid cell $c$ with a solid neighbour $s$ is

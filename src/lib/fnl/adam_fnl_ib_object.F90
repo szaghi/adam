@@ -79,11 +79,13 @@ contains
              solids_number=>ib%solids_number, phi_gpu=>self%phi_gpu)
       do iib=1, solids_number
          if (stored_normal(ib, iib)) then ! FOSSIL solid: its stored wall normal (issue #170, D3)
-            call compute_eikonal_dq_normal_dev(ib=iib, ni=ni, nj=nj, nk=nk, ngc=ngc, nv=nv, blocks_number=blocks_number, &
+            call compute_eikonal_dq_normal_dev(ib=iib, solids_number=solids_number, ni=ni, nj=nj, nk=nk, ngc=ngc, nv=nv, &
+                                               blocks_number=blocks_number,                                              &
                                                dx_gpu=dx_gpu, dy_gpu=dy_gpu, dz_gpu=dz_gpu,                              &
                                                phi_gpu=phi_gpu, normal_gpu=self%normal_gpu, dq_gpu=dq_gpu, q_gpu=q_gpu)
          else
-            call compute_eikonal_dq_phi_dev(ib=iib, ni=ni, nj=nj, nk=nk, ngc=ngc, nv=nv, blocks_number=blocks_number, &
+            call compute_eikonal_dq_phi_dev(ib=iib, solids_number=solids_number, ni=ni, nj=nj, nk=nk, ngc=ngc, nv=nv, &
+                                            blocks_number=blocks_number,                                              &
                                             dx_gpu=dx_gpu, dy_gpu=dy_gpu, dz_gpu=dz_gpu,                              &
                                             phi_gpu=phi_gpu, dq_gpu=dq_gpu, q_gpu=q_gpu)
          endif
@@ -146,12 +148,14 @@ contains
       do iib=1, solids_number
          if (stored_normal(ib, iib)) then ! FOSSIL solid: its stored wall normal (issue #170, D3)
             call invert_eikonal_q_normal_dev(BCS_VISCOUS=BCS_VISCOUS, BCS_EULER=BCS_EULER,               &
-                                             ib=iib, ni=ni, nj=nj, nk=nk, ngc=ngc, nv=nv,               &
+                                             ib=iib, solids_number=solids_number,                         &
+                                             ni=ni, nj=nj, nk=nk, ngc=ngc, nv=nv,                       &
                                              blocks_number=blocks_number, bcs_type=bcs_type(iib),         &
                                              phi_gpu=phi_gpu, normal_gpu=self%normal_gpu, q_gpu=q_gpu)
          else
             call invert_eikonal_q_phi_dev(BCS_VISCOUS=BCS_VISCOUS, BCS_EULER=BCS_EULER,               &
-                                          ib=iib, ni=ni, nj=nj, nk=nk, ngc=ngc, nv=nv,               &
+                                          ib=iib, solids_number=solids_number,                         &
+                                          ni=ni, nj=nj, nk=nk, ngc=ngc, nv=nv,                       &
                                           blocks_number=blocks_number, bcs_type=bcs_type(iib),         &
                                           phi_gpu=phi_gpu, q_gpu=q_gpu)
          endif

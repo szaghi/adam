@@ -88,7 +88,8 @@ type :: ib_object
    type(analytical_sphere_object),    allocatable :: sphere(:)       !< Analytical sphere/circle solid.
    type(analytical_rectangle_object), allocatable :: rectangle(:)    !< Analytical rectangle solid.
    type(fossil_solid_object),         allocatable :: fossil(:)       !< FOSSIL solid (STL or curve, issue #170).
-   integer(I4P)                                   :: n_eikonal=2     !< Number of eikonal integration steps.
+   integer(I4P)                                   :: n_eikonal=2     !< Number of eikonal integration steps: default
+                                                                     !< ngc + 1, at least ngc (issue #178 0.2).
    logical                                        :: fossil_device=.false. !< FOSSIL's distance queries on the device
                                                                            !< (`[solids] fossil_device`, issue #170 3.2).
    ! (field is accessed via the adam_field_global module-level singleton)
@@ -237,6 +238,16 @@ contains
    call mpih%print_message('ib_object%initialize start')
 
    call self%load_from_file(file_parameters=file_parameters)
+   ! issue #178 0.2 (C-1): each sweep moves the fluid data one cell into the solid, and the WENO stencil of a fluid cell
+   ! reads ngc solid cells; fewer sweeps left the deeper layers with stale data (an h-independent 0.2 % error of the
+   ! wedge and the cone with 2 sweeps, #170 4.1). Default ngc + 1, fewer than ngc refused.
+   if (self%solids_number >= 1_I4P) then
+      call ini_get(file_parameters, INI_SECTION_NAME//'s', 'n_eikonal', self%n_eikonal, default=grid%ngc + 1_I4P)
+      call ini_check()
+      if (self%n_eikonal < grid%ngc) &
+         call mpih%error_stop(msg=': [solids].(n_eikonal) = '//trim(str(self%n_eikonal, .true.))//' is below [grid].(ngc) = '// &
+                                  trim(str(grid%ngc, .true.))//': the deeper solid layers the stencils read would keep stale data')
+   endif
    call self%check_fossil_dimensions(grid=grid)
 
    ! allocate large arrays
@@ -282,7 +293,6 @@ contains
                default=ini_count_sections(file_parameters, INI_SECTION_NAME//'_'))
    ! the eikonal sweeps act only on solids (issue #80: read on demand)
    if (self%solids_number >= 1_I4P) then
-      call ini_get(file_parameters, INI_SECTION_NAME//'s', 'n_eikonal', self%n_eikonal, default=2_I4P)
       call ini_get(file_parameters, INI_SECTION_NAME//'s', 'fossil_device', self%fossil_device, default=.false.)
    endif
 
@@ -303,6 +313,10 @@ contains
          call ini_get(file_parameters, sname, 'definition', self%definition(i))
          call ini_get(file_parameters, sname, 'inside', inside, default='solid')
          call ini_check()
+         ! issue #178 0.3 (C-8): any other value applied no inversion, silently
+         if (self%bc_type(i) /= BCS_VISCOUS .and. self%bc_type(i) /= BCS_EULER) &
+            call mpih%error_stop(msg=': unknown ['//sname//'].(bc_type) '//trim(str(self%bc_type(i), .true.))// &
+                                     '; accepted: 1 (viscous: the momentum negated), 2 (Euler: its normal part reflected)')
          select case(trim(adjustl(inside)))
          case('solid')
             self%inside_fluid(i) = .false.
@@ -673,6 +687,12 @@ contains
    !< result is independent of the loop order and of the thread count, and equals the FNL twin (`ib_fnl_object`). The
    !< former in-place update read neighbours already updated in the same sweep, which made it order-dependent and,
    !< under OpenMP, a data race. `dq` is an optional work array shaped like `q` (a local one is allocated otherwise).
+   !<
+   !< The upwind weights are `w_d = 0.9 (|g_d| / D_d) / sum_e (|g_e| / D_e)`, `g` the gradient of phi (or the stored
+   !< normal) and `D` the cell spacing: the extension `n . grad q = 0` along the wall normal at pseudo-CFL 0.9 on any cell
+   !< shape, with no length in the arithmetic (issue #178 0.3: C-6, the phi differences were not divided by the spacing;
+   !< C-4, an absolute 1e-11 was added to the weights' sum). A cell where the gradient vanishes is left unchanged. A cell
+   !< inside several solids is extended by one only, its owner (`owner`; C-7).
    class(ib_object),   intent(in)                    :: self                             !< IB.
    type(field_object), intent(in)                    :: field                            !< Field (realm component).
    type(grid_object),  intent(in),           target  :: grid                             !< Grid (realm component).
@@ -689,6 +709,7 @@ contains
    real(R8P), allocatable,                   target  :: work(:,:,:,:,:)                  !< Local work array.
    real(R8P), pointer                                :: d(:,:,:,:,:)                     !< Work array in use.
    real(R8P)                                         :: n_phi_x, n_phi_y, n_phi_z, n_phi !< Eikonal directions.
+   real(R8P)                                         :: dx, dy, dz                       !< Cell spacing.
    integer(I4P)                                      :: i, j, k, b, s                    !< Counters.
    logical                                           :: use_normal(self%solids_number)   !< Stored normals per solid.
 
@@ -703,27 +724,30 @@ contains
    use_normal = .false.
    if (allocated(self%has_normal)) use_normal = self%has_normal
    do s=1, solids_number
-      !$omp parallel do collapse(4) default(firstprivate) shared(q,d,self)
+      !$omp parallel do collapse(4) default(firstprivate) shared(q,d,self,field)
       do b=1, blocks_number
          do k=1, nk
             do j=1, nj
                do i=1, ni
                   if (self%phi(s,i,j,k,b) > 0._R8P) then
+                     d(:,i,j,k,b) = 0._R8P
+                     dx = field%dxyz(1,b) ; dy = field%dxyz(2,b) ; dz = field%dxyz(3,b)
+                     if (owner(self, i, j, k, b) /= s) cycle
                      if (use_normal(s)) then ! FOSSIL solid: the exact wall normal (issue #170, D3)
                         n_phi_x = self%normal(3*s-2,i,j,k,b)
                         n_phi_y = self%normal(3*s-1,i,j,k,b)
                         n_phi_z = self%normal(3*s,i,j,k,b)
                      else
-                        n_phi_x = (self%phi(s,i+1,j,k,b) - self%phi(s,i-1,j,k,b))
-                        n_phi_y = (self%phi(s,i,j+1,k,b) - self%phi(s,i,j-1,k,b))
-                        n_phi_z = (self%phi(s,i,j,k+1,b) - self%phi(s,i,j,k-1,b))
+                        n_phi_x = (self%phi(s,i+1,j,k,b) - self%phi(s,i-1,j,k,b)) / dx
+                        n_phi_y = (self%phi(s,i,j+1,k,b) - self%phi(s,i,j-1,k,b)) / dy
+                        n_phi_z = (self%phi(s,i,j,k+1,b) - self%phi(s,i,j,k-1,b)) / dz
                      endif
-                     n_phi = abs(n_phi_x) + abs(n_phi_y) + abs(n_phi_z) + 10e-12
+                     n_phi = abs(n_phi_x) / dx + abs(n_phi_y) / dy + abs(n_phi_z) / dz
+                     if (.not.(n_phi > 0._R8P)) cycle
                      n_phi = 0.9_R8P / n_phi
-                     n_phi_x = n_phi_x * n_phi
-                     n_phi_y = n_phi_y * n_phi
-                     n_phi_z = n_phi_z * n_phi
-                     d(:,i,j,k,b) = 0._R8P
+                     n_phi_x = n_phi_x / dx * n_phi
+                     n_phi_y = n_phi_y / dy * n_phi
+                     n_phi_z = n_phi_z / dz * n_phi
                      if (n_phi_x > 0._R8P) then
                         d(:,i,j,k,b) = d(:,i,j,k,b) + abs(n_phi_x) * (q(:,i,j,k,b) - q(:,i-1,j,k,b))
                      else
@@ -785,6 +809,10 @@ contains
          do j=1, nj
             do i=1,ni
                solids_loop : do s=1, solids_number
+                  ! issue #178 0.3 (C-7): a cell inside several solids is inverted once, by its owner
+                  if (self%phi(s,i,j,k,b) > 0._R8P) then
+                     if (owner(self, i, j, k, b) /= s) cycle solids_loop
+                  endif
                   if     (self%bc_type(s) == BCS_VISCOUS) then
                      if (self%phi(s,i,j,k,b) > 0) then
                         q(2,i,j,k,b) = - q(2,i,j,k,b)
@@ -827,6 +855,26 @@ contains
    endsubroutine invert_eikonal
 
    ! private methods
+   pure function owner(self, i, j, k, b) result(s_owner)
+   !< Return the solid that owns cell (i, j, k, b) (issue #178 0.3, C-7): the one of largest phi, the lowest index on a
+   !< tie; 0 when the cell is in no solid. Only the owner extends and inverts the cell.
+   type(ib_object), intent(in) :: self       !< IB.
+   integer(I4P),    intent(in) :: i, j, k, b !< Cell.
+   integer(I4P)                :: s_owner    !< Owning solid.
+   integer(I4P)                :: s          !< Counter.
+
+   s_owner = 0_I4P
+   do s=1, self%solids_number
+      if (self%phi(s,i,j,k,b) > 0._R8P) then
+         if (s_owner == 0_I4P) then
+            s_owner = s
+         elseif (self%phi(s,i,j,k,b) > self%phi(s_owner,i,j,k,b)) then
+            s_owner = s
+         endif
+      endif
+   enddo
+   endfunction owner
+
    subroutine compute_phi_analytical_sphere(self, field, grid, solid, sphere)
    !< Compute distance for analytical sphere solid.
    class(ib_object),               intent(inout) :: self       !< IB.

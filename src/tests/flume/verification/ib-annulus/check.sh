@@ -15,9 +15,12 @@
 #   defect  the negative control: the outer wall planted as a viscous wall (bc_type 1, the whole momentum negated, a
 #           no-slip mirror in an inviscid flow) on the two finest levels; the density L1 error must grow by at least
 #           RATIO_MIN against a1, or the oracle would not see a wrong wall law (runs a1 first when its runs are missing)
+#   r1      the input contract of the walls (#178 0.2, 0.3), on the coarsest level: an unknown `bc_type` (3), an unknown
+#           `inside`, and `n_eikonal` below `ngc` must each stop the run with its message
 #
-# Usage: ./check.sh [--np N] [--levels "064 128 ..."] [--order-min P] [--legs LIST]   LIST: a1 defect, or all
-#        (default a1 defect)
+# Usage: ./check.sh [--np N] [--levels "064 128 ..."] [--order-min P] [--n-eikonal N] [--legs LIST]
+#        LIST: a1 defect r1, or all (default a1 defect r1). --n-eikonal sets [solids] n_eikonal (default: the code's,
+#        ngc + 1) in the a1 and defect inputs, and tags their work directories with it.
 #
 # FLUME_EXE overrides the executable under test (default exe/adam_flume_cpu); the caller owns the matching environment.
 set -euo pipefail
@@ -29,17 +32,19 @@ EXE="${FLUME_EXE:-$REPO_ROOT/exe/adam_flume_cpu}"
 NP=4
 LEVELS="064 128 256 512"
 ORDER_MIN=""
+NEIK=""
 RATIO_MIN="10"
 source "$VERIF_DIR/legs.sh"
-legs_declare "a1 defect"
+legs_declare "a1 defect r1"
 
 while [[ $# -gt 0 ]]; do
    case "$1" in
       --np)          NP="$2" ; shift 2 ;;
       --levels)      LEVELS="$2" ; shift 2 ;;
       --order-min)   ORDER_MIN="$2" ; shift 2 ;;
+      --n-eikonal)   NEIK="$2" ; shift 2 ;;
       --legs)        legs_select "$2" ; shift 2 ;;
-      *)             echo "check.sh: unknown argument '$1' (accepted: --np N, --levels LIST, --order-min P, --legs LIST)" >&2
+      *)             echo "check.sh: unknown argument '$1' (accepted: --np N, --levels LIST, --order-min P, --n-eikonal N, --legs LIST)" >&2
                      exit 2 ;;
    esac
 done
@@ -58,7 +63,7 @@ if ! "$VENV_PY" -c 'import h5py, numpy' 2>/dev/null; then
    "$VENV_PY" -m pip install --quiet h5py numpy
 fi
 
-TAG="$(basename "$EXE")-np$NP"
+TAG="$(basename "$EXE")-np$NP${NEIK:+-ne$NEIK}"
 
 run_level() { # run_level <N> <outer bc_type> <work dir>: write the input from the template and run it
    local n=$1 outer_bc=$2 work=$3 ni
@@ -66,6 +71,7 @@ run_level() { # run_level <N> <outer bc_type> <work dir>: write the input from t
    rm -rf "$work"
    mkdir -p "$work"
    sed -e "s/@NI@/$ni/g" -e "s/@N@/$n/g" -e "s/@OUTER_BC@/$outer_bc/g" "$CASE_DIR/annulus.ini.in" > "$work/annulus-n$n.ini"
+   if [[ -n $NEIK ]]; then sed -i "/^number = 2/a n_eikonal = $NEIK" "$work/annulus-n$n.ini"; fi
    echo ">> annulus-n$n (outer bc_type $outer_bc): mpirun -np $NP $(basename "$EXE")"
    local start
    start=$(date +%s)
@@ -104,6 +110,30 @@ if has_leg defect; then
    done
    echo ">> defect: rho, against a1 (ratio >= $RATIO_MIN)"
    "$VENV_PY" "$CASE_DIR/annulus_oracle.py" "${work[@]}" --var rho --compare "${base[@]}" --ratio-min "$RATIO_MIN" || status=1
+fi
+
+refuse() { # refuse <label> <expected message> <outer bc_type> <sed expression>: the edited coarsest input must stop
+   local label=$1 message=$2 outer_bc=$3 edit=$4 n work
+   read -r n _ <<< "$LEVELS"
+   work="$CASE_DIR/work-$TAG-r1-$label"
+   rm -rf "$work"
+   mkdir -p "$work"
+   sed -e "s/@NI@/$(( 10#$n / 8 ))/g" -e "s/@N@/$n/g" -e "s/@OUTER_BC@/$outer_bc/g" "$CASE_DIR/annulus.ini.in" | sed -e "$edit" \
+      > "$work/annulus-n$n.ini"
+   if (cd "$work" && mpirun -np 1 "$EXE" "annulus-n$n.ini" > log.txt 2>&1); then
+      echo "   r1 $label: the run did not stop: FAIL" ; status=1
+   elif grep -qF -- "$message" "$work/log.txt"; then
+      echo "   r1 $label: stopped with \"$message\": PASS"
+   else
+      echo "   r1 $label: stopped without \"$message\" (see $work/log.txt): FAIL" ; status=1
+   fi
+}
+
+if has_leg r1; then
+   echo ">> r1: the input contract of the walls"
+   refuse bc-type "unknown [solid_2].(bc_type) 3" 3 "s/^//"
+   refuse inside "unknown [solid_2].(inside) \"outside\"" 2 "s/^inside          = fluid/inside          = outside/"
+   refuse n-eikonal "[solids].(n_eikonal) = 2 is below [grid].(ngc) = 3" 2 "/^number = 2/a n_eikonal = 2"
 fi
 
 if [[ $status -eq 0 ]]; then

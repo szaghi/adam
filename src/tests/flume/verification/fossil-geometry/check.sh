@@ -107,7 +107,6 @@ cells = 8
 blocks0 = 4
 sagitta = $s3
 [solids]
-n_eikonal = 2
 [solid_1]
 name = fossil-sphere
 bc_type = 2
@@ -137,7 +136,6 @@ cells = 16
 blocks0 = 4
 sagitta = $sc
 [solids]
-n_eikonal = 2
 [solid_1]
 name = fossil-circle
 bc_type = 2
@@ -175,7 +173,6 @@ apex_x = -0.5
 half_angle = 27.2
 chord = 1.0
 [solids]
-n_eikonal = 2
 [solid_1]
 name = wedge
 bc_type = 2
@@ -208,7 +205,6 @@ ring_y = 0.0
 ring_z = 0.0
 ring_radius = $rr
 [solids]
-n_eikonal = 2
 [solid_1]
 name = cone
 bc_type = 2
@@ -229,7 +225,6 @@ apex_y = 0.0
 half_angle = 27.2
 chord = 1.0
 [solids]
-n_eikonal = 2
 [solid_1]
 name = wedge
 bc_type = 2

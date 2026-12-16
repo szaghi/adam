@@ -1,5 +1,17 @@
 [modes]
-modes = test-ib-rectangle-phi-gnu test-ib-rectangle-phi-gnu-debug test-ib-fossil-query-gnu test-ib-fossil-query-fnl-nvf test-ib-fossil-bodies-gnu test-ib-fossil-load-gnu test-ib-fossil-phi-gnu test-ib-invert-guard-gnu test-ib-fossil-wedge-gnu test-ib-fossil-phi-fnl-nvf test-ib-fossil-phi-fnl-nvf-nofma
+modes = test-ib-hygiene-gnu test-ib-hygiene-gnu-debug test-ib-rectangle-phi-gnu test-ib-rectangle-phi-gnu-debug test-ib-fossil-query-gnu test-ib-fossil-query-fnl-nvf test-ib-fossil-bodies-gnu test-ib-fossil-load-gnu test-ib-fossil-phi-gnu test-ib-invert-guard-gnu test-ib-fossil-wedge-gnu test-ib-fossil-phi-fnl-nvf test-ib-fossil-phi-fnl-nvf-nofma
+
+# The legacy closure's hygiene (issue #178 0.3): one extension sweep bitwise invariant under a 2^-30 scaling of the
+# lengths (C-4), the sweep weights on anisotropic cells (C-6), one owner per cell inside overlapping solids (C-7).
+[test-ib-hygiene-gnu]
+template = template-gnu
+preproc  = -D_MPI_ -w
+target   = test_ib_hygiene.F90
+
+[test-ib-hygiene-gnu-debug]
+template = template-gnu-debug
+preproc  = -D_MPI_ -w
+target   = test_ib_hygiene.F90
 
 # ib_object%compute_phi on an analytical_rectangle against the exact signed distance (issue #143): inside near each face,
 # at the centre, beside each face, past each corner, on the boundary, for the three rectangle axes. No MPI run.

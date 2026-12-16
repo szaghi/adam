@@ -58,8 +58,11 @@ h = chord * tan(alpha)
 grid%ngc = NGC ; grid%ni = NC ; grid%nj = NC ; grid%nk = 1
 grid%null_xyz = [.false., .false., .true.]
 field%nb = 2 ; field%blocks_number = 2
-allocate(field%x_cell(1-NGC:NC+NGC,2), field%y_cell(1-NGC:NC+NGC,2), field%z_cell(1-NGC:1+NGC,2))
+allocate(field%x_cell(1-NGC:NC+NGC,2), field%y_cell(1-NGC:NC+NGC,2), field%z_cell(1-NGC:1+NGC,2), field%dxyz(3,2))
 dx = 2._R8P / NC
+! the cell spacing the extension's weights read (issue #178 0.3); z is null, any positive value
+field%dxyz(:,1) = [dx, dx, 1._R8P]
+field%dxyz(:,2) = [1.e-3_R8P, 1.e-3_R8P, 1._R8P]
 do c=1-NGC, NC+NGC
    field%x_cell(c,1) = -1._R8P + (c - 0.5_R8P) * dx
    field%y_cell(c,1) = merge(-1._R8P + c * dx, -1._R8P + (c - 0.5_R8P) * dx, on_axis)

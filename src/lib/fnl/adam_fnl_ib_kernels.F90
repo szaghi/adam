@@ -20,8 +20,16 @@ public :: invert_eikonal_q_phi_dev
 public :: move_phi_dev
 
 contains
-   subroutine compute_eikonal_dq_phi_dev(ib, ni, nj, nk, ngc, nv, blocks_number, dx_gpu, dy_gpu, dz_gpu, phi_gpu, q_gpu, dq_gpu)
-   !< Compute eikonal dq inside IB.
+   subroutine compute_eikonal_dq_phi_dev(ib, solids_number, ni, nj, nk, ngc, nv, blocks_number, dx_gpu, dy_gpu, dz_gpu, &
+                                         phi_gpu, q_gpu, dq_gpu)
+   !< Compute eikonal dq inside IB, on the cells solid `ib` owns.
+   !<
+   !< The upwind weights are `w_d = 0.9 (|g_d| / D_d) / sum_e (|g_e| / D_e)`, `g` the gradient of phi (`D` the cell
+   !< spacing): the extension `n . grad q = 0` along the wall normal at pseudo-CFL 0.9 on any cell shape, with no
+   !< length in the arithmetic (issue #178 0.3: C-6, the phi differences were not divided by the spacing, and C-4, an
+   !< absolute guard 1e-11 was added to the weights' sum). A cell where the gradient vanishes is left unchanged. A cell
+   !< inside several solids is extended by one only (C-7, see `owns`).
+   integer(I4P), intent(in)    :: solids_number                       !< Number of solids.
    integer(I4P), intent(in)    :: ib                                  !< IB solid index.
    integer(I4P), intent(in)    :: ni                                  !< Grid cells number in I direction.
    integer(I4P), intent(in)    :: nj                                  !< Grid cells number in J direction.
@@ -35,8 +43,9 @@ contains
    real(R8P),    intent(in)    :: phi_gpu(1:,1-ngc:,1-ngc:,1-ngc:,1:) !< Distance function.
    real(R8P),    intent(in)    :: q_gpu(  1:,1-ngc:,1-ngc:,1-ngc:,1:) !< State variables.
    real(R8P),    intent(inout) :: dq_gpu( 1:,1-ngc:,1-ngc:,1-ngc:,1:) !< State variables variations.
-   integer(I4P)                :: i, j, k, b, v                       !< Counter.
+   integer(I4P)                :: i, j, k, b, v, s                    !< Counter.
    real(R8P)                   :: n_phi_x, n_phi_y, n_phi_z, n_phi    !< Metrics.
+   logical                     :: own                                 !< The cell is solid `ib`'s.
 
    !$acc parallel loop independent gang vector collapse(4) DEVICEVAR(dx_gpu, dy_gpu, dz_gpu, phi_gpu, q_gpu, dq_gpu)
    !$omp OMPLOOP collapse(4) DEVICEPTR(dx_gpu, dy_gpu, dz_gpu, phi_gpu, q_gpu, dq_gpu)
@@ -45,17 +54,22 @@ contains
          do i=1, ni
             do b=1, blocks_number
                if (phi_gpu(b,i,j,k,ib) > 0._R8P) then
-                  n_phi_x = (phi_gpu(b,i+1,j,k,ib) - phi_gpu(b,i-1,j,k,ib) )
-                  n_phi_y = (phi_gpu(b,i,j+1,k,ib) - phi_gpu(b,i,j-1,k,ib) )
-                  n_phi_z = (phi_gpu(b,i,j,k+1,ib) - phi_gpu(b,i,j,k-1,ib) )
-                  n_phi = abs(n_phi_x) + abs(n_phi_y) + abs(n_phi_z) + 10e-12
-                  n_phi = 0.9_R8P / n_phi
-                  n_phi_x = n_phi_x * n_phi
-                  n_phi_y = n_phi_y * n_phi
-                  n_phi_z = n_phi_z * n_phi
                   do v=1, nv
                      dq_gpu(b,i,j,k,v) = 0._R8P
                   enddo
+                  n_phi_x = (phi_gpu(b,i+1,j,k,ib) - phi_gpu(b,i-1,j,k,ib)) / dx_gpu(b)
+                  n_phi_y = (phi_gpu(b,i,j+1,k,ib) - phi_gpu(b,i,j-1,k,ib)) / dy_gpu(b)
+                  n_phi_z = (phi_gpu(b,i,j,k+1,ib) - phi_gpu(b,i,j,k-1,ib)) / dz_gpu(b)
+                  n_phi = abs(n_phi_x) / dx_gpu(b) + abs(n_phi_y) / dy_gpu(b) + abs(n_phi_z) / dz_gpu(b)
+                  own = n_phi > 0._R8P .and. phi_gpu(b,i,j,k,ib) >= phi_gpu(b,i,j,k,solids_number+1)
+                  do s=1, ib - 1
+                     if (phi_gpu(b,i,j,k,s) >= phi_gpu(b,i,j,k,ib)) own = .false.
+                  enddo
+                  if (own) then
+                  n_phi = 0.9_R8P / n_phi
+                  n_phi_x = n_phi_x / dx_gpu(b) * n_phi
+                  n_phi_y = n_phi_y / dy_gpu(b) * n_phi
+                  n_phi_z = n_phi_z / dz_gpu(b) * n_phi
                   if (n_phi_x > 0._R8P) then
                      do v=1, nv
                         dq_gpu(b,i,j,k,v) = dq_gpu(b,i,j,k,v) + abs(n_phi_x) * (q_gpu(b,i,j,k,v) - q_gpu(b,i-1,j,k,v))
@@ -83,6 +97,7 @@ contains
                         dq_gpu(b,i,j,k,v) = dq_gpu(b,i,j,k,v) + abs(n_phi_z) * (q_gpu(b,i,j,k,v) - q_gpu(b,i,j,k+1,v))
                      enddo
                   endif
+                  endif
                endif
             enddo
          enddo
@@ -90,12 +105,13 @@ contains
    enddo
    endsubroutine compute_eikonal_dq_phi_dev
 
-   subroutine compute_eikonal_dq_normal_dev(ib, ni, nj, nk, ngc, nv, blocks_number, dx_gpu, dy_gpu, dz_gpu, phi_gpu, &
-                                            normal_gpu, q_gpu, dq_gpu)
+   subroutine compute_eikonal_dq_normal_dev(ib, solids_number, ni, nj, nk, ngc, nv, blocks_number, dx_gpu, dy_gpu, &
+                                            dz_gpu, phi_gpu, normal_gpu, q_gpu, dq_gpu)
    !< Compute eikonal dq inside a FOSSIL solid along its stored wall normal (issue #170, D3): the kernel of
    !< `compute_eikonal_dq_phi_dev` with the normal read from `normal_gpu(b, i, j, k, 3 ib - 2 : 3 ib)` instead of the
-   !< central difference of phi.
+   !< central difference of phi; the same weights and ownership (issue #178 0.3).
    integer(I4P), intent(in)    :: ib                                  !< IB solid index.
+   integer(I4P), intent(in)    :: solids_number                       !< Number of solids.
    integer(I4P), intent(in)    :: ni                                  !< Grid cells number in I direction.
    integer(I4P), intent(in)    :: nj                                  !< Grid cells number in J direction.
    integer(I4P), intent(in)    :: nk                                  !< Grid cells number in K direction.
@@ -109,8 +125,9 @@ contains
    real(R8P),    intent(in)    :: normal_gpu(1:,1-ngc:,1-ngc:,1-ngc:,1:) !< Wall normals [b, i, j, k, 3 solids].
    real(R8P),    intent(in)    :: q_gpu(  1:,1-ngc:,1-ngc:,1-ngc:,1:) !< State variables.
    real(R8P),    intent(inout) :: dq_gpu( 1:,1-ngc:,1-ngc:,1-ngc:,1:) !< State variables variations.
-   integer(I4P)                :: i, j, k, b, v                       !< Counter.
+   integer(I4P)                :: i, j, k, b, v, s                    !< Counter.
    real(R8P)                   :: n_phi_x, n_phi_y, n_phi_z, n_phi    !< Metrics.
+   logical                     :: own                                 !< The cell is solid `ib`'s.
 
    !$acc parallel loop independent gang vector collapse(4) DEVICEVAR(dx_gpu, dy_gpu, dz_gpu, phi_gpu, normal_gpu, q_gpu, dq_gpu)
    !$omp OMPLOOP collapse(4) DEVICEPTR(dx_gpu, dy_gpu, dz_gpu, phi_gpu, normal_gpu, q_gpu, dq_gpu)
@@ -119,17 +136,22 @@ contains
          do i=1, ni
             do b=1, blocks_number
                if (phi_gpu(b,i,j,k,ib) > 0._R8P) then
-                  n_phi_x = normal_gpu(b,i,j,k,3*ib-2)
-                  n_phi_y = normal_gpu(b,i,j,k,3*ib-1)
-                  n_phi_z = normal_gpu(b,i,j,k,3*ib)
-                  n_phi = abs(n_phi_x) + abs(n_phi_y) + abs(n_phi_z) + 10e-12
-                  n_phi = 0.9_R8P / n_phi
-                  n_phi_x = n_phi_x * n_phi
-                  n_phi_y = n_phi_y * n_phi
-                  n_phi_z = n_phi_z * n_phi
                   do v=1, nv
                      dq_gpu(b,i,j,k,v) = 0._R8P
                   enddo
+                  n_phi_x = normal_gpu(b,i,j,k,3*ib-2)
+                  n_phi_y = normal_gpu(b,i,j,k,3*ib-1)
+                  n_phi_z = normal_gpu(b,i,j,k,3*ib)
+                  n_phi = abs(n_phi_x) / dx_gpu(b) + abs(n_phi_y) / dy_gpu(b) + abs(n_phi_z) / dz_gpu(b)
+                  own = n_phi > 0._R8P .and. phi_gpu(b,i,j,k,ib) >= phi_gpu(b,i,j,k,solids_number+1)
+                  do s=1, ib - 1
+                     if (phi_gpu(b,i,j,k,s) >= phi_gpu(b,i,j,k,ib)) own = .false.
+                  enddo
+                  if (own) then
+                  n_phi = 0.9_R8P / n_phi
+                  n_phi_x = n_phi_x / dx_gpu(b) * n_phi
+                  n_phi_y = n_phi_y / dy_gpu(b) * n_phi
+                  n_phi_z = n_phi_z / dz_gpu(b) * n_phi
                   if (n_phi_x > 0._R8P) then
                      do v=1, nv
                         dq_gpu(b,i,j,k,v) = dq_gpu(b,i,j,k,v) + abs(n_phi_x) * (q_gpu(b,i,j,k,v) - q_gpu(b,i-1,j,k,v))
@@ -156,6 +178,7 @@ contains
                      do v=1, nv
                         dq_gpu(b,i,j,k,v) = dq_gpu(b,i,j,k,v) + abs(n_phi_z) * (q_gpu(b,i,j,k,v) - q_gpu(b,i,j,k+1,v))
                      enddo
+                  endif
                   endif
                endif
             enddo
@@ -261,7 +284,7 @@ contains
    enddo
    endsubroutine evolve_eikonal_q_phi_dev
 
-   subroutine invert_eikonal_q_phi_dev(BCS_VISCOUS,BCS_EULER,ib,ni,nj,nk,ngc,nv,blocks_number,bcs_type,phi_gpu,q_gpu)
+   subroutine invert_eikonal_q_phi_dev(BCS_VISCOUS,BCS_EULER,ib,solids_number,ni,nj,nk,ngc,nv,blocks_number,bcs_type,phi_gpu,q_gpu)
    !< Invert eikonal equation over q inside IB, interior cells (the caller refreshes the ghost cells).
    !<
    !< The loops used to span the ghost cells too, reading phi at i-1 = -ngc and i+1 = ni+ngc+1, outside the array;
@@ -269,6 +292,7 @@ contains
    integer(I4P), intent(in)    :: BCS_VISCOUS                         !< Viscous wall BCS parameter.
    integer(I4P), intent(in)    :: BCS_EULER                           !< Euler wall BCS parameter.
    integer(I4P), intent(in)    :: ib                                  !< IB solid index.
+   integer(I4P), intent(in)    :: solids_number                       !< Number of solids.
    integer(I4P), intent(in)    :: ni                                  !< Grid cells number in I direction.
    integer(I4P), intent(in)    :: nj                                  !< Grid cells number in J direction.
    integer(I4P), intent(in)    :: nk                                  !< Grid cells number in K direction.
@@ -278,9 +302,10 @@ contains
    integer(I4P), intent(in)    :: bcs_type                            !< Immersed boundary type.
    real(R8P),    intent(in)    :: phi_gpu(1:,1-ngc:,1-ngc:,1-ngc:,1:) !< Distance field.
    real(R8P),    intent(inout) :: q_gpu(  1:,1-ngc:,1-ngc:,1-ngc:,1:) !< Conservative field.
-   integer(I4P)                :: i, j, k, b                          !< Counter.
+   integer(I4P)                :: i, j, k, b, s                       !< Counter.
    real(R8P)                   :: n_phi_x, n_phi_y, n_phi_z           !< Distance function normals.
    real(R8P)                   :: n_phi_mod, un_mod                   !< Distance abs normal and normal velocity.
+   logical                     :: own                                 !< The cell is solid `ib`'s.
 
    if     (bcs_type == BCS_VISCOUS) then
       !$acc parallel loop independent collapse(4) DEVICEVAR(phi_gpu, q_gpu)
@@ -289,7 +314,11 @@ contains
          do j=1, nj
             do i=1, ni
                do b=1, blocks_number
-                  if (phi_gpu(b,i,j,k,ib) > 0) then
+                  own = phi_gpu(b,i,j,k,ib) > 0 .and. phi_gpu(b,i,j,k,ib) >= phi_gpu(b,i,j,k,solids_number+1)
+                  do s=1, ib - 1 ! issue #178 0.3, C-7: a cell inside several solids is inverted once, by its owner
+                     if (phi_gpu(b,i,j,k,s) >= phi_gpu(b,i,j,k,ib)) own = .false.
+                  enddo
+                  if (own) then
                      q_gpu(b,i,j,k,2) = - q_gpu(b,i,j,k,2)
                      q_gpu(b,i,j,k,3) = - q_gpu(b,i,j,k,3)
                      q_gpu(b,i,j,k,4) = - q_gpu(b,i,j,k,4)
@@ -305,7 +334,11 @@ contains
          do j=1, nj
             do i=1, ni
                do b=1, blocks_number
-                  if (phi_gpu(b,i,j,k,ib) > 0) then
+                  own = phi_gpu(b,i,j,k,ib) > 0 .and. phi_gpu(b,i,j,k,ib) >= phi_gpu(b,i,j,k,solids_number+1)
+                  do s=1, ib - 1 ! issue #178 0.3, C-7: a cell inside several solids is inverted once, by its owner
+                     if (phi_gpu(b,i,j,k,s) >= phi_gpu(b,i,j,k,ib)) own = .false.
+                  enddo
+                  if (own) then
                      n_phi_x = phi_gpu(b,i+1,j,k,ib) - phi_gpu(b,i-1,j,k,ib)
                      n_phi_y = phi_gpu(b,i,j+1,k,ib) - phi_gpu(b,i,j-1,k,ib)
                      n_phi_z = phi_gpu(b,i,j,k+1,ib) - phi_gpu(b,i,j,k-1,ib)
@@ -328,7 +361,8 @@ contains
    endif
    endsubroutine invert_eikonal_q_phi_dev
 
-   subroutine invert_eikonal_q_normal_dev(BCS_VISCOUS,BCS_EULER,ib,ni,nj,nk,ngc,nv,blocks_number,bcs_type,phi_gpu,normal_gpu,q_gpu)
+   subroutine invert_eikonal_q_normal_dev(BCS_VISCOUS, BCS_EULER, ib, solids_number, ni, nj, nk, ngc, nv, blocks_number, &
+                                          bcs_type, phi_gpu, normal_gpu, q_gpu)
    !< Invert eikonal equation over q inside a FOSSIL solid along its stored wall normal (issue #170, D3), interior cells:
    !< the kernel of `invert_eikonal_q_phi_dev` with the normal read from `normal_gpu(b, i, j, k, 3 ib - 2 : 3 ib)`; a
    !< zero normal (a capped block) leaves the cell unchanged.
@@ -338,6 +372,7 @@ contains
    integer(I4P), intent(in)    :: BCS_VISCOUS                         !< Viscous wall BCS parameter.
    integer(I4P), intent(in)    :: BCS_EULER                           !< Euler wall BCS parameter.
    integer(I4P), intent(in)    :: ib                                  !< IB solid index.
+   integer(I4P), intent(in)    :: solids_number                       !< Number of solids.
    integer(I4P), intent(in)    :: ni                                  !< Grid cells number in I direction.
    integer(I4P), intent(in)    :: nj                                  !< Grid cells number in J direction.
    integer(I4P), intent(in)    :: nk                                  !< Grid cells number in K direction.
@@ -348,9 +383,10 @@ contains
    real(R8P),    intent(in)    :: phi_gpu(1:,1-ngc:,1-ngc:,1-ngc:,1:) !< Distance field.
    real(R8P),    intent(in)    :: normal_gpu(1:,1-ngc:,1-ngc:,1-ngc:,1:) !< Wall normals [b, i, j, k, 3 solids].
    real(R8P),    intent(inout) :: q_gpu(  1:,1-ngc:,1-ngc:,1-ngc:,1:) !< Conservative field.
-   integer(I4P)                :: i, j, k, b                          !< Counter.
+   integer(I4P)                :: i, j, k, b, s                       !< Counter.
    real(R8P)                   :: n_phi_x, n_phi_y, n_phi_z           !< Distance function normals.
    real(R8P)                   :: n_phi_mod, un_mod                   !< Distance abs normal and normal velocity.
+   logical                     :: own                                 !< The cell is solid `ib`'s.
 
    if     (bcs_type == BCS_VISCOUS) then
       !$acc parallel loop independent collapse(4) DEVICEVAR(phi_gpu, q_gpu)
@@ -359,7 +395,11 @@ contains
          do j=1, nj
             do i=1, ni
                do b=1, blocks_number
-                  if (phi_gpu(b,i,j,k,ib) > 0) then
+                  own = phi_gpu(b,i,j,k,ib) > 0 .and. phi_gpu(b,i,j,k,ib) >= phi_gpu(b,i,j,k,solids_number+1)
+                  do s=1, ib - 1 ! issue #178 0.3, C-7: a cell inside several solids is inverted once, by its owner
+                     if (phi_gpu(b,i,j,k,s) >= phi_gpu(b,i,j,k,ib)) own = .false.
+                  enddo
+                  if (own) then
                      q_gpu(b,i,j,k,2) = - q_gpu(b,i,j,k,2)
                      q_gpu(b,i,j,k,3) = - q_gpu(b,i,j,k,3)
                      q_gpu(b,i,j,k,4) = - q_gpu(b,i,j,k,4)
@@ -375,7 +415,11 @@ contains
          do j=1, nj
             do i=1, ni
                do b=1, blocks_number
-                  if (phi_gpu(b,i,j,k,ib) > 0) then
+                  own = phi_gpu(b,i,j,k,ib) > 0 .and. phi_gpu(b,i,j,k,ib) >= phi_gpu(b,i,j,k,solids_number+1)
+                  do s=1, ib - 1 ! issue #178 0.3, C-7: a cell inside several solids is inverted once, by its owner
+                     if (phi_gpu(b,i,j,k,s) >= phi_gpu(b,i,j,k,ib)) own = .false.
+                  enddo
+                  if (own) then
                      n_phi_x = normal_gpu(b,i,j,k,3*ib-2)
                      n_phi_y = normal_gpu(b,i,j,k,3*ib-1)
                      n_phi_z = normal_gpu(b,i,j,k,3*ib)

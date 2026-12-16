@@ -361,9 +361,10 @@ Blanes–Moan loop and CFM exponentials were defective). PRISM refuses `scheme_t
 
 ### `adam_ib_object`
 
-Solid bodies immersed in the Cartesian grid. The signed distance `phi(nv, ni, nj, nk, nb)` comes from an eikonal
-solver; wall conditions are applied at the solid surface. Sections: `[solids]` (`number`, `n_eikonal` eikonal steps)
-and one `[solid_N]` per solid.
+Solid bodies immersed in the Cartesian grid. The signed distance `phi(nv, ni, nj, nk, nb)` is computed from the
+geometry (closed forms for the analytic solids, FOSSIL for STL surfaces and curves; no eikonal equation is solved), and
+the solid cells next to the fluid are filled by extension sweeps along its gradient and a wall inversion. Sections:
+`[solids]` (`number`, `n_eikonal` extension sweeps) and one `[solid_N]` per solid.
 
 | Solid | Constant | Definition |
 |-------|----------|------------|

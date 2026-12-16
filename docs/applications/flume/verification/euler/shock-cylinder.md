@@ -29,7 +29,7 @@ What the case catches:
 | Space, `weno` | WENO5 (`weno-u-5`) flux splitting on characteristic variables | `compute_residuals_weno`, [`adam_flume_cpu_object.F90`](https://github.com/szaghi/adam/blob/develop/src/app/flume/cpu/adam_flume_cpu_object.F90) |
 | Space, `weno-riemann` | WENO5 interpolation (characteristic), HLLC, the 6th-order flux correction with the WENO-weight sensor | `compute_residuals_riemann`, [`adam_flume_cpu_object.F90`](https://github.com/szaghi/adam/blob/develop/src/app/flume/cpu/adam_flume_cpu_object.F90); `compute_riemann_hllc`, [`adam_flume_euler_library.F90`](https://github.com/szaghi/adam/blob/develop/src/app/flume/common/adam_flume_euler_library.F90) (imported from [RUTH](https://github.com/szaghi/RUTH), `ruth_euler_*_nv5`, since [#167](https://github.com/szaghi/adam/issues/167)) |
 | Time | SSP Runge–Kutta, 3 stages (`runge-kutta-ssp-33`), CFL 0.5 | [`adam_stepper_object.F90`](https://github.com/szaghi/adam/blob/develop/src/lib/common/adam_stepper_object.F90) (SELAH) |
-| Immersed boundary | analytical circle, Euler wall (`bc_type = 2`), `n_eikonal = 2` Jacobi sweeps | `compute_phi_analytical_circle`, `evolve_eikonal`, `invert_eikonal`, [`adam_ib_object.F90`](https://github.com/szaghi/adam/blob/develop/src/lib/common/adam_ib_object.F90); [numerics](../../numerics#immersed-boundary-euler) |
+| Immersed boundary | analytical circle, Euler wall (`bc_type = 2`), the default `n_eikonal` (`ngc + 1` = 4 Jacobi sweeps, 2 until [#178](https://github.com/szaghi/adam/issues/178) 0.2) | `compute_phi_analytical_circle`, `evolve_eikonal`, `invert_eikonal`, [`adam_ib_object.F90`](https://github.com/szaghi/adam/blob/develop/src/lib/common/adam_ib_object.F90); [numerics](../../numerics#immersed-boundary-euler) |
 | AMR | init-time solid marker (blocks crossed by the surface refined once), reflux at the 2:1 faces | `mark_by_solid`, [`adam_flume_common_object.F90`](https://github.com/szaghi/adam/blob/develop/src/app/flume/common/adam_flume_common_object.F90); `accumulate_coarse_flux`, `accumulate_fine_flux`, [`adam_flux_register_object.F90`](https://github.com/szaghi/adam/blob/develop/src/lib/common/adam_flux_register_object.F90); [numerics](../../numerics#adaptive-mesh-refinement) |
 | Boundaries | inflow at $x_{\min}$, extrapolation at $x_{\max}$, inviscid walls in $y$ | `set_boundary_conditions`, [`adam_flume_cpu_object.F90`](https://github.com/szaghi/adam/blob/develop/src/app/flume/cpu/adam_flume_cpu_object.F90); [boundary conditions](../../boundary-conditions#wall-inviscid-slip-wall-by-mirroring-with-a-sign-vector) |
 | FNL backend | the same kernels on the device | [`adam_flume_fnl_object.F90`](https://github.com/szaghi/adam/blob/develop/src/app/flume/fnl/adam_flume_fnl_object.F90) |
@@ -79,8 +79,10 @@ cd ../riemann-flux && ./check.sh --legs cylinder                              # 
 
 *Rows 1–3: Measured: ADAM `0bcdf870` + the night-2026-11-22 tree, CPU gfortran
 16.2.0 + Open MPI 5.0.11 (`iac_gnu`) on medooza (gnode22), FNL nvfortran 26.9, CUDA 12.9 (`iac_nvf`) on NVIDIA A30,
-2026-11-23 (`shock-cylinder/check.sh`, `riemann-flux/check.sh --legs cylinder`, jobs 1369376 CPU, 1369378 FNL). The
-CPU-against-FNL row was not re-measured.*
+2026-11-23 (`shock-cylinder/check.sh`, `riemann-flux/check.sh --legs cylinder`, jobs 1369376 CPU, 1369378 FNL), with
+`n_eikonal = 2`. The CPU-against-FNL row was not re-measured. With the default 4 sweeps and the extension weights of
+[#178](https://github.com/szaghi/adam/issues/178) 0.3 (the night-2026-12-15 tree, CPU, medooza gnode02, job 1373740),
+`weno` CPU: asymmetry $8.2\cdot10^{-14}$, min $\rho$ 1.393, min $p$ 0.995; the other columns were not re-measured.*
 
 Related cases: [Conservation across AMR seams](./amr-conservation) checks the reflux this case relies on; the
 regression case `shock-cylinder-ib` freezes the input at 120 steps.
