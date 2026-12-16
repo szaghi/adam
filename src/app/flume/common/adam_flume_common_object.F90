@@ -26,6 +26,7 @@ use :: adam_turbulence_object,        only : turbulence_object
 use :: adam_tree_object,              only : NODE_BOUNDARY_CONDITION, NODE_STANDARD
 use :: adam_tree_node_object,         only : tree_node_object
 use :: adam_grid_object,              only : grid_object
+use :: adam_ib_points_object,         only : ib_points_object
 use :: adam_stepper_object,           only : stepper_stored_fields
 ! ADAM singleton objects
 use :: adam_ini_library, only : ini_check, ini_count_sections, ini_get
@@ -113,6 +114,8 @@ type, extends(realm_object) :: flume_common_object
    type(maps_object)              :: ib_maps             !< The ghost maps restricted to the cells the eikonal sweeps read
                                                          !< (#156 L2): ghost layer 1 next to a solid cell, on a block face.
    integer(I4P)                   :: ib_maps_generation=0_I4P !< Builds of ib_maps so far (a backend copy follows it).
+   type(ib_points_object)         :: ib_points           !< Point sets of the sharp closure (issue #178): built with phi
+                                                         !< when `ADAM_IB_POINTS_REPORT` is set (1.3; unused until 3.1).
    ! IO
    logical                        :: save_auxiliary_fields=.false. !< Save the auxiliary variables with the fields.
    ! GLM and div(B) monitors
@@ -188,6 +191,7 @@ type, extends(realm_object) :: flume_common_object
       procedure, pass(self) :: compute_fields_number !< Compute the block-sized fields allocated per block.
       procedure, pass(self) :: compute_phi           !< Compute the immersed solids distance function (host).
       procedure, pass(self) :: make_ib_maps          !< Build the ghost maps of the eikonal sweeps (#156 L2).
+      procedure, pass(self) :: report_ib_points      !< Build the sharp closure's point sets and report them (#178 1.3).
       procedure, pass(self) :: destroy_common        !< Free common data.
       procedure, pass(self) :: glm_lambda            !< Return the GLM bound of the local dt, c_h max sum_d 1/dx_d.
       procedure, pass(self) :: initialize            !< Initialize the common data.
@@ -495,12 +499,15 @@ contains
       endfunction line_derivative
    endsubroutine mark_by_gradient
 
-   subroutine mark_by_solid(self, solid, delta_type, delta_fine, delta_coarse)
+   subroutine mark_by_solid(self, solid, delta_type, delta_fine, delta_coarse, band)
    !< Mark blocks by the surface of immersed solid `solid`: CHASE semantics, with the refine/derefine rule of the
    !< gradient marker.
    !<
    !< A block is crossed by the surface when its distance function (interior and ghost cells) changes sign; its
-   !< admissible spacing is then `delta_fine`, `delta_coarse` otherwise. The distance function must be current (the
+   !< admissible spacing is then `delta_fine`, `delta_coarse` otherwise. With `band > 0` (issue #178 1.3, decision D3) a
+   !< block whose distance function comes within `band` of the surface on any cell, ghosts included, is fine too: the
+   !< band where the sharp closure's ghost points, clouds and auxiliary points live, kept on the finest level through
+   !< every regrid; `band = 0` is the former test. The distance function must be current (the
    !< caller computes it on the present grid). A run without solids, or a solid index out of range, is fatal (CHASE
    !< read `phi` unallocated in that case, issue #35 C-8).
    class(flume_common_object), intent(inout) :: self         !< The equation.
@@ -508,6 +515,7 @@ contains
    character(*),               intent(in)    :: delta_type   !< Block spacing criterion: x, y, z, max.
    real(R8P),                  intent(in)    :: delta_fine   !< Admissible spacing across the surface.
    real(R8P),                  intent(in)    :: delta_coarse !< Admissible spacing elsewhere.
+   real(R8P),                  intent(in)    :: band         !< Distance from the surface marked fine as well.
    real(R8P)                                 :: delta        !< Admissible spacing.
    integer(I4P)                              :: b            !< Counter.
 
@@ -518,6 +526,9 @@ contains
    do b=1, self%blocks_number
       delta = delta_coarse
       if (maxval(self%ib%phi(solid,:,:,:,b)) * minval(self%ib%phi(solid,:,:,:,b)) < 0._R8P) delta = delta_fine
+      if (band > 0._R8P) then
+         if (minval(abs(self%ib%phi(solid,:,:,:,b))) <= band) delta = delta_fine
+      endif
       self%adam%field%refinements_needed(b) = refinement_by_spacing(dc=self%block_spacing(b=b, delta_type=delta_type), &
                                                                     delta=delta)
    enddo
@@ -877,7 +888,7 @@ contains
    class is(flume_common_object)
       if (initial) call realm%compute_phi
       call realm%mark_by_solid(solid=self%m%solid, delta_type=self%m%delta_type, delta_fine=self%m%delta_fine, &
-                               delta_coarse=self%m%delta_coarse)
+                               delta_coarse=self%m%delta_coarse, band=self%m%band)
    endselect
    votes = realm%adam%field%refinements_needed(1:size(votes))
    endsubroutine solid_mark
@@ -1257,8 +1268,59 @@ contains
    if (self%ib%solids_number > 0_I4P) then
       call self%ib%compute_phi(field=self%adam%field, grid=self%adam%grid, verbose=.true.)
       call self%make_ib_maps
+      call self%report_ib_points
    endif
    endsubroutine compute_phi
+
+   subroutine report_ib_points(self)
+   !< Build the point sets of the sharp closure on the current grid and print their totals (issue #178 1.3), when the
+   !< environment variable `ADAM_IB_POINTS_REPORT` is set (any value): the lists follow phi, so they are rebuilt at
+   !< initialization, restart and every regrid. Until the closure uses them (#178 3.1) they change nothing, and the build
+   !< is not strict: a ghost point without a unique foot point or a full-rank cloud, and a cloud node off the ghost
+   !< point's level, are counted, not fatal. The totals are sums over the ranks, the same for any decomposition, plus
+   !< three decomposition-free checksums: the sums of |P_a|^2 over the ghost points, of the squared weights, and of the
+   !< density fitted at the foot points from the cloud values (local ones and those gathered from the other ranks, 1.4).
+   !< Collective.
+   class(flume_common_object), intent(inout) :: self !< The equation.
+   character(len=1)                          :: v    !< Environment value.
+   integer(I4P)                              :: st   !< Variable status.
+   integer(I8P)                              :: counts(7) !< Ghost points, nodes, remote nodes, slots, ambiguous,
+                                                          !< deficient, level.
+   real(R8P)                                 :: sums(3)   !< Checksums.
+   real(R8P), allocatable                    :: buffer(:,:) !< Gathered values of the remote nodes.
+   real(R8P)                                 :: value     !< Value at a node.
+   integer(I4P)                              :: g, c, f   !< Counters.
+
+   call get_environment_variable('ADAM_IB_POINTS_REPORT', v, status=st)
+   if (st == 1) return ! not set
+   call self%ib_points%build(ib=self%ib, field=self%adam%field, grid=self%adam%grid, tree=self%adam%tree, alpha=1.25_R8P, &
+                             strict=.false.)
+   associate(p=>self%ib_points)
+   counts = int([p%ngp, p%ncl, p%n_remote, p%nslots, p%n_ambiguous, p%n_rank_deficient, p%n_level], I8P)
+   call p%gather(q=self%q, buffer=buffer)
+   sums = 0._R8P
+   do g=1, p%ngp
+      sums(1) = sums(1) + sum(p%gp_foot(:,g)**2)
+      do c=p%cl_off(g), p%cl_off(g+1)-1
+         do f=1, size(p%cl_w, dim=1)
+            sums(2) = sums(2) + p%cl_w(f,c)**2
+         enddo
+         ! the fit of the density at the foot point from the cloud values, local or gathered (issue #178 1.4)
+         if (p%cl_slot(c) == 0) then
+            value = self%q(1,p%cl_cell(1,c),p%cl_cell(2,c),p%cl_cell(3,c),p%cl_cell(4,c))
+         else
+            value = buffer(1,p%cl_slot(c))
+         endif
+         sums(3) = sums(3) + p%cl_w(1,c) * value
+      enddo
+   enddo
+   endassociate
+   call MPI_ALLREDUCE(MPI_IN_PLACE, counts, size(counts), MPI_INTEGER8, MPI_SUM, MPI_COMM_WORLD, mpih%error)
+   call MPI_ALLREDUCE(MPI_IN_PLACE, sums, size(sums), MPI_REAL8, MPI_SUM, MPI_COMM_WORLD, mpih%error)
+   if (mpih%myrank == 0) print '(A,7I12,3ES24.16)', 'ib points (#178 1.3, 1.4): ghost points, cloud nodes, remote '// &
+                                  'nodes, gather slots, ambiguous, rank deficient, off level; checksums |P_a|^2, w^2, '// &
+                                  'rho fitted at P_a: ', counts, sums
+   endsubroutine report_ib_points
 
    subroutine make_ib_maps(self)
    !< Build the ghost maps of the eikonal sweeps (#156 L2): the realm's ghost maps restricted to the ghost cells the

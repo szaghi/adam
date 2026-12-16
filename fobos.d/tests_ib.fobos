@@ -1,5 +1,29 @@
 [modes]
-modes = test-ib-hygiene-gnu test-ib-hygiene-gnu-debug test-ib-rectangle-phi-gnu test-ib-rectangle-phi-gnu-debug test-ib-fossil-query-gnu test-ib-fossil-query-fnl-nvf test-ib-fossil-bodies-gnu test-ib-fossil-load-gnu test-ib-fossil-phi-gnu test-ib-invert-guard-gnu test-ib-fossil-wedge-gnu test-ib-fossil-phi-fnl-nvf test-ib-fossil-phi-fnl-nvf-nofma
+modes = test-ib-points-gnu test-ib-points-gnu-debug test-ib-geometry-gnu test-ib-geometry-gnu-debug test-ib-hygiene-gnu test-ib-hygiene-gnu-debug test-ib-rectangle-phi-gnu test-ib-rectangle-phi-gnu-debug test-ib-fossil-query-gnu test-ib-fossil-query-fnl-nvf test-ib-fossil-bodies-gnu test-ib-fossil-load-gnu test-ib-fossil-phi-gnu test-ib-invert-guard-gnu test-ib-fossil-wedge-gnu test-ib-fossil-phi-fnl-nvf test-ib-fossil-phi-fnl-nvf-nofma
+
+# The point sets of the sharp closure (issue #178 1.2): ghost points, clouds and the weights of the degree-4 fit on a 2-D
+# annulus and a 3-D sphere, single block: the ghost set, the fluid side, a quartic reproduced, the weights free of lengths.
+[test-ib-points-gnu]
+template = template-gnu
+preproc  = -D_MPI_ -w
+target   = test_ib_points.F90
+
+[test-ib-points-gnu-debug]
+template = template-gnu-debug
+preproc  = -D_MPI_ -w
+target   = test_ib_points.F90
+
+# Exact wall points of the immersed solids (issue #178 1.1, IV-1): the analytic foot points, normals and distances on both
+# sides of the wall, the rectangle's vertex fan, the medial-axis ties, and FOSSIL's foot points converging as O(l^2).
+[test-ib-geometry-gnu]
+template = template-gnu
+preproc  = -w
+target   = test_ib_geometry.F90
+
+[test-ib-geometry-gnu-debug]
+template = template-gnu-debug
+preproc  = -w
+target   = test_ib_geometry.F90
 
 # The legacy closure's hygiene (issue #178 0.3): one extension sweep bitwise invariant under a 2^-30 scaling of the
 # lengths (C-4), the sweep weights on anisotropic cells (C-6), one owner per cell inside overlapping solids (C-7).

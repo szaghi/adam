@@ -378,6 +378,33 @@ the solid cells next to the fluid are filled by extension sweeps along its gradi
 | `BCS_VISCOUS` | 1 | No-slip wall |
 | `BCS_EULER` | 2 | Slip wall |
 
+`ib_object%wall_points(solid, x, foot, normal, distance, feature, found)` returns, for points `x(3, n)`, the closest
+wall point (the foot point), the unit normal into the solid, the distance and a feature flag (0 smooth, 1 an edge or a
+corner), with `found = .false.` on a medial axis (no unique foot point). The analytic solids use the closed forms of
+`adam_ib_geometry_library` (exact, on either side of the wall: `inside = fluid` solids too); the FOSSIL solids FOSSIL's
+`query_many` (the wall position converges as $O(\ell^2)$ in the facet size, the normal as $O(\ell)$; `test_ib_geometry`,
+[#178](https://github.com/szaghi/adam/issues/178) 1.1).
+
+### `adam_ib_points_object`
+
+The point sets of the sharp immersed-boundary closure ([#178](https://github.com/szaghi/adam/issues/178) 1.2-1.4;
+the method in [#64](https://github.com/szaghi/adam/issues/64) §4.1-4.3). For every ghost point (an interior solid cell
+within `ngc` cells, along an axis, of a fluid cell) it stores the foot point $P_a$, the normal $n$ into the solid, the
+tangents, the auxiliary points $A_k = P_a - k\alpha\delta n$ and a cloud: the fluid cells within $5h$ of $P_a$ on the fluid
+side of the tangent plane (interior cells of their owning blocks, never a ghost-layer copy), grown by $h$ until a
+degree-4 least-squares fit has full rank. The 11 functionals the closure reads (values at $P_0..P_4$ along $-n$, the
+degree-0 mean at $P_a$, the two tangential derivatives at $P_a$, the values at $A_1..A_3$) are stored as weights on the
+cloud, computed by a Householder QR in coordinates scaled by $h$ (the value weights are free of lengths, bitwise under a
+power-of-two scaling). The lists are a deterministic SoA with CSR clouds (an exclusive scan, no atomic append). Cloud
+nodes on other ranks are gathered once per fill: the distinct cells are requested from their owners at the build, and
+`gather` exchanges their values with one `MPI_ALLTOALLV`.
+
+`build(..., strict)`: a ghost point without a unique foot point, a cloud without a full-rank fit within $8h$, and a cloud
+node on another level (the band must stay on the finest level, decision D3) stop the run when strict (the closure), are
+counted otherwise. FLUME builds the lists at every change of $\phi$ (initialization, restart, regrid) when the
+environment variable `ADAM_IB_POINTS_REPORT` is set, and prints the totals and three checksums that do not depend on
+the decomposition (`report_ib_points`); the closure itself uses them from #178 3.1.
+
 ### `adam_turbulence_object`, `adam_turbulence_library`, `adam_turbulence_kernels`
 
 Algebraic subgrid-scale models of a realm, `[turbulence]` section. The app owns the object (a realm component), the
