@@ -80,6 +80,9 @@ type :: ib_object
    integer(I4P)                                   :: solids_number=0 !< Number of solids (only 1 supported now).
    character(99),                     allocatable :: s_name(:)       !< Solid name.
    integer(I4P),                      allocatable :: bc_type(:)      !< Boundary condition type.
+   logical,                           allocatable :: inside_fluid(:) !< `[solid_N] inside = fluid`: the solid is the outside
+                                                                     !< of its analytic primitive, phi negated (an outer
+                                                                     !< wall, the annulus of issue #178 0.1).
    real(R8P),                         allocatable :: q(:, :)         !< Variables array for boundary conditions.
    character(99),                     allocatable :: definition(:)   !< (Type of) Solid definition.
    type(analytical_sphere_object),    allocatable :: sphere(:)       !< Analytical sphere/circle solid.
@@ -143,6 +146,10 @@ contains
          case(trim(IB_STL), trim(IB_CURVE))
             call self%compute_phi_fossil(field=field, grid=grid, solid=ib)
          endselect
+         ! an inverted solid (issue #178 0.1): the outside of the primitive, phi negated on every cell, ghosts included
+         if (allocated(self%inside_fluid)) then ! a caller that sets the solids by hand (the unit tests) has no `inside`
+            if (self%inside_fluid(ib)) self%phi(ib,:,:,:,1:field%blocks_number) = -self%phi(ib,:,:,:,1:field%blocks_number)
+         endif
       enddo
       call self%compute_phi_all_solids(field=field, grid=grid, verbose=verbose)
       if (verbose_) call mpih%print_message('ib_object%compute_phi finish')
@@ -194,6 +201,8 @@ contains
       desc = desc//NL//mpih%myrankstr//'  Solid '//trim(str(s,.true.))
       desc = desc//NL//mpih%myrankstr//'    BC type:    '//trim(str(self%bc_type(s)))
       desc = desc//NL//mpih%myrankstr//'    definition: '//trim(self%definition(s))
+      if (allocated(self%inside_fluid)) &
+      desc = desc//NL//mpih%myrankstr//'    inside:     '//trim(merge('fluid', 'solid', self%inside_fluid(s)))
       select case(trim(adjustl(self%definition(s))))
       case(trim(IB_ANALYTICAL_SPHERE))
       desc = desc//NL//mpih%myrankstr//'    sphere_center_x: '//trim(str(self%sphere(s)%center(1)))
@@ -267,6 +276,7 @@ contains
    integer(I4P)                           :: i               !< Counter.
    integer(I4P)                           :: c               !< Character counter.
    integer(I4P)                           :: err             !< Error status.
+   character(99)                          :: inside          !< `[solid_N] inside`: solid or fluid.
 
    call ini_get(file_parameters, INI_SECTION_NAME//'s', 'number', self%solids_number, &
                default=ini_count_sections(file_parameters, INI_SECTION_NAME//'_'))
@@ -280,6 +290,7 @@ contains
    if (self%solids_number>=1) then
       allocate(self%s_name(self%solids_number))
       allocate(self%bc_type(self%solids_number))
+      allocate(self%inside_fluid(self%solids_number))
       allocate(self%q(6,self%solids_number))
       allocate(self%definition(self%solids_number))
       allocate(self%sphere(self%solids_number))
@@ -290,7 +301,16 @@ contains
          call ini_get(file_parameters, sname, 'name', self%s_name(i))
          call ini_get(file_parameters, sname, 'bc_type', self%bc_type(i))
          call ini_get(file_parameters, sname, 'definition', self%definition(i))
+         call ini_get(file_parameters, sname, 'inside', inside, default='solid')
          call ini_check()
+         select case(trim(adjustl(inside)))
+         case('solid')
+            self%inside_fluid(i) = .false.
+         case('fluid')
+            self%inside_fluid(i) = .true.
+         case default
+            call mpih%error_stop(msg=': unknown ['//sname//'].(inside) "'//trim(adjustl(inside))//'"; accepted: solid, fluid')
+         endselect
          do c=1, len(self%definition(i)) ! blank the control characters (a CR of a Windows input)
             if (iachar(self%definition(i)(c:c)) < 32) self%definition(i)(c:c) = ' '
          enddo
@@ -319,6 +339,9 @@ contains
             call ini_check()
             call check_axis(axis=self%rectangle(i)%axis, option='rectangle_axis')
          case(trim(IB_STL), trim(IB_CURVE))
+            ! a FOSSIL solid's inside is its file's orientation (closed volume, counter-clockwise curve)
+            if (self%inside_fluid(i)) call mpih%error_stop(msg=': ['//sname//'].(inside) = fluid is accepted only for '// &
+                                                           'the analytic solids; orient the FOSSIL geometry instead')
             call load_fossil(fossil=self%fossil(i), definition=trim(adjustl(self%definition(i))))
          case default ! issue #57: compute_phi has no case for any other definition, so the solid got no phi, silently
             call mpih%error_stop(msg=': unknown ['//sname//'].(definition) "'//trim(adjustl(self%definition(i)))// &

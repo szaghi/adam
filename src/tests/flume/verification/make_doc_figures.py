@@ -336,6 +336,62 @@ def fig_vortex(out: Path, runs: Path) -> None:
     plt.close(fig)
 
 
+def fig_annulus(out: Path, runs: Path) -> None:
+    """IV-0 (issue #178 0.1): the supersonic vortex between two immersed walls, the density error over the fluid cells
+    at 256 cells per side and the convergence of density, pressure and speed (the `a1` ladder of ib-annulus/check.sh:
+    the `annulus-a1-n<N>` runs in --runs when present, else its work directories)."""
+    sys.path.insert(0, str(HERE / "ib-annulus"))
+    import annulus_oracle  # noqa: PLC0415
+
+    work_dir = HERE / "ib-annulus"
+    ladder = ("064", "128", "256", "512")
+    dirs = []
+    for n in ladder:
+        found = sorted(work_dir.glob(f"work-*-a1-n{n}"))
+        dirs.append(rerun_or(runs, f"annulus-a1-n{n}", found[0] if found else work_dir / f"missing-n{n}"))
+    if not all(d.is_dir() for d in dirs):
+        print("annulus: a1 ladder incomplete, skipped")
+        return
+    work = dirs[2]
+    ini = read_ini(next(work.glob("annulus-*.ini")))
+    gamma, ngc = gamma_of(ini), int(ini["grid"]["ngc"])
+    xc0, yc0, r_in, r_out = annulus_oracle.walls(ini)
+    bl = first_plane(blocks(work, ngc, EULER))
+
+    def error(b: dict) -> np.ndarray:
+        rho = b["f"]["r"][:, :, 0]
+        nx, ny = rho.shape
+        xc = b["lo"][0] + (np.arange(nx) + 0.5) * b["d"][0]
+        yc = b["lo"][1] + (np.arange(ny) + 0.5) * b["d"][1]
+        xx, yy = np.meshgrid(xc, yc, indexing="ij")
+        rr = np.hypot(xx - xc0, yy - yc0)
+        err = np.abs(rho - annulus_oracle.exact(xx, yy, ini)["rho"])
+        return np.ma.masked_where((rr <= r_in) | (rr >= r_out), err)
+
+    bl = [b for b in bl if not np.ma.getmaskarray(error(b)).all()]  # the blocks with fluid cells
+    fig, axs = plt.subplots(1, 2, figsize=(11, 4.6), constrained_layout=True)
+    im = field_map(axs[0], bl, error, cmap="magma")
+    for rad in (r_in, r_out):
+        axs[0].add_patch(Circle((xc0, yc0), rad, fill=False, ec="0.5", lw=0.6))
+    axs[0].set_xlim(-1.45, 1.45)
+    axs[0].set_ylim(-1.45, 1.45)
+    fig.colorbar(im, ax=axs[0], label=r"$|\rho - \rho_{exact}|$", shrink=0.85)
+    axs[0].set_title(f"density error at t = 1, 256 cells per side (gamma {gamma:.2f})")
+    for var, fmt, lab in (("rho", "o-", r"$\rho$"), ("p", "s-", "$p$"), ("speed", "^-", "speed")):
+        res = sorted(annulus_oracle.run_error(d, var) for d in dirs)
+        axs[1].loglog([r[0] for r in res], [r[1] for r in res], fmt, mfc="none", label=f"legacy closure, {lab}")
+    n = np.array([64, 512])
+    axs[1].loglog(n, 6e-2 * (64 / n), "k:", label="order 1")
+    axs[1].loglog(n, 6e-2 * (64 / n) ** 5, "k--", lw=0.8, label="order 5")
+    axs[1].set_xlabel("cells per side")
+    axs[1].set_ylabel("$L_1$ error (mean over the fluid cells)")
+    axs[1].grid(alpha=0.3, which="both")
+    axs[1].legend(fontsize=8)
+    axs[1].set_title("convergence")
+    fig.savefig(out / "annulus-vortex.png", dpi=DPI)
+    plt.close(fig)
+
+
 def fig_cylinder(out: Path, runs: Path) -> None:
     """V6: Mach 2 shock over a cylinder, immersed boundary and solid AMR: density with block outlines, Mach (the
     make_doc_runs.sh `shock-cylinder-hllc` run in --runs when present, else riemann-flux/check.sh's work directory)."""
@@ -5505,6 +5561,7 @@ def fig_mhd_conservation(out: Path, runs: Path) -> None:  # noqa: ARG001
 
 
 FIGURES = {"sod": fig_sod, "lax": fig_lax, "shu-osher": fig_shu_osher, "vortex": fig_vortex,
+           "annulus-vortex": fig_annulus,
            "shock-cylinder": fig_cylinder, "step": fig_step, "step-trees": fig_step_trees, "ghosts": fig_ghosts,
            "fossil-bodies": fig_fossil_bodies, "fossil-flow": fig_fossil_flow, "wedge-oblique": fig_wedge_oblique,
            "taylor-maccoll-cone": fig_taylor_maccoll_cone,

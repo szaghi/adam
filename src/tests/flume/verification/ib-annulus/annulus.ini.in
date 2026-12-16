@@ -1,0 +1,120 @@
+; FLUME verification IV-0 (issue #178 0.1): the supersonic vortex of Aftosmis, Gaitonde and Tavares (1994) between two
+; immersed circular walls, an exact steady solution with curved walls on both sides of the fluid, so the order of the
+; immersed-boundary closure is measured against it (the walls are the only error source besides the interior scheme).
+; Inner wall r_i = 1 (solid inside), outer wall r_o = 1.384 (`inside = fluid`: the solid is outside the circle), centred
+; at the origin of the box [-1.5, 1.5]^2; inner-wall state rho_i = 1, p_i = 1/gamma (c_i = 1), M_i = 2.25, so the flow
+; is supersonic everywhere (M about 1.33 at the outer wall). Euler walls (bc_type 2), WENO-5 characteristic, SSP-33,
+; CFL 0.5 (the integrator of every solid case and of the SILW stability analysis), t = 1 (a third of a revolution at the
+; inner wall). Quadtree, 8 x 8 blocks of @NI@ x @NI@ cells (@N@ cells per side); check.sh fills the @...@ fields.
+[IO]
+output_basename        = annulus-n@N@
+it_save                = 100000
+restart                = .false.
+restart_basename       = annulus-n@N@-restart
+restart_save           = 0
+residuals_save         = 1
+save_residual_fields   = .false.
+save_auxiliary_fields  = .false.
+
+[grid]
+ni     = @NI@
+nj     = @NI@
+nk     = 1
+ngc    = 3
+emin_x = -1.5
+emin_y = -1.5
+emin_z = -0.5
+emax_x = 1.5
+emax_y = 1.5
+emax_z = 0.5
+null_x = .false.
+null_y = .false.
+null_z = .true.
+
+[amr]
+max_level      = 3
+ratio          = 4
+iu_ref_levels  = 3
+l_prune        = -1
+frequency      = 0
+iters          = 1
+markers_number = 0
+
+[runge_kutta]
+scheme = runge-kutta-ssp-33
+
+[weno]
+scheme = weno-u-5
+
+[solids]
+number = 2
+
+[solid_1]
+name            = inner
+bc_type         = 2
+definition      = analytical_circle
+circle_center_x = 0.0
+circle_center_y = 0.0
+circle_center_z = 0.0
+circle_radius   = 1.0
+circle_axis     = z
+
+[solid_2]
+name            = outer
+bc_type         = @OUTER_BC@
+definition      = analytical_circle
+inside          = fluid
+circle_center_x = 0.0
+circle_center_y = 0.0
+circle_center_z = 0.0
+circle_radius   = 1.384
+circle_axis     = z
+
+[slices]
+slices_number = 0
+
+[physics]
+physical_model = euler
+cp             = 1040.004
+cv             = 742.86
+
+[numerics]
+scheme_space             = weno
+reconstruction_variables = characteristic
+reflux                   = .true.
+
+[bc_x_min]
+type = extrapolation
+[bc_x_max]
+type = extrapolation
+[bc_y_min]
+type = extrapolation
+[bc_y_max]
+type = extrapolation
+[bc_z_min]
+type = extrapolation
+[bc_z_max]
+type = extrapolation
+
+[initial_conditions]
+type           = supersonic-vortex
+amr_iterations = 0
+x0             = 0.0
+y0             = 0.0
+r_inner        = 1.0
+mach           = 2.25
+
+[initial_conditions_region_1]
+r = 1.0
+u = 0.0
+v = 0.0
+w = 0.0
+p = 0.7142857142857143 ; 1 / gamma = cv / cp
+
+[time]
+it_max   = -1
+time_max = 1.0
+CFL      = 0.5
+
+[diagnostics]
+conservation_history_save = 1

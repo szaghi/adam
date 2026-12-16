@@ -13,6 +13,14 @@ module adam_flume_ic_object
 !<   `du = -strength/(2 pi) (y-y0)/radius exp((1-r^2)/2)`, `dv = strength/(2 pi) (x-x0)/radius exp((1-r^2)/2)`,
 !<   `d(p/rho) = -(gamma-1)/gamma strength^2/(8 pi^2) exp(1-r^2)`, isentropic, `r = |x-x0| / radius`; an exact steady
 !<   solution convected by the free stream;
+!< * `supersonic-vortex`: the steady isentropic flow between two concentric circles of axis z centred at `(x0, y0)`
+!<   (Aftosmis, Gaitonde, Tavares 1994, AIAA J. 33(5); the annulus of issue #178 0.1), counter-clockwise, irrotational:
+!<   with the inner radius `r_inner` (`r_i`), its Mach number `mach` (`M_i`) and region 1's density and pressure as the
+!<   inner-wall state (`rho_i`, `p_i`; region 1's velocity is unused), `s = r_i / r`,
+!<   `rho = rho_i [1 + (gamma-1)/2 M_i^2 (1 - s^2)]^(1/(gamma-1))`, `p = p_i (rho / rho_i)^gamma`, the tangential
+!<   speed `M_i c_i s` (`c_i^2 = gamma p_i / rho_i`); `r` is clamped to `r_i` below it (the inner solid), where the
+!<   bracket would vanish towards the axis. An exact solution for walls at any two radii that keep the bracket positive;
+!<   the walls are immersed solids (an inner circle and an outer `inside = fluid` circle);
 !< * `riemann-problem`: piecewise-constant axis-aligned regions, a cell belongs to a region iff `emin < center <= emax`
 !<   on every axis. A cell covered by no region is fatal: leaving it at zero density would divide by zero downstream;
 !< * `glm-pulse` (MHD only, the GLM d'Alembert test, issue #41, MV-3): the state of region 1 plus a Gaussian pulse in the
@@ -186,6 +194,7 @@ character(len=18), parameter :: INI_SECTION_NAME="initial_conditions"   !< INI s
 character(len=7),  parameter :: IC_UNIFORM_STR="uniform"                 !< Uniform state.
 character(len=17), parameter :: IC_ISENTROPIC_VORTEX_STR="isentropic-vortex" !< Isentropic vortex in a free stream.
 character(len=15), parameter :: IC_RIEMANN_PROBLEM_STR="riemann-problem" !< Piecewise-constant regions.
+character(len=17), parameter :: IC_SUPERSONIC_VORTEX_STR="supersonic-vortex" !< Supersonic vortex between two circles (#178).
 character(len=9),  parameter :: IC_GLM_PULSE_STR="glm-pulse"             !< Gaussian pulse in B along an axis (MHD).
 character(len=15), parameter :: PULSE_KEY(3)=['pulse_center   ', &
                                               'pulse_width    ', &
@@ -264,6 +273,8 @@ character(len=6),  parameter :: MHD_VORTEX_KEY(5)=['x0    ', 'y0    ', &
                                                    'mu    ']             !< Magnetised vortex keys.
 character(len=8),  parameter :: VORTEX_KEY(4)=['x0      ', 'y0      ', &
                                                'radius  ', 'strength']   !< Vortex keys.
+character(len=7),  parameter :: SVORTEX_KEY(4)=['x0     ', 'y0     ', &
+                                                'r_inner', 'mach   ']    !< Supersonic vortex keys.
 real(R8P),         parameter :: PI=acos(-1._R8P)                        !< Pi greek.
 character(len=2),  parameter :: PRIM_KEY(8)=['r ', 'u ', 'v ', 'w ', &
                                              'p ', 'bx', 'by', 'bz']    !< Region primitive state keys (MHD: all 8).
@@ -296,6 +307,7 @@ type :: flume_ic_object
    real(R8P)                 :: hit(4)=0._R8P        !< Isotropic turbulence: density, u_rms, turbulent Mach number, k_0.
    integer(I4P)              :: hit_seed=1_I4P       !< Isotropic turbulence: seed of the random phases.
    real(R8P)                 :: vortex(4)=0._R8P     !< Isentropic vortex: x0, y0, radius, strength.
+   real(R8P)                 :: svortex(4)=0._R8P    !< Supersonic vortex: x0, y0, inner radius, inner Mach number.
    logical                   :: has_shock=.false.    !< Isentropic vortex: a stationary shock at `shock_x` (issue #119, T2.7).
    real(R8P)                 :: shock_x=0._R8P       !< Isentropic vortex: position of the stationary shock.
    integer(I4P)              :: pulse_axis=0_I4P     !< GLM pulse: axis, 1=x, 2=y, 3=z.
@@ -393,6 +405,8 @@ contains
    desc = desc//NL//mpih%myrankstr//'  taylor-green:   '//trim(str(self%tg))
    if (self%ic_type == IC_ISENTROPIC_VORTEX_STR) &
    desc = desc//NL//mpih%myrankstr//'  vortex:         '//trim(str(self%vortex))
+   if (self%ic_type == IC_SUPERSONIC_VORTEX_STR) &
+   desc = desc//NL//mpih%myrankstr//'  supersonic vortex: '//trim(str(self%svortex))
    if (self%ic_type == IC_GLM_PULSE_STR) &
    desc = desc//NL//mpih%myrankstr//'  pulse:          axis '//trim(str(self%pulse_axis))//', '//trim(str(self%pulse))
    if (self%ic_type == IC_DIVB_PEAK_STR) &
@@ -560,6 +574,17 @@ contains
          if (ios == 0) read(buff, *, iostat=ios) self%shock_x
          if (ios /= 0) call mpih%error_stop(msg=': ['//INI_SECTION_NAME//'].(shock_x) is not a number')
       endif
+   case(IC_SUPERSONIC_VORTEX_STR)
+      if (.not.is_hydrodynamic(self%model)) &
+         call mpih%error_stop(msg=': ['//INI_SECTION_NAME//'].(type) = '//IC_SUPERSONIC_VORTEX_STR//' requires '// &
+                                  '[physics].(physical_model) = euler or euler-de')
+      self%regions_number = 1_I4P
+      do k=1, 4
+         call ini_get(file_parameters, INI_SECTION_NAME, trim(SVORTEX_KEY(k)), self%svortex(k))
+      enddo
+      call ini_check()
+      if (.not.(self%svortex(3) > 0._R8P .and. self%svortex(4) > 0._R8P)) &
+         call mpih%error_stop(msg=': ['//INI_SECTION_NAME//'].(r_inner, mach) must be positive')
    case(IC_GLM_PULSE_STR)
       if (is_hydrodynamic(self%model)) &
          call mpih%error_stop(msg=': ['//INI_SECTION_NAME//'].(type) = '//IC_GLM_PULSE_STR//' requires '// &
@@ -913,7 +938,8 @@ contains
          call mpih%error_stop(msg=': ['//INI_SECTION_NAME//'].(regions_number) must be positive')
    case default
       call mpih%error_stop(msg=': unknown ['//INI_SECTION_NAME//'].(type) "'//self%ic_type//'"; expected one of '// &
-                               IC_UNIFORM_STR//', '//IC_ISENTROPIC_VORTEX_STR//', '//IC_RIEMANN_PROBLEM_STR//', '// &
+                               IC_UNIFORM_STR//', '//IC_ISENTROPIC_VORTEX_STR//', '//IC_SUPERSONIC_VORTEX_STR//', '// &
+                               IC_RIEMANN_PROBLEM_STR//', '// &
                                IC_GLM_PULSE_STR//', '//IC_DIVB_PEAK_STR//', '//IC_MHD_LINEAR_WAVE_STR//', '// &
                                IC_MHD_CPAW_STR//', '//IC_MHD_VORTEX_STR//', '//IC_ORSZAG_TANG_STR//', '// &
                                IC_MHD_ROTOR_STR//', '//IC_FIELD_LOOP_STR//', '//IC_ROTATED_RIEMANN_STR//', '// &
@@ -1366,6 +1392,17 @@ contains
                         call primitive_to_conservative(gamma=self%gamma, r=post_shock(1), u=post_shock(2), v=post_shock(3), &
                                                        w=post_shock(4), p=post_shock(5), q=q(:,i,j,k,b))
                   endif
+               enddo
+            enddo
+         enddo
+      enddo
+   case(IC_SUPERSONIC_VORTEX_STR)
+      do b=1, field%blocks_number
+         do k=1, field%nk
+            do j=1, field%nj
+               do i=1, field%ni
+                  call supersonic_vortex(gamma=self%gamma, prim=self%prim_1, svortex=self%svortex, x=field%x_cell(i,b), &
+                                         y=field%y_cell(j,b), q=q(:,i,j,k,b))
                enddo
             enddo
          enddo
@@ -2113,6 +2150,27 @@ contains
    call primitive_to_conservative(gamma=gamma, r=rho, u=prim(2) - vortex(4) / (2._R8P * PI) * dy * e, &
                                   v=prim(3) + vortex(4) / (2._R8P * PI) * dx * e, w=prim(4), p=rho * T, q=q)
    endsubroutine isentropic_vortex
+
+   pure subroutine supersonic_vortex(gamma, prim, svortex, x, y, q)
+   !< Return the conservative state of the supersonic vortex at `(x, y)` (formulas in the module documentation).
+   real(R8P), intent(in)  :: gamma       !< Specific heats ratio.
+   real(R8P), intent(in)  :: prim(5)     !< Inner-wall primitive state (r, u, v, w, p); u, v, w unused.
+   real(R8P), intent(in)  :: svortex(4)  !< Vortex x0, y0, inner radius, inner Mach number.
+   real(R8P), intent(in)  :: x, y        !< Point coordinates.
+   real(R8P), intent(out) :: q(NV_EULER) !< Conservative variables.
+   real(R8P)              :: dx, dy, r   !< Distances from the axis.
+   real(R8P)              :: s           !< r_i / r.
+   real(R8P)              :: rho, speed  !< Density, tangential speed.
+
+   dx = x - svortex(1)
+   dy = y - svortex(2)
+   r  = max(sqrt(dx * dx + dy * dy), svortex(3))
+   s  = svortex(3) / r
+   rho = prim(1) * (1._R8P + 0.5_R8P * (gamma - 1._R8P) * svortex(4)**2 * (1._R8P - s * s))**(1._R8P / (gamma - 1._R8P))
+   speed = svortex(4) * sqrt(gamma * prim(5) / prim(1)) * s
+   call primitive_to_conservative(gamma=gamma, r=rho, u=-speed * dy / r, v=speed * dx / r, w=prim(4), &
+                                  p=prim(5) * (rho / prim(1))**gamma, q=q)
+   endsubroutine supersonic_vortex
 
    subroutine becker_shock(gamma, R, cp, mu, prim1, mach, x0, x, q)
    !< Set Becker's exact viscous shock (Becker 1922, Z. Phys. 8, 321): steady 1-D Navier-Stokes along x, constant mu,

@@ -1,6 +1,6 @@
 # Initial conditions
 
-The initial state is set by the `[initial_conditions]` section: `type` selects one of the 29 initial conditions
+The initial state is set by the `[initial_conditions]` section: `type` selects one of the 30 initial conditions
 below, and the primitive states of the regions are given in `[initial_conditions_region_N]` sections. The value of
 every key is checked: an unknown `type`, a missing key or an inconsistent value stops the run with a message naming the
 accepted values.
@@ -9,6 +9,7 @@ accepted values.
 |---|:-:|:-:|:-:|---|
 | `uniform` | ✓ | ✓ | ✓ | 1 |
 | `isentropic-vortex` | ✓ | ✗ | ✗ | 1 |
+| `supersonic-vortex` (verification, two immersed walls) | ✓ | ✗ | ✗ | 1 (the inner-wall state) |
 | `riemann-problem` | ✓ | ✓ | ✓ | `regions_number` |
 | `shu-osher` | ✓ | ✗ | ✗ | 2 |
 | `rotated-riemann` | ✓ | ✓ | ✓ | 2 |
@@ -70,7 +71,7 @@ read depends on the type:
 
 | type | regions read | extent keys |
 |---|---|---|
-| `uniform`, `isentropic-vortex`, `glm-pulse`, `divb-peak`, `mhd-linear-wave`, `mhd-cpaw`, `mhd-vortex`, `mhd-rotor`, `field-loop`, `linear` | 1 | none |
+| `uniform`, `isentropic-vortex`, `supersonic-vortex`, `glm-pulse`, `divb-peak`, `mhd-linear-wave`, `mhd-cpaw`, `mhd-vortex`, `mhd-rotor`, `field-loop`, `linear` | 1 | none |
 | `shu-osher`, `rotated-riemann` | 2 | none (any extent keys present are ignored) |
 | `riemann-problem` | `regions_number` (from the INI) | `emin_x, emin_y, emin_z, emax_x, emax_y, emax_z` (required) |
 | `orszag-tang`, `channel`, `boundary-layer`, `taylor-green`, `isotropic-turbulence` | 0 | none |
@@ -129,6 +130,43 @@ bz = -0.3
 ```
 The companion file is `mhd-uniform-none.ini`, and `src/tests/flume/regression/amr-periodic-reflux/input.ini` and
 `regression/uniform-amr-mhd/input.ini` use this type too.
+
+## `supersonic-vortex`
+
+*Reference:* Aftosmis, Gaitonde & Tavares 1994, AIAA J. 33(5); the annulus of [#178](https://github.com/szaghi/adam/issues/178) 0.1.
+*Model:* **Euler only** (`euler` or `euler-de`). Any other model stops the run.
+*Keys:* `x0, y0, r_inner, mach`, plus region 1 (`r`, `p`: the state at the inner wall; `u, v, w` are read and unused).
+*Validation:* `r_inner <= 0` or `mach <= 0` stops the run.
+
+The steady, isentropic, irrotational flow between two concentric circles of axis $z$ centred at $(x_0, y_0)$,
+counter-clockwise. With $r_i$ = `r_inner`, $M_i$ = `mach`, $ho_i, p_i$ from region 1, $c_i^2 = \gamma p_i/\rho_i$ and
+$s = r_i/r$:
+
+$$
+\rho = \rho_i\Big[1 + \frac{\gamma-1}{2}M_i^2\,(1 - s^2)\Big]^{1/(\gamma-1)},\qquad
+p = p_i\Big(\frac{\rho}{\rho_i}\Big)^{\gamma},\qquad v_\theta = M_i\,c_i\,s
+$$
+
+It is exact between walls at any two radii that keep the bracket positive. Below $r_i$ the radius is clamped to $r_i$
+(the inner solid; the bracket vanishes towards the axis). The walls are immersed solids: an inner `analytical_circle`
+and an outer one with `inside = fluid` ([library input](/reference/library-input), `[solid_N]`).
+
+*Test input:* `src/tests/flume/verification/ib-annulus/annulus.ini.in` (written per level by `check.sh`)
+```ini
+[initial_conditions]
+type    = supersonic-vortex
+x0      = 0.0
+y0      = 0.0
+r_inner = 1.0
+mach    = 2.25
+
+[initial_conditions_region_1]
+r = 1.0
+u = 0.0
+v = 0.0
+w = 0.0
+p = 0.7142857142857143 ; 1 / gamma
+```
 
 ## `isentropic-vortex`
 

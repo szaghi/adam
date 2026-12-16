@@ -1,0 +1,93 @@
+# Supersonic vortex between immersed walls: the wall order
+
+| ID | Group | Milestone | Type | Backends | Figure | Regression |
+|---|---|---|---|---|---|---|
+| IV-0 | Euler | [#178](https://github.com/szaghi/adam/issues/178) 0.1 | P | CPU, FNL | yes | — |
+
+## Case and scope
+
+The supersonic vortex of Aftosmis, Gaitonde and Tavares (1994) is an exact steady solution of the Euler equations
+between two concentric circles: isentropic, irrotational, supersonic everywhere. Both circles are immersed solids: an
+inner `analytical_circle` and an outer one with `inside = fluid`, whose solid is the outside of the circle. Every error
+of a run therefore comes from the two curved walls and from the interior scheme, and the order observed between
+resolutions measures the wall closure: the interior scheme is fifth order on this smooth flow, so a lower order is the
+wall's.
+
+This is the first case of the plan that replaces the immersed boundary's wall closure ([#178](https://github.com/szaghi/adam/issues/178),
+from [#64](https://github.com/szaghi/adam/issues/64)): it records the order of the current closure, and the new one is
+measured against it. No other committed case measures a wall order: [Shock over a cylinder](./shock-cylinder) checks
+symmetry and positivity, and is blind to a symmetric wrong wall law.
+
+What the case catches:
+- **a wrong wall law**, symmetric or not: the error grows and the order drops (the negative control plants a no-slip
+  mirror on the outer wall);
+- **a wrong distance function, normal or inversion** of an inverted (`inside = fluid`) solid;
+- **a loss of order of the wall closure**, once the closure claims one (`--order-min`).
+
+## Models and numerics
+
+| Item | Choice | Code |
+|---|---|---|
+| Equations | compressible Euler, ideal gas, $\gamma = 1.4$ | [models](../../models#compressible-euler) |
+| Space | WENO5 (`weno-u-5`) flux splitting on characteristic variables | `compute_residuals_weno`, [`adam_flume_cpu_object.F90`](https://github.com/szaghi/adam/blob/develop/src/app/flume/cpu/adam_flume_cpu_object.F90) |
+| Time | SSP Runge–Kutta, 3 stages (`runge-kutta-ssp-33`), CFL 0.5 | [`adam_stepper_object.F90`](https://github.com/szaghi/adam/blob/develop/src/lib/common/adam_stepper_object.F90) (SELAH) |
+| Immersed boundary | two analytical circles, Euler walls (`bc_type = 2`), the outer one `inside = fluid`; the current closure: `n_eikonal` Jacobi extension sweeps, the normal momentum reflected, the cut spacing | `compute_phi`, `evolve_eikonal`, `invert_eikonal`, [`adam_ib_object.F90`](https://github.com/szaghi/adam/blob/develop/src/lib/common/adam_ib_object.F90); [numerics](../../numerics#immersed-boundary-euler) |
+| Initial condition | [`supersonic-vortex`](../../initial-conditions#supersonic-vortex) | `supersonic_vortex`, [`adam_flume_ic_object.F90`](https://github.com/szaghi/adam/blob/develop/src/app/flume/common/adam_flume_ic_object.F90) |
+
+## Initial and boundary conditions
+
+| Item | Value |
+|---|---|
+| Domain | $[-1.5, 1.5]^2$, $z$ null |
+| Grid | quadtree, $8 \times 8$ blocks of $N/8$ cells per side, $N$ = 64, 128, 256, 512 (uniform) |
+| Walls | inner circle $r_i = 1$, outer circle $r_o = 1.384$, centred at the origin |
+| Inner-wall state | $\rho_i = 1$, $p_i = 1/\gamma$ ($c_i = 1$), $M_i = 2.25$ (Mach 1.33 at the outer wall) |
+| Boundaries | `extrapolation` on every box face (all box faces lie in the outer solid) |
+| Final time | $t = 1$ (a third of a revolution at the inner wall) |
+| Error | $|q - q_{exact}|$ at the cell centres over the fluid cells ($r_i < r < r_o$), $L_1$ as the mean over them, and $L_\infty$, for $\rho$, $p$ and the speed |
+
+## Input files
+
+| File | Role |
+|---|---|
+| `src/tests/flume/verification/ib-annulus/annulus.ini.in` | the case, a template filled per level by `check.sh` |
+| `src/tests/flume/verification/ib-annulus/check.sh` | legs `a1` (the ladder; `--order-min P` asserts the finest-pair $L_1(\rho)$ order) and `defect` (the negative control), `--np N`, `--levels`; `FLUME_EXE` selects the backend |
+| `src/tests/flume/verification/ib-annulus/annulus_oracle.py` | the exact solution, the errors over the fluid cells, the orders; `--compare` and `--ratio-min` for the control |
+| `src/tests/flume/verification/make_doc_figures.py` (`fig_annulus`) | the figure, from the `a1` work directories |
+
+```bash
+cd src/tests/flume/verification/ib-annulus && ./check.sh --np 16             # CPU, legs a1 and defect
+FLUME_EXE=$PWD/../../../../../exe/adam_flume_fnl ./check.sh --np 4 --legs a1  # FNL
+cd .. && python3 make_doc_figures.py --out ../../../../docs/public/flume --only annulus-vortex --theme both
+```
+
+## Results
+
+![Supersonic vortex between immersed walls](/flume/annulus-vortex.png)
+
+*Left: the density error over the fluid cells at $t = 1$, 256 cells per side, the current closure (the extension sweeps
+and the inversion): it starts at both walls and runs along the Mach waves of the supersonic flow. Right: the $L_1$
+errors of density, pressure and speed against the resolution.*
+
+| $N$ | fluid cells | $L_1(\rho)$ | order | $L_\infty(\rho)$ | $L_1(p)$ | order | $L_1$(speed) | order |
+|---|---|---|---|---|---|---|---|---|
+| 64 | 1296 | $6.35\cdot10^{-2}$ | | $2.08\cdot10^{-1}$ | $7.44\cdot10^{-2}$ | | $2.49\cdot10^{-2}$ | |
+| 128 | 5240 | $2.99\cdot10^{-2}$ | 1.09 | $1.32\cdot10^{-1}$ | $3.70\cdot10^{-2}$ | 1.01 | $1.31\cdot10^{-2}$ | 0.93 |
+| 256 | 20952 | $1.76\cdot10^{-2}$ | 0.76 | $6.29\cdot10^{-2}$ | $2.26\cdot10^{-2}$ | 0.71 | $7.76\cdot10^{-3}$ | 0.75 |
+| 512 | 83744 | $9.10\cdot10^{-3}$ | 0.95 | $4.01\cdot10^{-2}$ | $1.19\cdot10^{-2}$ | 0.93 | $4.87\cdot10^{-3}$ | 0.67 |
+
+| Negative control (leg `defect`: the outer wall a no-slip mirror) | bound | measured |
+|---|---|---|
+| $L_1(\rho)$ against `a1`, $N = 256$ | $\ge 10\times$ | $11.4\times$ |
+| $L_1(\rho)$ against `a1`, $N = 512$ | $\ge 10\times$ | $18.0\times$ |
+
+*Measured: ADAM `c9453e51` + the night-2026-12-15 tree (#178 0.1), CPU gfortran 16.2.0 + Open MPI 5.0.11
+(`iac_gnu`) on medooza (gnode02), 16 ranks, 2026-12-15 (`ib-annulus/check.sh --np 16`, job 1373734).*
+
+## Findings
+
+- The current closure is first order at the walls: $L_1$ orders 0.7-1.1 for density and pressure, and the speed's
+  $L_\infty$ does not converge on the finest pair (the error peaks next to the outer wall). This is the baseline the
+  sharp closure of [#178](https://github.com/szaghi/adam/issues/178) is measured against.
+- The negative control separates a wrong wall law by more than an order of magnitude, and the gap grows with $N$ (the
+  mirrored no-slip wall converges at order 0.3).
