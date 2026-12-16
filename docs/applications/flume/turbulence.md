@@ -71,8 +71,15 @@ The flux and the Ducros ratio are [SETH](https://github.com/szaghi/SETH)'s `seth
 ([#139](https://github.com/szaghi/adam/issues/139) S3c, bitwise the former FLUME routines); the density-jump override is
 FLUME's, applied after the ratio.
 
-Each face holds one flux, so conservation holds whichever kernel set it. WENO is computed everywhere, so the scheme
-costs what `weno` costs plus the overwrite; the two kernel sets are not fused.
+Each face holds one flux, so conservation holds whichever kernel set it. Cost: on the FNL backend the sensor is
+computed before the face kernels and, for the Euler model without gravity, the WENO kernel skips the faces the
+overwrite writes afterwards (the predicate is one device function shared by both kernels, `is_central_face_dev`;
+[#175](https://github.com/szaghi/adam/issues/175) 3.3): the scheme then costs the WENO flux of the shocked faces plus
+the central flux and the sensor of the others. With gravity (its energy correction reads every WENO mass flux before
+the overwrite), on the other models and on the CPU backend, WENO is computed everywhere and the scheme costs what
+`weno` costs plus the overwrite. Measured on one MI355X on a smooth flow where every face is central (the Couette
+profile of `src/tests/flume/speedup/profile-couette3d` on `hybrid-kep-weno`): the WENO face kernels 13 → 2.3 ms per
+step, the overwrite 28.7 ms, the sensor 1.7 ms.
 
 **Seams and boundaries.** The central stencil must not read ghost cells that are not a same-level copy. A face along
 $d$ whose stencil reaches the ghost cells of a 2:1 face, a physical face or a forest seam normal to $d$ keeps the WENO

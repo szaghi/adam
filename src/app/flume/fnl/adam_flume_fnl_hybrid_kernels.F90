@@ -16,6 +16,7 @@ use :: penf,                      only : I4P, R8P
 implicit none
 private
 public :: compute_hybrid_sensor_dev
+public :: is_central_face_dev
 public :: mask_mu_t_dev
 public :: overwrite_central_fluxes_dev
 
@@ -100,6 +101,30 @@ contains
    enddo
    endsubroutine mask_mu_t_dev
 
+   pure function is_central_face_dev(di, dj, dk, nd, lo, hi, ngc, b, i, j, k, threshold, faces_gpu, psi_gpu) result(yes)
+   !< The hybrid predicate of face `(i,j,k)` of block `b` along the direction of unit step `(di,dj,dk)`: central (the
+   !< KEEP-PE flux) where the sensor of the four cells around it is below the threshold and the face is not within two
+   !< cells of a flagged block face; WENO otherwise. One function for `overwrite_central_fluxes_dev`, which writes the
+   !< central faces, and the face kernels, which skip them (szaghi/adam#175, 3.3).
+   integer(I4P), intent(in) :: di, dj, dk                            !< Unit step along the direction.
+   integer(I4P), intent(in) :: nd                                    !< Cells along the direction.
+   integer(I4P), intent(in) :: lo, hi                                !< Flag indexes of the two block faces of the direction.
+   integer(I4P), intent(in) :: ngc                                   !< Ghost cells.
+   integer(I4P), intent(in) :: b, i, j, k                            !< Block and face.
+   real(R8P),    intent(in) :: threshold                             !< Sensor threshold.
+   integer(I4P), intent(in) :: faces_gpu(1:,1:)                      !< Block faces not to read across [nb, 6].
+   real(R8P),    intent(in) :: psi_gpu(1:,1-ngc:,1-ngc:,1-ngc:,1:)   !< Sensor, [nb, i, j, k, 1].
+   logical                  :: yes                                   !< Central face.
+   integer(I4P)             :: l                                     !< Face index along the direction.
+   !$acc routine seq
+   !$omp declare target
+
+   l = i * di + j * dj + k * dk
+   yes = .not.((l <= 2_I4P .and. faces_gpu(b,lo) /= 0_I4P) .or. (l >= nd - 2_I4P .and. faces_gpu(b,hi) /= 0_I4P)) .and. &
+         psi_gpu(b,i-di,j-dj,k-dk,1) < threshold .and. psi_gpu(b,i,j,k,1) < threshold .and.                                 &
+         psi_gpu(b,i+di,j+dj,k+dk,1) < threshold .and. psi_gpu(b,i+2*di,j+2*dj,k+2*dk,1) < threshold
+   endfunction is_central_face_dev
+
    subroutine overwrite_central_fluxes_dev(d, di, dj, dk, ni, nj, nk, ngc, blocks_number, gamma, threshold, faces_gpu, q_aux_gpu, &
                                            psi_gpu, fl_gpu)
    !< Device twin of `overwrite_central_fluxes`.
@@ -115,22 +140,20 @@ contains
    real(R8P),    intent(inout) :: fl_gpu(1:,1-di:,1-dj:,1-dk:,1:)       !< Face fluxes of direction `d`.
    real(R8P)                   :: w(5,-2:3)                             !< Private cell states.
    real(R8P)                   :: f(5)                                  !< Private central flux.
-   integer(I4P)                :: nd, l, lo, hi                         !< Cells along `d`, private face index, its flag indexes.
+   integer(I4P)                :: nd, lo, hi                            !< Cells along `d`, the flag indexes of its two block faces.
    integer(I4P)                :: b, i, j, k, m, n                      !< Counters.
 
    nd = ni * di + nj * dj + nk * dk ; lo = 2_I4P * d - 1_I4P ; hi = 2_I4P * d
    !$acc parallel loop independent gang vector collapse(4) DEVICEVAR(faces_gpu,q_aux_gpu,psi_gpu,fl_gpu)  &
-   !$acc& firstprivate(d,di,dj,dk,ni,nj,nk,nd,lo,hi,blocks_number,gamma,threshold) private(w,f,l)
+   !$acc& firstprivate(d,di,dj,dk,ni,nj,nk,nd,lo,hi,blocks_number,gamma,threshold) private(w,f)
    !$omp OMPLOOP collapse(4) DEVICEPTR(faces_gpu,q_aux_gpu,psi_gpu,fl_gpu)                                 &
-   !$omp& firstprivate(d,di,dj,dk,ni,nj,nk,nd,lo,hi,blocks_number,gamma,threshold) private(w,f,l)
+   !$omp& firstprivate(d,di,dj,dk,ni,nj,nk,nd,lo,hi,blocks_number,gamma,threshold) private(w,f)
    do k=1-dk, nk
    do j=1-dj, nj
    do i=1-di, ni
    do b=1, blocks_number
-      l = i * di + j * dj + k * dk
-      if (.not.((l <= 2_I4P .and. faces_gpu(b,lo) /= 0_I4P) .or. (l >= nd - 2_I4P .and. faces_gpu(b,hi) /= 0_I4P)) .and. &
-          psi_gpu(b,i-di,j-dj,k-dk,1) < threshold .and. psi_gpu(b,i,j,k,1) < threshold .and.                                  &
-          psi_gpu(b,i+di,j+dj,k+dk,1) < threshold .and. psi_gpu(b,i+2*di,j+2*dj,k+2*dk,1) < threshold) then
+      if (is_central_face_dev(di=di, dj=dj, dk=dk, nd=nd, lo=lo, hi=hi, ngc=ngc, b=b, i=i, j=j, k=k, threshold=threshold, &
+                              faces_gpu=faces_gpu, psi_gpu=psi_gpu)) then
          !$acc loop seq
          do m=-2, 3
             w(1,m) = q_aux_gpu(b,i+m*di,j+m*dj,k+m*dk,IA_R)
