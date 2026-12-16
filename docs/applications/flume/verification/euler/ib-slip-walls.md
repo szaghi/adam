@@ -32,9 +32,9 @@ Lax–Wendroff wall of [numerics](../../numerics#sharp-closure-solids-closure-si
 
 ![The sharp slip wall](/flume/ib-slip-walls.png)
 
-*Left: the Mach 3 cylinder's pressure, h = 1/80, at the last checkpoint before the run went non-finite ($t \approx$
-6.25). Middle: the density on the stagnation line at h = 1/40 and 1/80 at the same time, against Billig's stand-off.
-Right: the supersonic vortex with the sharp closure on the 2-D grid (IV-0) and on the 3-D octree (IV-8).*
+*Left: the Mach 3 cylinder's pressure, h = 1/80, at $t = 20$. Middle: the density on the stagnation line at h = 1/40
+and 1/80 (and the legacy closure's at h = 1/40) at $t = 20$, against Billig's stand-off. Right: the supersonic vortex
+with the sharp closure on the 2-D grid (IV-0) and on the 3-D octree (IV-8).*
 
 | Case | Check | Bound | Measured | |
 |---|---|---|---|---|
@@ -42,26 +42,44 @@ Right: the supersonic vortex with the sharp closure on the 2-D grid (IV-0) and o
 | IV-5, N = 128 | the same | $10^{-10}$ | $2.1\cdot10^{-13}$ | pass |
 | IV-8 | $L_1(\rho)$ at N = 64, 128, 256 | | $1.97\cdot10^{-3}$, $2.32\cdot10^{-5}$, $9.45\cdot10^{-7}$ | |
 | IV-8 | $L_1$ order, finest pair ($L_\infty$) | $\ge 3$ | 4.62 (3.86) | pass |
-| IV-7a, h = 1/40 | run to $t = 20$ without a non-finite value | | non-finite at $t$ = 14.99 (step 12698) | **fail** |
-| IV-7a, h = 1/80 | the same | | non-finite at $t$ = 7.12 (step 12543) | **fail** |
-| IV-7a, h = 1/40, `linear` | the same | | non-finite at $t$ = 0.07 (step 72), front shoulder | **fail** |
-| IV-7a, $t \approx$ 6.25 | stand-off against Billig (0.6485) | 5 % | 0.6677 (+3.0 %) at h = 1/40, 0.6647 (+2.5 %) at h = 1/80 | |
+| IV-7a, h = 1/40 | run to $t = 20$ without a non-finite value; min $\rho$, $p$ in the fluid | | none; 0.063, 0.022 | pass |
+| IV-7a, h = 1/80 | the same | | none; 0.040, 0.011 | pass |
+| IV-7a, h = 1/40, `linear` | the same | | no non-finite value, but blows up: $u$ = 8.3 at $t$ = 0.6 (CFL 0.5), stopped at $t$ = 2.8 (CFL 0.3) | **fail** |
+| IV-7a, $t = 20$ | stand-off against Billig (0.6485) | 5 % | 0.6982 (+7.7 %) at h = 1/40, 0.7013 (+8.1 %) at h = 1/80 | **fail** |
+| IV-7a, legacy, h = 1/40 | the same | 5 % | 0.7152 (+10.3 %) | **fail** |
 
-*Measured: the night-2026-12-15 tree, CPU, medooza gnode21, 32 ranks (jobs 1373805, 1373845). IV-8's errors match the
-2-D annulus's ($2.60\cdot10^{-5}$, $9.78\cdot10^{-7}$ at N = 128, 256). The IV-7a runs at CFL 0.3 with
-`silw_extrapolation = mr-weno`; every non-finite value starts in a fluid cell next to the cylinder's rear wall (the
-`mr-weno` runs) after the limiter found inadmissible backbones. At h = 1/40 the stand-off grows after $t \approx$ 6
-(0.690 at $t \approx$ 9.4, 0.696 at 12.5): the flow is not steady when the run fails.*
+*Measured: CPU, medooza, 32 ranks; IV-5 and IV-8 the night-2026-12-15 tree (jobs 1373805, 1373845), IV-7a the
+night-2026-12-16 tree with the ghost wave-speed bound (jobs 1373914, 1373930). IV-8's errors match the 2-D annulus's
+($2.60\cdot10^{-5}$, $9.78\cdot10^{-7}$ at N = 128, 256). The IV-7a runs at CFL 0.3 with
+`silw_extrapolation = mr-weno` (25 limiter reports over the h = 1/80 run, 4 over the h = 1/40 one). The stand-off
+rises slowly with both closures and settles by $t \approx 15$: 0.668, 0.690, 0.696, 0.698, 0.698 (sharp, h = 1/40)
+and 0.680, 0.704, 0.712, 0.714, 0.715 (legacy) at the checkpoints of steps 5332, 7998, 10664, 13330 and the last
+($t \approx$ 6.3 to 20).*
 
 ## Findings
 
-- **Positivity at the rear wall (risk R-4 of [#178](https://github.com/szaghi/adam/issues/178), open).** At CFL 0.5 the
-  Mach 3 start drives the cylinder's rear wall towards vacuum and the run goes non-finite: at $t$ = 0.46 with
-  `silw_extrapolation = linear`, at $t$ = 0.71 with `mr-weno` ($h$ = 1/40), the first non-finite cell a fluid cell at
-  the rear wall, after inadmissible backbones of the limiter. The legacy closure survives the same start with a
-  rear-wake pressure ten times higher (its first-order wall is more dissipative). At CFL 0.3 the sharp closure passes
-  the start but fails later in the unsteady wake (the table). `linear` fails on the front shoulder as the bow shock
-  forms: at shocks the closure needs the MR-WENO weights (decision D1 of #178, open).
+- **Positivity at the rear wall (risk R-4 of [#178](https://github.com/szaghi/adam/issues/178)), closed by a bound on
+  the ghosts' wave speed.** Without it the runs went non-finite at a fluid cell beside the rear wall: at h = 1/40,
+  $t$ = 14.99 (CFL 0.3), 0.71 (CFL 0.5); at h = 1/80, $t$ = 7.12. The positivity limiter's backbone of such a cell is
+  the Lax–Friedrichs update with its ghost neighbour, admissible only if $\Delta t \sum_d (a_L + a_R)/(2\Delta x_d)
+  \le 1$; a print at the first inadmissible backbone found, in all three failures, a ghost of almost no density at a
+  finite pressure ($\rho$ = 2·10⁻⁶ to 2·10⁻⁵, $|u| + c$ = 74 to 95 beside a flow of 2 to 6) and that sum at 1.5 to
+  3. The convex blend of the ghost value bounded density and pressure from below but not the wave speed, and the time
+  step counts the fluid cells only. The ghost's $|u| + c$ is now at most twice the largest of its cloud
+  ([numerics](../../numerics#sharp-closure-solids-closure-silw)): no inadmissible backbone over the h = 1/40 and 1/80
+  runs to $t = 20$, also at CFL 0.5 through the start ($h$ = 1/40, $t$ = 2). On smooth flow the bound never acts (the
+  supersonic vortex is unchanged to the last digit).
+- **`linear` is not stable at the bow shock.** With the bound the `linear` runs no longer go non-finite, but they blow
+  up: the flow beside the wall reaches $u$ = 8.3 by $t$ = 0.6, above the steady-expansion limit
+  $\sqrt{u^2 + 2c^2/(\gamma - 1)}$ = 3.74 of the Mach 3 stream: the wall injects energy, and a bound relative to the
+  cloud lets it compound. At shocks the closure needs the MR-WENO weights (decision D1 of #178).
+- **The stand-off against Billig.** Both closures settle above Billig's correlation, the sharp one closer at h = 1/40
+  (+7.7 % against +10.3 %). Refining to h = 1/80 does not bring the sharp closure closer: 0.7013 (+8.1 %), still rising
+  by 0.001 between the last two checkpoints, so the h = 1/80 value is not converged in time and the 1/40 to 1/80
+  difference (0.4 %) is below what the two grids resolve (the shock spreads over two to three cells). A converged
+  ghost-point immersed boundary with WENO5 at Mach 3.5 settles at $\Delta/D$ = 0.30 from 1 to 16 M points (Chaudhuri,
+  Hadjadj, Chinnayya 2011, Table 3), +6.2 % above Billig's 0.2826, its coarse grids +10 to +20 %: the 5 % bound of
+  IV-7 is tighter than that reference reaches.
 - **Isotropic refinement.** The closure's spacings, $h$ (the largest cell spacing: the samples and the clouds) and
   $\delta$ (the cell diagonal: the auxiliary points), shrink only when every axis is refined. A first IV-8 kept 24
   cells of a fixed depth along $z$ while $x$ and $y$ were refined: the error stopped converging at $3\cdot10^{-4}$.

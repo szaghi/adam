@@ -9,13 +9,20 @@ program test_flume_silw_euler
 !< 256 cells per side the largest relative ghost error must converge at order >= 3.5 between the finest pair (the ghost
 !< value is a degree-4 polynomial through data of order 5 and a 4th-order wall derivative). No fallback and no
 !< positivity blend may occur on this smooth flow. No MPI run beyond one rank. Exit status 0 when the checks pass.
+!<
+!< A near-vacuum wall (issue #178 R-4): the same clouds with density and momentum scaled by a factor falling to 1e-4 at
+!< the inner wall over a few cells, the pressure kept (a hot, rarefied layer: the sound speed grows towards the wall),
+!< must give admissible ghost states whose wave speed |u| + c is at most twice the largest of their cloud. Without the bound, the component-wise extrapolation of a
+!< steep density and momentum returned ghosts 10-25x faster than the flow at the Mach 3 cylinder's rear wall, and the
+!< limiter's Lax-Friedrichs backbone beside them was not positive under the fluid's time step.
 use :: adam_field_object,             only : field_object
 use :: adam_globals,                  only : mpih
 use :: adam_grid_object,              only : grid_object
 use :: adam_ib_object,                only : ib_object
 use :: adam_ib_points_object,         only : ib_points_object
 use :: adam_tree_object,              only : tree_object
-use :: adam_flume_silw_euler_library, only : silw_euler_ghost, rotate_to_wall, left_eigenvectors, euler_wall_state
+use :: adam_flume_silw_euler_library, only : silw_euler_ghost, rotate_to_wall, left_eigenvectors, euler_wall_state, &
+                                              wave_speed, SPEED_CAP
 use :: adam_ib_silw_library,          only : mr_weno_extrapolate
 use :: penf,                          only : I4P, R8P
 
@@ -28,6 +35,8 @@ real(R8P),    parameter :: MACH = 2.25_R8P                  !< Inner Mach number
 integer(I4P)            :: failed = 0                       !< Failed checks.
 real(R8P)               :: err(3), order                    !< Errors per level, order.
 integer(I4P)            :: lev, bad                         !< Level, fallbacks or blends.
+real(R8P)               :: ratio                            !< Near-vacuum wall: largest ghost/cloud speed ratio.
+integer(I4P)            :: inadm                            !< Near-vacuum wall: inadmissible ghosts.
 
 call mpih%initialize(do_mpi_init=.true., do_device_init=.false.)
 bad = 0
@@ -38,6 +47,11 @@ enddo
 order = log(err(2) / err(3)) / log(2._R8P)
 call check(order >= 3.5_R8P, 'ghost error order, finest pair (>= 3.5)', order)
 call check(bad == 0, 'no fallback and no positivity blend on the smooth flow (count)', real(bad, R8P))
+bad = 0 ; ratio = 0._R8P ; inadm = 0
+err(1) = ghost_error(nc=64_I4P, bad=bad, vacuum=.true., ratio=ratio, inadm=inadm)
+print '(A,I0,A)', 'near-vacuum inner wall, N 64: ', bad, ' ghosts blended or fallen back'
+call check(inadm == 0, 'near-vacuum wall: inadmissible ghost states (count)', real(inadm, R8P))
+call check(ratio <= SPEED_CAP * (1._R8P + 1.e-12_R8P), 'near-vacuum wall: ghost |u|+c over its cloud largest (<= 2)', ratio)
 if (failed == 0) then
    print '(A)', 'test_flume_silw_euler: all checks passed'
 else
@@ -71,10 +85,15 @@ contains
    q = [rho, -rho * speed * x(2) / r, rho * speed * x(1) / r, 0._R8P, p / (GAMMA - 1._R8P) + 0.5_R8P * rho * speed**2]
    endfunction exact
 
-   function ghost_error(nc, bad) result(e)
-   !< Largest relative error of the ghost values on one block of nc^2 cells over [-1.5, 1.5]^2.
+   function ghost_error(nc, bad, vacuum, ratio, inadm) result(e)
+   !< Largest relative error of the ghost values on one block of nc^2 cells over [-1.5, 1.5]^2. With `vacuum` the cloud
+   !< states are scaled towards 1e-4 at the inner wall (see the header): `ratio` returns the largest ghost wave speed
+   !< over its cloud's largest, `inadm` the ghosts with no positive density or pressure.
    integer(I4P), intent(in)    :: nc    !< Cells per side.
    integer(I4P), intent(inout) :: bad   !< Fallbacks and blends seen.
+   logical,      intent(in),    optional :: vacuum !< Near-vacuum inner wall.
+   real(R8P),    intent(inout), optional :: ratio  !< Largest ghost/cloud speed ratio.
+   integer(I4P), intent(inout), optional :: inadm  !< Inadmissible ghosts.
    real(R8P)                   :: e     !< Error.
    type(field_object)          :: field !< Coordinates.
    type(grid_object)           :: grid  !< Sizes.
@@ -85,6 +104,10 @@ contains
    real(R8P)                   :: d, qg(5), qe(5), theta, a !< Spacing, ghost, exact, blend, auxiliary spacing.
    logical                     :: ok    !< Closure applied.
    integer(I4P)                :: c, g, m, o !< Counters.
+   logical                     :: vac   !< Near-vacuum inner wall.
+   real(R8P)                   :: smax, r, pg, f !< Cloud largest speed, radius, pressure, density factor.
+
+   vac = .false. ; if (present(vacuum)) vac = vacuum
 
    d = 3._R8P / nc
    grid%ngc = NGC ; grid%ni = nc ; grid%nj = nc ; grid%nk = 1
@@ -115,14 +138,32 @@ contains
       m = pts%cl_off(g+1) - o
       if (allocated(qn)) deallocate(qn)
       allocate(qn(5,m))
+      smax = 0._R8P
       do c=1, m
          qn(:,c) = exact(pts%cl_x(:,o+c-1))
+         if (vac) then ! density and momentum fall to 1e-4 at the inner wall over a few cells, the pressure kept
+            r = sqrt(pts%cl_x(1,o+c-1)**2 + pts%cl_x(2,o+c-1)**2)
+            f = 10._R8P**(-4._R8P * exp(-max(r - R_IN, 0._R8P) / (2._R8P * d)))
+            pg = (GAMMA - 1._R8P) * (qn(5,c) - 0.5_R8P * (qn(2,c)**2 + qn(3,c)**2) / qn(1,c))
+            qn(1:4,c) = f * qn(1:4,c)
+            qn(5,c) = pg / (GAMMA - 1._R8P) + 0.5_R8P * (qn(2,c)**2 + qn(3,c)**2) / qn(1,c)
+         endif
+         smax = max(smax, wave_speed(GAMMA, qn(:,c)))
       enddo
       a = pts%alpha * sqrt(2._R8P) * d
       call silw_euler_ghost(gamma=GAMMA, n=pts%gp_normal(:,g), t1=pts%gp_tangent(:,1,g), t2=pts%gp_tangent(:,2,g), &
                             h=pts%gp_h(g), a=a, d=pts%gp_dist(g), m=m, qn=qn, w=pts%cl_w(:,o:o+m-1), linear=.true., &
                             qg=qg, theta=theta, ok=ok)
       if (.not.ok .or. theta < 1._R8P) bad = bad + 1
+      if (vac) then
+         pg = (GAMMA - 1._R8P) * (qg(5) - 0.5_R8P * (qg(2)**2 + qg(3)**2 + qg(4)**2) / qg(1))
+         if (.not.(qg(1) > 0._R8P .and. pg > 0._R8P)) then
+            inadm = inadm + 1
+         else
+            ratio = max(ratio, wave_speed(GAMMA, qg) / smax)
+         endif
+         cycle
+      endif
       qe = exact([field%x_cell(pts%gp_cell(1,g),1), field%y_cell(pts%gp_cell(2,g),1), 0._R8P])
       e = max(e, maxval(abs(qg - qe)) / maxval(abs(qe)))
    enddo

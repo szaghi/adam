@@ -8,8 +8,9 @@
 #   iv7a  Mach 3 flow past the unit cylinder (Lu, Shu, Tan, Zhang 2021, Example 3.11), h = 1/40 (--h-inv), t = 20
 #         (--tmax), the positivity limiter on: the run ends with no non-finite value and positive density and pressure in
 #         the fluid, and the bow shock's stand-off on the stagnation line is within 5 % of Billig's correlation; the sharp
-#         closure with `silw_extrapolation = mr-weno` (--extrapolation) at CFL 0.3 (--cfl): at CFL 0.5 the impulsive
-#         start drives the rear wall towards vacuum and the run goes non-finite (linear at t 0.46, mr-weno at t 0.71, h 1/40)
+#         closure with `silw_extrapolation = mr-weno` (--extrapolation) at CFL 0.3 (--cfl). Before the ghost wave-speed
+#         bound (#178 R-4) the rear wall's near-vacuum ghosts made the limiter's backbone inadmissible and the run went
+#         non-finite (h 1/40: t 14.99 at CFL 0.3, t 0.71 at CFL 0.5); `linear` is not stable at the bow shock (it blows up)
 #   iv8   the IV-0 supersonic vortex on a 3-D grid (an octree, 3 cells per block along z, 24 in all, cubic cells: the box
 #         is 24 cells deep at every N), N = 64, 128, 256 (--iv8-levels): the 3-D ghost points, clouds and gathers on the
 #         exact flow; the L1 order of the density on the finest pair must be >= 3 (the plan's floor; the 2-D annulus

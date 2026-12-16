@@ -24,6 +24,10 @@ implicit none
 private
 public :: euler_wall_state
 public :: silw_euler_ghost
+public :: wave_speed
+public :: SPEED_CAP
+
+real(R8P), parameter :: SPEED_CAP = 2._R8P !< A ghost's |u| + c is at most SPEED_CAP times the largest of its cloud.
 public :: left_eigenvectors
 public :: rotate_to_wall
 public :: rotate_from_wall
@@ -139,7 +143,10 @@ contains
    !< 3. the wall state U*(0) and its normal derivative from the slip condition and the normal momentum equation;
    !< 4. per component the degree-4 Hermite polynomial through U*(0), dU/ds(0) and the auxiliary values, at s = -d; a
    !<    convex blend towards U*(0) (`theta`, 1 when not needed) where density or pressure would fall below 0.1 of the
-   !<    wall's; rotated back.
+   !<    wall's, or the wave speed |u| + c rise above SPEED_CAP times the largest of the cloud (issue #178 R-4: the limiter's
+   !<    Lax-Friedrichs backbone beside a ghost reads its speed, which the fluid's time step does not count; at the Mach 3
+   !<    cylinder's rear wall the extrapolated density fell to 1e-6 at finite pressure, |u| + c 20x the flow's); rotated
+   !<    back. Where U*(0) itself is faster than the bound, the ghost is the cloud mean with m.n = 0 (`ok = .false.`).
    !< `ok = .false.`: the extrapolated wall state is inadmissible, the ghost value is the degree-0 state with m.n = 0; where
    !< that one is inadmissible too (a degree-4 fit across a shock), the mean of the cloud's states with m.n = 0 (a convex
    !< combination of fluid states: zeroing m.n at a fixed energy only raises the pressure). A non-finite Hermite value
@@ -160,13 +167,15 @@ contains
    real(R8P)                 :: un(5), s(5,0:4), u_q0(5), ua(5,3), dt1, dt2, u_ext(5), slope, el(5,5), vs(0:4)
    real(R8P)                 :: v_ext(5), dv_ext(5), vq0, u0(5), u1(5), ug(5), qb(5), gm1, p_wall
    real(R8P)                 :: ubar(5)            !< Mean of the cloud's rotated states.
+   real(R8P)                 :: s_cap              !< Bound of the ghost's wave speed.
    integer(I4P)              :: c, j, k, it        !< Counters.
 
    gm1 = gamma - 1._R8P
-   s = 0._R8P ; u_q0 = 0._R8P ; ua = 0._R8P ; dt1 = 0._R8P ; dt2 = 0._R8P ; ubar = 0._R8P
+   s = 0._R8P ; u_q0 = 0._R8P ; ua = 0._R8P ; dt1 = 0._R8P ; dt2 = 0._R8P ; ubar = 0._R8P ; s_cap = 0._R8P
    do c=1, m
       call rotate_to_wall(q=qn(:,c), n=n, t1=t1, t2=t2, u=un)
       ubar = ubar + un
+      s_cap = max(s_cap, wave_speed(gamma, un))
       do j=0, 4
          s(:,j) = s(:,j) + w(1+j,c) * un
       enddo
@@ -192,15 +201,20 @@ contains
       enddo
       call euler_wall_state(gamma=gamma, el=el, v_ext=v_ext, dv_ext=dv_ext, res2=-(dt1 + dt2), u0=u0, u1=u1, ok=ok)
    endif
+   s_cap = SPEED_CAP * s_cap
    if (ok) then
       p_wall = gm1 * (u0(5) - 0.5_R8P * (u0(2)**2 + u0(3)**2 + u0(4)**2) / u0(1))
       ok = p_wall > 0._R8P
    endif
+   if (ok) ok = wave_speed(gamma, u0) <= s_cap ! a wall state faster than the bound: the fallback (#178 R-4)
    theta = 1._R8P
    if (.not.ok) then
       ug = u_q0 ; ug(2) = 0._R8P
       p_wall = -1._R8P ! the pressure of the degree-0 state (no internal procedure: device code)
       if (ug(1) > 0._R8P) p_wall = gm1 * (ug(5) - 0.5_R8P * (ug(3)**2 + ug(4)**2) / ug(1))
+      if (p_wall > 0._R8P) then ! the degree-0 state faster than the bound: the cloud mean too (#178 R-4)
+         if (wave_speed(gamma, ug) > s_cap) p_wall = -1._R8P
+      endif
       if (.not.(p_wall > 0._R8P)) then
          ug = ubar / real(max(m, 1_I4P), R8P) ; ug(2) = 0._R8P
       endif
@@ -211,7 +225,9 @@ contains
       if (ug(1) < 0.1_R8P * u0(1)) theta = min(theta, 0.9_R8P * u0(1) / (u0(1) - ug(1)))
       do it=1, 40
          qb = theta * ug + (1._R8P - theta) * u0
-         if (gm1 * (qb(5) - 0.5_R8P * (qb(2)**2 + qb(3)**2 + qb(4)**2) / qb(1)) >= 0.1_R8P * p_wall) exit
+         if (gm1 * (qb(5) - 0.5_R8P * (qb(2)**2 + qb(3)**2 + qb(4)**2) / qb(1)) >= 0.1_R8P * p_wall) then
+            if (wave_speed(gamma, qb) <= s_cap) exit
+         endif
          theta = 0.5_R8P * theta
       enddo
       if (it > 40) theta = 0._R8P
@@ -222,6 +238,19 @@ contains
    endif
    call rotate_from_wall(u=ug, n=n, t1=t1, t2=t2, q=qg)
    endsubroutine silw_euler_ghost
+
+   pure function wave_speed(gamma, q) result(s)
+   !< The largest wave speed |u| + c of a conservative (or rotated) state; |u| alone when the pressure is not positive.
+   !$acc routine seq
+   real(R8P), intent(in) :: gamma !< Specific heats ratio.
+   real(R8P), intent(in) :: q(5)  !< State (rho, m, E), any frame.
+   real(R8P)             :: s     !< |u| + c.
+   real(R8P)             :: m2, p !< |m|^2, pressure.
+
+   m2 = q(2)**2 + q(3)**2 + q(4)**2
+   p = (gamma - 1._R8P) * (q(5) - 0.5_R8P * m2 / q(1))
+   s = sqrt(m2) / q(1) + sqrt(max(gamma * p / q(1), 0._R8P))
+   endfunction wave_speed
 
    pure subroutine solve5(a, b, x, ok)
    !< Solve the 5 x 5 system a x = b by Gaussian elimination with partial pivoting; ok = .false. on a zero pivot.

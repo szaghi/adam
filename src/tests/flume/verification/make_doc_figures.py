@@ -403,11 +403,10 @@ def fig_annulus(out: Path, runs: Path) -> None:
 
 def fig_ib_slip(out: Path, runs: Path) -> None:
     """IV-7a and IV-8 (issue #178 3.3): the sharp slip wall. Mach 3 flow past the unit cylinder at the last checkpoint of
-    each run (pressure, h = 1/80; the night-2026-12-15 runs end non-finite at the rear wall, t 7.1 and 15, so their
-    checkpoints at t 6.25 are drawn), the density along the stagnation line at h = 1/40 and 1/80 against Billig's
-    stand-off, and the convergence
-    of the supersonic vortex on the 2-D and the 3-D grid (the `ib-slip-*` runs in --runs, else the work directories of
-    ib-slip/check.sh --keep and ib-annulus/check.sh --closure silw)."""
+    each run (pressure, h = 1/80, t = 20), the density along the stagnation line at h = 1/40 and 1/80 against Billig's
+    stand-off (and the legacy closure's at h = 1/40, the run `ib-slip-iv7a-legacy-h040` in --runs, when present), and
+    the convergence of the supersonic vortex on the 2-D and the 3-D grid (the `ib-slip-*` runs in --runs, else the work
+    directories of ib-slip/check.sh --keep and ib-annulus/check.sh --closure silw)."""
     sys.path.insert(0, str(HERE / "ib-slip"))
     sys.path.insert(0, str(HERE / "ib-annulus"))
     import annulus_oracle  # noqa: PLC0415
@@ -440,12 +439,16 @@ def fig_ib_slip(out: Path, runs: Path) -> None:
     axs[0].set_xlim(-3.0, 3.0)
     axs[0].set_ylim(-3.0, 3.0)
     fig.colorbar(im, ax=axs[0], label="$p / p_\\infty$", shrink=0.85)
-    axs[0].set_title("Mach 3 cylinder, h = 1/80, last checkpoint: pressure")
+    axs[0].set_title("Mach 3 cylinder, h = 1/80, t = 20: pressure")
     billig = slip_cases.BILLIG[0] * math.exp(slip_cases.BILLIG[1] / 9.0)
     for h, fmt in ((40, "-"), (80, "--")):
         _, _, x, rho, _ = slip_cases.cylinder_line(cyl[h])
         d = slip_cases.standoff(x, rho)
         axs[1].plot(x, rho, fmt, label=f"h = 1/{h}: stand-off {d:.3f}")
+    legacy = runs / "ib-slip-iv7a-legacy-h040"
+    if legacy.is_dir():
+        _, _, x, rho, _ = slip_cases.cylinder_line(legacy)
+        axs[1].plot(x, rho, "-.", lw=0.9, label=f"legacy, h = 1/40: stand-off {slip_cases.standoff(x, rho):.3f}")
     axs[1].axvline(-1.0 - billig, color="k", lw=0.8, ls=":", label=f"Billig: stand-off {billig:.3f}")
     axs[1].set_xlim(-3.0, -1.0)
     axs[1].set_xlabel("x (y = 0)")

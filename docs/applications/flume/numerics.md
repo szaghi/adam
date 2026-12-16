@@ -839,7 +839,18 @@ cells, along an axis, of a fluid cell is a ghost point; its value comes from the
    enters through them, no $\kappa$ is formed), and $l_j\cdot\partial_{\hat x}U = \partial_{\hat x}V_{j,\mathrm{ext}}$.
 3. **Ghost value**: per component the degree-4 polynomial through $U^*(0)$, its normal derivative and the auxiliary
    values (Liu et al. 2024, Algorithm 2), at the ghost point; a convex blend towards $U^*(0)$ where density or pressure
-   would fall below 0.1 of the wall's; rotated back. The cut spacing is not used.
+   would fall below 0.1 of the wall's, or the wave speed $|u| + c$ rise above twice the largest of the cloud
+   (`SPEED_CAP`); rotated back. A wall state faster than that bound takes the fallback (the mean of the cloud with
+   $m\cdot n = 0$, counted in the run's `silw_fallbacks`). The cut spacing is not used.
+
+   The speed bound is a positivity condition, not an accuracy one. The positivity limiter's first-order backbone of a
+   fluid cell takes the Lax–Friedrichs flux with its ghost neighbour, so it reads the ghost's wave speed, which the time
+   step (fluid cells only) does not count. Near vacuum the per-component extrapolation can return a ghost of almost no
+   density at a finite pressure: at the Mach 3 cylinder's rear wall $\rho$ = 2·10⁻⁶, $|u| + c$ = 74 beside a flow of
+   2–6, which made the backbone's $\Delta t \sum_d (a_L + a_R)/(2\Delta x_d)$ 1.5–3 instead of at most 1, the
+   backbone inadmissible and the run non-finite (#178 R-4). With the bound a ghost face adds at most $2\times$ the
+   flow's speed: with one ghost face the sum stays below $2.5\,\mathrm{CFL}$. On smooth flow it never acts (the
+   supersonic vortex's ghost values are unchanged to the last digit).
 
 `silw_extrapolation` selects the extrapolation weights: `linear` (default; the degree-4 interpolant of the samples)
 or `mr-weno` (the multi-resolution WENO weights of Lu, Shu, Tan, Zhang 2021, computed on the data scaled to unit size so
