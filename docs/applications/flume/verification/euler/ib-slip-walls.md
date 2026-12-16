@@ -47,6 +47,7 @@ with the sharp closure on the 2-D grid (IV-0) and on the 3-D octree (IV-8).*
 | IV-7a, h = 1/40, `linear` | the same | | no non-finite value, but blows up: $u$ = 8.3 at $t$ = 0.6 (CFL 0.5), stopped at $t$ = 2.8 (CFL 0.3) | **fail** |
 | IV-7a, $t = 20$ | stand-off against Billig (0.6485) | 5 % | 0.6982 (+7.7 %) at h = 1/40, 0.7013 (+8.1 %) at h = 1/80 | **fail** |
 | IV-7a, legacy, h = 1/40 | the same | 5 % | 0.7152 (+10.3 %) | **fail** |
+| IV-7a, h = 1/40 | stand-off against the body-fitted inviscid solution at dr = 0.025 (0.7001) | | 0.6982 (−0.3 %); legacy 0.7153 (+2.2 %) | |
 
 *Measured: CPU, medooza, 32 ranks; IV-5 and IV-8 the night-2026-12-15 tree (jobs 1373805, 1373845), IV-7a the
 night-2026-12-16 tree with the ghost wave-speed bound (jobs 1373914, 1373930). IV-8's errors match the 2-D annulus's
@@ -73,13 +74,28 @@ and 0.680, 0.704, 0.712, 0.714, 0.715 (legacy) at the checkpoints of steps 5332,
   up: the flow beside the wall reaches $u$ = 8.3 by $t$ = 0.6, above the steady-expansion limit
   $\sqrt{u^2 + 2c^2/(\gamma - 1)}$ = 3.74 of the Mach 3 stream: the wall injects energy, and a bound relative to the
   cloud lets it compound. At shocks the closure needs the MR-WENO weights (decision D1 of #178).
-- **The stand-off against Billig.** Both closures settle above Billig's correlation, the sharp one closer at h = 1/40
-  (+7.7 % against +10.3 %). Refining to h = 1/80 does not bring the sharp closure closer: 0.7013 (+8.1 %), still rising
-  by 0.001 between the last two checkpoints, so the h = 1/80 value is not converged in time and the 1/40 to 1/80
-  difference (0.4 %) is below what the two grids resolve (the shock spreads over two to three cells). A converged
-  ghost-point immersed boundary with WENO5 at Mach 3.5 settles at $\Delta/D$ = 0.30 from 1 to 16 M points (Chaudhuri,
-  Hadjadj, Chinnayya 2011, Table 3), +6.2 % above Billig's 0.2826, its coarse grids +10 to +20 %: the 5 % bound of
-  IV-7 is tighter than that reference reaches.
+- **The stand-off: Billig against the inviscid solution.** Both closures settle above Billig's correlation (+7.6 % at
+  h = 1/40, +8.1 % at h = 1/80 with the sharp closure, +10.3 % with the legacy one), but Billig fits experiments, and the
+  closure discretizes the Euler equations. A body-fitted solution of the same flow, with no immersed boundary
+  (`ib-slip/polar_reference.py`: finite volumes on a polar grid around the cylinder, HLL, MUSCL), settles at 0.7019
+  (dr = 0.05), 0.7001 (dr = 0.025) and 0.6993 (dr = 0.0125, started from the dr = 0.025 solution), 7.8 to 8.2 % above Billig; moving its outer boundary from
+  r = 6 to 9 leaves it unchanged (0.7000 at $t$ = 20 with both), doubling its angular cells by 0.0002 (0.6999). The sharp closure at h = 1/40 (0.6982) is within
+  0.3 % of that reference at the same spacing; the legacy closure (0.7153) is 2.2 % beyond it. So the gap to Billig is
+  the inviscid solution's, not the immersed boundary's. The reference's HLLC run carbuncles on the grid-aligned
+  stagnation line (its stand-off oscillates between 0.704 and 0.710), which is why it uses HLL. Chaudhuri, Hadjadj and
+  Chinnayya (2011, Table 3) found the same offset with a ghost-point immersed boundary at Mach 3.5: $\Delta/D$ = 0.30,
+  +6.2 % above Billig. Akbarzadeh and Borazjani (2025, §3.3.2) found it at Mach 3 itself, $x_b/D \approx$ 0.35
+  ($\Delta/R$ = 0.70, our value) with an inviscid slip wall and with a viscous wall-modelled LES alike, against Billig's
+  0.324, and note that the formula under-predicts the measured stand-off from $M$ = 2.7 to 4. So the gap is not
+  viscous against inviscid either: Billig's fit is low at this Mach number.
+- **What was ruled out** (h = 1/40, to $t$ = 40, checkpoints every 400 steps, `ib-slip/cylinder_budget.py`). The stand-off
+  rises after the start and settles by $t \approx 17$ (0.6982, then within ±0.0004 to $t$ = 40; legacy 0.7153); the
+  y extent does not move it (0.6980 in $(-12, 12)$). In front of the body, which sets the stand-off, the total enthalpy
+  stays within 0.1 % of the free stream's along the wall and in the shock layer, and the stagnation-point entropy within
+  0.5 % of the normal-shock value, for both closures. The walls are not conservative: the global mass budget gives a
+  sink of 1.4 % (sharp) and a source of 1.1 % (legacy) of the stream through $2R$, at the shoulders and the rear where
+  the total-enthalpy errors are (up to 20 % in single wall cells at the rear); a sink would draw the shock in, not
+  push it out.
 - **Isotropic refinement.** The closure's spacings, $h$ (the largest cell spacing: the samples and the clouds) and
   $\delta$ (the cell diagonal: the auxiliary points), shrink only when every axis is refined. A first IV-8 kept 24
   cells of a fixed depth along $z$ while $x$ and $y$ were refined: the error stopped converging at $3\cdot10^{-4}$.
@@ -93,4 +109,8 @@ src/tests/flume/verification/ib-slip/check.sh --legs iv5 --np 16
 src/tests/flume/verification/ib-slip/check.sh --legs iv8 --np 32
 src/tests/flume/verification/ib-slip/check.sh --legs iv7a --h-inv 40 --np 32   # --cfl 0.3, --extrapolation mr-weno
 python src/tests/flume/verification/make_doc_figures.py --out docs/public/flume --only ib-slip-walls --theme both
+# the stand-off investigation: a run's checkpoints (it_save 400 in its input) and the body-fitted reference
+python src/tests/flume/verification/ib-slip/cylinder_budget.py <work-dir of the iv7a leg>
+python src/tests/flume/verification/ib-slip/polar_reference.py --nr 200 --nth 216 --tmax 30 --save q200.npy
+python src/tests/flume/verification/ib-slip/polar_reference.py --nr 400 --nth 432 --tmax 8 --init q200.npy
 ```
