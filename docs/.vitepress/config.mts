@@ -226,6 +226,7 @@ export default withMermaid({
                           { text: 'Isentropic vortex: order of accuracy', link: '/applications/flume/verification/euler/isentropic-vortex' },
                           { text: 'Shock over a cylinder', link: '/applications/flume/verification/euler/shock-cylinder' },
                           { text: 'Supersonic vortex between immersed walls', link: '/applications/flume/verification/euler/annulus-vortex' },
+                          { text: 'The sharp slip wall: channel, cylinder, 3-D', link: '/applications/flume/verification/euler/ib-slip-walls' },
                           { text: 'FOSSIL geometry of the immersed solids', link: '/applications/flume/verification/euler/fossil-geometry' },
                           { text: 'Oblique shock on a FOSSIL wedge', link: '/applications/flume/verification/euler/oblique-shock-wedge' },
                           { text: 'Taylor–Maccoll cone on a FOSSIL STL', link: '/applications/flume/verification/euler/taylor-maccoll-cone' },

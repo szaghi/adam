@@ -140,7 +140,10 @@ contains
    !< 4. per component the degree-4 Hermite polynomial through U*(0), dU/ds(0) and the auxiliary values, at s = -d; a
    !<    convex blend towards U*(0) (`theta`, 1 when not needed) where density or pressure would fall below 0.1 of the
    !<    wall's; rotated back.
-   !< `ok = .false.`: the extrapolated wall state is inadmissible, the ghost value is the degree-0 state with m.n = 0.
+   !< `ok = .false.`: the extrapolated wall state is inadmissible, the ghost value is the degree-0 state with m.n = 0; where
+   !< that one is inadmissible too (a degree-4 fit across a shock), the mean of the cloud's states with m.n = 0 (a convex
+   !< combination of fluid states: zeroing m.n at a fixed energy only raises the pressure). A non-finite Hermite value
+   !< takes the wall state U*(0) (issue #178 3.3: the Mach 3 cylinder went non-finite at t 0.71 without these guards).
    !$acc routine seq
    real(R8P),    intent(in)  :: gamma              !< Specific heats ratio.
    real(R8P),    intent(in)  :: n(3), t1(3), t2(3) !< Wall frame (n into the solid).
@@ -156,12 +159,14 @@ contains
    logical,      intent(out) :: ok                 !< The closure applied (not the fallback).
    real(R8P)                 :: un(5), s(5,0:4), u_q0(5), ua(5,3), dt1, dt2, u_ext(5), slope, el(5,5), vs(0:4)
    real(R8P)                 :: v_ext(5), dv_ext(5), vq0, u0(5), u1(5), ug(5), qb(5), gm1, p_wall
+   real(R8P)                 :: ubar(5)            !< Mean of the cloud's rotated states.
    integer(I4P)              :: c, j, k, it        !< Counters.
 
    gm1 = gamma - 1._R8P
-   s = 0._R8P ; u_q0 = 0._R8P ; ua = 0._R8P ; dt1 = 0._R8P ; dt2 = 0._R8P
+   s = 0._R8P ; u_q0 = 0._R8P ; ua = 0._R8P ; dt1 = 0._R8P ; dt2 = 0._R8P ; ubar = 0._R8P
    do c=1, m
       call rotate_to_wall(q=qn(:,c), n=n, t1=t1, t2=t2, u=un)
+      ubar = ubar + un
       do j=0, 4
          s(:,j) = s(:,j) + w(1+j,c) * un
       enddo
@@ -194,6 +199,11 @@ contains
    theta = 1._R8P
    if (.not.ok) then
       ug = u_q0 ; ug(2) = 0._R8P
+      p_wall = -1._R8P ! the pressure of the degree-0 state (no internal procedure: device code)
+      if (ug(1) > 0._R8P) p_wall = gm1 * (ug(5) - 0.5_R8P * (ug(3)**2 + ug(4)**2) / ug(1))
+      if (.not.(p_wall > 0._R8P)) then
+         ug = ubar / real(max(m, 1_I4P), R8P) ; ug(2) = 0._R8P
+      endif
    else
       do k=1, 5 ! d/ds = -d/dx^
          ug(k) = hermite_fill(q0=u0(k), q1=-u1(k), qa=ua(k,:), a=a, d=d)
@@ -206,6 +216,9 @@ contains
       enddo
       if (it > 40) theta = 0._R8P
       ug = theta * ug + (1._R8P - theta) * u0
+      if (.not.all(ug == ug)) then ! a non-finite Hermite value (0 * NaN is NaN): the wall state
+         theta = 0._R8P ; ug = u0
+      endif
    endif
    call rotate_from_wall(u=ug, n=n, t1=t1, t2=t2, q=qg)
    endsubroutine silw_euler_ghost

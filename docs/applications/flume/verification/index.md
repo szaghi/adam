@@ -47,6 +47,7 @@ Riemann problems against their exact solutions, the design order on smooth flows
 [![Shock over a cylinder](/flume/shock-cylinder.png)<strong>Shock over a cylinder</strong><span>the immersed boundary with solid AMR: refinement, mirror symmetry, positivity</span><em>physics</em>](./euler/shock-cylinder)
 
 [![Supersonic vortex between immersed walls](/flume/annulus-vortex.png)<strong>Supersonic vortex between immersed walls: the wall order</strong><span>the order of the immersed-boundary wall closure on an exact flow between two curved walls</span><em>physics</em>](./euler/annulus-vortex)
+[![The sharp slip wall](/flume/ib-slip-walls.png)<strong>The sharp slip wall: channel, cylinder, 3-D</strong><span>free-stream preservation, the Mach 3 cylinder's bow shock, the wall order on a 3-D grid</span><em>physics</em>](./euler/ib-slip-walls)
 
 [![Conservation across AMR seams](/flume/conservation.png)<strong>Conservation across AMR seams</strong><span>the reflux at 2:1 faces: the volume integrals constant to round-off</span><em>contract</em>](./euler/amr-conservation)
 
@@ -310,7 +311,7 @@ order they were implemented.
 | M13, [#100](https://github.com/szaghi/adam/issues/100) | Isothermal and barotropic equations of state | [Isothermal equation of state](./euler/isothermal-eos), [Barotropic equation of state](./euler/barotropic-eos), [Barotropic gases under gravity](./euler/barotropic-gravity), [Isothermal and barotropic MHD](./mhd/barotropic-mhd) |
 | [#110](https://github.com/szaghi/adam/issues/110), [#71](https://github.com/szaghi/adam/issues/71) | Runtime AMR on a forest | [Runtime AMR on a forest](./runtime-amr/multi-realm) |
 | [#119](https://github.com/szaghi/adam/issues/119) | Turbulence | [The ILES baseline (T0)](./turbulence/iles-baseline), [Subgrid-scale models (T1)](./turbulence/sgs-models), [The hybrid central/WENO scheme (T2)](./turbulence/hybrid-scheme), [Plane channel and the wall model (T3)](./turbulence/channel), [Compressible boundary layer (T3.7)](./turbulence/boundary-layer) |
-| [#178](https://github.com/szaghi/adam/issues/178) | The sharp immersed boundary | [Supersonic vortex between immersed walls: the wall order](./euler/annulus-vortex) |
+| [#178](https://github.com/szaghi/adam/issues/178) | The sharp immersed boundary | [Supersonic vortex between immersed walls: the wall order](./euler/annulus-vortex), [The sharp slip wall: channel, cylinder, 3-D](./euler/ib-slip-walls) |
 | [#121](https://github.com/szaghi/adam/issues/121) | Boundaries and shock interaction for supersonic boundary layers (the STREAmS roadmap) | [Non-reflecting boundary](./streams/non-reflecting), [Shock generator and regular reflection](./streams/shock-generator), [Shock/boundary-layer interaction](./streams/sbli) |
 
 ## Running a case

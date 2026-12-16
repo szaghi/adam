@@ -13,6 +13,7 @@ correction), are described in [numerics](../../numerics).
 | [Isentropic vortex: order of accuracy](./isentropic-vortex) | P | the design order on a smooth exact solution, periodic blocks across ranks |
 | [Shock over a cylinder](./shock-cylinder) | P | the immersed boundary with solid AMR: refinement, mirror symmetry, positivity |
 | [Supersonic vortex between immersed walls: the wall order](./annulus-vortex) | P | the order of the immersed-boundary wall closure on an exact flow between two curved walls |
+| [The sharp slip wall: channel, cylinder, 3-D](./ib-slip-walls) | P | free-stream preservation in a rotated channel, the Mach 3 cylinder's bow shock, the wall order on a 3-D grid |
 | [FOSSIL geometry of the immersed solids](./fossil-geometry) | G | the FOSSIL bodies (STL, curves): watertight, valid, inscribed within the sagitta, mirror-symmetric meshes |
 | [Oblique shock on a FOSSIL wedge](./oblique-shock-wedge) | E | the attached shock of a 10° wedge at Mach 1.96 against the exact relations: angle and pressure ratio, converging |
 | [Taylor–Maccoll cone on a FOSSIL STL](./taylor-maccoll-cone) | E | the conical flow over a 22.5° cone at Mach 1.96 against Taylor–Maccoll: shock, surface pressure, the wall loads' drag |
@@ -59,6 +60,7 @@ Riemann-flux scheme of M3 ([#47](https://github.com/szaghi/adam/issues/47)), the
 | [Isentropic vortex: order of accuracy](./isentropic-vortex) | V2, RV-2 | M1, M3 |
 | [Shock over a cylinder](./shock-cylinder) | V6 | M1, M3 |
 | [Supersonic vortex between immersed walls: the wall order](./annulus-vortex) | IV-0 | [#178](https://github.com/szaghi/adam/issues/178) |
+| [The sharp slip wall: channel, cylinder, 3-D](./ib-slip-walls) | IV-5, IV-7a, IV-8 | [#178](https://github.com/szaghi/adam/issues/178) |
 | [FOSSIL geometry of the immersed solids](./fossil-geometry) | FG | [#170](https://github.com/szaghi/adam/issues/170) |
 | [A flat base's convex corner](./convex-corner) | CC | [#170](https://github.com/szaghi/adam/issues/170) |
 | [Conservation across AMR seams](./amr-conservation) | V3, RV-4 | M1, M3 |

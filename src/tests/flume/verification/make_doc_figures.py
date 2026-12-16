@@ -401,6 +401,74 @@ def fig_annulus(out: Path, runs: Path) -> None:
     plt.close(fig)
 
 
+def fig_ib_slip(out: Path, runs: Path) -> None:
+    """IV-7a and IV-8 (issue #178 3.3): the sharp slip wall. Mach 3 flow past the unit cylinder at the last checkpoint of
+    each run (pressure, h = 1/80; the night-2026-12-15 runs end non-finite at the rear wall, t 7.1 and 15, so their
+    checkpoints at t 6.25 are drawn), the density along the stagnation line at h = 1/40 and 1/80 against Billig's
+    stand-off, and the convergence
+    of the supersonic vortex on the 2-D and the 3-D grid (the `ib-slip-*` runs in --runs, else the work directories of
+    ib-slip/check.sh --keep and ib-annulus/check.sh --closure silw)."""
+    sys.path.insert(0, str(HERE / "ib-slip"))
+    sys.path.insert(0, str(HERE / "ib-annulus"))
+    import annulus_oracle  # noqa: PLC0415
+    import slip_cases  # noqa: PLC0415
+
+    slip = HERE / "ib-slip"
+    cyl = {h: rerun_or(runs, f"ib-slip-iv7a-h{h:03d}", slip / f"work-ib-slip-iv7a-silw-mr-weno-h{h}") for h in (40, 80)}
+    iv8 = [rerun_or(runs, f"ib-slip-iv8-n{n:03d}", slip / f"work-ib-slip-iv8-silw-n{n:03d}") for n in (64, 128, 256)]
+    iv0 = [rerun_or(runs, f"annulus-silw-n{n:03d}", HERE / "ib-annulus" / "missing") for n in (64, 128, 256, 512)]
+    if not all(d.is_dir() for d in [*cyl.values(), *iv8]):
+        print("ib-slip: runs missing, skipped")
+        return
+    work = cyl[80]
+    ini = read_ini(next(work.glob("cylinder-*.ini")))
+    gamma, ngc = gamma_of(ini), int(ini["grid"]["ngc"])
+    bl = first_plane(blocks(work, ngc, EULER))
+
+    def pressure(b: dict) -> np.ndarray:
+        v = plane(b, gamma, "p")
+        nx, ny = v.shape
+        xc = b["lo"][0] + (np.arange(nx) + 0.5) * b["d"][0]
+        yc = b["lo"][1] + (np.arange(ny) + 0.5) * b["d"][1]
+        xx, yy = np.meshgrid(xc, yc, indexing="ij")
+        return np.ma.masked_where(xx * xx + yy * yy < 1.0, v)
+
+    bl = [b for b in bl if b["lo"][0] < 3.0 and abs(b["lo"][1]) < 4.5]
+    fig, axs = plt.subplots(1, 3, figsize=(15, 4.6), constrained_layout=True)
+    im = field_map(axs[0], bl, pressure, cmap="viridis")
+    axs[0].add_patch(Circle((0.0, 0.0), 1.0, fill=False, ec="0.5", lw=0.6))
+    axs[0].set_xlim(-3.0, 3.0)
+    axs[0].set_ylim(-3.0, 3.0)
+    fig.colorbar(im, ax=axs[0], label="$p / p_\\infty$", shrink=0.85)
+    axs[0].set_title("Mach 3 cylinder, h = 1/80, last checkpoint: pressure")
+    billig = slip_cases.BILLIG[0] * math.exp(slip_cases.BILLIG[1] / 9.0)
+    for h, fmt in ((40, "-"), (80, "--")):
+        _, _, x, rho, _ = slip_cases.cylinder_line(cyl[h])
+        d = slip_cases.standoff(x, rho)
+        axs[1].plot(x, rho, fmt, label=f"h = 1/{h}: stand-off {d:.3f}")
+    axs[1].axvline(-1.0 - billig, color="k", lw=0.8, ls=":", label=f"Billig: stand-off {billig:.3f}")
+    axs[1].set_xlim(-3.0, -1.0)
+    axs[1].set_xlabel("x (y = 0)")
+    axs[1].set_ylabel("$\\rho$")
+    axs[1].grid(alpha=0.3)
+    axs[1].legend(fontsize=8)
+    axs[1].set_title("stagnation line")
+    for dirs, fmt, lab in ((iv0, "o-", "2-D (IV-0)"), (iv8, "s--", "3-D octree (IV-8)")):
+        if not all(d.is_dir() for d in dirs):
+            continue
+        res = sorted(annulus_oracle.run_error(d, "rho") for d in dirs)
+        axs[2].loglog([r[0] for r in res], [r[1] for r in res], fmt, label=lab)
+    n = np.array([64, 512])
+    axs[2].loglog(n, 3e-3 * (64 / n) ** 5, "k--", lw=0.8, label="order 5")
+    axs[2].set_xlabel("cells per side")
+    axs[2].set_ylabel("$L_1(\\rho)$ (mean over the fluid cells)")
+    axs[2].grid(alpha=0.3, which="both")
+    axs[2].legend(fontsize=8)
+    axs[2].set_title("supersonic vortex, sharp closure")
+    fig.savefig(out / "ib-slip-walls.png", dpi=DPI)
+    plt.close(fig)
+
+
 def fig_cylinder(out: Path, runs: Path) -> None:
     """V6: Mach 2 shock over a cylinder, immersed boundary and solid AMR: density with block outlines, Mach (the
     make_doc_runs.sh `shock-cylinder-hllc` run in --runs when present, else riemann-flux/check.sh's work directory)."""
@@ -5570,7 +5638,7 @@ def fig_mhd_conservation(out: Path, runs: Path) -> None:  # noqa: ARG001
 
 
 FIGURES = {"sod": fig_sod, "lax": fig_lax, "shu-osher": fig_shu_osher, "vortex": fig_vortex,
-           "annulus-vortex": fig_annulus,
+           "annulus-vortex": fig_annulus, "ib-slip-walls": fig_ib_slip,
            "shock-cylinder": fig_cylinder, "step": fig_step, "step-trees": fig_step_trees, "ghosts": fig_ghosts,
            "fossil-bodies": fig_fossil_bodies, "fossil-flow": fig_fossil_flow, "wedge-oblique": fig_wedge_oblique,
            "taylor-maccoll-cone": fig_taylor_maccoll_cone,

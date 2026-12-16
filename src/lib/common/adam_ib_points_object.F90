@@ -293,21 +293,42 @@ contains
    endsubroutine gather
 
    pure subroutine sort_keys(key, order)
-   !< Order of the columns of `key` in lexicographic order of rows 1..5 (insertion sort on an index: the lists are short).
+   !< Order of the columns of `key` in lexicographic order of rows 1..5: a stable bottom-up merge sort on an index, so
+   !< equal keys keep their input order (the order the former insertion sort gave, bit for bit; that one was O(n^2) and
+   !< took hours on the remote nodes of a 3-D grid, issue #178 3.3).
    integer(I4P),              intent(in)  :: key(:,:) !< Keys [6, n].
    integer(I4P), allocatable, intent(out) :: order(:) !< Sorted order.
-   integer(I4P)                           :: i, j, tmp !< Counters.
+   integer(I4P), allocatable              :: tmp(:)   !< Merge buffer.
+   integer(I4P)                           :: n, w, lo, mid, hi, i, j, k !< Size, run width, run bounds, counters.
 
-   order = [(i, i=1, size(key, dim=2))]
-   do i=2, size(order)
-      tmp = order(i)
-      j = i - 1
-      do while (j >= 1)
-         if (.not.less(key(1:5,tmp), key(1:5,order(j)))) exit
-         order(j+1) = order(j)
-         j = j - 1
+   n = size(key, dim=2)
+   order = [(i, i=1, n)]
+   allocate(tmp(n))
+   w = 1
+   do while (w < n)
+      lo = 1
+      do while (lo <= n - w)
+         mid = lo + w - 1
+         hi = min(lo + 2 * w - 1, n)
+         i = lo ; j = mid + 1 ; k = lo
+         do while (i <= mid .and. j <= hi)
+            if (less(key(1:5,order(j)), key(1:5,order(i)))) then ! strictly less: the left run first on ties (stable)
+               tmp(k) = order(j) ; j = j + 1
+            else
+               tmp(k) = order(i) ; i = i + 1
+            endif
+            k = k + 1
+         enddo
+         do while (i <= mid)
+            tmp(k) = order(i) ; i = i + 1 ; k = k + 1
+         enddo
+         do while (j <= hi)
+            tmp(k) = order(j) ; j = j + 1 ; k = k + 1
+         enddo
+         order(lo:hi) = tmp(lo:hi)
+         lo = lo + 2 * w
       enddo
-      order(j+1) = tmp
+      w = 2 * w
    enddo
    contains
       pure logical function less(a, b)

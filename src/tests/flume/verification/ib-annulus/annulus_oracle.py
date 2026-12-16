@@ -78,6 +78,7 @@ def run_error(work: Path, var: str) -> tuple[int, float, float, int]:
     gamma = float(ini["physics"]["cp"]) / float(ini["physics"]["cv"])
     xc0, yc0, r_in, r_out = walls(ini)
     basename = ini["IO"]["output_basename"]
+    null_z = ini["grid"].get("null_z", ".true.").strip().lower() in (".true.", "true", "t")
     files = sorted(work.glob(f"{basename}-*-proc*.h5"))
     if not files:
         sys.exit(f"annulus_oracle: no {basename}-*-proc*.h5 in {work}")
@@ -92,14 +93,18 @@ def run_error(work: Path, var: str) -> tuple[int, float, float, int]:
 
                 def field(name: str, blk: str = blk, h5: h5py.File = h5) -> np.ndarray:
                     data = h5[f"{blk}-{name}"][()].transpose(2, 1, 0)[ngc:-ngc, ngc:-ngc, ngc:-ngc]
-                    if not np.all(data == data[:, :, :1]):
-                        sys.exit(f"annulus_oracle: copies along the null z direction differ in {path.name}:{blk}")
-                    return data[:, :, 0]
+                    if null_z:
+                        if not np.all(data == data[:, :, :1]):
+                            sys.exit(f"annulus_oracle: copies along the null z direction differ in {path.name}:{blk}")
+                        return data[:, :, :1]
+                    return data  # a 3-D grid (issue #178 3.3, IV-8): every plane is measured
 
                 rho = field("r")
                 xc = origin[0] + (np.arange(rho.shape[0]) + ngc + 0.5) * dxyz[0]
                 yc = origin[1] + (np.arange(rho.shape[1]) + ngc + 0.5) * dxyz[1]
                 xx, yy = np.meshgrid(xc, yc, indexing="ij")
+                xx = np.repeat(xx[:, :, None], rho.shape[2], axis=2)
+                yy = np.repeat(yy[:, :, None], rho.shape[2], axis=2)
                 rr = np.hypot(xx - xc0, yy - yc0)
                 fluid = (rr > r_in) & (rr < r_out)
                 if not fluid.any():

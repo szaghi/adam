@@ -84,6 +84,19 @@ cd ../riemann-flux && ./check.sh --legs cylinder                              # 
 [#178](https://github.com/szaghi/adam/issues/178) 0.3 (the night-2026-12-15 tree, CPU, medooza gnode02, job 1373740),
 `weno` CPU: asymmetry $8.2\cdot10^{-14}$, min $\rho$ 1.393, min $p$ 0.995; the other columns were not re-measured.*
 
+**The sharp closure** (`[solids] closure = silw`, [#178](https://github.com/szaghi/adam/issues/178) 3.3; the CPU
+backend), `weno` CPU, to $t = 0.25$:
+
+| `silw_extrapolation` | relative asymmetry (bound $10^{-10}$) | min $\rho$, min $p$ | ghost points filled by the fallback over the run |
+|---|---|---|---|
+| `linear` (the default) | $6.6\cdot10^{-11}$ | 1.394, 0.994 | 36352 |
+| `mr-weno` | $1.4\cdot10^{-12}$ | 1.393, 0.994 | 0 |
+
+*Measured: the night-2026-12-15 tree, CPU, medooza gnode02, 4 ranks (`shock_cylinder_oracle.py`, jobs 1373766 and
+1373867). The fallback (the wall state from the cloud's degree-0 value with $m\cdot n = 0$) takes the ghost points whose
+extrapolated wall state is inadmissible: with the linear weights across the shock; the MR-WENO weights need none, and
+keep the symmetry 50 times closer.*
+
 Related cases: [Conservation across AMR seams](./amr-conservation) checks the reflux this case relies on; the
 regression case `shock-cylinder-ib` freezes the input at 120 steps.
 
