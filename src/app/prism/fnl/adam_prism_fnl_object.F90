@@ -64,6 +64,9 @@ type, extends(prism_common_object) :: prism_fnl_object
    ! device data
    real(R8P), pointer :: q_gpu(:,:,:,:,:)=>null()           !< Field cell centered variables.
    real(R8P), pointer :: dq_gpu(:,:,:,:,:)=>null()          !< Residuals right hand side.
+   real(R8P), pointer :: ext_gather_gpu(:,:,:,:,:)=>null()  !< Field copy the external fields are added to for a gather
+                                                            !< (gather_with_external_fields), when the conserving
+                                                            !< current has no gather_gpu of its own.
    real(R8P), pointer :: flxyz_c_gpu(:,:,:,:,:,:,:)=>null() !< Fluxes at cell center with +/- decomposition for all directions.
    real(R8P), pointer :: flx_f_gpu(:,:,:,:,:)=>null()       !< Fluxes along x at cell face.
    real(R8P), pointer :: fly_f_gpu(:,:,:,:,:)=>null()       !< Fluxes along y at cell face.
@@ -136,6 +139,7 @@ type, extends(prism_common_object) :: prism_fnl_object
       procedure, pass(self) :: set_initial_conditions  !< Set initial conditions of equation.
       procedure, pass(self) :: fold_deposited_ghosts_dev !< Fold PIC deposits spilled into ghosts, locally and across ranks.
       procedure, pass(self) :: gather_pic_fields_dev   !< Gather E, B at the particles (coherent matched gathers included).
+      procedure, pass(self) :: gather_with_external_fields !< Gather from a copy of the field plus the external fields.
       procedure, pass(self) :: migrate_particles       !< Migrate particles between ranks (end of a time step).
       procedure, pass(self) :: sync_particle_number    !< Align the device helpers to the local particle count.
       procedure, pass(self) :: update_ghost            !< Update ghost cells and set boundary conditions.
@@ -352,6 +356,10 @@ contains
       call dev_free(self%dq_gpu, mydev)
       nullify(self%dq_gpu)
    endif
+   if (associated(self%ext_gather_gpu)) then
+      call dev_free(self%ext_gather_gpu, mydev)
+      nullify(self%ext_gather_gpu)
+   endif
    if (associated(self%flxyz_c_gpu)) then
       call dev_free(self%flxyz_c_gpu, mydev)
       nullify(self%flxyz_c_gpu)
@@ -398,7 +406,8 @@ contains
    !< -2 nv for `curl` and `divergence`, host arrays only in FNL (issue #112 C), +1 for `j_vec_tv_gpu` with an AMR_TV
    !< marker; plus, under PIC, the fields on the block slots, from the functions their objects allocate by (issue #130,
    !< 8-bis): `plasma_frequencies_block_fields` (`wp2_gpu`) and `conserving_layout%slot_fields` (`gq_gpu`, 6, coherent
-   !< gather; `gather_gpu`, nv, with external fields). `reserved_memory`: the particle arrays, sized on the particle
+   !< gather; `gather_gpu`, nv, with external fields; without the conserving current `ext_gather_gpu`, nv, with external
+   !< fields). `reserved_memory`: the particle arrays, sized on the particle
    !< capacity of a rank, `[PIC].(particle_capacity_factor)` (`q_pic_gpu`, `pic_fields_gpu`, `neighbour_list_gpu`, the
    !< time scheme stages, the migration buffers, the conserving histories), and the virtual block of the conserving
    !< current, the whole domain at the finest uniform level. The bytes are those the objects allocate, from the functions
@@ -485,6 +494,10 @@ contains
       virtual_bytes = layout%device_bytes()
       extra_fields = extra_fields + layout%slot_fields() ! gq_gpu, gather_gpu on the block slots
       extra_fields = extra_fields + layout%block_current_fields() ! per-block stage currents (#112 M3 F3)
+   else
+      ! the gather with external fields works on a copy of the field (gather_with_external_fields, ext_gather_gpu)
+      call external_fields%load_from_file(file_parameters=file_parameters)
+      if (external_fields%ef_type /= EF_TYPE_NONE) extra_fields = extra_fields + physics%nv
    endif
    reserved_memory = real(particles_bytes + companion_bytes + virtual_bytes, R8P)/1e9_R8P
    call mpih%print_message('prism_fnl_object estimate_backend_memory: '//trim(str(pic%particle_capacity, .true.))// &
@@ -1041,14 +1054,8 @@ contains
       call self%update_ghost(q_gpu=self%q_gpu)
       call self%pic_fnl%particle_cartesian_grid_index_dev(field_fnl=self%field_fnl, field=self%adam%field, &
                                                           grid=self%adam%grid, q_pic_gpu=self%pic_fnl%q_pic_gpu)
-      if (self%external_fields%ef_type /= EF_TYPE_NONE) &
-         call add_external_fields_dev(external_fields=self%external_fields, field_gpu=self%field_fnl, &
-                                      dt=0._R8P, time=self%time%time, q_gpu=self%q_gpu)
-      call self%gather_pic_fields_dev(q_gpu=self%q_gpu, &
-                                      q_pic_gpu=self%pic_fnl%q_pic_gpu)
-      if (self%external_fields%ef_type /= EF_TYPE_NONE) &
-         call sub_external_fields_dev(external_fields=self%external_fields, field_gpu=self%field_fnl, &
-                                      dt=0._R8P, time=self%time%time, q_gpu=self%q_gpu)
+      call self%gather_with_external_fields(q_gpu=self%q_gpu, q_pic_gpu=self%pic_fnl%q_pic_gpu, dt=0._R8P, &
+                                            time=self%time%time)
       call self%pic_fnl%copy_gpu_cpu(pic=self%pic, q_pic=self%q_pic, pic_fields=self%pic_fields)
       ! host twin of the coherent matched gathers: single block, single rank only
       if (self%time%it == 0_I4P .and. self%pic%particle_number > 0_I4P .and. &
@@ -5340,16 +5347,8 @@ contains
       call self%compute_residuals_dev(q_gpu=u, dq_gpu=self%dq_gpu, s=s)
       if (s==1) call self%save_residuals
 
-      if (self%external_fields%ef_type/=EF_TYPE_NONE) &
-         call add_external_fields_dev(external_fields=self%external_fields, field_gpu=self%field_fnl, &
-                                      dt=self%time%dt, time=self%time%time, q_gpu=u, &
-                                      gamm=self%ts%stage_time(s))
-      call self%gather_pic_fields_dev(q_gpu=u, &
-                                      q_pic_gpu=up)
-      if (self%external_fields%ef_type/=EF_TYPE_NONE) &
-         call sub_external_fields_dev(external_fields=self%external_fields, field_gpu=self%field_fnl, &
-                                      dt=self%time%dt, time=self%time%time, q_gpu=u, &
-                                      gamm=self%ts%stage_time(s))
+      call self%gather_with_external_fields(q_gpu=u, q_pic_gpu=up, dt=self%time%dt, time=self%time%time, &
+                                            gamm=self%ts%stage_time(s))
 
       call self%ts%set_rhs(field=self%adam%field, dq=self%dq_gpu)
       call ts_end_stage(self, s=s)
@@ -5427,6 +5426,58 @@ contains
                                             q_pic_gpu=q_pic_gpu, nv=self%nv)
    endif
    endsubroutine gather_pic_fields_dev
+
+   subroutine gather_with_external_fields(self, q_gpu, q_pic_gpu, dt, time, gamm)
+   !< Gather E and B at the particles with the external fields added (CPU twin: the copy q_view/q_gather of the CPU
+   !< backend). The external fields are added to a copy of the field, never to q_gpu itself: adding them in place and
+   !< subtracting them after the gather left a roundoff of eps |B_ext| in the state at every call, which accumulated over
+   !< the steps (a particle gyrating in 0.43 T, self field 1e-13 T, diverged with the step count). The copy is the
+   !< conserving current's gather_gpu when it has one (as at t0 and in its stages), else ext_gather_gpu, allocated on
+   !< first use (accounted in estimate_backend_memory_fnl). Without external fields: the plain gather of q_gpu.
+   class(prism_fnl_object), intent(inout)        :: self                                             !< The equation.
+   real(R8P),               intent(in)           :: q_gpu(1:,1-self%ngc:,1-self%ngc:,1-self%ngc:,1:) !< Fields on device.
+   real(R8P),               intent(in)           :: q_pic_gpu(1:,1:)                                 !< Particles on device.
+   real(R8P),               intent(in)           :: dt                                               !< Time step.
+   real(R8P),               intent(in)           :: time                                             !< Current time.
+   real(R8P),               intent(in), optional :: gamm                                             !< Stage time fraction.
+   real(R8P), pointer                            :: buf(:,:,:,:,:)                                   !< The copy.
+   integer(I4P)                                  :: ierr                                             !< Error status.
+   integer(I4P)                                  :: b, i, j, k, v                                    !< Counters.
+   integer(I4P)                                  :: lo(5), hi(5)                                     !< Bounds of q_gpu.
+
+   if (self%external_fields%ef_type == EF_TYPE_NONE) then
+      call self%gather_pic_fields_dev(q_gpu=q_gpu, q_pic_gpu=q_pic_gpu)
+      return
+   endif
+   if (associated(self%conserving_fnl%gather_gpu)) then
+      call self%conserving_fnl%copy_field(src=q_gpu, dst=self%conserving_fnl%gather_gpu)
+      buf => self%conserving_fnl%gather_gpu
+   else
+      if (.not.associated(self%ext_gather_gpu)) then
+         call dev_alloc(fptr_dev=self%ext_gather_gpu, ubounds=ubound(q_gpu), lbounds=lbound(q_gpu), init_value=0._R8P, &
+                        ierr=ierr)
+         if (ierr /= 0_I4P) call mpih%error_stop(msg=': failed to allocate ext_gather_gpu in prism_fnl_object')
+      endif
+      buf => self%ext_gather_gpu
+      lo = lbound(q_gpu) ; hi = ubound(q_gpu)
+      !$acc parallel loop independent gang vector collapse(5) DEVICEVAR(q_gpu,buf)
+      !$omp OMPLOOP collapse(5) DEVICEPTR(q_gpu,buf)
+      do v=lo(5), hi(5)
+      do k=lo(4), hi(4)
+      do j=lo(3), hi(3)
+      do i=lo(2), hi(2)
+      do b=lo(1), hi(1)
+         buf(b,i,j,k,v) = q_gpu(b,i,j,k,v)
+      enddo
+      enddo
+      enddo
+      enddo
+      enddo
+   endif
+   call add_external_fields_dev(external_fields=self%external_fields, field_gpu=self%field_fnl, dt=dt, time=time, &
+                                q_gpu=buf, gamm=gamm)
+   call self%gather_pic_fields_dev(q_gpu=buf, q_pic_gpu=q_pic_gpu)
+   endsubroutine gather_with_external_fields
 
    subroutine fold_deposited_ghosts_dev(self, q_gpu, v_first, v_last)
    !< Fold the PIC deposits that spilled into ghost cells back onto the cells they mirror, on this rank and across ranks,

@@ -99,6 +99,8 @@ In the cells a coil occupies, $\mathbf J$ is reset at every evaluation: a PIC de
 
 `[external_fields] external_fields_applied = RMF` (a field of amplitude `RMF_B_amplitude` rotating at `RMF_frequency`
 about `RMF_rotation_axis`) or `uniform_field` adds a prescribed field **to the fields the particles see**: before every
-gather it is added to the state, and subtracted after. It is not part of the evolved state, so in an EM run (no
-particles) it does not change the dynamics; it is, however, added to every field file and slice written, which show the
-total field. `magnetic_nozzle` and `rmf_and_magnetic_nozzle` are refused at initialization.
+gather it is added to a copy of the field (CPU `q_view`/`q_gather`, FNL `gather_with_external_fields`), which the gather
+reads; the state is never touched. Adding it in place and subtracting it after the gather would leave a roundoff of
+$\varepsilon\,\lvert\mathbf B_{\rm ext}\rvert$ in the state at every gather, accumulated over the steps (`pic-ext-gather`).
+It is not part of the evolved state, so in an EM run (no particles) it does not change the dynamics; it is, however,
+added to every field file and slice written, which show the total field. `magnetic_nozzle` and `rmf_and_magnetic_nozzle` are refused at initialization.

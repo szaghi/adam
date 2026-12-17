@@ -26,7 +26,7 @@
 #   7  rmf-2realm-fd-pulse-refined     check.sh
 #   8  rmf-amr-fv-pulse-timed          check.sh
 #   11 rmf-pec-t0 rmf-open-t0 pic-pec-t0 pic-open-t0 pic-pml-t0   check.sh
-#   12 pic-periodic pic-slab-pulse pic-t0-current   check.sh <cpu|fnl>
+#   12 pic-periodic pic-slab-pulse pic-t0-current pic-ext-gather   check.sh <cpu|fnl>
 #   13 slices                          check.sh --convergence
 # Pages 9 and 10 are digest and refusal contracts (run.sh, refusals.sh): no measured value.
 #
@@ -71,7 +71,7 @@ fi
 
 CASES=(periodic-pulse-blocks rmf-amr rmf-amr-fd rmf-amr-fd-pulse rmf-2realm-fd-pulse rmf-2realm-fv-pulse-blocks
        rmf-2realm-fd-pulse-refined rmf-amr-fv-pulse-timed rmf-pec-t0 rmf-open-t0 pic-pec-t0 pic-open-t0
-       pic-pml-t0 pic-periodic pic-slab-pulse pic-t0-current slices)
+       pic-pml-t0 pic-periodic pic-slab-pulse pic-t0-current pic-ext-gather slices)
 for name in $ONLY; do
    [[ " ${CASES[*]} " == *" $name "* ]] || { echo "ERROR: --only names '$name', not a verification case" >&2; exit 2; }
 done
@@ -104,7 +104,7 @@ case_cmd() { # the command of one case, as an array in CMD
    case "$c" in
       periodic-pulse-blocks)          CMD=(uniform_leg) ;;
       rmf-amr-fd-pulse)               CMD=("$REG/$c/check.sh" --convergence) ;;
-      pic-periodic|pic-slab-pulse|pic-t0-current) CMD=("$REG/$c/check.sh" "$BACKEND") ;;
+      pic-periodic|pic-slab-pulse|pic-t0-current|pic-ext-gather) CMD=("$REG/$c/check.sh" "$BACKEND") ;;
       slices)
          local nps="${SLICES_NP:-}"
          [[ -n "$nps" ]] || { [[ $BACKEND == fnl ]] && nps="1 2" || nps="1 2 4"; }

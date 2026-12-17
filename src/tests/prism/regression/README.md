@@ -188,6 +188,13 @@ device-path a plain field case does not:
   Esirkepov chord (exact shape derivative); the finite chord, across the face
   where the TSC's second derivative jumps, gave J differing by 1.0e-3 between the
   two steps (first order in dt, carried into B0 by the t0 magnetic solve).
+- **`pic-ext-gather`** — one electron gyrating in a uniform B_z of 0.43 T (the
+  `pic-t0-current` grid, generic start, 20 steps, three probes): `check.sh
+  <cpu|fnl>` compares the probe D and B with `reference-probes.dat` (the CPU
+  run) to 1e-10. The external fields are added to a copy of the field for the
+  gather, never to the state: the FNL single-particle output added and
+  subtracted them in place every step, leaving eps |B_ext| of roundoff in the
+  state (FNL then differed from the reference by ~1e-4).
 - **`pic-pml-t0`** — `pic-pec-t0` with a classic PML (7.5 mm, 6 cells) on every
   PEC face: a face covered by a PML stands for open space in every t0 solve, so
   both solves take the exact/open closure there (free-space ghosts, CG), not the

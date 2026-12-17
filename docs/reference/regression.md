@@ -337,6 +337,10 @@ at `-np 2`, which the single-rank CPU leg refuses; `run.sh` reports them as SKIP
 B_z, TSC + `esirkepov_Q10`, 24³ cells, step 0 at CFL 0.5 and 0.25: the t0 conserving current, the Δt → 0 limit of the
 Esirkepov chord, must not depend on the step (J equal to 1e-12; the finite chord gave 1.0e-3).
 
+`pic-ext-gather` (own `check.sh <cpu|fnl>`, reference `reference-probes.dat`): one electron gyrating in a uniform B_z
+of 0.43 T, 20 steps: the probe D and B equal the CPU reference to 1e-10. The external fields reach the gather on a copy
+of the field, never through the state.
+
 #### Capacity probes (no golden)
 
 `memory-scaling` runs a minimal EM case (`it_max = 1`) at `-np 1` and `-np 2` and asserts, through `scaling.sh`, how the
