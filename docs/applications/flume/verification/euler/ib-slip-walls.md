@@ -26,24 +26,31 @@ Lax–Wendroff wall of [numerics](../../numerics#sharp-closure-solids-closure-si
   stagnation line first exceeds the mean of the free-stream and the normal-shock densities. Billig's correlation
   (0.6485) is printed for context: it under-predicts the measured stand-off at $M$ = 2.7 to 4 (finding below).
 - **IV-7b, the double Mach reflection on a 30° wedge.** A Mach 10 shock in still gas ($\rho$ 1.4, $p$ 1) meets a
-  30° ramp at $t = 0$, and the reflection runs to $t = 0.2$. Two runs at the same spacing h:
+  30° ramp at $t = 0$, and the reflection runs to $t = 0.2$. Three runs at the same spacing h:
   - the wedge as an immersed FOSSIL polygon in the laboratory frame: a $3.2\times2.4$ tube, the corner at
-    $x = 0.6$ on its floor, the sharp closure;
-  - the grid-aligned problem of Woodward and Colella (1984) in the frame of the wedge, $(0, 4)\times(0, 1)$, whose
-    floor is a slip wall beyond $x = 1/6$ and whose top follows the exact incident shock (the
-    [`double-mach` faces](../../boundary-conditions#double-mach-the-faces-of-the-double-mach-reflection)).
+    $x = 0.6$ on its floor, the sharp closure (the run under test);
+  - the reference: the wedge in its own frame, $(-0.2, 4)\times(0, 1)$, the ramp the floor of the box (an exact slip
+    wall beyond $x = 1/6$) and the wall upstream of the corner, which rises at 30° to the left of it, an immersed edge;
+    the top follows the exact incident shock (the
+    [`double-mach` faces](../../boundary-conditions#double-mach-the-faces-of-the-double-mach-reflection));
+  - the grid-aligned problem of Woodward and Colella (1984), $(0, 4)\times(0, 1)$, the same faces, as context: ahead of
+    the corner it imposes the post-shock state on the floor, where the real wedge has a wall (finding below).
 
-  The wedge run is rotated into the wedge frame and sampled at the aligned run's cell centres over $1/6 \le x \le 2.75$,
-  $y \le 0.9$, with bilinear weights over fluid cells only. Three checks:
-  - the relative $L_1$ difference of the density must decrease from h = 1/80 to 1/160 to 1/320;
-  - the foot of the Mach stem on the wall must agree within 2 cells;
+  The runs are compared in the frame of the wedge (the laboratory run rotated), with bilinear weights over fluid cells
+  only. The shock front is traced in each row of the window $1/6 \le x \le 3.1$, $y \le 0.85$ where the density crosses
+  the mean of the pre- and post-shock densities. Four checks against the reference at each h:
+  - the foot of the Mach stem (the front on the wall row) must agree within 2 cells;
+  - the triple point's height (where the front, coming up the Mach stem, first lies within 2 h of the exact incident
+    shock) must agree within 2 cells;
+  - the wedge run's own change from h to h/2 (the relative $L_1$ difference of the density on the finer grid) must
+    decrease;
   - the wedge run must end with no non-finite value and positive density and pressure.
 
   No paper reports a quantitative reference for this case (the llm-wiki's *double Mach reflection* page: no triple-point
-  positions are printed). The aligned run is the same scheme with an exact ramp, but it is not quite the same problem:
-  ahead of the corner it imposes the post-shock state on the floor instead of the wall upstream of the wedge, which
-  holds the reflected shock's foot at the corner (finding below). Each run's own change from h to h/2 on a common grid
-  shows how far each is from its converged solution (#178 D12).
+  positions are printed). The reference solves the real wedge with an exact ramp; its only immersed wall carries the
+  uniform post-shock stream along itself, and only the reflected shock's foot meets it. It agrees with the grid-aligned
+  problem where the corner does not matter (the Mach stem, within 0.07 cells) and with the immersed wedge where it
+  does (the reflected shock, within 0.002) (#178 D12).
 - **IV-8, the wall order in 3-D.** The supersonic vortex on a 3-D grid: an octree, 24 cubic cells along $z$, $N$ = 64,
   128, 256 cells per side; the flow does not depend on $z$, but every ghost point, cloud and gather is 3-D. The $L_1$
   order of the density on the finest pair must be at least 3.
@@ -79,21 +86,25 @@ and 0.680, 0.704, 0.712, 0.714, 0.715 (legacy) at the checkpoints of steps 5332,
 
 ![The double Mach reflection on the immersed wedge](/flume/ib-slip-dmr.png)
 
-*IV-7b at h = 1/320, $t = 0.2$, in the frame of the wedge. Top: the grid-aligned problem; middle: the immersed wedge,
-rotated (white: the solid); bottom: their difference. Right: the relative $L_1(\rho)$ difference of the two runs at the
-same h, and each run's change from h to h/2 sampled at the finer spacing.*
+*IV-7b at h = 1/320, $t = 0.2$, in the frame of the wedge. Top: the reference (the wedge in its own frame, white: the
+solid); middle: the immersed wedge of the laboratory frame minus the reference (the Mach stem and the triple point lag);
+bottom: the grid-aligned problem minus the reference (only the reflected shock differs). Right: the relative
+$L_1(\rho)$ differences against the reference at the same h, and each run's change from h to h/2.*
 
-| Case | Check | Bound | Measured | |
+| Case | Check | Bound | Measured (h = 1/80, 1/160, 1/320) | |
 |---|---|---|---|---|
-| IV-7b | relative $L_1(\rho)$, wedge against aligned, h = 1/80, 1/160, 1/320 | decreasing | $1.10\cdot10^{-2}$, $7.79\cdot10^{-3}$, $6.47\cdot10^{-3}$ (ratios 1.42, 1.20) | pass |
-| IV-7b | the Mach stem's foot on the wall, wedge against aligned | 2 cells | 2.7437, 2.7469, 2.7484 in both: 0 cells | pass |
-| IV-7b | the wedge run: non-finite values; min $\rho$, $p$ in the fluid | none; > 0 | none; 1.3906, 0.9984 (1/80), 1.3762, 0.9874 (1/160), 1.3952, 0.9990 (1/320) | pass |
-| IV-7b | each run's change from h to h/2 (1/80 to 1/160, 1/160 to 1/320), aligned | | $8.3\cdot10^{-3}$, $4.1\cdot10^{-3}$ | |
-| IV-7b | the same, wedge | | $9.5\cdot10^{-3}$, $6.3\cdot10^{-3}$ | |
+| IV-7b | the Mach stem's foot, wedge against the reference | 2 cells | 2.7528, 2.7600, 2.7675 against 2.7777, 2.7802, 2.7877: −2.00, −3.22, −6.48 cells | **fail** |
+| IV-7b | the triple point's height, wedge against the reference | 2 cells | 0.3808, 0.4150, 0.4342 against 0.4061, 0.4265, 0.4402: −2.03, −1.83, −1.91 cells | **fail** (1/80) |
+| IV-7b | the wedge run's change from h to h/2 | decreasing | $9.50\cdot10^{-3}$, $6.34\cdot10^{-3}$ | pass |
+| IV-7b | the wedge run: non-finite values; min $\rho$, $p$ in the fluid | none; > 0 | none; 1.3906, 0.9984; 1.3762, 0.9874; 1.3952, 0.9990 | pass |
+| IV-7b, context | relative $L_1(\rho)$, wedge against the reference | | $1.17\cdot10^{-2}$, $6.70\cdot10^{-3}$, $5.09\cdot10^{-3}$ | |
+| IV-7b, context | grid-aligned against the reference: $L_1(\rho)$; foot; triple point | | $1.33\cdot10^{-3}$, $1.81\cdot10^{-3}$, $2.04\cdot10^{-3}$; +0.07, −0.01, +0.02 cells; +0.11, 0.00, +0.06 cells | |
+| IV-7b, context | change from h to h/2: reference; grid-aligned | | $8.02\cdot10^{-3}$, $4.99\cdot10^{-3}$; $8.30\cdot10^{-3}$, $4.71\cdot10^{-3}$ | |
 
-*Measured: CPU, medooza, 32 ranks, the night-2026-12-16 tree (job 1374033); CFL 0.3, SSP-33, WENO-U5, the positivity
-limiter, `silw_extrapolation = mr-weno`; aligned 1332, 2721, 5578 steps, wedge 1516, 3184, 6599. The changes from h to
-h/2 are sampled on the h = 1/160 cell centres of the window.*
+*Measured: CPU, medooza, the night-2026-12-16 executable; CFL 0.3, SSP-33, WENO-U5, the positivity limiter,
+`silw_extrapolation = mr-weno`. Immersed wedge and grid-aligned runs: 32 ranks (job 1374033; wedge 1516, 3184, 6599
+steps, aligned 1332, 2721, 5578); reference: 16 ranks (jobs 1374078, 1374079; 41, 128, 968 s, no fallback of the
+sharp closure). The changes from h to h/2 are sampled on the finer run's grid.*
 
 ## Findings
 
@@ -134,23 +145,27 @@ h/2 are sampled on the h = 1/160 cell centres of the window.*
   sink of 1.4 % (sharp) and a source of 1.1 % (legacy) of the stream through $2R$, at the shoulders and the rear where
   the total-enthalpy errors are (up to 20 % in single wall cells at the rear); a sink would draw the shock in, not
   push it out.
-- **IV-7b: the classic set-up is not the wedge problem at the reflected shock.** The two runs agree on the incident
-  shock (no trace of it in the difference) and on the Mach stem's foot at every h, but the reflected shock of the wedge
-  run lies upstream of the aligned one's (where the density crosses 11, h = 1/320): by 0.0130 at $y$ = 0.1, 0.0104 at
-  0.2, 0.0075 at 0.3, 0.0057 at 0.4. Up to $y$ = 0.3 each run's own position moves by at most $5\cdot10^{-4}$ from
-  h = 1/160 to 1/320, and the offset by at most $3\cdot10^{-4}$: both runs are converged there, and the problems
-  differ. On the floor of the laboratory frame, the
-  reflected shock of the wedge run has crossed the corner and runs upstream along the wall ahead of the wedge: 0.035
-  ahead of the corner at $t = 0.2$ (0.041, 0.039, 0.035 at h = 1/80, 1/160, 1/320). The post-shock stream (Mach 1.83)
-  cannot turn through 30° behind an attached shock, so the reflected shock stands ahead of the corner. Woodward and
-  Colella's set-up imposes the post-shock state on the floor for $x < 1/6$, which holds the foot at $x = 1/6$. So the
-  wedge-against-aligned difference settles towards a floor set by the reference, not by the immersed wall; the gate's
-  checks hold, but the classic set-up is not a converged reference for the reflected shock (left to the owner in
-  [#178](https://github.com/szaghi/adam/issues/178)).
-- **IV-7b: the immersed ramp converges more slowly than the exact one.** From h = 1/160 to 1/320 the aligned run
-  changes by half as much as from 1/80 to 1/160 (ratio 2.0), the wedge run by two thirds (ratio 1.5). The excess lies
-  in the wall jet, the Mach stems and the roll-up of the slip line, $x \ge 2$: changes of $1.0\cdot10^{-2}$ (aligned)
-  against $1.7\cdot10^{-2}$ (wedge) there, from h = 1/160 to 1/320.
+- **IV-7b: the immersed ramp holds the Mach stem back.** Against the reference, whose ramp is exact, the foot of the
+  immersed wedge's Mach stem lags by 0.025, 0.020, 0.020 at h = 1/80, 1/160, 1/320: a fixed distance, 6.5 cells at the
+  finest h, so not a discretization error that refinement removes. Up the stem the lag shrinks (3.0 cells on average
+  over $y \le 0.3$ at h = 1/320) and the triple point's height differs by 1.9 cells at every h, so the triple point
+  converges with h. The grid-aligned problem, whose ramp is exact too, has the reference's foot to 0.07 cells, so the
+  lag belongs to the immersed inclined wall. It is not its mass defect: against the exact inflow through the tube's
+  left face, the immersed wedge loses 0.26, 0.125, 0.058 % of the inflowing mass at h = 1/80, 1/160, 1/320 (first
+  order, a vanishing sink). The wedge run also converges more slowly than the reference (change from h to h/2 falling
+  by 1.5 against 1.6, and 1.8 for the grid-aligned run), mostly in the wall jet, the Mach stems and the roll-up of the
+  slip line. Open in [#178](https://github.com/szaghi/adam/issues/178).
+- **IV-7b: Woodward and Colella's set-up is not the wedge problem at the reflected shock.** Rotated into the frame of
+  the wedge, the floor upstream of the corner rises at 30° to the left of it, parallel to the post-shock stream; the
+  classic set-up replaces it by post-shock data on the floor for $x < 1/6$, inside the real wedge. The post-shock stream
+  (Mach 1.83) cannot turn through 30° behind an attached shock, so on the real wedge the reflected shock runs up the
+  upstream wall, 0.035 from the corner at $t = 0.2$ in both the reference and the immersed wedge; the classic floor holds
+  it at the corner. Where the density crosses 11 at h = 1/320, the reflected shock is at $x$ = 0.2088 (reference),
+  0.2069 (immersed wedge), 0.2199 (grid-aligned) at $y$ = 0.1; 0.3371, 0.3363, 0.3467 at 0.2; 0.5114, 0.5120, 0.5195 at
+  0.3; 0.7531, 0.7543, 0.7600 at 0.4. The two runs of the real wedge agree within 0.002; the classic set-up lies
+  0.006 to 0.013 downstream (0.005 to 0.009 against the reference at h = 1/160). Elsewhere the grid-aligned problem is the reference's
+  ($L_1(\rho)$ difference $2\cdot10^{-3}$, the Mach stem within 0.07 cells), so it remains a fair reference for the
+  Mach stem, not for the reflected shock.
 - **Isotropic refinement.** The closure's spacings, $h$ (the largest cell spacing: the samples and the clouds) and
   $\delta$ (the cell diagonal: the auxiliary points), shrink only when every axis is refined. A first IV-8 kept 24
   cells of a fixed depth along $z$ while $x$ and $y$ were refined: the error stopped converging at $3\cdot10^{-4}$.
