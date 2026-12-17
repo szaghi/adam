@@ -866,21 +866,27 @@ make the closure first order. The linear weights blow up at the Mach 3 cylinder'
 where the solution is smooth and with the WENO-type weights only near shocks (Ding, Shu, Zhang 2020; Lu et al. 2021,
 Remark 2.3; the llm-wiki's *weighted extrapolation* page).
 
-The hybrid's detector is the TENO-based discontinuity indicator of Fu (2019b), applied once per ghost point to the five
-samples of density and of total energy along the normal ($\sigma$ = 0..4). It takes the three equal three-point stencils
-$\{k, k+1, k+2\}$, $k$ = 0, 1, 2. Each stencil gets the Jiang–Shu indicator $\beta_k$ of its quadratic over its middle
-sample, and
+The hybrid switches on two tests, applied once per ghost point to the five samples along the normal ($\sigma$ = 0..4).
+
+The first is the TENO-based discontinuity indicator of Fu (2019b), on the samples of density and of total energy.
+SETH supplies it as `seth_sensor_teno_5` (#139: ADAM writes no indicator). It uses WENO-5's three candidates, the
+stencils $\{0,1,2\}$, $\{1,2,3\}$, $\{2,3,4\}$, each with its Jiang–Shu indicator $\beta_k$ on the middle sample:
 
 $$\gamma_k = (\beta_k + \varepsilon)^{-q},\qquad \chi_k = \frac{\gamma_k}{\sum_l \gamma_l},$$
 
-with $q$ = 6, $\varepsilon$ = 10⁻⁴. The ghost point is flagged when some $\chi_k$ falls below $C_T$ = 5·10⁻⁴: with
-$q$ = 6, when one stencil's indicator is about three times the smoothest's. These are Fu's 1-D values. Unlike the
-paper, the indicators are evaluated on the samples divided by their largest magnitude. The published $\varepsilon$ is
-absolute, so the flag would otherwise change with the units of the data (#49).
+with $q$ = 6, $\varepsilon$ = 10⁻⁴. The ghost point is flagged when some $\chi_k$ falls below $C_T$ = 5·10⁻⁴; these
+are Fu's 1-D values. The samples are divided by their largest magnitude, because the published $\varepsilon$ is
+absolute and the flag would otherwise change with the units of the data (#49). On unit sines sampled five at a time
+the indicator stays quiet below $k = 1.03$ per sample (SETH's tests).
 
-On the supersonic vortex the indicator never fires, and the closure keeps its fifth order
-(`test_flume_silw_euler`). Runs print the number of fills that took the nonlinear weights (`silw_switches`) next to
-the fallbacks.
+The second test catches steep near-vacuum expansions, which the indicator calls smooth. The ghost point is flagged
+when the density or the pressure of the samples spans more than a ratio of 4, or when a sample is inadmissible. In the
+impulsive start of the Mach 3 cylinder the linear extrapolation of such a profile, behind the shoulder, drove the
+flow to 8.5, above the stream's unsteady escape speed of 8. The vortex's samples span at most 2.5 in pressure at
+$N$ = 64.
+
+On the supersonic vortex neither test fires, and the closure keeps its fifth order (`test_flume_silw_euler`). Runs
+print the number of fills that took the nonlinear weights (`silw_switches`) next to the fallbacks.
 
 **Stability.** The closure is stable for every cut fraction when $\alpha$ lies in a window that depends on the
 integrator and the CFL number (the 1-D eigenvalue analysis of `src/tests/flume/unit/silw/`, which reproduces Liu et al.

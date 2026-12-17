@@ -10,6 +10,7 @@ module adam_ib_silw_library
 !<   (Liu et al. 2024, Algorithm 2: interpolation to the auxiliary points, then extrapolation through them).
 !< Everything here is pure, device-callable and free of lengths: the polynomial is written in sigma = s / a.
 use :: penf, only : I4P, R8P
+use :: seth, only : seth_sensor_teno_5, SETH_SENSOR_TENO_CT, SETH_SENSOR_TENO_EPS_1D
 
 implicit none
 private
@@ -27,8 +28,6 @@ real(R8P), parameter :: MR_D(0:4) = [1._R8P/15._R8P, 2._R8P/15._R8P, 1._R8P/5._R
                                                                                                              !< weights.
 real(R8P), parameter :: MR_C0  = 0.1_R8P  !< beta_0 = MR_C0 beta_1 (Lu et al. 2021).
 real(R8P), parameter :: MR_EPS = 1.e-4_R8P !< Regularisation of the nonlinear weights, on data scaled to unit size.
-real(R8P), parameter :: TENO_CT  = 5.e-4_R8P !< Cut-off of the TENO discontinuity indicator (Fu 2019b, eq. 4.4).
-real(R8P), parameter :: TENO_EPS = 1.e-4_R8P !< Its regularisation (Fu 2019b, 1-D), on data scaled to unit size.
 
 contains
    pure function hermite_fill(q0, q1, qa, a, d) result(qg)
@@ -136,37 +135,21 @@ contains
    endsubroutine mr_weno_extrapolate
 
    pure function teno_discontinuity(v) result(flag)
-   !< The TENO-based discontinuity indicator of Fu (2019b, eqs. 4.1-4.4; llm-wiki weno-teno, "TENO-based discontinuity
-   !< indicator") on the five samples `v(k)`, sigma = k = 0..4 along the wall normal: `.true.` when a stencil is judged
-   !< not smooth. The three equal three-point stencils {k, k+1, k+2}, k = 0, 1, 2, each with the Jiang-Shu indicator of
-   !< its quadratic over its own centre (the form of Fu's beta_1: the samples are point values along the normal, so
-   !< every stencil is centred on its middle sample), gamma_k = (beta_k + eps)^(-q), chi_k = gamma_k / sum_l gamma_l,
-   !< flag when some chi_k < C_T; q = 6, C_T = 5e-4, eps = 1e-4 (Fu's 1-D values).
-   !<
-   !< Unlike the paper the indicators are evaluated on the data divided by their largest magnitude: the published eps is
-   !< absolute, so the flag would change with the units of the data (#49, the llm-wiki page's note); scaled, it does
-   !< not. chi_k is evaluated as 1 / sum_l ((beta_k + eps) / (beta_l + eps))^q (no overflow).
+   !< The TENO-based discontinuity indicator of Fu (2019b; llm-wiki weno-teno, "TENO-based discontinuity indicator") on
+   !< the five samples `v(k)`, sigma = k = 0..4 along the wall normal: `.true.` when a candidate is judged not smooth.
+   !< SETH's `seth_sensor_teno_5` (#139: ADAM writes no indicator): WENO5's three candidates on the middle sample, Fu's
+   !< C_T = 5e-4 and 1-D eps = 1e-4, on the samples divided by their largest magnitude (rmu), so the flag does not change
+   !< with the units of the data (#49; the published eps is absolute). Unit sines: smooth below k = 1.03 per sample.
    !$acc routine seq
    real(R8P), intent(in) :: v(0:4) !< Samples at sigma = 0..4.
-   logical               :: flag   !< A stencil is not smooth.
-   real(R8P)             :: u(0:4), sc, beta(0:2), chi !< Scaled samples, scale, indicators, measure.
-   integer(I4P)          :: k, l   !< Counters.
+   logical               :: flag   !< A candidate is not smooth.
+   real(R8P)             :: sc, s  !< Scale, smoothness.
 
    flag = .false.
    sc = maxval(abs(v))
    if (.not.(sc > 0._R8P)) return
-   u = v / sc
-   do k=0, 2
-      beta(k) = 0.25_R8P * (u(k) - u(k+2))**2 + 13._R8P / 12._R8P * (u(k) - 2._R8P * u(k+1) + u(k+2))**2
-   enddo
-   do k=0, 2
-      chi = 0._R8P
-      do l=0, 2
-         chi = chi + ((beta(k) + TENO_EPS) / (beta(l) + TENO_EPS))**6
-      enddo
-      chi = 1._R8P / chi
-      if (chi < TENO_CT) flag = .true.
-   enddo
+   call seth_sensor_teno_5(v=v, rmu=1._R8P / sc, thr=SETH_SENSOR_TENO_CT, eps=SETH_SENSOR_TENO_EPS_1D, s=s)
+   flag = s < 1._R8P
    endfunction teno_discontinuity
 
    pure function interpolant(f, deg) result(c)

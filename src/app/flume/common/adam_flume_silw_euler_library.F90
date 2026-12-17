@@ -29,6 +29,12 @@ public :: wave_speed
 public :: SPEED_CAP
 
 real(R8P), parameter :: SPEED_CAP = 2._R8P !< A ghost's |u| + c is at most SPEED_CAP times the largest of its cloud.
+real(R8P), parameter, public :: STEEP_RATIO = 4._R8P !< `hybrid` takes the nonlinear weights also where the density or the
+                                                   !< pressure samples of a ghost point span more than this ratio
+                                                   !< (issue #178 3.5, the owner's option (a): a steep near-vacuum
+                                                   !< expansion is smooth to the TENO indicator, and its linear
+                                                   !< extrapolation ran the Mach 3 cylinder's start to 8.5; the
+                                                   !< vortex's samples span 2.5 at N 64).
 public :: left_eigenvectors
 public :: rotate_to_wall
 public :: rotate_from_wall
@@ -194,7 +200,8 @@ contains
       dt2 = dt2 + w(8,c) * un(2) * un(4) / un(1)
    enddo
    switched = .false.
-   if (mode == SILW_EXTRAP_HYBRID) switched = teno_discontinuity(s(1,:)) .or. teno_discontinuity(s(5,:))
+   if (mode == SILW_EXTRAP_HYBRID) switched = teno_discontinuity(s(1,:)) .or. teno_discontinuity(s(5,:)) .or. &
+                                              steep(gamma, s)
    linear = mode == SILW_EXTRAP_LINEAR .or. (mode == SILW_EXTRAP_HYBRID .and. .not.switched)
    do k=1, 5
       call mr_weno_extrapolate(v=s(k,:), q0=u_q0(k), value=u_ext(k), slope=slope, linear=linear)
@@ -248,6 +255,29 @@ contains
    endif
    call rotate_from_wall(u=ug, n=n, t1=t1, t2=t2, q=qg)
    endsubroutine silw_euler_ghost
+
+   pure function steep(gamma, s) result(yes)
+   !< The density or the pressure of the five samples s(:, 0:4) (rotated conservative states) spans more than
+   !< STEEP_RATIO, or a sample is not admissible (issue #178 3.5): a steep expansion towards vacuum, where the linear
+   !< extrapolation is not safe though the TENO indicator calls the data smooth.
+   !$acc routine seq
+   real(R8P), intent(in) :: gamma  !< Specific heats ratio.
+   real(R8P), intent(in) :: s(5,0:4) !< Samples.
+   logical               :: yes    !< Steep.
+   real(R8P)             :: rmin, rmax, pmin, pmax, p !< Extrema, pressure.
+   integer(I4P)          :: j      !< Counter.
+
+   yes = .false.
+   rmin = huge(1._R8P) ; rmax = -huge(1._R8P) ; pmin = huge(1._R8P) ; pmax = -huge(1._R8P)
+   do j=0, 4
+      p = (gamma - 1._R8P) * (s(5,j) - 0.5_R8P * (s(2,j)**2 + s(3,j)**2 + s(4,j)**2) / s(1,j))
+      if (.not.(s(1,j) > 0._R8P .and. p > 0._R8P)) then
+         yes = .true. ; return
+      endif
+      rmin = min(rmin, s(1,j)) ; rmax = max(rmax, s(1,j)) ; pmin = min(pmin, p) ; pmax = max(pmax, p)
+   enddo
+   yes = rmax > STEEP_RATIO * rmin .or. pmax > STEEP_RATIO * pmin
+   endfunction steep
 
    pure function wave_speed(gamma, q) result(s)
    !< The largest wave speed |u| + c of a conservative (or rotated) state; |u| alone when the pressure is not positive.
