@@ -20,7 +20,7 @@ HERALD     = https://github.com/szaghi/HERALD
 FoXy       = https://github.com/szaghi/FoXy
 MORTIF     = https://github.com/szaghi/MORTIF
 MOTIOn     = https://github.com/szaghi/MOTIOn
-HDFor      = https://github.com/szaghi/HDFor :: tag=v0.1.2 :: src=src/lib
+HDFor      = https://github.com/szaghi/HDFor :: src=src/lib
 PENF       = https://github.com/szaghi/PENF
 RUTH       = https://github.com/szaghi/RUTH
 SELAH      = https://github.com/szaghi/SELAH
