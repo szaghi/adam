@@ -2,7 +2,7 @@
 
 | ID | Group | Milestone | Type | Backends | Figure | Regression |
 |---|---|---|---|---|---|---|
-| IV-5, IV-7a, IV-7b, IV-8 | Euler | [#178](https://github.com/szaghi/adam/issues/178) 3.3, 3.7 | P | CPU | yes | — |
+| IV-5, IV-7a, IV-7b, IV-8 | Euler | [#178](https://github.com/szaghi/adam/issues/178) 3.3, 3.5, 3.7 | P | CPU | yes | — |
 
 ## Case and scope
 
@@ -25,6 +25,10 @@ Lax–Wendroff wall of [numerics](../../numerics#sharp-closure-solids-closure-si
   (`ib-slip/polar_reference.py`, converged to 0.1 %), within 1 % (#178 D12). The shock is where the density on the
   stagnation line first exceeds the mean of the free-stream and the normal-shock densities. Billig's correlation
   (0.6485) is printed for context: it under-predicts the measured stand-off at $M$ = 2.7 to 4 (finding below).
+  The sharp closure runs with its default extrapolation, `silw_extrapolation = hybrid` (#178 3.5). The impulsive start
+  is checked on its own, at CFL 0.5 and h = 1/40 to $t = 2$ (`slip_cases.py cylinder-speed`): no non-finite value, and
+  the largest speed in the fluid at most the unsteady escape speed of the stream, $u + 2c/(\gamma - 1)$ = 8 (finding
+  below).
 - **IV-7b, the double Mach reflection on a 30° wedge.** A Mach 10 shock in still gas ($\rho$ 1.4, $p$ 1) meets a
   30° ramp at $t = 0$, and the reflection runs to $t = 0.2$. Three runs at the same spacing h:
   - the wedge as an immersed FOSSIL polygon in the laboratory frame: a $3.2\times2.4$ tube, the corner at
@@ -69,17 +73,24 @@ with the sharp closure on the 2-D grid (IV-0) and on the 3-D octree (IV-8).*
 | IV-5, N = 128 | the same | $10^{-10}$ | $2.1\cdot10^{-13}$ | pass |
 | IV-8 | $L_1(\rho)$ at N = 64, 128, 256 | | $1.97\cdot10^{-3}$, $2.32\cdot10^{-5}$, $9.45\cdot10^{-7}$ | |
 | IV-8 | $L_1$ order, finest pair ($L_\infty$) | $\ge 3$ | 4.62 (3.86) | pass |
-| IV-7a, h = 1/40 | run to $t = 20$ without a non-finite value; min $\rho$, $p$ in the fluid | | none; 0.063, 0.022 | pass |
-| IV-7a, h = 1/80 | the same | | none; 0.040, 0.011 | pass |
-| IV-7a, h = 1/40, `linear` | the same | | no non-finite value, but blows up: $u$ = 8.3 at $t$ = 0.6 (CFL 0.5), stopped at $t$ = 2.8 (CFL 0.3) | **fail** |
-| IV-7a, $t = 20$ | stand-off against the body-fitted inviscid solution (0.6993) | 1 % | 0.6982 (−0.15 %) at h = 1/40, 0.7013 (+0.29 %) at h = 1/80 | pass |
+| IV-7a, h = 1/40, `hybrid` | run to $t = 20$ without a non-finite value; min $\rho$, $p$ in the fluid | | none; 0.037, 0.011 | pass |
+| IV-7a, h = 1/80, `hybrid` | the same | | none; 0.033, 0.014 | pass |
+| IV-7a, $t = 20$, `hybrid` | stand-off against the body-fitted inviscid solution (0.6993) | 1 % | 0.7045 (+0.74 %) at h = 1/40, 0.6998 (+0.08 %) at h = 1/80 | pass |
+| IV-7a, start, `hybrid` | CFL 0.5, h = 1/40, to $t = 2$: non-finite values; the largest speed in the fluid | none; 8 | none; 5.59 (at $t \approx$ 0.5), 4.40 at $t = 2$ | pass |
+| IV-7a, start, `mr-weno` | the same | none; 8 | none; 4.02, 3.66 at $t = 2$ | pass |
+| IV-7a, h = 1/40, 1/80, `mr-weno` | run to $t = 20$; min $\rho$, $p$ in the fluid | | none; 0.063, 0.022; 0.040, 0.011 | pass |
+| IV-7a, $t = 20$, `mr-weno` | stand-off against 0.6993 | 1 % | 0.6982 (−0.15 %) at h = 1/40, 0.7013 (+0.29 %) at h = 1/80 | pass |
+| IV-7a, h = 1/40, `linear` | the start and the run to $t = 20$ | | no non-finite value, but blows up: $u$ = 8.3 at $t$ = 0.6 (CFL 0.5), stopped at $t$ = 2.8 (CFL 0.3) | **fail** |
 | IV-7a, legacy, h = 1/40 | the same | 1 % | 0.7152 (+2.3 %) | fail |
 | IV-7a, context | Billig's correlation (0.6485) | none | +7.7 %, +8.1 % (sharp), +10.3 % (legacy) | |
 
-*Measured: CPU, medooza, 32 ranks; IV-5 and IV-8 the night-2026-12-15 tree (jobs 1373805, 1373845), IV-7a the
-night-2026-12-16 tree with the ghost wave-speed bound (jobs 1373914, 1373930). IV-8's errors match the 2-D annulus's
-($2.60\cdot10^{-5}$, $9.78\cdot10^{-7}$ at N = 128, 256). The IV-7a runs at CFL 0.3 with
-`silw_extrapolation = mr-weno` (25 limiter reports over the h = 1/80 run, 4 over the h = 1/40 one). The stand-off
+*Measured: CPU, medooza, 32 ranks; IV-5 and IV-8 the night-2026-12-15 tree (jobs 1373805, 1373845); IV-7a with
+`mr-weno` the night-2026-12-16 tree with the ghost wave-speed bound (jobs 1373914, 1373930), with `hybrid` the
+night-2026-12-17 tree (jobs 1374090, 1374091; the start on WSL and medooza alike, the same numbers). IV-8's errors match
+the 2-D annulus's ($2.60\cdot10^{-5}$, $9.78\cdot10^{-7}$ at N = 128, 256). The IV-7a runs at CFL 0.3: `mr-weno` 25
+limiter reports over the h = 1/80 run, 4 over the h = 1/40 one; `hybrid` 206 and 16, with 838961 and 413829 fallbacks
+(`mr-weno`: 102407 at h = 1/40), the nonlinear weights in 27974611 and 5719083 fills. The figure's cylinder is the
+`mr-weno` run. The stand-off
 rises slowly with both closures and settles by $t \approx 15$: 0.668, 0.690, 0.696, 0.698, 0.698 (sharp, h = 1/40)
 and 0.680, 0.704, 0.712, 0.714, 0.715 (legacy) at the checkpoints of steps 5332, 7998, 10664, 13330 and the last
 ($t \approx$ 6.3 to 20).*
@@ -98,11 +109,16 @@ $L_1(\rho)$ differences against the reference at the same h, and each run's chan
 | IV-7b | the wedge run's change from h to h/2 | decreasing | $9.50\cdot10^{-3}$, $6.34\cdot10^{-3}$ | pass |
 | IV-7b | the wedge run: non-finite values; min $\rho$, $p$ in the fluid | none; > 0 | none; 1.3906, 0.9984; 1.3762, 0.9874; 1.3952, 0.9990 | pass |
 | IV-7b, context | relative $L_1(\rho)$, wedge against the reference | | $1.17\cdot10^{-2}$, $6.70\cdot10^{-3}$, $5.09\cdot10^{-3}$ | |
+| IV-7b, `hybrid` | the Mach stem's foot, wedge against the reference (both `hybrid`) | 2 cells | −1.94, −2.24, −4.52 cells (0.024, 0.014, 0.014) | **fail** |
+| IV-7b, `hybrid` | the triple point's height | 2 cells | −1.79, −1.13, −2.01 cells | **fail** (1/320) |
+| IV-7b, `hybrid` | the wedge's change from h to h/2; positivity | decreasing; > 0 | $1.06\cdot10^{-2}$, $6.00\cdot10^{-3}$; min $\rho$ 1.37 | pass |
+| IV-7b, `hybrid`, context | the reference against the grid-aligned problem: foot; triple point | | +0.24, +0.04, +0.14 cells; +0.36, +0.07, +0.40 cells | |
 | IV-7b, context | grid-aligned against the reference: $L_1(\rho)$; foot; triple point | | $1.33\cdot10^{-3}$, $1.81\cdot10^{-3}$, $2.04\cdot10^{-3}$; +0.07, −0.01, +0.02 cells; +0.11, 0.00, +0.06 cells | |
 | IV-7b, context | change from h to h/2: reference; grid-aligned | | $8.02\cdot10^{-3}$, $4.99\cdot10^{-3}$; $8.30\cdot10^{-3}$, $4.71\cdot10^{-3}$ | |
 
 *Measured: CPU, medooza, the night-2026-12-16 executable; CFL 0.3, SSP-33, WENO-U5, the positivity limiter,
-`silw_extrapolation = mr-weno`. Immersed wedge and grid-aligned runs: 32 ranks (job 1374033; wedge 1516, 3184, 6599
+`silw_extrapolation = mr-weno` (the `hybrid` rows: the night-2026-12-17 tree, job 1374091, 32 ranks; the figure is the
+`mr-weno` set). Immersed wedge and grid-aligned runs: 32 ranks (job 1374033; wedge 1516, 3184, 6599
 steps, aligned 1332, 2721, 5578); reference: 16 ranks (jobs 1374078, 1374079; 41, 128, 968 s, no fallback of the
 sharp closure). The changes from h to h/2 are sampled on the finer run's grid.*
 
@@ -119,10 +135,18 @@ sharp closure). The changes from h to h/2 are sampled on the finer run's grid.*
   ([numerics](../../numerics#sharp-closure-solids-closure-silw)): no inadmissible backbone over the h = 1/40 and 1/80
   runs to $t = 20$, also at CFL 0.5 through the start ($h$ = 1/40, $t$ = 2). On smooth flow the bound never acts (the
   supersonic vortex is unchanged to the last digit).
-- **`linear` is not stable at the bow shock.** With the bound the `linear` runs no longer go non-finite, but they blow
-  up: the flow beside the wall reaches $u$ = 8.3 by $t$ = 0.6, above the steady-expansion limit
-  $\sqrt{u^2 + 2c^2/(\gamma - 1)}$ = 3.74 of the Mach 3 stream: the wall injects energy, and a bound relative to the
-  cloud lets it compound. At shocks the closure needs the MR-WENO weights (decision D1 of #178).
+- **`linear` is not stable at the bow shock; `hybrid` is.** With the bound the `linear` runs no longer go non-finite,
+  but they blow up: the flow beside the wall reaches $u$ = 8.3 by $t$ = 0.6 at CFL 0.5, and the CFL 0.3 run was stopped
+  at $t$ = 2.8. The impulsive start itself is fast. Behind the cylinder the flow nearly empties ($\rho$ down to 0.001)
+  and expands around the shoulders, so every closure exceeds the steady-expansion limit $\sqrt{u^2 + 2c^2/(\gamma - 1)}$
+  = 3.74 of the Mach 3 stream: `mr-weno` peaks at 4.02, the legacy closure reaches 4.07 by $t = 0.6$. That limit holds
+  for steady flow only. An unsteady expansion of the stream is bounded by its escape speed $u + 2c/(\gamma - 1)$ = 8
+  (the 1-D Riemann invariant), which `linear` exceeds. `hybrid` takes the MR-WENO weights where the TENO indicator
+  flags the samples (the bow shock) and the linear ones elsewhere. It stays finite and bounded: it peaks at 5.59 at
+  $t \approx 0.5$, 20 to 45° behind the shoulder at the wall, and settles to 4.40 by $t = 2$. There the steep but smooth
+  near-vacuum expansion is not flagged, so it is extrapolated with the linear weights and runs faster than with
+  `mr-weno`. The stand-off converges onto the reference, +0.74 % at h = 1/40 and +0.08 % at h = 1/80, while the
+  supersonic vortex keeps its fifth order (no switch, [numerics](../../numerics#sharp-closure-solids-closure-silw)).
 - **The stand-off: Billig against the inviscid solution.** Both closures settle above Billig's correlation (+7.6 % at
   h = 1/40, +8.1 % at h = 1/80 with the sharp closure, +10.3 % with the legacy one), but Billig fits experiments, and the
   closure discretizes the Euler equations. A body-fitted solution of the same flow, with no immersed boundary
@@ -154,7 +178,8 @@ sharp closure). The changes from h to h/2 are sampled on the finer run's grid.*
   left face, the immersed wedge loses 0.26, 0.125, 0.058 % of the inflowing mass at h = 1/80, 1/160, 1/320 (first
   order, a vanishing sink). The wedge run also converges more slowly than the reference (change from h to h/2 falling
   by 1.5 against 1.6, and 1.8 for the grid-aligned run), mostly in the wall jet, the Mach stems and the roll-up of the
-  slip line. Open in [#178](https://github.com/szaghi/adam/issues/178).
+  slip line. With `hybrid` (#178 3.5) the lag is 0.024, 0.014, 0.014: a third smaller, still fixed. Open in
+  [#178](https://github.com/szaghi/adam/issues/178) (step 3.8, risk R-5).
 - **IV-7b: Woodward and Colella's set-up is not the wedge problem at the reflected shock.** Rotated into the frame of
   the wedge, the floor upstream of the corner rises at 30° to the left of it, parallel to the post-shock stream; the
   classic set-up replaces it by post-shock data on the floor for $x < 1/6$, inside the real wedge. The post-shock stream

@@ -28,6 +28,7 @@ use :: adam_tree_node_object,         only : tree_node_object
 use :: adam_grid_object,              only : grid_object
 use :: adam_ib_points_object,         only : ib_points_object
 use :: adam_flume_silw_euler_library, only : silw_euler_ghost
+use :: adam_ib_silw_library, only : SILW_EXTRAP_LINEAR, SILW_EXTRAP_MR_WENO, SILW_EXTRAP_HYBRID
 use :: adam_stepper_object,           only : stepper_stored_fields, RK_1, RK_2, RK_SSP_11, RK_SSP_22
 ! ADAM singleton objects
 use :: adam_ini_library, only : ini_check, ini_count_sections, ini_get
@@ -120,6 +121,9 @@ type, extends(realm_object) :: flume_common_object
                                                          !< `ADAM_IB_POINTS_REPORT` is set (1.3).
    integer(I8P)                   :: silw_fallbacks=0_I8P !< Ghost points the sharp closure filled with the wall state
                                                          !< only (an inadmissible extrapolated state), since the start.
+   integer(I8P)                   :: silw_switches=0_I8P  !< Ghost-point fills where `silw_extrapolation = hybrid` took
+                                                         !< the nonlinear weights (the TENO indicator fired), since the
+                                                         !< start (issue #178 3.5).
    ! IO
    logical                        :: save_auxiliary_fields=.false. !< Save the auxiliary variables with the fields.
    ! GLM and div(B) monitors
@@ -3988,15 +3992,26 @@ contains
    !< Fill the ghost points of the immersed solids with the sharp closure (issue #178 3.1), on the interior cells of q
    !< (the caller publishes them with the ghost exchange): `silw_euler_ghost` on each ghost point's cloud (local cells
    !< and the remote ones gathered from their ranks). A ghost point whose extrapolated wall state is inadmissible gets
-   !< its degree-0 state with m.n = 0 (counted in `silw_fallbacks`). Collective (the gather).
+   !< its degree-0 state with m.n = 0 (counted in `silw_fallbacks`); a fill where `hybrid` took the nonlinear weights is
+   !< counted in `silw_switches`. Collective (the gather).
    class(flume_common_object), intent(inout) :: self !< The equation.
    real(R8P),                  intent(inout) :: q(1:,1-self%ngc:,1-self%ngc:,1-self%ngc:,1:) !< State.
    real(R8P), allocatable                    :: buffer(:,:) !< Remote nodes' values.
    real(R8P), allocatable                    :: qn(:,:)     !< One cloud's states.
    real(R8P)                                 :: qg(5), theta, a !< Ghost state, blend, auxiliary spacing.
    logical                                   :: ok          !< The closure applied.
+   logical                                   :: switched    !< The hybrid weights switched to the nonlinear ones.
+   integer(I4P)                              :: mode        !< Extrapolation weights.
    integer(I4P)                              :: g, c, m     !< Counters, cloud size.
 
+   select case(trim(self%ib%silw_extrapolation))
+   case('linear')
+      mode = SILW_EXTRAP_LINEAR
+   case('mr-weno')
+      mode = SILW_EXTRAP_MR_WENO
+   case default
+      mode = SILW_EXTRAP_HYBRID
+   endselect
    associate(p=>self%ib_points)
    call p%gather(q=q, buffer=buffer)
    do g=1, p%ngp
@@ -4016,9 +4031,10 @@ contains
       a = p%alpha * sqrt(sum(self%adam%field%dxyz(:,p%gp_cell(4,g))**2, mask=.not.self%adam%grid%null_xyz))
       call silw_euler_ghost(gamma=self%physics%gamma, n=p%gp_normal(:,g), t1=p%gp_tangent(:,1,g),          &
                             t2=p%gp_tangent(:,2,g), h=p%gp_h(g), a=a, d=p%gp_dist(g), m=m, qn=qn(:,1:m),    &
-                            w=p%cl_w(:,p%cl_off(g):p%cl_off(g+1)-1), linear=self%ib%silw_extrapolation == 'linear', &
-                            qg=qg, theta=theta, ok=ok)
+                            w=p%cl_w(:,p%cl_off(g):p%cl_off(g+1)-1), mode=mode, qg=qg, theta=theta, ok=ok,     &
+                            switched=switched)
       if (.not.ok) self%silw_fallbacks = self%silw_fallbacks + 1_I8P
+      if (switched) self%silw_switches = self%silw_switches + 1_I8P
       q(1:5,p%gp_cell(1,g),p%gp_cell(2,g),p%gp_cell(3,g),p%gp_cell(4,g)) = qg
    enddo
    endassociate

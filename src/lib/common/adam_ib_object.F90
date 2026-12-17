@@ -94,8 +94,10 @@ type :: ib_object
    character(6)                                   :: closure='legacy' !< Wall closure: `legacy` (the extension sweeps and the
                                                                       !< inversion) or `silw` (the sharp closure, #178 3.1).
    real(R8P)                                      :: silw_alpha=1.25_R8P !< Auxiliary point parameter of the sharp closure.
-   character(7)                                   :: silw_extrapolation='linear' !< Extrapolation weights of the sharp
-                                                                      !< closure: `linear` or `mr-weno` (Lu et al. 2021).
+   character(7)                                   :: silw_extrapolation='hybrid' !< Extrapolation weights of the sharp
+                                                                      !< closure: `hybrid` (the linear ones unless the TENO
+                                                                      !< indicator flags a discontinuity, #178 3.5),
+                                                                      !< `linear` or `mr-weno` (Lu et al. 2021).
    logical                                        :: fossil_device=.false. !< FOSSIL's distance queries on the device
                                                                            !< (`[solids] fossil_device`, issue #170 3.2).
    ! (field is accessed via the adam_field_global module-level singleton)
@@ -317,14 +319,15 @@ contains
          if (self%silw_alpha < 0.93_R8P .or. self%silw_alpha > 5.07_R8P) &
             call mpih%error_stop(msg=': [solids].(silw_alpha) = '//trim(str(self%silw_alpha))// &
                                      ' is outside the stable window [0.93, 5.07] of the sharp closure (#178 2.2)')
-         ! the published MR-WENO weights pick the degree-0 member on smooth walls with strong gradients (#178 3.1)
-         call ini_get(file_parameters, INI_SECTION_NAME//'s', 'silw_extrapolation', buffer, default='linear')
+         ! the published MR-WENO weights pick the degree-0 member on smooth walls with strong gradients (#178 3.1), the
+         ! linear ones blow up at a bow shock (3.3): `hybrid` switches between them per ghost point (3.5, D11)
+         call ini_get(file_parameters, INI_SECTION_NAME//'s', 'silw_extrapolation', buffer, default='hybrid')
          select case(trim(adjustl(buffer)))
-         case('linear', 'mr-weno')
+         case('hybrid', 'linear', 'mr-weno')
             self%silw_extrapolation = trim(adjustl(buffer))
          case default
             call mpih%error_stop(msg=': unknown [solids].(silw_extrapolation) "'//trim(adjustl(buffer))// &
-                                     '"; accepted: linear, mr-weno')
+                                     '"; accepted: hybrid, linear, mr-weno')
          endselect
       endif
    endif

@@ -15,11 +15,20 @@ implicit none
 private
 public :: hermite_fill
 public :: mr_weno_extrapolate
+public :: teno_discontinuity
+public :: SILW_EXTRAP_LINEAR, SILW_EXTRAP_MR_WENO, SILW_EXTRAP_HYBRID
+
+integer(I4P), parameter :: SILW_EXTRAP_LINEAR  = 1_I4P !< The linear weights everywhere (the degree-4 interpolant).
+integer(I4P), parameter :: SILW_EXTRAP_MR_WENO = 2_I4P !< The MR-WENO weights of Lu et al. 2021 everywhere.
+integer(I4P), parameter :: SILW_EXTRAP_HYBRID  = 3_I4P !< The linear weights unless `teno_discontinuity` flags the
+                                                       !< samples of the ghost point, then the MR-WENO ones (#178 3.5).
 
 real(R8P), parameter :: MR_D(0:4) = [1._R8P/15._R8P, 2._R8P/15._R8P, 1._R8P/5._R8P, 4._R8P/15._R8P, 1._R8P/3._R8P] !< Linear
                                                                                                              !< weights.
 real(R8P), parameter :: MR_C0  = 0.1_R8P  !< beta_0 = MR_C0 beta_1 (Lu et al. 2021).
 real(R8P), parameter :: MR_EPS = 1.e-4_R8P !< Regularisation of the nonlinear weights, on data scaled to unit size.
+real(R8P), parameter :: TENO_CT  = 5.e-4_R8P !< Cut-off of the TENO discontinuity indicator (Fu 2019b, eq. 4.4).
+real(R8P), parameter :: TENO_EPS = 1.e-4_R8P !< Its regularisation (Fu 2019b, 1-D), on data scaled to unit size.
 
 contains
    pure function hermite_fill(q0, q1, qa, a, d) result(qg)
@@ -125,6 +134,40 @@ contains
    value = sc * acc(0)
    slope = sc * acc(1)
    endsubroutine mr_weno_extrapolate
+
+   pure function teno_discontinuity(v) result(flag)
+   !< The TENO-based discontinuity indicator of Fu (2019b, eqs. 4.1-4.4; llm-wiki weno-teno, "TENO-based discontinuity
+   !< indicator") on the five samples `v(k)`, sigma = k = 0..4 along the wall normal: `.true.` when a stencil is judged
+   !< not smooth. The three equal three-point stencils {k, k+1, k+2}, k = 0, 1, 2, each with the Jiang-Shu indicator of
+   !< its quadratic over its own centre (the form of Fu's beta_1: the samples are point values along the normal, so
+   !< every stencil is centred on its middle sample), gamma_k = (beta_k + eps)^(-q), chi_k = gamma_k / sum_l gamma_l,
+   !< flag when some chi_k < C_T; q = 6, C_T = 5e-4, eps = 1e-4 (Fu's 1-D values).
+   !<
+   !< Unlike the paper the indicators are evaluated on the data divided by their largest magnitude: the published eps is
+   !< absolute, so the flag would change with the units of the data (#49, the llm-wiki page's note); scaled, it does
+   !< not. chi_k is evaluated as 1 / sum_l ((beta_k + eps) / (beta_l + eps))^q (no overflow).
+   !$acc routine seq
+   real(R8P), intent(in) :: v(0:4) !< Samples at sigma = 0..4.
+   logical               :: flag   !< A stencil is not smooth.
+   real(R8P)             :: u(0:4), sc, beta(0:2), chi !< Scaled samples, scale, indicators, measure.
+   integer(I4P)          :: k, l   !< Counters.
+
+   flag = .false.
+   sc = maxval(abs(v))
+   if (.not.(sc > 0._R8P)) return
+   u = v / sc
+   do k=0, 2
+      beta(k) = 0.25_R8P * (u(k) - u(k+2))**2 + 13._R8P / 12._R8P * (u(k) - 2._R8P * u(k+1) + u(k+2))**2
+   enddo
+   do k=0, 2
+      chi = 0._R8P
+      do l=0, 2
+         chi = chi + ((beta(k) + TENO_EPS) / (beta(l) + TENO_EPS))**6
+      enddo
+      chi = 1._R8P / chi
+      if (chi < TENO_CT) flag = .true.
+   enddo
+   endfunction teno_discontinuity
 
    pure function interpolant(f, deg) result(c)
    !< Monomial coefficients of the interpolant through (k, f(k)), k = 0..deg (Newton form expanded).

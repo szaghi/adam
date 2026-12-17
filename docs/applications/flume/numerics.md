@@ -852,11 +852,35 @@ cells, along an axis, of a fluid cell is a ghost point; its value comes from the
    flow's speed: with one ghost face the sum stays below $2.5\,\mathrm{CFL}$. On smooth flow it never acts (the
    supersonic vortex's ghost values are unchanged to the last digit).
 
-`silw_extrapolation` selects the extrapolation weights: `linear` (default; the degree-4 interpolant of the samples)
-or `mr-weno` (the multi-resolution WENO weights of Lu, Shu, Tan, Zhang 2021, computed on the data scaled to unit size so
-that they are free of units). The published nonlinear weights pick the constant member on smooth walls with strong
-gradients: on the [supersonic vortex](./verification/euler/annulus-vortex) up to 256 cells per side they make the
-closure first order, the linear weights fifth order. Their role at shocks is open (#178).
+`silw_extrapolation` selects the extrapolation weights:
+- `linear`: the degree-4 interpolant of the samples, fifth order on smooth walls;
+- `mr-weno`: the multi-resolution WENO weights of Lu, Shu, Tan, Zhang 2021, computed on the data scaled to unit size so
+  that they are free of units;
+- `hybrid` (the default, #178 3.5): the linear weights, unless a discontinuity indicator flags the ghost point's samples,
+  then the MR-WENO ones.
+
+Neither fixed choice serves both kinds of wall. The published nonlinear weights pick the constant member on smooth walls
+with strong gradients: on the [supersonic vortex](./verification/euler/annulus-vortex) up to 256 cells per side they
+make the closure first order. The linear weights blow up at the Mach 3 cylinder's bow shock
+([sharp slip walls](./verification/euler/ib-slip-walls)). The ILW papers extrapolate with Lagrange or least squares
+where the solution is smooth and with the WENO-type weights only near shocks (Ding, Shu, Zhang 2020; Lu et al. 2021,
+Remark 2.3; the llm-wiki's *weighted extrapolation* page).
+
+The hybrid's detector is the TENO-based discontinuity indicator of Fu (2019b), applied once per ghost point to the five
+samples of density and of total energy along the normal ($\sigma$ = 0..4). It takes the three equal three-point stencils
+$\{k, k+1, k+2\}$, $k$ = 0, 1, 2. Each stencil gets the Jiang–Shu indicator $\beta_k$ of its quadratic over its middle
+sample, and
+
+$$\gamma_k = (\beta_k + \varepsilon)^{-q},\qquad \chi_k = \frac{\gamma_k}{\sum_l \gamma_l},$$
+
+with $q$ = 6, $\varepsilon$ = 10⁻⁴. The ghost point is flagged when some $\chi_k$ falls below $C_T$ = 5·10⁻⁴: with
+$q$ = 6, when one stencil's indicator is about three times the smoothest's. These are Fu's 1-D values. Unlike the
+paper, the indicators are evaluated on the samples divided by their largest magnitude. The published $\varepsilon$ is
+absolute, so the flag would otherwise change with the units of the data (#49).
+
+On the supersonic vortex the indicator never fires, and the closure keeps its fifth order
+(`test_flume_silw_euler`). Runs print the number of fills that took the nonlinear weights (`silw_switches`) next to
+the fallbacks.
 
 **Stability.** The closure is stable for every cut fraction when $\alpha$ lies in a window that depends on the
 integrator and the CFL number (the 1-D eigenvalue analysis of `src/tests/flume/unit/silw/`, which reproduces Liu et al.

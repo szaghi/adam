@@ -2790,13 +2790,16 @@ contains
    subroutine finalize_forest(self)
    !< Finalize the realm: close the output files and free the data (MPI is finalized once by the forest).
    class(flume_cpu_object), intent(inout) :: self !< The equation.
-   integer(I8P)                           :: n    !< Sharp-closure fallbacks over the ranks.
+   integer(I8P)                           :: n(2) !< Sharp-closure fallbacks and switches over the ranks.
 
    if (self%ib%solids_number > 0_I4P .and. self%ib%closure == 'silw') then ! issue #178 3.3
-      n = self%silw_fallbacks
-      call MPI_ALLREDUCE(MPI_IN_PLACE, n, 1, MPI_INTEGER8, MPI_SUM, MPI_COMM_WORLD, mpih%error)
-      if (mpih%myrank == 0) print '(A,I0,A)', 'sharp closure: ', n, &
-                                              ' ghost-point fallbacks to the wall state over the run (silw_fallbacks)'
+      n = [self%silw_fallbacks, self%silw_switches]
+      call MPI_ALLREDUCE(MPI_IN_PLACE, n, 2, MPI_INTEGER8, MPI_SUM, MPI_COMM_WORLD, mpih%error)
+      if (mpih%myrank == 0) then
+         print '(A,I0,A)', 'sharp closure: ', n(1), ' ghost-point fallbacks to the wall state over the run (silw_fallbacks)'
+         print '(A,I0,A)', 'sharp closure: ', n(2), ' ghost-point fills with the nonlinear weights over the run '// &
+                           '(silw_switches, silw_extrapolation = '//trim(self%ib%silw_extrapolation)//')'
+      endif
    endif
    call self%io%close_file_residuals
    call self%diagnostics%close_file

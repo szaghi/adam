@@ -9,7 +9,7 @@
 #         (--tmax), the positivity limiter on: the run ends with no non-finite value and positive density and pressure in
 #         the fluid, and the bow shock's stand-off on the stagnation line is within 1 % of the body-fitted inviscid
 #         reference (slip_cases.STANDOFF_REF = 0.6993, polar_reference.py; Billig's correlation printed as context); the sharp
-#         closure with `silw_extrapolation = mr-weno` (--extrapolation) at CFL 0.3 (--cfl). Before the ghost wave-speed
+#         closure with `silw_extrapolation = hybrid` (--extrapolation, #178 3.5) at CFL 0.3 (--cfl). Before the ghost wave-speed
 #         bound (#178 R-4) the rear wall's near-vacuum ghosts made the limiter's backbone inadmissible and the run went
 #         non-finite (h 1/40: t 14.99 at CFL 0.3, t 0.71 at CFL 0.5); `linear` is not stable at the bow shock (it blows up)
 #   iv7b  the double Mach reflection of a Mach 10 shock on a 30-degree wedge (#178 3.7), h = 1/80, 1/160, 1/320
@@ -39,7 +39,7 @@ HINV=40
 IV8_LEVELS="64 128 256"
 DMR_LEVELS="80 160 320"
 TMAX=20
-EXTRAP=mr-weno
+EXTRAP=hybrid
 CFL=0.3
 KEEP=0
 OUT="$PWD"

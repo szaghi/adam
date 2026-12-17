@@ -262,6 +262,12 @@ conservation_history_save = 10
 
 BILLIG = (0.386, 4.67)  # cylinder: Delta / R = a exp(b / M^2); context only (low at M 2.7-4), never a gate
 STANDOFF_REF = 0.6993  # Delta / R at Mach 3, the body-fitted inviscid reference (polar_reference.py, HLL, dr 0.0125)
+# the Mach 3 stream (rho 1.4, p 1, u 3, c 1): its steady-expansion limit sqrt(u^2 + 2 c^2 / (gamma - 1)) = 3.74 bounds
+# steady flow only; the impulsive start is unsteady, with near vacuum behind the cylinder, where the 1-D unsteady escape
+# speed u + 2 c / (gamma - 1) = 8 bounds an expansion of the stream (#178 3.5, option (a) of the owner: every closure
+# exceeds 3.74 in the start, mr-weno 4.02, the legacy 4.07; the `linear` closure reached 8.3 and blew up)
+STEADY_EXPANSION_SPEED = math.sqrt(3.0**2 + 2.0 * 1.0 / (GAMMA - 1.0))
+UNSTEADY_ESCAPE_SPEED = 3.0 + 2.0 * 1.0 / (GAMMA - 1.0)
 
 
 def frame() -> tuple[np.ndarray, np.ndarray]:
@@ -389,6 +395,8 @@ def cylinder_line(work: Path, step: int | None = None) -> tuple[float, int, np.n
                 ext["nonfinite"] += int((~np.isfinite(rho[fluid])).sum() + (~np.isfinite(p[fluid])).sum())
                 ext["min_rho"] = min(ext["min_rho"], float(np.nanmin(rho[fluid])))
                 ext["min_p"] = min(ext["min_p"], float(np.nanmin(p[fluid])))
+                speed = np.hypot(mx, my) / rho
+                ext["max_speed"] = max(ext.get("max_speed", 0.0), float(np.nanmax(np.where(fluid, speed, 0.0))))
                 # the stagnation line: the first row of cells above y = 0 (a face of the grid; the flow is symmetric)
                 jj = np.where(np.abs(yc - 0.5 * dxyz[1]) < 1e-9)[0]
                 if jj.size == 0:
@@ -781,10 +789,14 @@ def main() -> int:
     cy.add_argument("--h-inv", type=int, required=True, help="cells per unit length")
     cy.add_argument("--closure", default="silw", help="legacy or silw (default)")
     cy.add_argument("--tmax", type=float, default=20.0, help="final time (default 20)")
-    cy.add_argument("--extrapolation", default="mr-weno",
-                    help="silw_extrapolation, mr-weno (default: linear goes non-finite in the impulsive start at h = 1/40)")
+    cy.add_argument("--extrapolation", default="hybrid",
+                    help="silw_extrapolation (default hybrid: linear blows up at the bow shock, #178 3.5)")
     cy.add_argument("--cfl", type=float, default=0.3,
                     help="CFL number (default 0.3: at 0.5 the sharp closure goes non-finite in the impulsive start)")
+    cs = sub.add_parser("cylinder-speed", help="IV-7a: the largest speed in the fluid at every checkpoint")
+    cs.add_argument("work", type=Path)
+    cs.add_argument("--max", type=float, default=UNSTEADY_ESCAPE_SPEED,
+                    help="bound (default: the unsteady escape speed of the Mach 3 stream, u + 2c/(gamma - 1) = 8)")
     cc = sub.add_parser("cylinder-check", help="IV-7a: positivity and the stand-off against the body-fitted reference")
     cc.add_argument("work", type=Path, nargs="+")
     cc.add_argument("--tol", type=float, default=0.01, help="relative stand-off tolerance (default 0.01)")
@@ -793,7 +805,7 @@ def main() -> int:
     ds.add_argument("--h-inv", type=int, required=True, help="1 / h (multiple of 8 for the aligned box, of 10 too)")
     ds.add_argument("--kind", choices=("aligned", "wedge", "ramp"), required=True)
     ds.add_argument("--closure", default="silw", help="the wedge's closure (default silw)")
-    ds.add_argument("--extrapolation", default="mr-weno", help="silw_extrapolation of the wedge (default mr-weno)")
+    ds.add_argument("--extrapolation", default="hybrid", help="silw_extrapolation of the immersed walls (default hybrid)")
     ds.add_argument("--cfl", type=float, default=0.3, help="CFL number of both runs (default 0.3)")
     dc = sub.add_parser("dmr-check", help="IV-7b: the wedge runs against a reference run at the same h")
     dc.add_argument("--wedge", type=Path, nargs="+", required=True, help="wedge work directories, coarse to fine")
@@ -818,6 +830,20 @@ def main() -> int:
         return 0
     if a.cmd == "dmr-check":
         return dmr_check(a.wedge, a.ramp, a.aligned, a.reference, a.feet, a.triple)
+    if a.cmd == "cylinder-speed":
+        ini = read_ini(next(a.work.glob("cylinder-*.ini")))
+        files = sorted(a.work.glob(f"{ini['IO']['output_basename']}-*-proc*.h5"))
+        steps = sorted({int(f.name.split("-")[-2]) for f in files})
+        worst = 0.0
+        for it in steps:
+            ext = cylinder_line(a.work, it)[4]
+            worst = max(worst, ext["max_speed"])
+            print(f"step {it}: largest speed in the fluid {ext['max_speed']:.4f}, min rho {ext['min_rho']:.4f}, "
+                  f"min p {ext['min_p']:.4f}, non-finite {ext['nonfinite']}")
+        ok = worst <= a.max
+        print(f"largest speed over the checkpoints {worst:.4f} (bound {a.max:.4f}): {'PASS' if ok else 'FAIL'} "
+              f"[steady-expansion limit {STEADY_EXPANSION_SPEED:.4f}, context]")
+        return 0 if ok else 1
     if a.cmd == "cylinder-check":
         billig = BILLIG[0] * math.exp(BILLIG[1] / 9.0)
         status = 0

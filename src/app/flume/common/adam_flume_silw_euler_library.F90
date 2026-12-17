@@ -17,7 +17,8 @@ module adam_flume_silw_euler_library
 !< The caller turns dU/dx^ into the derivative along s (into the fluid): d/ds = -d/dx^.
 !<
 !< Every routine is pure and device-callable (`!$acc routine seq`).
-use :: adam_ib_silw_library, only : hermite_fill, mr_weno_extrapolate
+use :: adam_ib_silw_library, only : hermite_fill, mr_weno_extrapolate, teno_discontinuity, SILW_EXTRAP_LINEAR, &
+                                    SILW_EXTRAP_HYBRID
 use :: penf,                 only : I4P, R8P
 
 implicit none
@@ -131,7 +132,7 @@ contains
    call solve5(m, r, u1, ok)
    endsubroutine euler_wall_state
 
-   pure subroutine silw_euler_ghost(gamma, n, t1, t2, h, a, d, m, qn, w, linear, qg, theta, ok)
+   pure subroutine silw_euler_ghost(gamma, n, t1, t2, h, a, d, m, qn, w, mode, qg, theta, ok, switched)
    !< The ghost value of one ghost point of a static slip wall (issue #178 3.1; #64 sections 4.2-4.5), from its cloud.
    !<
    !< `qn(5, m)` are the conservative states of the m cloud nodes, `w(11, m)` their weights (the functionals of
@@ -139,7 +140,11 @@ contains
    !< auxiliary spacing alpha delta, `d` the ghost point's distance from the wall. In the wall frame:
    !< 1. the samples U^(P_j), the degree-0 value, the auxiliary values, the tangential derivatives of m.n m.t / rho;
    !< 2. the extrapolated wall state (MR-WENO per component), the left eigenvectors frozen there, the characteristic
-   !<    samples and their MR-WENO value and slope at the wall;
+   !<    samples and their MR-WENO value and slope at the wall; the weights per `mode`: SILW_EXTRAP_LINEAR the linear
+   !<    ones, SILW_EXTRAP_MR_WENO the nonlinear ones, SILW_EXTRAP_HYBRID the linear ones unless the TENO discontinuity
+   !<    indicator flags the samples of density or total energy (`switched`), then the nonlinear ones (issue #178 3.5,
+   !<    D11: the linear weights are 5th order on smooth walls but blow up at a bow shock, the nonlinear ones are first
+   !<    order on smooth walls with strong gradients);
    !< 3. the wall state U*(0) and its normal derivative from the slip condition and the normal momentum equation;
    !< 4. per component the degree-4 Hermite polynomial through U*(0), dU/ds(0) and the auxiliary values, at s = -d; a
    !<    convex blend towards U*(0) (`theta`, 1 when not needed) where density or pressure would fall below 0.1 of the
@@ -160,14 +165,16 @@ contains
    integer(I4P), intent(in)  :: m                  !< Cloud nodes.
    real(R8P),    intent(in)  :: qn(5,m)            !< Cloud states (conservative).
    real(R8P),    intent(in)  :: w(11,m)            !< Cloud weights.
-   logical,      intent(in)  :: linear             !< Linear extrapolation weights (`mr_weno_extrapolate`).
+   integer(I4P), intent(in)  :: mode               !< Extrapolation weights: SILW_EXTRAP_{LINEAR,MR_WENO,HYBRID}.
    real(R8P),    intent(out) :: qg(5)              !< Ghost state (conservative).
    real(R8P),    intent(out) :: theta              !< Positivity blend factor.
    logical,      intent(out) :: ok                 !< The closure applied (not the fallback).
+   logical,      intent(out) :: switched           !< `mode` hybrid and the indicator fired: the nonlinear weights.
    real(R8P)                 :: un(5), s(5,0:4), u_q0(5), ua(5,3), dt1, dt2, u_ext(5), slope, el(5,5), vs(0:4)
    real(R8P)                 :: v_ext(5), dv_ext(5), vq0, u0(5), u1(5), ug(5), qb(5), gm1, p_wall
    real(R8P)                 :: ubar(5)            !< Mean of the cloud's rotated states.
    real(R8P)                 :: s_cap              !< Bound of the ghost's wave speed.
+   logical                   :: linear             !< The linear weights for this ghost point.
    integer(I4P)              :: c, j, k, it        !< Counters.
 
    gm1 = gamma - 1._R8P
@@ -186,6 +193,9 @@ contains
       dt1 = dt1 + w(7,c) * un(2) * un(3) / un(1)
       dt2 = dt2 + w(8,c) * un(2) * un(4) / un(1)
    enddo
+   switched = .false.
+   if (mode == SILW_EXTRAP_HYBRID) switched = teno_discontinuity(s(1,:)) .or. teno_discontinuity(s(5,:))
+   linear = mode == SILW_EXTRAP_LINEAR .or. (mode == SILW_EXTRAP_HYBRID .and. .not.switched)
    do k=1, 5
       call mr_weno_extrapolate(v=s(k,:), q0=u_q0(k), value=u_ext(k), slope=slope, linear=linear)
    enddo
