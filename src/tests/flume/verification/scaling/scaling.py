@@ -400,7 +400,7 @@ def compare_output(args: argparse.Namespace, step: int) -> tuple[int, list[str]]
         found = {}
         for path in sorted(work.glob(f"*-{step:09d}-proc*.h5")):
             with h5py.File(path, "r") as h5:
-                for blk in {key.rsplit("-", 1)[0] for key in h5}:
+                for blk in {key.rsplit("-", 1)[0] for key in h5 if key.endswith("-origin")}:
                     origin = tuple(float(o) * scale for o in h5[f"{blk}-origin"][()])
                     found[origin] = h5[f"{blk}-dxdydz"][()] * scale
         spacing[work] = found
@@ -473,11 +473,11 @@ def load(work: Path, step: int, ngc: int) -> tuple[tuple[str, ...], dict]:
     names: tuple[str, ...] = ()
     for path in sorted(work.glob(f"*-{step:09d}-proc*.h5")):
         with h5py.File(path, "r") as h5:
-            if not len(h5):  # a rank that owns no block
+            if not any(k.endswith("-origin") for k in h5):  # a rank that owns no block
                 continue
-            found = tuple(sorted({key.rsplit("-", 1)[1] for key in h5} - set(GEOMETRY)))
+            found = tuple(sorted({key.rsplit("-", 1)[1] for key in h5 if "-" in key} - set(GEOMETRY)))
             names = names or found
-            for blk in {key.rsplit("-", 1)[0] for key in h5}:
+            for blk in {key.rsplit("-", 1)[0] for key in h5 if key.endswith("-origin")}:
                 q = np.stack([h5[f"{blk}-{v}"][()] for v in names])[:, ngc:-ngc, ngc:-ngc, ngc:-ngc]
                 blocks[tuple(float(o) for o in h5[f"{blk}-origin"][()])] = q
     return names, blocks

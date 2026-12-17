@@ -88,7 +88,7 @@ rho_min = p_min = np.inf
 bad = 0
 for path in (p for p in files if int(p.name.split("-")[-2]) == last):
     with h5py.File(path, "r") as h5:
-        for blk in {k.rsplit("-", 1)[0] for k in h5}:
+        for blk in {k.rsplit("-", 1)[0] for k in h5 if k.endswith("-origin")}:
             q = {v: h5[f"{blk}-{v}"][()][g:-g, g:-g, g:-g] for v in ("r", "ru", "rv", "rw", "rE")}
             p = (gamma - 1.0) * (q["rE"] - 0.5 * (q["ru"] ** 2 + q["rv"] ** 2 + q["rw"] ** 2) / q["r"])
             bad += int(np.count_nonzero(~np.isfinite(p)) + np.count_nonzero(~np.isfinite(q["r"])))

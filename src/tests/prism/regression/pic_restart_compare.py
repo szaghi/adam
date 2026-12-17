@@ -97,8 +97,8 @@ for fu in h5:
         bad.append(f'{os.path.basename(fu)} missing')
         continue
     with h5py.File(fu, 'r') as a, h5py.File(fr, 'r') as b:
-        for k in a.keys():
-            if k.rsplit('-', 1)[1].startswith('div_'):
+        for k in a:
+            if k == 'xh5f' or k.rsplit('-', 1)[1].startswith('div_'):  # the header of the file, not data
                 continue
             d = rel(a[k][()], b[k][()]) if k in b else np.inf
             if d > dmax:

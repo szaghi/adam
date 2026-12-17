@@ -326,7 +326,7 @@ def channel_deviation(work: Path) -> tuple[int, float, int]:
     dev, count, dxyz = 0.0, 0, None
     for path in (f for f in files if int(f.name.split("-")[-2]) == last):
         with h5py.File(path, "r") as h5:
-            for blk in sorted({k.rsplit("-", 1)[0] for k in h5}):
+            for blk in sorted({k.rsplit("-", 1)[0] for k in h5 if k.endswith("-origin")}):
                 origin, dxyz = h5[f"{blk}-origin"][()][::-1], h5[f"{blk}-dxdydz"][()][::-1]
 
                 def field(name: str, blk: str = blk, h5: h5py.File = h5) -> np.ndarray:
@@ -378,7 +378,7 @@ def cylinder_line(work: Path, step: int | None = None) -> tuple[float, int, np.n
     h = math.nan
     for path in (f for f in files if int(f.name.split("-")[-2]) == it):
         with h5py.File(path, "r") as h5:
-            for blk in sorted({k.rsplit("-", 1)[0] for k in h5}):
+            for blk in sorted({k.rsplit("-", 1)[0] for k in h5 if k.endswith("-origin")}):
                 origin, dxyz = h5[f"{blk}-origin"][()][::-1], h5[f"{blk}-dxdydz"][()][::-1]
                 h = float(dxyz[0])
 
@@ -609,7 +609,7 @@ def dmr_field(work: Path) -> tuple[float, list[tuple[np.ndarray, np.ndarray, flo
     blocks, ext, h = [], {"min_rho": math.inf, "min_p": math.inf, "nonfinite": 0}, math.nan
     for path in (f for f in files if int(f.name.split("-")[-2]) == last):
         with h5py.File(path, "r") as h5:
-            for blk in sorted({k.rsplit("-", 1)[0] for k in h5}):
+            for blk in sorted({k.rsplit("-", 1)[0] for k in h5 if k.endswith("-origin")}):
                 origin, dxyz = h5[f"{blk}-origin"][()][::-1], h5[f"{blk}-dxdydz"][()][::-1]
                 h = float(dxyz[0])
 

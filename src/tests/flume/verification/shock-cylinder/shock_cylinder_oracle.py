@@ -46,7 +46,7 @@ def last_blocks(work: Path) -> dict[tuple[float, ...], tuple[np.ndarray, np.ndar
     out = {}
     for path in (p for p in files if int(p.name.split("-")[-2]) == last):
         with h5py.File(path, "r") as h5:
-            for blk in {k.rsplit("-", 1)[0] for k in h5}:
+            for blk in {k.rsplit("-", 1)[0] for k in h5 if k.endswith("-origin")}:
                 # geometry stored (z, y, x); the origin is the corner of the first ghost cell
                 dx = h5[f"{blk}-dxdydz"][()][::-1]
                 lo = h5[f"{blk}-origin"][()][::-1] + ngc * dx

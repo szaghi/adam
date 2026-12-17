@@ -80,6 +80,9 @@ def compare_h5(a: Path, b: Path, ngc: int | None = None) -> tuple[bool, int]:
         names_a, names_b = [], []
         fa.visititems(lambda n, o: names_a.append(n) if isinstance(o, h5py.Dataset) else None)
         fb.visititems(lambda n, o: names_b.append(n) if isinstance(o, h5py.Dataset) else None)
+        if ("xh5f" in fa) != ("xh5f" in fb):  # one of the two executables is older than the header of the files: the data alone
+            names_a = [n for n in names_a if not n.startswith("xh5f/")]
+            names_b = [n for n in names_b if not n.startswith("xh5f/")]
         if sorted(names_a) != sorted(names_b):
             print(f"DIFF {a.name}: the datasets differ ({len(names_a)} vs {len(names_b)})")
             return False, 0

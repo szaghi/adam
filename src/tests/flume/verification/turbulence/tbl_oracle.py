@@ -127,7 +127,7 @@ def inflow(work_s: str) -> int:
     ys, us, vs, ws = [], [], [], []
     for f5 in sorted(work.glob(f"tbl-{tag}-proc*.h5")):
         with h5py.File(f5, "r") as h:
-            for b in {k.rsplit("-", 1)[0] for k in h}:
+            for b in {k.rsplit("-", 1)[0] for k in h if k.endswith("-origin")}:
                 o, dd = h[b + "-origin"][()], h[b + "-dxdydz"][()]
                 if abs(o[2] + NGC * dd[2]) > 1e-12:  # the block's interior must start at x = 0 (origin and spacing are (z, y, x))
                     continue

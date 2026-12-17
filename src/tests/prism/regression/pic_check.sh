@@ -139,7 +139,7 @@ TOL = 1e-12
 blocks = []
 for fn in sorted(glob.glob(f'{sys.argv[1]}/{sys.argv[2]}-000000000-proc*.h5')):
     f = h5py.File(fn, 'r')
-    for b in sorted({k.rsplit('-', 1)[0] for k in f.keys()}):
+    for b in sorted({k.rsplit('-', 1)[0] for k in f if k.endswith('-origin')}):
         cut = lambda a: a[tuple(slice(NGC, n - NGC) for n in a.shape)]          # arrays (z, y, x): ghosts per axis
         h = f[f'{b}-dxdydz'][()][::-1]
         blocks.append((f[f'{b}-origin'][()][::-1] + NGC*h, h, cut(f[f'{b}-rho'][()]), cut(f[f'{b}-div_D'][()])))

@@ -62,14 +62,14 @@ def load_columns(work: Path, step: int, ngc: int) -> tuple[tuple[str, ...], dict
     variables: tuple[str, ...] = ()
     for path in sorted(p for p in checkpoints(work) if p.name.split("-")[-2] == f"{step:09d}"):
         with h5py.File(path, "r") as h5:
-            if not len(h5):  # a rank that owns no block
+            if not any(k.endswith("-origin") for k in h5):  # a rank that owns no block
                 continue
-            found = tuple(sorted({k.rsplit("-", 1)[1] for k in h5} - set(GEOMETRY)))
+            found = tuple(sorted({k.rsplit("-", 1)[1] for k in h5 if "-" in k} - set(GEOMETRY)))
             if not variables:
                 variables = found
             elif found != variables:
                 sys.exit(f"quadtree_oracle: {path} holds fields {found}, not {variables}")
-            for blk in {k.rsplit("-", 1)[0] for k in h5}:
+            for blk in {k.rsplit("-", 1)[0] for k in h5 if k.endswith("-origin")}:
                 dx = h5[f"{blk}-dxdydz"][()][::-1]
                 lo = h5[f"{blk}-origin"][()][::-1] + ngc * dx
                 q = np.stack([h5[f"{blk}-{v}"][()].transpose(2, 1, 0) for v in variables])

@@ -286,7 +286,7 @@ def fields(work: Path) -> tuple[dict[str, tuple[np.ndarray, np.ndarray, float]],
     out, dx = {}, 0.0
     for path in (f for f in files if int(f.name.split("-")[-2]) == last):
         with h5py.File(path, "r") as h5:
-            for blk in sorted({key.rsplit("-", 1)[0] for key in h5}):
+            for blk in sorted({key.rsplit("-", 1)[0] for key in h5 if key.endswith("-origin")}):
                 origin, dxyz = h5[f"{blk}-origin"][()][::-1], h5[f"{blk}-dxdydz"][()][::-1]
 
                 def get(name: str, blk: str = blk, h5: h5py.File = h5) -> np.ndarray:
@@ -384,7 +384,7 @@ def energies(work: Path, which: str) -> tuple[float, float, float, float, float]
     divb = 0.0
     for path in (f for f in files if int(f.name.split("-")[-2]) == it):
         with h5py.File(path, "r") as h5:
-            for blk in sorted({key.rsplit("-", 1)[0] for key in h5}):
+            for blk in sorted({key.rsplit("-", 1)[0] for key in h5 if key.endswith("-origin")}):
                 dxyz = h5[f"{blk}-dxdydz"][()][::-1]
                 f = {v: h5[f"{blk}-{v}"][()].transpose(2, 1, 0)[:, :, ngc] for v in
                      ("r", "ru", "rv", "rw", "rE", "bx", "by", "bz") + (("psi",) if eglm else ())}
@@ -445,7 +445,7 @@ def abs_integrals(work: Path, names: list[str]) -> dict[str, float]:
     out = dict.fromkeys(names, 0.0)
     for path in (f for f in files if int(f.name.split("-")[-2]) == last):
         with h5py.File(path, "r") as h5:
-            for blk in sorted({key.rsplit("-", 1)[0] for key in h5}):
+            for blk in sorted({key.rsplit("-", 1)[0] for key in h5 if key.endswith("-origin")}):
                 vol = float(np.prod(h5[f"{blk}-dxdydz"][()]))
                 for v in names:
                     q = h5[f"{blk}-{v}"][()][ngc:-ngc, ngc:-ngc, ngc:-ngc]

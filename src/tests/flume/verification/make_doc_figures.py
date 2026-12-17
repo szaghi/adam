@@ -4217,7 +4217,7 @@ def fig_nrbc(out: Path, runs: Path) -> None:
         xs, ps = [], []
         for f5 in sorted(work.glob(f"nrbc-{it}-proc*.h5")):
             with h5py.File(f5, "r") as h:
-                for blk in {k.rsplit("-", 1)[0] for k in h}:
+                for blk in {k.rsplit("-", 1)[0] for k in h if k.endswith("-origin")}:
                     sl = (slice(no.NGC, -no.NGC),) * 3
                     r, ru, rv, rw, re_ = (h[f"{blk}-{v}"][()][sl] for v in ("r", "ru", "rv", "rw", "rE"))
                     p = (no.GAMMA - 1.0) * (re_ - 0.5 * (ru**2 + rv**2 + rw**2) / r)

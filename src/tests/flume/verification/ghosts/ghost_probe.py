@@ -118,7 +118,7 @@ class Realm:
             sys.exit(f"ghost_probe: {self.name} holds only the step-0 checkpoint (seams unfilled): run one step")
         for path in sorted(p for p in files if int(p.name.split("-")[-2]) == last):
             with h5py.File(path, "r") as h5:
-                for blk in sorted({k.rsplit("-", 1)[0] for k in h5}):
+                for blk in sorted({k.rsplit("-", 1)[0] for k in h5 if k.endswith("-origin")}):
                     names = sorted(k.rsplit("-", 1)[1] for k in h5 if k.rsplit("-", 1)[0] == blk)
                     names = [v for v in names if h5[f"{blk}-{v}"].ndim == 3]  # the fields, not the block metadata
                     dx = h5[f"{blk}-dxdydz"][()][::-1]

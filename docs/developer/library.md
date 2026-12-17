@@ -463,7 +463,8 @@ exchange itself is in `adam_field_object` (`update_ghost_mpi`).
 The `[IO]` section (output basenames and cadences, auxiliary-field switches, the seam div(B) monitor), the history
 files (residuals, energy, divergence, charge conservation) and the XH5F field writer `save_field` (rank 4 and 5; kinds
 `R8P`, `R4P`, `I8P`, `I4P`, `I2P`, `I1P`). Field output is one HDF5 file per rank, `<basename>-procNNNNNN.h5`, indexed
-by `<basename>.xdmf` (`realm_object%open_file_xh5f`, `save_q_xh5f`).
+by `<basename>.xdmf` (`realm_object%open_file_xh5f`, `save_q_xh5f`). `open_file_xh5f` gives the file its header, the group
+`/xh5f` ([cookbook](/cookbook/io)); an application adds units and constants with MOTIOn's `set_metadata` before closing it.
 
 ### `adam_slices_object`
 

@@ -38,7 +38,7 @@ def blocks(workdir, basename):
         sys.exit(f"ERROR: no step-0 checkpoint {workdir}/{basename}-000000000-proc*.h5")
     for fn in files:
         f = h5py.File(fn, "r")
-        for b in sorted({k.rsplit("-", 1)[0] for k in f.keys()}):
+        for b in sorted({k.rsplit("-", 1)[0] for k in f if k.endswith("-origin")}):
             # the fields are stored (z, y, x), and so are origin and dxdydz: returned here as (x, y, z)
             yield b, f[f"{b}-origin"][()][::-1], f[f"{b}-dxdydz"][()][::-1], (lambda v, f=f, b=b: f[f"{b}-{v}"][()])
 

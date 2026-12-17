@@ -51,7 +51,7 @@ use :: adam_flume_numerics_object,    only : flume_numerics_object
 use :: adam_flume_mhd_library,        only : mhd_conservative_to_auxiliary, mhd_eglm_conservative_to_auxiliary
 use :: adam_flume_mhd_baro_library,   only : mhd_conservative_to_auxiliary_baro=>mhd_conservative_to_auxiliary
 use :: adam_flume_mhd_iso_library,    only : mhd_conservative_to_auxiliary_iso=>mhd_conservative_to_auxiliary
-use :: adam_flume_parameters,         only : has_entropy, is_hydrodynamic, has_inert_energy, has_mixed_glm, GLM_CH_CHECK_ERROR, &
+use :: adam_flume_parameters,         only : EOS_IDEAL, has_entropy, is_hydrodynamic, has_inert_energy, has_mixed_glm, GLM_CH_CHECK_ERROR, &
                                              IA_BX, IA_BY, IA_BZ, IA_P,                                               &
                                              IA_R, IA_S, &
                                              IQ_BX, IQ_BY, IQ_BZ, IQ_R, IQ_RE, IQ_RU, IQ_RV, IQ_RW, IQ_S, MODEL_EULER,   &
@@ -2401,7 +2401,8 @@ contains
    factor_dq  = self%output_factors(self%dq_name)
    factor_aux = self%output_factors(self%q_aux_name)
    if (self%numerics%hybrid_sensor_diagnostics) call prepare_sensors
-   call self%open_file_xh5f(basename=trim(output_basename_), xh5f=xh5f)
+   call self%open_file_xh5f(basename=trim(output_basename_), xh5f=xh5f, t=self%time%it)
+   call set_gas_metadata
    do b=1, self%adam%field%blocks_number
       bn = 'block_'//trim(strz(b, 9))//'-proc'//trim(strz(mpih%myrank, 6))
       call self%open_block_xh5f(xh5f=xh5f, b=b, nijk=nijk, t=self%time%it, time=self%time%time*self%units%time_output(), &
@@ -2461,6 +2462,25 @@ contains
       enddo
       call self%io%save_field(xh5f=xh5f, grid=self%adam%grid, block_name=bn, ijk=ijk, nijk=nijk, q=q_out, q_name=q_name)
       endsubroutine save_block
+
+      subroutine set_gas_metadata
+      !< Give the header of the file its units and the constants of the gas, these in the units of the file: `gamma` and `R` of
+      !< the ideal gas (`T = p / (rho R)`), `sound_speed` of the other equations of state, which have no gamma. The units are
+      !< `code`, or `input` with `output_units = dimensional`: FLUME knows the references, not the name of their units.
+      character(5) :: unit_ !< Units of time and length.
+
+      unit_ = 'code' ; if (self%units%dimensional_output) unit_ = 'input'
+      call xh5f%set_metadata(time_unit=unit_, length_unit=unit_)
+      if (self%physics%eos == EOS_IDEAL) then
+         call xh5f%set_metadata(constant_name=['gamma', 'R    '], &
+                                constant_value=[self%physics%gamma, &
+                                                self%physics%R * merge(self%units%gas_constant, 1._R8P, &
+                                                                       self%units%dimensional_output)])
+      else
+         call xh5f%set_metadata(constant_name=['sound_speed'], &
+                                constant_value=[self%physics%sound_speed * self%units%variable_output('a')])
+      endif
+      endsubroutine set_gas_metadata
    endsubroutine save_xh5f
 
    subroutine set_wall_model_faces(self)

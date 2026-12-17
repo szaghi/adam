@@ -54,7 +54,7 @@ def layers(work: Path, tag: str) -> tuple[dict[float, list[np.ndarray]], dict[tu
     vol, dy = 0.0, 0.0
     for f5 in sorted(work.glob(f"channel-{tag}-proc*.h5")):
         with h5py.File(f5, "r") as h:
-            for b in {k.rsplit("-", 1)[0] for k in h}:
+            for b in {k.rsplit("-", 1)[0] for k in h if k.endswith("-origin")}:
                 o, d = h[b + "-origin"][()], h[b + "-dxdydz"][()]
                 s = (slice(NGC, -NGC),) * 3
                 r, ru, rv, rw, re_ = (h[f"{b}-{v}"][()][s] for v in ("r", "ru", "rv", "rw", "rE"))

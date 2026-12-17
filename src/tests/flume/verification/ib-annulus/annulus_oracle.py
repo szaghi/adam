@@ -87,7 +87,7 @@ def run_error(work: Path, var: str) -> tuple[int, float, float, int]:
     dxyz = None
     for path in (f for f in files if int(f.name.split("-")[-2]) == last):
         with h5py.File(path, "r") as h5:
-            for blk in sorted({k.rsplit("-", 1)[0] for k in h5}):
+            for blk in sorted({k.rsplit("-", 1)[0] for k in h5 if k.endswith("-origin")}):
                 # geometry is stored (z, y, x) and the origin is the corner of the first ghost cell
                 origin, dxyz = h5[f"{blk}-origin"][()][::-1], h5[f"{blk}-dxdydz"][()][::-1]
 

@@ -127,7 +127,7 @@ def sod_profile(work: Path, spread_max: float) -> tuple[np.ndarray, np.ndarray, 
     spread = 0.0
     for path in (f for f in files if int(f.name.split("-")[-2]) == last):
         with h5py.File(path, "r") as h5:
-            for blk in sorted({k.rsplit("-", 1)[0] for k in h5}):
+            for blk in sorted({k.rsplit("-", 1)[0] for k in h5 if k.endswith("-origin")}):
                 origin, dxyz = h5[f"{blk}-origin"][()][::-1], h5[f"{blk}-dxdydz"][()][::-1]
                 rho = h5[f"{blk}-r"][()].transpose(2, 1, 0)
                 rho = rho[ngc:-ngc, ngc:-ngc, ngc:-ngc] if rho.shape[2] > 2 * ngc else rho[ngc:-ngc, ngc:-ngc, :]
@@ -195,7 +195,7 @@ def plane_cells(work: Path) -> dict[tuple[float, float], tuple[float, float]]:
     cells: dict[tuple[float, float], tuple[float, float]] = {}
     for path in (f for f in files if int(f.name.split("-")[-2]) == last):
         with h5py.File(path, "r") as h5:
-            for blk in sorted({k.rsplit("-", 1)[0] for k in h5}):
+            for blk in sorted({k.rsplit("-", 1)[0] for k in h5 if k.endswith("-origin")}):
                 origin, dxyz = h5[f"{blk}-origin"][()][::-1], h5[f"{blk}-dxdydz"][()][::-1]
                 rho = h5[f"{blk}-r"][()].transpose(2, 1, 0)
                 # the first interior layer along the null z (the checkpoints hold its ghosts when it has them)

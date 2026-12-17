@@ -42,7 +42,7 @@ def read_blocks(work: Path, base: str, it: int) -> list[tuple[np.ndarray, ...]]:
     out = []
     for path in sorted(work.glob(f"{base}-{it:09d}-proc*.h5")):
         with h5py.File(path, "r") as h5:
-            for blk in sorted({k.rsplit("-", 1)[0] for k in h5}):
+            for blk in sorted({k.rsplit("-", 1)[0] for k in h5 if k.endswith("-origin")}):
                 o, d = h5[f"{blk}-origin"][()][::-1], h5[f"{blk}-dxdydz"][()][::-1]
                 f = [h5[f"{blk}-{n}"][()].transpose(2, 1, 0)[NGC:-NGC, NGC:-NGC, NGC:-NGC][:, :, 0]
                      for n in ("r", "ru", "rv", "rE")]

@@ -536,7 +536,7 @@ def tube_line(work: Path, it: int | None = None) -> tuple[np.ndarray, dict[str, 
     cells: dict[float, dict[str, float]] = {}
     for path in work.glob(f"*-{it:09d}-proc*.h5"):
         with h5py.File(path, "r") as h5:
-            for b in {name.rsplit("-", 1)[0] for name in h5}:
+            for b in {name.rsplit("-", 1)[0] for name in h5 if name.endswith("-origin")}:
                 o, d = h5[f"{b}-origin"][:][::-1], h5[f"{b}-dxdydz"][:][::-1]
                 arr = {n: h5[f"{b}-{n}"][:] for n in NAMES if f"{b}-{n}" in h5}
                 n = arr["r"].shape[2 - k] - 2 * ng
@@ -632,7 +632,7 @@ def last_fields(work: Path) -> dict[tuple[float, ...], dict[str, np.ndarray]]:
     out: dict[tuple[float, ...], dict[str, np.ndarray]] = {}
     for path in work.glob(f"*-{steps[-1]:09d}-proc*.h5"):
         with h5py.File(path, "r") as h5:
-            for b in {name.rsplit("-", 1)[0] for name in h5}:
+            for b in {name.rsplit("-", 1)[0] for name in h5 if name.endswith("-origin")}:
                 key = tuple(round(float(o), 12) for o in h5[f"{b}-origin"][:])
                 out[key] = {n: h5[f"{b}-{n}"][:][ng:-ng, ng:-ng, ng:-ng] for n in NAMES if f"{b}-{n}" in h5}
     return out

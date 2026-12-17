@@ -138,7 +138,7 @@ def profile(args: argparse.Namespace) -> int:
 
     for path in (f for f in files if int(f.name.split("-")[-2]) == last):
         with h5py.File(path, "r") as h5:
-            for blk in sorted({k.rsplit("-", 1)[0] for k in h5}):
+            for blk in sorted({k.rsplit("-", 1)[0] for k in h5 if k.endswith("-origin")}):
                 origin, dxyz = h5[f"{blk}-origin"][()][::-1], h5[f"{blk}-dxdydz"][()][::-1]
                 arr = {n: h5[f"{blk}-{n}"][()].transpose(2, 1, 0) for n in FIELDS if f"{blk}-{n}" in h5}
                 shape = arr["r"].shape
@@ -245,7 +245,7 @@ def interior_steps(ini: configparser.ConfigParser, paths: list[Path]):
     active = np.array([ini["grid"].get(f"null_{x}", ".false.").strip() != ".true." for x in "xyz"])
     for path in paths:
         with h5py.File(path, "r") as h5:
-            for blk in sorted({k.rsplit("-", 1)[0] for k in h5}):
+            for blk in sorted({k.rsplit("-", 1)[0] for k in h5 if k.endswith("-origin")}):
                 origin, dxyz = h5[f"{blk}-origin"][()][::-1], h5[f"{blk}-dxdydz"][()][::-1]
                 arr = {n: h5[f"{blk}-{n}"][()].transpose(2, 1, 0) for n in FIELDS if f"{blk}-{n}" in h5}
                 shape = arr["r"].shape

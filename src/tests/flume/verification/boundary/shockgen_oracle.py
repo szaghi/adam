@@ -134,7 +134,7 @@ def cells(work: Path) -> dict:
     s = (slice(NGC, -NGC),) * 3
     for f5 in sorted(work.glob(f"sg-{tag}-proc*.h5")):
         with h5py.File(f5, "r") as h:
-            for b in sorted({k.rsplit("-", 1)[0] for k in h}):
+            for b in sorted({k.rsplit("-", 1)[0] for k in h if k.endswith("-origin")}):
                 o, d = h[f"{b}-origin"][()], h[f"{b}-dxdydz"][()]  # (z, y, x), the origin of the ghost-extended nodes
                 r, ru, rv, rw, re_ = (h[f"{b}-{v}"][()][s] for v in ("r", "ru", "rv", "rw", "rE"))
                 nz, ny, nx = r.shape
@@ -205,7 +205,7 @@ def bitwise(a: Path, b: Path) -> int:
     for fa in sorted(a.glob(f"sg-{ta}-proc*.h5")):
         fb = b / fa.name.replace(ta, tb)
         with h5py.File(fa, "r") as ha, h5py.File(fb, "r") as hb:
-            for k in ha:
+            for k in (name for name in ha if name != "xh5f"):  # the data, not the header of the file
                 n += 1
                 if not np.array_equal(ha[k][()].view(np.uint8), hb[k][()].view(np.uint8)):
                     bad += 1

@@ -87,7 +87,7 @@ for step, paths in sorted(files.items()):
     total = np.zeros(len(names))
     for path in paths:
         with h5py.File(path, "r") as h5:
-            for blk in {k.rsplit("-", 1)[0] for k in h5}:
+            for blk in {k.rsplit("-", 1)[0] for k in h5 if k.endswith("-origin")}:
                 dv = float(np.prod(h5[f"{blk}-dxdydz"][()]))
                 for v, name in enumerate(names):
                     total[v] += float(np.sum(h5[f"{blk}-{name}"][()][ngc:-ngc, ngc:-ngc, ngc:-ngc])) * dv

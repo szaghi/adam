@@ -232,7 +232,7 @@ def run_error(work: Path) -> tuple[int, float, float]:
     e1, e2, emax, cells, dx = 0.0, 0.0, 0.0, 0, 0.0
     for path in (f for f in files if int(f.name.split("-")[-2]) == last):
         with h5py.File(path, "r") as h5:
-            for blk in sorted({key.rsplit("-", 1)[0] for key in h5}):
+            for blk in sorted({key.rsplit("-", 1)[0] for key in h5 if key.endswith("-origin")}):
                 origin, dxyz = h5[f"{blk}-origin"][()][::-1], h5[f"{blk}-dxdydz"][()][::-1]
 
                 def get(name: str, blk: str = blk, h5: h5py.File = h5) -> np.ndarray:

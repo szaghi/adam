@@ -58,7 +58,7 @@ def load_blocks(work: Path, basename: str, it: int, ngc: int) -> list[dict]:
     blocks = []
     for path in sorted(work.glob(f"{basename}-{it:09d}-proc*.h5")):
         with h5py.File(path, "r") as h5:
-            for blk in sorted({k.rsplit("-", 1)[0] for k in h5}):
+            for blk in sorted({k.rsplit("-", 1)[0] for k in h5 if k.endswith("-origin")}):
                 dx = h5[f"{blk}-dxdydz"][()][::-1]
                 lo = h5[f"{blk}-origin"][()][::-1] + ngc * dx
                 fields = {s: np.stack([h5[f"{blk}-{v}"][()].transpose(2, 1, 0) for v in names])

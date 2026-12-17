@@ -1012,7 +1012,8 @@ contains
    !< Open XH5F file block; `length_scale` multiplies the written block origin and spacing (output units of an
    !< application, e.g. FLUME `[reference] output_units`). The origin is the corner of the first stored cell: `ngc_saved`
    !< cells below the block's first interior cell, `ngc_saved` the ghost layers the caller writes (default all, `ngc`;
-   !< 0 for the interior only, e.g. the restart snapshot, issue #109).
+   !< 0 for the interior only, e.g. the restart snapshot, issue #109). They go in the header of the file, with the refinement
+   !< level of the block (`open_file_xh5f`).
    class(realm_object),    intent(inout)        :: self    !< The equation.
    type(xh5f_file_object), intent(inout)        :: xh5f    !< XH5F file handler.
    integer(I4P),           intent(in)           :: b       !< Block index.
@@ -1045,7 +1046,9 @@ contains
                         nijk       = nijk,                                         &
                         emin       = emin,                                         &
                         dxyz       = dxyz,                                         &
-                        time       = time_)
+                        time       = time_,                                        &
+                        ghosts     = spread(spread(ngc_, 1, 2), 2, 3),             &
+                        level      = self%adam%tree%level(code=self%adam%field%code(b)))
    call xh5f%save_block_field(xdmf_field_name = 'time_iteration',                                &
                               field           = t_,                                              &
                               field_center    = XDMF_PARAMETERS%XDMF_ATTR_CENTER_GRID,           &
@@ -1053,12 +1056,14 @@ contains
                               hdf5_field_name = bn//'-time_iteration')
    endsubroutine open_block_xh5f
 
-   subroutine open_file_xh5f(self, basename, xh5f, directory)
-   !< Open XH5F file.
+   subroutine open_file_xh5f(self, basename, xh5f, directory, t)
+   !< Open XH5F file, with the header of MOTIOn's XH5F v1 layout (the group `/xh5f`: blocks, ghost layers, levels, fields, time):
+   !< a reader needs neither the INI file nor the XDMF file. An application adds its units and constants with `set_metadata`.
    class(realm_object),    intent(inout)        :: self          !< The equation.
    character(*),           intent(in)           :: basename      !< Base name of output files.
    type(xh5f_file_object), intent(out)          :: xh5f          !< XH5F file handler.
    character(*),           intent(in), optional :: directory     !< Directory name of output files.
+   integer(I4P),           intent(in), optional :: t             !< Time iteration.
    character(:), allocatable                    :: directory_    !< Directory name of output files, local var.
    character(:), allocatable                    :: filename_hdf5 !< HDF5 file name.
    character(:), allocatable                    :: filename_xdmf !< XDMF file name.
@@ -1069,6 +1074,8 @@ contains
    call xh5f%open_file(filename_hdf5=filename_hdf5, filename_xdmf=filename_xdmf, act=FILE_PARAMETERS%FILE_ACTION_OVERWRITE)
    call xh5f%open_grid(grid_name='adam',                                 grid_type=XDMF_PARAMETERS%XDMF_GRID_TYPE_COLLECTION_ASYNC)
    call xh5f%open_grid(grid_name='mpi_'//trim(strz(mpih%myrank,6)), grid_type=XDMF_PARAMETERS%XDMF_GRID_TYPE_COLLECTION)
+   call xh5f%set_metadata(null_axes=self%adam%grid%null_xyz)
+   if (present(t)) call xh5f%set_metadata(time_iteration=int(t, I8P))
    endsubroutine open_file_xh5f
 
    subroutine save_q_xh5f(self, basename, q, q_name, directory, with_ghost, with_cell_morton, t, time)
@@ -1135,6 +1142,8 @@ contains
    call xh5f%open_file(filename_hdf5=filename_hdf5, filename_xdmf=filename_xdmf, act=FILE_PARAMETERS%FILE_ACTION_OVERWRITE)
    call xh5f%open_grid(grid_name='adam',                                 grid_type=XDMF_PARAMETERS%XDMF_GRID_TYPE_COLLECTION_ASYNC)
    call xh5f%open_grid(grid_name='mpi_'//trim(strz(mpih%myrank,6)), grid_type=XDMF_PARAMETERS%XDMF_GRID_TYPE_COLLECTION)
+   call xh5f%set_metadata(null_axes=self%adam%grid%null_xyz)
+   if (present(t)) call xh5f%set_metadata(time_iteration=int(t, I8P))
    do b=1, self%adam%field%blocks_number
       emin = [self%adam%field%emin(1,b)-ngc*self%adam%field%dxyz(1,b), &
               self%adam%field%emin(2,b)-ngc*self%adam%field%dxyz(2,b), &
@@ -1145,7 +1154,9 @@ contains
                            nijk       = nijk,                                         &
                            emin       = emin,                                         &
                            dxyz       = self%adam%field%dxyz(:,b),                              &
-                           time       = time_)
+                           time       = time_,                                        &
+                           ghosts     = spread(spread(ngc, 1, 2), 2, 3),              &
+                           level      = self%adam%tree%level(code=self%adam%field%code(b)))
       call xh5f%save_block_field(xdmf_field_name = 'time_iteration',                                &
                                  field           = t_,                                              &
                                  field_center    = XDMF_PARAMETERS%XDMF_ATTR_CENTER_GRID,           &

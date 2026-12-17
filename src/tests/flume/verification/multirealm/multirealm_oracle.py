@@ -79,7 +79,7 @@ def last_step(work: Path, names: list[str]) -> int:
 
 def fields(h5: h5py.File) -> tuple[str, ...]:
     """Return the field names of a checkpoint (every dataset but the block geometry), in report order."""
-    found = {k.rsplit("-", 1)[1] for k in h5} - set(GEOMETRY)
+    found = {k.rsplit("-", 1)[1] for k in h5 if "-" in k} - set(GEOMETRY)
     return tuple(v for v in ORDER if v in found) + tuple(sorted(found - set(ORDER)))
 
 
@@ -92,13 +92,13 @@ def load_cells(work: Path, names: list[str], step: int,
     for name in names:
         for path in sorted(work.glob(f"{name}-{step:09d}-proc*.h5")):
             with h5py.File(path, "r") as h5:
-                if not len(h5):  # a rank that owns no block of this realm
+                if not any(k.endswith("-origin") for k in h5):  # a rank that owns no block of this realm
                     continue
                 if not variables:
                     variables = fields(h5)
                 elif fields(h5) != variables:
                     sys.exit(f"multirealm_oracle: {path} holds fields {fields(h5)}, not {variables}")
-                for blk in {k.rsplit("-", 1)[0] for k in h5}:
+                for blk in {k.rsplit("-", 1)[0] for k in h5 if k.endswith("-origin")}:
                     dx = h5[f"{blk}-dxdydz"][()][::-1]
                     lo = h5[f"{blk}-origin"][()][::-1] + ngc * dx
                     q = np.stack([h5[f"{blk}-{v}"][()].transpose(2, 1, 0) for v in variables])

@@ -159,7 +159,7 @@ def load_profile(work: Path, basename: str, ngc: int) -> tuple[int, int, np.ndar
     axis = -1
     for path in (f for f in files if int(f.name.split("-")[-2]) == last):
         with h5py.File(path, "r") as h5:
-            blocks = sorted({k.rsplit("-", 1)[0] for k in h5})
+            blocks = sorted({k.rsplit("-", 1)[0] for k in h5 if k.endswith("-origin")})
             for blk in blocks:
                 # geometry is stored (z, y, x), as XDMF ORIGIN_DXDYDZ expects: reverse it to (x, y, z)
                 origin, dxyz = h5[f"{blk}-origin"][()][::-1], h5[f"{blk}-dxdydz"][()][::-1]

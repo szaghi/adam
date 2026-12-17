@@ -22,7 +22,7 @@ def load(work: str, base: str, it: int) -> dict[tuple, np.ndarray]:
     for path in sorted(glob.glob(f"{work}/{base}-{it:09d}-proc*.h5")):
         with h5py.File(path, "r") as h5:
             for key in h5:
-                if key.endswith(META):
+                if key == "xh5f" or key.endswith(META):  # the header of the file, the geometry
                     continue
                 block, var = key.rsplit("-", 1)
                 origin = tuple(np.round(h5[f"{block}-origin"][()], 12))

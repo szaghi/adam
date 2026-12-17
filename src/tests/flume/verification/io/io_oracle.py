@@ -56,7 +56,7 @@ def main() -> int:
     aux_err = 0.0
     for path in (p for p in files if int(p.name.split("-")[-2]) == last):
         with h5py.File(path, "r") as h5:
-            for blk in {k.rsplit("-", 1)[0] for k in h5}:
+            for blk in {k.rsplit("-", 1)[0] for k in h5 if k.endswith("-origin")}:
                 dx = h5[f"{blk}-dxdydz"][()][::-1]
                 lo = h5[f"{blk}-origin"][()][::-1] + ngc * dx
                 q = np.stack([h5[f"{blk}-{v}"][()].transpose(2, 1, 0) for v in VARIABLES])[:, ngc:-ngc, ngc:-ngc, ngc:-ngc]

@@ -43,7 +43,7 @@ def pressure(work: Path) -> np.ndarray:
     out = []
     for f5 in sorted(work.glob(f"nrbc-{tag}-proc*.h5")):
         with h5py.File(f5, "r") as h:
-            for b in {k.rsplit("-", 1)[0] for k in h}:
+            for b in {k.rsplit("-", 1)[0] for k in h if k.endswith("-origin")}:
                 s = (slice(NGC, -NGC),) * 3
                 r, ru, rv, rw, re_ = (h[f"{b}-{v}"][()][s] for v in ("r", "ru", "rv", "rw", "rE"))
                 out.append(((GAMMA - 1.0) * (re_ - 0.5 * (ru**2 + rv**2 + rw**2) / r)).ravel())
@@ -86,7 +86,7 @@ def bitwise(a: Path, b: Path) -> int:
     for fa in sorted(a.glob(f"nrbc-{ta}-proc*.h5")):
         fb = b / fa.name.replace(ta, tb)
         with h5py.File(fa, "r") as ha, h5py.File(fb, "r") as hb:
-            for k in ha:
+            for k in (name for name in ha if name != "xh5f"):  # the data, not the header of the file
                 n += 1
                 if not np.array_equal(ha[k][()].view(np.uint8), hb[k][()].view(np.uint8)):
                     bad += 1

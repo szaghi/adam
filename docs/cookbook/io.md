@@ -72,6 +72,22 @@ Windows).
 | `...-time_iteration` | `(1,)` | the step |
 | `...-<variable>` | `(nk + 2 ngc, nj + 2 ngc, ni + 2 ngc)` | one array per variable, (z, y, x) order |
 
+The group `/xh5f` is the **header**: what the blocks and the fields are, so that a reader needs neither the INI file nor the
+XDMF one. Its layout, with a reader that uses it, is MOTIOn's [XH5F v1](https://szaghi.github.io/MOTIOn/guide/xh5f-v1). What
+ADAM writes there:
+
+| Object | Content |
+|---|---|
+| `time`, `time_iteration`, `rank`, `ranks` | the time and the step of the save, the rank of the file and the number of ranks |
+| `null_axes` | 1 for each null direction, (x, y, z) order |
+| `blocks/ghosts` | ghost layers stored on each side: `ngc`, 0 in the restart snapshot |
+| `blocks/level` | refinement level of the block in the tree, 0 for the root |
+| `blocks/cells`, `origin`, `spacing` | cells stored, corner and spacing, (x, y, z) order |
+| `time_unit`, `length_unit` | FLUME: `code`, or `input` (the units of the INI file) with `[reference] output_units = dimensional`; PRISM, RIPPLE: blank |
+| `constants` | FLUME, in the units of the file: `gamma` and `R` (ideal gas, `T = p / (rho R)`), or `sound_speed` (isothermal, barotropic) |
+
+A script that lists the datasets of a file finds `xh5f` among them: take the names that end in `-origin`, as below.
+
 **Code** (the reader of `src/tests/ripple/oracle.py`, which holds for FLUME and PRISM field files):
 
 ```python
@@ -89,7 +105,7 @@ The interior of a block is `r[ngc:-ngc, ngc:-ngc, ngc:-ngc]`. The variable names
 fields](/applications/flume/input#derived-output-fields) with `save_auxiliary_fields`); PRISM writes `Dx`, `Dy`, `Dz`,
 `Bx`, `By`, `Bz`, then `phi`, `psi`, `Jx`, `Jy`, `Jz` and `rho` as its model has them.
 
-**Reference.** `open_block_xh5f` in `src/lib/common/adam_realm_object.F90`.
+**Reference.** `open_file_xh5f`, `open_block_xh5f` in `src/lib/common/adam_realm_object.F90`; `set_gas_metadata` in FLUME's `save_xh5f`.
 
 ## IO4. Restart a run
 

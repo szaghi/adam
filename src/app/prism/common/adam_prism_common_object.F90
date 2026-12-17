@@ -1715,7 +1715,7 @@ contains
                                                        time=self%time%time, dt=0._R8P, q=q_output)
       call self%add_external_coil_field(q=q_output) ! the split DC coils field
    endif
-   call self%open_file_xh5f(basename=trim(output_basename_), xh5f=xh5f)
+   call self%open_file_xh5f(basename=trim(output_basename_), xh5f=xh5f, t=self%time%it)
    do b=1, self%adam%field%blocks_number
       bn = 'block_'//trim(strz(b,9))//'-proc'//trim(strz(mpih%myrank,6))
       call self%open_block_xh5f(xh5f=xh5f, b=b, nijk=nijk, t=self%time%it, time=self%time%time, ngc_saved=ngc)
