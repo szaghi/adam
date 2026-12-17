@@ -28,7 +28,7 @@ use :: adam_flume_common_library,      only : flume_common_object, regrid_phases
                                               reflux_positivity_theta,                                                 &
                                               BC_EXTRAPOLATION,                                                        &
                                               BC_INFLOW, BC_INFLOW_DF, BC_INFLOW_RR, BC_NONREFLECTING, BC_SHOCK_GENERATOR, BC_WALL_INVISCID, BC_WALL_ISOTHERMAL,        &
-                                              BC_WALL_NOSLIP, nonreflecting_ghost,                                                     &
+                                              BC_WALL_NOSLIP, BC_DOUBLE_MACH, double_mach_ghost, nonreflecting_ghost,                 &
                                               realm_edge_donor, realm_edge_face, wall_noslip_ghost,                     &
                                               BC_HYDROSTATIC, hydrostatic_ghost,                                        &
                                               MODEL_EULER, MODEL_EULER_DE, MODEL_EULER_PS, MODEL_EULER_DE_PS,           &
@@ -2141,6 +2141,12 @@ contains
                   call realm_edge_donor(face=face, face_kind=BC_EXTRAPOLATION, ni=ni, nj=nj, nk=nk, i=i, j=j, k=k, &
                                         iref=i1, jref=j1, kref=k1)
                   call hydrostatic_ghost_cell
+               case(BC_DOUBLE_MACH)
+                  call realm_edge_donor(face=face, face_kind=BC_WALL_INVISCID, ni=ni, nj=nj, nk=nk, i=i, j=j, k=k, &
+                                        iref=iref, jref=jref, kref=kref)
+                  call double_mach_ghost(face=face, par=self%bc%dm_par(:,face), time=self%bc%dm_time,        &
+                                         x=self%adam%field%x_cell(i,b), y=self%adam%field%y_cell(j,b),       &
+                                         wall_sign=self%bc%wall_sign(:,2), qm=q(:,iref,jref,kref,b), qg=q(:,i,j,k,b))
                case default ! BC_EXTRAPOLATION
                   q(:,i,j,k,b) = q(:,iref,jref,kref,b)
                endselect
@@ -2197,6 +2203,13 @@ contains
                                         iref=iref, jref=jref, kref=kref)
                   q(:,i,j,k,b) = q(:,iref,jref,kref,b)
                endif
+            case(BC_DOUBLE_MACH)
+               ! the double Mach reflection faces at the stage time (issue #178, 3.7; Woodward & Colella 1984)
+               call compute_face_mirror_indexes(face=face, ni=ni, nj=nj, nk=nk, i_gc=i, j_gc=j, k_gc=k,                     &
+                                                idelta=idelta, jdelta=jdelta, kdelta=kdelta, i_d=iref, j_d=jref, k_d=kref)
+               call double_mach_ghost(face=face, par=self%bc%dm_par(:,face), time=self%bc%dm_time,           &
+                                      x=self%adam%field%x_cell(i,b), y=self%adam%field%y_cell(j,b),          &
+                                      wall_sign=self%bc%wall_sign(:,2), qm=q(:,iref,jref,kref,b), qg=q(:,i,j,k,b))
             case(BC_INFLOW_DF, BC_INFLOW_RR)
                ! digital-filter and recycling inflows: written after this pass (issue #119, T3.7; #121, S5)
             case default
@@ -3722,6 +3735,9 @@ contains
    logical                                              :: is_char       !< Characteristic reconstruction flag.
    integer(I4P)                                         :: e             !< Eikonal iterations counter.
 
+   ! the time of the ghosts of time-dependent faces (double Mach, issue #178 3.7): the stage's
+   self%bc%dm_time = self%time%time
+   if (present(s)) self%bc%dm_time = self%time%time + self%ts%stage_time(s) * self%time%dt
    if (self%ib%solids_number > 0_I4P .and. self%ib%closure == 'silw') then
       ! the sharp closure (issue #178 3.1): the clouds read interior cells only (local, or gathered from their ranks), so
       ! no exchange precedes the fill; the main exchange below publishes the filled solid cells
@@ -4002,6 +4018,9 @@ contains
    procedure(compute_riemann_face_fluxes_euler_llf), pointer :: face_fluxes !< Kernel of the (model, solver) pair.
    integer(I4P)                                         :: fallbacks(3)  !< Riemann solver fallbacks per direction.
 
+   ! the time of the ghosts of time-dependent faces (double Mach, issue #178 3.7): the stage's
+   self%bc%dm_time = self%time%time
+   if (present(s)) self%bc%dm_time = self%time%time + self%ts%stage_time(s) * self%time%dt
    if (self%ib%solids_number > 0_I4P .and. self%ib%closure == 'silw') then
       ! the sharp closure (issue #178 3.1): the clouds read interior cells only (local, or gathered from their ranks), so
       ! no exchange precedes the fill; the main exchange below publishes the filled solid cells

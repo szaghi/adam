@@ -114,6 +114,8 @@ public :: BC_INFLOW_DF
 public :: BC_INFLOW_RR
 public :: BC_NONREFLECTING
 public :: BC_SHOCK_GENERATOR
+public :: BC_DOUBLE_MACH
+public :: double_mach_ghost
 public :: oblique_shock
 public :: hydrostatic_ghost
 public :: nonreflecting_ghost
@@ -132,6 +134,7 @@ integer(I4P), parameter :: BC_INFLOW_DF = 7_I4P       !< Digital-filter turbulen
 integer(I4P), parameter :: BC_NONREFLECTING = 8_I4P   !< Characteristic non-reflecting outflow (issue #121, S2).
 integer(I4P), parameter :: BC_SHOCK_GENERATOR = 9_I4P !< Oblique-shock generator on a y face (issue #121, S3).
 integer(I4P), parameter :: BC_INFLOW_RR = 10_I4P      !< Recycling-rescaling turbulent inflow (issue #121, S5).
+integer(I4P), parameter :: BC_DOUBLE_MACH = 11_I4P    !< Double Mach reflection faces of Woodward & Colella (issue #178, 3.7).
 
 character(len=13), parameter :: BC_EXTRAPOLATION_STR="extrapolation"          !< Accepted spelling of BC_EXTRAPOLATION.
 character(len=6),  parameter :: BC_INFLOW_STR="inflow"                        !< Accepted spelling of BC_INFLOW.
@@ -145,6 +148,7 @@ character(len=21), parameter :: BC_INFLOW_DF_STR="inflow-digital-filter"      !<
 character(len=14), parameter :: BC_NONREFLECTING_STR="non-reflecting"        !< Accepted spelling of BC_NONREFLECTING.
 character(len=15), parameter :: BC_SHOCK_GENERATOR_STR="shock-generator"     !< Accepted spelling of BC_SHOCK_GENERATOR.
 character(len=16), parameter :: BC_INFLOW_RR_STR="inflow-recycling"           !< Accepted spelling of BC_INFLOW_RR.
+character(len=11), parameter :: BC_DOUBLE_MACH_STR="double-mach"              !< Accepted spelling of BC_DOUBLE_MACH.
 real(R8P),         parameter :: NR_SIGMA_DEFAULT=0.28_R8P                     !< Non-reflecting: relaxation (Rudy & Strikwerda 1980).
 character(len=6),  parameter :: WALL_VELOCITY_KEY(3)=['wall_u', 'wall_v', 'wall_w'] !< Wall velocity keys.
 character(len=2),  parameter :: INFLOW_KEY(8)=['r ', 'u ', 'v ', 'w ', &
@@ -177,6 +181,8 @@ type :: flume_bc_object
    real(R8P)              :: wall_temperature(6)=0._R8P !< Isothermal walls: wall temperature of each face.
    real(R8P)              :: nr_par(7,6)=0._R8P         !< Non-reflecting faces: target r, u, v, w, p, then sigma and L.
    real(R8P)              :: sg_par(7,6)=0._R8P         !< Shock generators: the post-shock conservative state, then the x range [x0, x1).
+   real(R8P)              :: dm_par(13,6)=0._R8P        !< Double Mach faces: post- and pre-shock conservative states, x0, cot(beta), foot speed.
+   real(R8P)              :: dm_time=0._R8P             !< Double Mach faces: the time of the ghosts being filled (the stage time, CPU).
    type(flume_inflow_df_object) :: df                   !< Digital-filter inflow (issue #119, T3.7).
    type(flume_inflow_rr_object) :: rr                   !< Recycling-rescaling inflow (issue #121, S5).
    contains
@@ -429,6 +435,8 @@ contains
          if (.not.(self%nr_par(7,f) > 0._R8P)) call mpih%error_stop(msg=': ['//SECTION_NAME(f)//'].(nr_length) must be positive')
       case(BC_SHOCK_GENERATOR_STR)
          call load_shock_generator
+      case(BC_DOUBLE_MACH_STR)
+         call load_double_mach
       case(BC_HYDROSTATIC_STR)
          ! the hydrostatic ghost extrapolates the temperature through the gamma-law energy (issue #73)
          if (has_inert_energy(physics%model)) &
@@ -440,7 +448,7 @@ contains
                                   BC_EXTRAPOLATION_STR//', '//BC_INFLOW_STR//', '//BC_WALL_INVISCID_STR//', '// &
                                   BC_WALL_NOSLIP_STR//', '//BC_WALL_ISOTHERMAL_STR//', '//BC_WALL_MODELLED_STR//', '//BC_PERIODIC_STR//', '// &
                                   BC_HYDROSTATIC_STR//', '//BC_INFLOW_DF_STR//', '//BC_INFLOW_RR_STR//', '//BC_NONREFLECTING_STR//', '// &
-                                  BC_SHOCK_GENERATOR_STR)
+                                  BC_SHOCK_GENERATOR_STR//', '//BC_DOUBLE_MACH_STR)
       endselect
    enddo
    do f=1, 5, 2
@@ -503,6 +511,56 @@ contains
       if (mpih%myrank == 0) print '(A)', 'flume: ['//SECTION_NAME(f)//'] shock generator: shock angle '//trim(str(beta, .true.))// &
          ' deg, deflection '//trim(str(theta, .true.))//' deg, p2/p1 '//trim(str(ratio, .true.))
       endsubroutine load_shock_generator
+
+      subroutine load_double_mach
+      !< The double Mach reflection faces of Woodward & Colella (1984) on face `f` (issue #178, 3.7): a plane shock of
+      !< Mach `shock_mach` moving into the gas at rest `r, p`, its line at `shock_angle` degrees to the x axis, meeting
+      !< y = 0 at `shock_x` at t = 0. On bc_y_min the ghosts with x < shock_x hold the post-shock state and the others
+      !< mirror a slip wall; on bc_y_max the ghosts hold the post-shock state left of the shock's exact position at the
+      !< stage time and the pre-shock state right of it. A test fixture: CPU only (the FNL backend refuses it).
+      real(R8P) :: up(5)           !< Pre-shock primitive state (at rest).
+      real(R8P) :: post(5)         !< Post-shock primitive state.
+      real(R8P) :: mach, beta, x0  !< Shock Mach number, angle (degrees), foot at t = 0.
+      real(R8P) :: c1, w, r21, un  !< Pre-shock sound speed, shock speed, density ratio, post-shock normal velocity.
+
+      if (physics%model /= MODEL_EULER .or. physics%passive_scalars > 0_I4P) &
+         call mpih%error_stop(msg=': ['//SECTION_NAME(f)//'].(type)='//bc_str//' needs [physics].(physical_model)=euler '// &
+                                  '(ideal gas, no dual energy, no passive scalars)')
+      if (f /= 3_I4P .and. f /= 4_I4P) &
+         call mpih%error_stop(msg=': ['//SECTION_NAME(f)//'].(type)='//bc_str//' is accepted on bc_y_min and bc_y_max only')
+      self%bc_type(f) = BC_DOUBLE_MACH
+      up = 0._R8P
+      call ini_get(file_parameters, SECTION_NAME(f), 'r', up(1))
+      call ini_get(file_parameters, SECTION_NAME(f), 'p', up(5))
+      call ini_get(file_parameters, SECTION_NAME(f), 'shock_mach', mach)
+      call ini_get(file_parameters, SECTION_NAME(f), 'shock_angle', beta)
+      call ini_get(file_parameters, SECTION_NAME(f), 'shock_x', x0)
+      call ini_check()
+      if (.not.(up(1) > 0._R8P .and. up(5) > 0._R8P)) call mpih%error_stop(msg=': ['//SECTION_NAME(f)//'].(r, p) must be positive')
+      if (.not.(mach > 1._R8P)) call mpih%error_stop(msg=': ['//SECTION_NAME(f)//'].(shock_mach) must be greater than 1')
+      if (.not.(beta > 0._R8P .and. beta < 180._R8P)) &
+         call mpih%error_stop(msg=': ['//SECTION_NAME(f)//'].(shock_angle) must lie in (0, 180) degrees')
+      ! normal-shock relations, the gas ahead at rest; the shock normal (sin beta, -cos beta) points downstream
+      c1 = sqrt(physics%gamma * up(5) / up(1))
+      w = mach * c1
+      r21 = (physics%gamma + 1._R8P) * mach**2 / ((physics%gamma - 1._R8P) * mach**2 + 2._R8P)
+      un = w * (1._R8P - 1._R8P / r21)
+      post(1) = up(1) * r21
+      post(2) = un * sin(beta * (acos(-1._R8P) / 180._R8P))
+      post(3) = -un * cos(beta * (acos(-1._R8P) / 180._R8P))
+      post(4) = 0._R8P
+      post(5) = up(5) * (1._R8P + 2._R8P * physics%gamma / (physics%gamma + 1._R8P) * (mach**2 - 1._R8P))
+      prim = 0._R8P
+      prim(1:5) = post
+      call primitive_state_to_conservative(model=physics%model, gamma=physics%gamma, prim=prim, q=self%dm_par(1:5,f))
+      prim(1:5) = up
+      call primitive_state_to_conservative(model=physics%model, gamma=physics%gamma, prim=prim, q=self%dm_par(6:10,f))
+      self%dm_par(11,f) = x0
+      self%dm_par(12,f) = cos(beta * (acos(-1._R8P) / 180._R8P)) / sin(beta * (acos(-1._R8P) / 180._R8P))
+      self%dm_par(13,f) = w / sin(beta * (acos(-1._R8P) / 180._R8P))
+      if (mpih%myrank == 0) print '(A)', 'flume: ['//SECTION_NAME(f)//'] double Mach face: post-shock r, u, v, p '// &
+         trim(str(post(1), .true.))//' '//trim(str(post(2), .true.))//' '//trim(str(post(3), .true.))//' '//trim(str(post(5), .true.))
+      endsubroutine load_double_mach
    endsubroutine load_from_file
    ! public procedures
    pure function realm_edge_face(fec, face_kind) result(face)
@@ -534,6 +592,34 @@ contains
       endif
    enddo
    endfunction realm_edge_face
+
+   pure subroutine double_mach_ghost(face, par, time, x, y, wall_sign, qm, qg)
+   !< Ghost state of a double Mach face (issue #178, 3.7; Woodward & Colella 1984): on bc_y_min (`face` 3) the post-shock
+   !< state left of the shock's foot `par(11)` and the slip-wall mirror `wall_sign * qm` of the donor `qm` right of it;
+   !< on bc_y_max (`face` 4) the post-shock state left of the shock line at `time`,
+   !< `x_s = par(11) + y cot(beta) + time * par(13)`, and the pre-shock state right of it. `x`, `y`: the ghost's centre.
+   integer(I4P), intent(in)  :: face         !< Face, 3 or 4.
+   real(R8P),    intent(in)  :: par(13)      !< Post- and pre-shock conservative states, x0, cot(beta), foot speed.
+   real(R8P),    intent(in)  :: time         !< Time of the ghosts.
+   real(R8P),    intent(in)  :: x, y         !< Ghost centre.
+   real(R8P),    intent(in)  :: wall_sign(:) !< Slip-wall sign of each variable (y axis).
+   real(R8P),    intent(in)  :: qm(:)        !< Mirrored donor (bc_y_min).
+   real(R8P),    intent(inout) :: qg(:)      !< Ghost state.
+
+   if (face == 3_I4P) then
+      if (x < par(11)) then
+         qg(1:5) = par(1:5)
+      else
+         qg = wall_sign * qm
+      endif
+   else
+      if (x < par(11) + y * par(12) + time * par(13)) then
+         qg(1:5) = par(1:5)
+      else
+         qg(1:5) = par(6:10)
+      endif
+   endif
+   endsubroutine double_mach_ghost
 
    pure subroutine realm_edge_donor(face, face_kind, ni, nj, nk, i, j, k, iref, jref, kref)
    !< Donor of the ghost `(i, j, k)` filled by the condition of `face`: the cell mirrored about the face (walls) or the

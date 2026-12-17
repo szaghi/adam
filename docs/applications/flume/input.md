@@ -489,7 +489,7 @@ All six sections are required, even along null directions.
 
 | Key | Type | Req. | Accepted / invalid | Meaning |
 |-----|------|------|--------------------|---------|
-| `type` | string | yes (every face) | `extrapolation`, `inflow`, `inflow-digital-filter`, `inflow-recycling`, `non-reflecting`, `shock-generator`, `wall-inviscid`, `wall-noslip`, `wall-isothermal`, `wall-modelled`, `periodic`, `hydrostatic`. Other → fatal. The two faces of an axis must be **both** periodic or **neither** (fatal). | See the list below. |
+| `type` | string | yes (every face) | `extrapolation`, `inflow`, `inflow-digital-filter`, `inflow-recycling`, `non-reflecting`, `shock-generator`, `wall-inviscid`, `wall-noslip`, `wall-isothermal`, `wall-modelled`, `periodic`, `hydrostatic`, `double-mach`. Other → fatal. The two faces of an axis must be **both** periodic or **neither** (fatal). | See the list below. |
 | `r`, `u`, `v`, `w`, `p` | real | `type = inflow` | no range check | Prescribed primitive inflow state. |
 | `bx`, `by`, `bz` | real | `type = inflow` **and** `mhd-ideal` | no range check | Prescribed inflow magnetic field. `psi` is set to 0. |
 | `s1` .. `sN` | real | no (`type = inflow` with `passive_scalars = N`) | default 0, no range check | Specific values (mass fractions) of the passive scalars of the inflow. |
@@ -526,6 +526,7 @@ All six sections are required, even along null directions.
 | `r`, `u`, `v`, `w`, `p` with `shock-generator` | real | yes | `r, p > 0`; supersonic in the x-y plane (fatal) | The state upstream of the shock. **Euler** only, `bc_y_min` and `bc_y_max` only. |
 | `shock_deflection`, `shock_angle` | real | exactly one, with `shock-generator` | degrees; $0 < \theta <$ detachment, $\mu < \beta \le 90$ (fatal) | The flow turning (the weak shock) or the shock angle from the upstream velocity. |
 | `shock_x`, `shock_x_end` | real | `shock_x` yes, `shock_x_end` no (no end) | `shock_x_end > shock_x` (fatal) | Where the shock enters: the ghosts with `shock_x` $\le x <$ `shock_x_end` hold the post-shock state, the others are extrapolated. |
+| `r`, `p`, `shock_mach`, `shock_angle`, `shock_x` with `double-mach` | real | yes | `r, p > 0`, `shock_mach > 1`, $0 <$ `shock_angle` $< 180$ (fatal); y faces, Euler, CPU only | The double Mach reflection of Woodward & Colella: the gas at rest, the shock's Mach number, its angle to the x axis (degrees) and its foot on the floor at $t = 0$ ([boundary conditions](./boundary-conditions#double-mach-the-faces-of-the-double-mach-reflection)). |
 | `wall_model_edge_velocity`, `wall_model_edge_temperature` | real | with `wall_model = inverse-transformation` | `> 0`, otherwise fatal | Speed and temperature at the edge of the layer (the free stream; the centreline of a channel), constants of the run. |
 
 What each `type` does:
@@ -534,6 +535,7 @@ What each `type` does:
 - `inflow`: prescribed state.
 - `non-reflecting` ([#121](https://github.com/szaghi/adam/issues/121)): characteristic outflow and far field, the incoming acoustic wave relaxed toward the target pressure ([boundary conditions](./boundary-conditions#non-reflecting-a-characteristic-outflow-and-far-field)).
 - `shock-generator` ([#121](https://github.com/szaghi/adam/issues/121)): the post-shock state of an oblique shock in a range of x on a y face, extrapolation elsewhere ([boundary conditions](./boundary-conditions#shock-generator-an-oblique-shock-through-a-y-face)).
+- `double-mach` ([#178](https://github.com/szaghi/adam/issues/178)): the faces of the double Mach reflection of Woodward & Colella, a CPU verification fixture ([boundary conditions](./boundary-conditions#double-mach-the-faces-of-the-double-mach-reflection)).
 - `inflow-digital-filter` ([#119](https://github.com/szaghi/adam/issues/119)): a turbulent boundary layer through the face ([turbulence](./turbulence#digital-filter-inflow)).
 - `inflow-recycling` ([#121](https://github.com/szaghi/adam/issues/121)): the same, its fluctuations recycled from a plane downstream and rescaled ([turbulence](./turbulence#recycling-rescaling-inflow)).
 - `wall-inviscid`: slip wall (mirror state with the normal momentum negated; for MHD the normal B is negated too).

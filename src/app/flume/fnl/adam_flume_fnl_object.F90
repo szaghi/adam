@@ -15,6 +15,7 @@ module adam_flume_fnl_object
 ! ADAM classes, libraries, parameters
 use :: adam_flux_register_object, only : face_tangential_ratios, flux_register_object, SEAM_KIND_INTRA_REALM_AMR
 use :: adam_flume_cooling_object, only : flume_cooling_object
+use :: adam_flume_bc_object,      only : BC_DOUBLE_MACH
 use :: adam_flume_parameters,     only : COOLING_NODES_MAX, IQ_BX, IQ_PSI, IQ_R, IQ_RE, IQ_RU
 use :: adam_maps_object,          only : CADENCE_END_OF_STEP, face_axis_sign
 use :: adam_parameters,           only : BC_SEAM, FEC_TO_DELTA
@@ -1839,6 +1840,9 @@ contains
    ! issue #178: the sharp closure runs on the CPU backend; its device port is #178 phase 4
    if (self%ib%solids_number > 0_I4P .and. self%ib%closure == 'silw') &
       call mpih%error_stop(msg=': [solids].(closure) = silw runs on the CPU backend only (the FNL port is #178 phase 4)')
+   ! issue #178 3.7: the double Mach faces are a CPU test fixture (time-dependent ghosts, the stage time)
+   if (any(self%bc%bc_type == BC_DOUBLE_MACH)) &
+      call mpih%error_stop(msg=': [bc_y_*].(type) = double-mach runs on the CPU backend only (a verification fixture)')
    ! the barotropic tables (issue #100, P3): registered on the host by the physics, read by the device kernels; the
    ! whole registry, so after the last realm every realm's table is on the device
    !$acc update device(eos_tables_segments, eos_tables_breaks, eos_tables_exponents, eos_tables_k)

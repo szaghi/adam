@@ -8,7 +8,7 @@ the exchange machinery instead (below).
 ## Input
 
 There are six sections, `[bc_x_min]`, `[bc_x_max]`, `[bc_y_min]`, `[bc_y_max]`, `[bc_z_min]` and `[bc_z_max]`, which are
-faces 1–6. Each section **requires** `type`. CRLF files are accepted (FiNeR drops the carriage return). Eleven values
+faces 1–6. Each section **requires** `type`. CRLF files are accepted (FiNeR drops the carriage return). Twelve values
 are accepted, and matching is case-sensitive:
 
 | `type` | id | Meaning | per-face keys |
@@ -25,6 +25,7 @@ are accepted, and matching is case-sensitive:
 | `hydrostatic` | `BC_HYDROSTATIC = 6` | hydrostatic ghosts under gravity, mirrored velocity | none (reads `[gravity]`); refused with `[eos]` `isothermal` or `barotropic` |
 | `non-reflecting` | `BC_NONREFLECTING = 8` | characteristic outflow and far field | the target `r, u, v, w, p` (required), `nr_length` $L$ (required, $> 0$), `nr_sigma` $\sigma$ (default 0.28); Euler only ([#121](https://github.com/szaghi/adam/issues/121) S2) |
 | `shock-generator` | `BC_SHOCK_GENERATOR = 9` | oblique shock entering through a y face | the upstream `r, u, v, w, p`, one of `shock_deflection` and `shock_angle` (degrees), `shock_x`, `shock_x_end` (optional); `bc_y_min` and `bc_y_max` only, Euler only ([#121](https://github.com/szaghi/adam/issues/121) S3) |
+| `double-mach` | `BC_DOUBLE_MACH = 11` | the faces of the double Mach reflection of Woodward & Colella (a verification fixture, CPU only) | the gas at rest `r, p`, `shock_mach`, `shock_angle` (degrees from the x axis), `shock_x`; y faces only, Euler only |
 
 *Validation:*
 - an unknown value stops the run and the message lists the accepted spellings;
@@ -194,6 +195,25 @@ Measured in the [verification](./verification/streams/shock-generator): at Mach 
 within $0.01^\circ$ of $39.314^\circ$, the state behind it within $1.5\cdot10^{-3}$ of Rankine–Hugoniot; reflected off a `wall-inviscid`
 face, the reflected shock within $0.06^\circ$ of the exact regular reflection and the state behind it within $2\cdot10^{-3}$.
 
+
+### `double-mach`: the faces of the double Mach reflection
+
+Added for the grid-aligned reference of the immersed wedge ([#178](https://github.com/szaghi/adam/issues/178) 3.7,
+[sharp slip walls](./verification/euler/ib-slip-walls)). The problem of Woodward and Colella (1984): a plane shock of
+Mach `shock_mach` moving into the gas at rest `r, p`, its line at `shock_angle` degrees to the x axis, meeting the floor
+at `shock_x` at $t = 0$; the post-shock state follows from the normal-shock relations, its velocity along the shock
+normal $(\sin\beta, -\cos\beta)$ (for Mach 10 into $\rho = 1.4$, $p = 1$, $\gamma = 1.4$: $\rho = 8$, $|u| = 8.25$,
+$p = 116.5$).
+
+- **`bc_y_min`:** the ghosts with $x <$ `shock_x` hold the post-shock state (the flow that has not met the wedge), the
+  others mirror a slip wall.
+- **`bc_y_max`:** the ghosts hold the post-shock state left of the exact shock line at the stage time,
+  $x_s = x_0 + y\cot\beta + t\,W/\sin\beta$ ($W$ the shock speed), and the gas at rest right of it. The time is the
+  stage time of the integrator (`time + c_s dt`), set before every residual.
+- **Refused:** an x or z face, a model other than Euler (no dual energy, no passive scalars), `shock_mach <= 1`, an
+  angle outside $(0, 180)$, and the FNL backend (a CPU fixture).
+- The initial shock line is a `rotated-riemann` initial condition with a period much longer than the box
+  (`ib-slip/slip_cases.py dmr-setup --kind aligned` writes it).
 
 ### `wall-modelled`
 
