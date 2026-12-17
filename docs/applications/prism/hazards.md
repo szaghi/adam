@@ -92,6 +92,10 @@ to a ELISHA face kind (`solve_time_zero`):
 | `Neumann`, `Silver_Muller` | exact/open | `ELISHA_BC_FREE_GHOSTS` (the free-space potential of the source in the ghosts, summed over the whole domain) |
 | `extrapolation` | — | **fatal**, at the first t0 solve |
 
+A face covered by a `[PML]` layer takes the exact/open kind in every t0 solve (the plasma's $\phi$ and $\mathbf A$, a
+split DC coil's $\mathbf A$), whatever its `[bc_*] type`: the layer stands for open space, so the wall behind it does not
+shape the t0 field (`pic-pml-t0`).
+
 The map is total, but it runs **only when a solve first touches the faces**. An input with an `extrapolation` face
 passes load and initialization, and stops at t0 if a PIC field or a t0 current needs a solve. A null axis takes the
 periodic kind.

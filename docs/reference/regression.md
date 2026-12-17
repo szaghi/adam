@@ -318,6 +318,7 @@ All cases use `fdv_order = 6`. The `rmf*`, `coil-dc-split`, `periodic-pulse-bloc
 | `coil-dc-split`        | single | — | fd | two DC coils outside Maxwell (`[coils_input] split`): their static field from the t0 solve of A added in the gather, output and diagnostics, around an AC coil in Maxwell (the device keeps its J only); PEC faces, 10 steps |
 | `pic-pec-t0`           | single | — | fd | the t0 electric field of a PIC plasma box between PEC walls: `div D = rho` up to the checkerboard mode ([#84](https://github.com/szaghi/adam/issues/84) E3b); `check.sh` bound `1e-12 max\|rho\|`, np 1 = np 2 |
 | `pic-open-t0`          | single | — | fd | the same plasma inside exact/open faces ([#84](https://github.com/szaghi/adam/issues/84) E3c); `check.sh` bound `1e-11 max\|rho\|` beyond 3 cells of the faces, np 1 = np 2 |
+| `pic-pml-t0`           | single | — | fd | the `pic-pec-t0` plasma with a classic PML on every PEC face: the layer stands for open space in the t0 solves (exact/open kind, free-space ghosts); `check.sh` as `pic-open-t0`, and no t0 solve by the direct FFT of the PEC closure |
 
 #### PIC cases (`check.sh`-driven, goldens in `golden-check/`)
 

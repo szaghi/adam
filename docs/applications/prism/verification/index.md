@@ -106,7 +106,7 @@ The pages in the order the capabilities were implemented, with the issues that b
 | [#142](https://github.com/szaghi/adam/issues/142) (Part D) | [Rotating magnetic field in a cavity](./rmf-cavity) | `src/tests/prism/verification/rmf-cavity/run.sh` (1 run, 4 A30; a measurement, not a leg) |
 | [#145](https://github.com/szaghi/adam/issues/145) | [PML reflection at normal incidence](./pml-reflection) | `src/tests/prism/verification/pml-reflection/sweep.sh` (16 runs; a measurement, not a leg) |
 | [#11](https://github.com/szaghi/adam/issues/11), [#55](https://github.com/szaghi/adam/issues/55), [#56](https://github.com/szaghi/adam/issues/56), [#57](https://github.com/szaghi/adam/issues/57), [#61](https://github.com/szaghi/adam/issues/61), [#84](https://github.com/szaghi/adam/issues/84), [#111](https://github.com/szaghi/adam/issues/111) | [Input validation and refusals](./refusals) | `refusals.sh` (24 legs); `rmf-hyperbolic` (digest, `nv = 11`) |
-| [#84](https://github.com/szaghi/adam/issues/84) (E3b, E3c) | [t0 elliptic solves on ELISHA](./t0-elliptic) | `rmf-pec-t0`, `rmf-open-t0`, `pic-pec-t0`, `pic-open-t0` (`check.sh` each) |
+| [#84](https://github.com/szaghi/adam/issues/84) (E3b, E3c) | [t0 elliptic solves on ELISHA](./t0-elliptic) | `rmf-pec-t0`, `rmf-open-t0`, `pic-pec-t0`, `pic-open-t0`, `pic-pml-t0` (`check.sh` each) |
 | [#111](https://github.com/szaghi/adam/issues/111), [#112](https://github.com/szaghi/adam/issues/112) | [PIC: periodic faces and the Fresnel slab](./pic) | `pic-periodic`, `pic-slab-pulse` (`pic_check.sh` legs) |
 | — | [Slices output](./slices) | `slices/check.sh` (oracle, decomposition, adimensional, `--convergence`, input) |
 

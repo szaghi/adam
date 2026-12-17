@@ -25,7 +25,7 @@
 #   6  rmf-2realm-fv-pulse-blocks      check.sh
 #   7  rmf-2realm-fd-pulse-refined     check.sh
 #   8  rmf-amr-fv-pulse-timed          check.sh
-#   11 rmf-pec-t0 rmf-open-t0 pic-pec-t0 pic-open-t0   check.sh
+#   11 rmf-pec-t0 rmf-open-t0 pic-pec-t0 pic-open-t0 pic-pml-t0   check.sh
 #   12 pic-periodic pic-slab-pulse     check.sh <cpu|fnl>
 #   13 slices                          check.sh --convergence
 # Pages 9 and 10 are digest and refusal contracts (run.sh, refusals.sh): no measured value.
@@ -71,7 +71,7 @@ fi
 
 CASES=(periodic-pulse-blocks rmf-amr rmf-amr-fd rmf-amr-fd-pulse rmf-2realm-fd-pulse rmf-2realm-fv-pulse-blocks
        rmf-2realm-fd-pulse-refined rmf-amr-fv-pulse-timed rmf-pec-t0 rmf-open-t0 pic-pec-t0 pic-open-t0
-       pic-periodic pic-slab-pulse slices)
+       pic-pml-t0 pic-periodic pic-slab-pulse slices)
 for name in $ONLY; do
    [[ " ${CASES[*]} " == *" $name "* ]] || { echo "ERROR: --only names '$name', not a verification case" >&2; exit 2; }
 done

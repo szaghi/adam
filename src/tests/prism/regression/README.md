@@ -181,6 +181,12 @@ device-path a plain field case does not:
   1e-12 beyond 3 cells of the faces (nearer, div reads the ghosts PRISM's
   Neumann field BC copies). `pic-pec-t0` has 8 blocks, all on rank 0 at np 2:
   its np 1 = np 2 leg checks the empty rank only.
+- **`pic-pml-t0`** — `pic-pec-t0` with a classic PML (7.5 mm, 6 cells) on every
+  PEC face: a face covered by a PML stands for open space in every t0 solve, so
+  both solves take the exact/open closure there (free-space ghosts, CG), not the
+  PEC one. `check.sh` as `pic-open-t0`, plus: no `elliptic t0 solve` line by the
+  direct FFT (the PEC closure). With the rule for the split DC coils only, the
+  `open` oracle measured 3.3e-5 max|rho| here; with it, 6.6e-13.
 
 ### Lint gates
 

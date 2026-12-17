@@ -2138,6 +2138,10 @@ contains
    associate(ni=>self%ni, nj=>self%nj, nk=>self%nk, ngc=>self%ngc, blocks_number=>self%blocks_number, &
              nb=>self%nb, buffer=>self%divergence, hs=>self%fdv_half_stencil)
       call self%bc%build_elliptic_bc_types(ivar=ivar, ell_bc_type=elliptic_bc_type)
+      ! a face covered by a PML stands for open space in every t0 solve, the plasma's and the external sources' alike:
+      ! the free-space potential of the source in its ghosts (ELISHA_BC_FREE_GHOSTS, by FFT since szaghi/ELISHA#8), not
+      ! the field the wall behind the layer would shape
+      if (self%pml%enabled) where (self%pml%layer) elliptic_bc_type = ELL_BC_EXACT_OPEN
       call refuse_refined_grid
       eps_scale = EPS0
       mu_scale = MU0
@@ -2149,9 +2153,6 @@ contains
          ! the static field of a given current (the split DC coils), whatever the model: B = curl A, D(G) A = -mu J
          if (.not.present(field_out) .or. ivar /= VAR_BX) &
             call mpih%error_stop(msg=': impose_pic_fields_time_zero: a source needs field_out and ivar = VAR_BX')
-         ! a face covered by a PML stands for open space: the static field there is the free-space one (the free-space
-         ! potential of the source in its ghosts), not the field the wall behind the layer would shape
-         if (self%pml%enabled) where (self%pml%layer) elliptic_bc_type = ELL_BC_EXACT_OPEN
          allocate(phi(1:3,1-ngc:ni+ngc,1-ngc:nj+ngc,1-ngc:nk+ngc,1:nb))
          allocate(f(1:3,1-ngc:ni+ngc,1-ngc:nj+ngc,1-ngc:nk+ngc,1:nb))
          phi = 0._R8P
