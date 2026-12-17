@@ -117,13 +117,13 @@ def page(modes: list[Mode]) -> str:
         f"The fobos files define {len(modes)} modes. Build one with `fobis build --mode <mode>`; the executables go "
         "to `exe/`.",
         "",
-        "- **Varsets.** A varset selects the machine and toolchain: the HDF5 build (`$HDF5_PREFIX`) and, for "
+        "- **Varsets.** A varset selects the machine and toolchain: for "
         "nvfortran, the GPU compute capability (`$NVF_CC`). The default varset is `local_gnu`. Every nvfortran mode "
         "needs `--varset` with an NVF varset, or `-gpu=$NVF_CC` stays unexpanded and the first nvfortran call fails. "
         "The varset table is on the [install page](/start/install#varsets-one-per-machine-and-toolchain). In the "
         "tables, **default** is `local_gnu` (or the machine's GNU varset: `ci_gnu`, `iac_gnu`); **NVF** is a varset "
-        "that sets `$NVF_CC` (`local_nvf`, `iac_nvf`, `leonardo`, `spacehpc`); **AMD** is a varset that sets the "
-        "amdflang HDF5 (`local_amd`, `thera_amd`), combined with a `gfx*` varset to change `$GPU_ARCH` from its "
+        "that sets `$NVF_CC` (`local_nvf`, `iac_nvf`, `leonardo`, `spacehpc`); **AMD** is "
+        "`local_amd` or `thera_amd`, combined with a `gfx*` varset to change `$GPU_ARCH` from its "
         "default, gfx942.",
         "- **Names.** `<target>-<backend>-<compiler>[-<variant>]`: `cpu` is the CPU backend (MPI, optionally "
         "OpenMP), `fnl` the GPU backend (OpenACC with `nvf`, OpenMP offload with `omp-amd`). Build clean after "

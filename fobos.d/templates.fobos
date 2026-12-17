@@ -66,14 +66,14 @@ mod_dir  = ./mod/intel/omp/
 obj_dir  = ./obj/intel/omp/
 compiler = intel
 cflags   = -cpp -c -O2 -fiopenmp -fopenmp-targets=spir64
-lflags   =         -O2 -fiopenmp -fopenmp-targets=spir64 -Wl,-rpath,$HDF5_PREFIX/lib
+lflags   =         -O2 -fiopenmp -fopenmp-targets=spir64
 
 [template-omp-intel-debug]
 template = template-omp-intel
 mod_dir  = ./mod/intel/omp/debug/
 obj_dir  = ./obj/intel/omp/debug/
 cflags   = -cpp -c -g -O0 -check all -traceback -fiopenmp -fopenmp-targets=spir64
-lflags   =         -g -O0 -check all -traceback -fiopenmp -fopenmp-targets=spir64 -Wl,-rpath,$HDF5_PREFIX/lib
+lflags   =         -g -O0 -check all -traceback -fiopenmp -fopenmp-targets=spir64
 
 # CUDA Fortran (`!$cuf kernel do(N)` + `device` attribute arrays), NVIDIA GPUs.
 #
@@ -104,7 +104,7 @@ mod_dir  = ./mod/amd/
 obj_dir  = ./obj/amd/
 compiler = amd
 cflags   = -cpp -c -O2 -fopenmp
-lflags   =         -O2 -fopenmp -Wl,-rpath,$HDF5_PREFIX/lib -Wl,-z,execstack
+lflags   =         -O2 -fopenmp -Wl,-z,execstack
 
 [template-amd-debug]
 template = template-base
@@ -112,18 +112,18 @@ mod_dir  = ./mod/amd/
 obj_dir  = ./obj/amd/
 compiler = amd
 cflags   = -cpp -c -g -O0 -fopenmp
-lflags   =         -g -O0 -fopenmp -Wl,-rpath,$HDF5_PREFIX/lib -Wl,-z,execstack
+lflags   =         -g -O0 -fopenmp -Wl,-z,execstack
 
 [template-omp-amd]
 template = template-amd
 mod_dir  = ./mod/amd/omp/
 obj_dir  = ./obj/amd/omp/
 cflags   = -cpp -c -O2 -fopenmp --offload-arch=$GPU_ARCH
-lflags   =         -O2 -fopenmp --offload-arch=$GPU_ARCH -lamdhip64 -Wl,-rpath,$HDF5_PREFIX/lib -Wl,-z,execstack
+lflags   =         -O2 -fopenmp --offload-arch=$GPU_ARCH -lamdhip64 -Wl,-z,execstack
 
 [template-omp-amd-debug]
 template = template-amd
 mod_dir  = ./mod/amd/omp/
 obj_dir  = ./obj/amd/omp/
 cflags   = -cpp -c -g -O0 -fopenmp --offload-arch=$GPU_ARCH
-lflags   =         -g -O0 -fopenmp --offload-arch=$GPU_ARCH -lamdhip64 -Wl,-rpath,$HDF5_PREFIX/lib -Wl,-z,execstack
+lflags   =         -g -O0 -fopenmp --offload-arch=$GPU_ARCH -lamdhip64 -Wl,-z,execstack

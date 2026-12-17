@@ -43,7 +43,7 @@ template = template-gnu
 mod_dir  = ./mod/flume/gnu-fft/
 obj_dir  = ./obj/flume/gnu-fft/
 preproc  = -D_MPI_ -D_FFTW -w
-ext_libs = z hdf5_fortran dl fftw3
+ext_libs = dl fftw3
 target   = adam_flume_cpu.F90
 output   = adam_flume_cpu_fft
 
@@ -52,7 +52,7 @@ template = template-gnu-debug
 mod_dir  = ./mod/flume/gnu-fft/debug/
 obj_dir  = ./obj/flume/gnu-fft/debug/
 preproc  = -D_MPI_ -D_FFTW -w
-ext_libs = z hdf5_fortran dl fftw3
+ext_libs = dl fftw3
 target   = adam_flume_cpu.F90
 output   = adam_flume_cpu_fft
 

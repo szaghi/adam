@@ -18,8 +18,7 @@ ADAM has two types of dependencies: source libraries fetched by FoBiS (into `src
 | Intel oneAPI (ifx) | OpenMP offload templates, experimental |
 
 These are the versions the regression suites are run with. Fortran `.mod` files work only with the compiler that wrote
-them, so HDF5 must be built with the same compiler and MPI as ADAM, and a build must start clean after a compiler
-switch.
+them, so a build must start clean after a compiler switch.
 
 ## Obtain ADAM
 
@@ -95,8 +94,8 @@ fobis build --lmodes
 ```
 
 Modes are named `<app>-<backend>-<compiler>[-debug]`, e.g. `prism-cpu-gnu`, `flume-fnl-nvf`, `flume-cpu-gnu-debug`.
-Every mode needs a **varset** that points it at the HDF5 build of its toolchain (see
-[Varsets](#varsets-one-per-machine-and-toolchain)); the `*-nvf` modes also take the GPU compute capability from it:
+The `*-nvf` modes take the GPU compute capability from a **varset** (see
+[Varsets](#varsets-one-per-machine-and-toolchain)):
 
 ```bash
 fobis build --mode prism-cpu-gnu                       # the default varset, local_gnu
@@ -146,36 +145,26 @@ Both were reported on Ubuntu 24.04 under WSL2 with the SDK's bundled HPC-X 2.50 
 
 ## Install External Dependencies
 
-ADAM needs parallel HDF5, with zlib and szip, built with the **same** compiler and MPI as ADAM itself.
-`scripts/hdf5_build.sh` fetches the HDF5 `develop` branch with szip and zlib and builds all three with the `mpicc` and
-`mpif90` found on `PATH`, so load the toolchain first. The repository's own builds use HDF5 2.3.0 (`develop` at
-`ab5df552`).
-
-```bash
-# with the toolchain on PATH: -sdk NVF for nvfortran, -sdk GNU for gfortran
-scripts/hdf5_build.sh -build -sdk NVF -abs-paths -lsrc /tmp/hdf5-src -hdf5 $PWD/lib/hdf5/develop/nvf/26.9
-```
-
-On Rocky Linux or RHEL, HDF5 2.3 installs into `lib64/` while ADAM expects `lib/`: add
-`-DCMAKE_INSTALL_LIBDIR=lib` to the script's `cmake` line. An HDF5 built on a newer glibc than the machine that links
-ADAM fails with `undefined reference to __isoc23_strtol`; build it on that machine.
+ADAM needs an MPI library and, for the modes that link `-lfftw3`, FFTW 3 ([Prerequisites](#prerequisites)). No HDF5
+library is needed: the HDF5 files are read and written by [HDFor](https://github.com/szaghi/HDFor), in Fortran, which
+`fobis fetch` downloads with the other source libraries and which is compiled with ADAM.
 
 ### Varsets: one per machine and toolchain
 
-The HDF5 path is the fobos variable `$HDF5_PREFIX`, defined per `[varset:*]` in the repository `fobos`. It is a fobos
-variable, not a shell environment variable: exporting it has no effect. NVF varsets also set `$NVF_CC`, the
-`-gpu=ccXX` compute capability. Selecting a varset selects the HDF5 build:
+What depends on the machine is in fobos variables, defined per `[varset:*]` in the repository `fobos`. They are not shell
+environment variables: exporting them has no effect. NVF varsets set `$NVF_CC`, the `-gpu=ccXX` compute capability; the
+GNU ones set nothing a build uses:
 
-| Varset | Machine and toolchain | `$HDF5_PREFIX` | `$NVF_CC` | `$NVF_LTO` |
-|---|---|---|---|---|
-| `local_gnu` (default) | workstation: gfortran 16.2.0 + Open MPI 5.0.11 | `lib/hdf5/develop/gnu/16.2.0` | — | — |
-| `local_nvf` | workstation: nvfortran 26.9 | `lib/hdf5/develop/nvf/26.9` | `cc89` | `,lto` |
-| `ci_gnu` | GitHub Actions: the fortran-toolchains `gnu-16.2` image | `/opt/hdf5` (the image's) | — | — |
-| `iac_gnu` | medooza cluster: gfortran 16.2.0 + Open MPI 5.0.11 | `lib/hdf5/develop/iac/gnu/16.2.0/openmpi-5.0.11` | — | — |
-| `iac_nvf` | medooza cluster: nvfortran 26.9, CUDA 12.9 | `lib/hdf5/develop/iac/nvf/26.9` | `cc80,cuda12.9` | `,lto` |
-| `leonardo` | Leonardo, Spack NVHPC 24.5 | Spack path | `cc80` | (off) |
-| `spacehpc` | Cray PE (stale: HDF5 of nvidia 23.3) | `/opt/cray/pe/hdf5/1.14.3.3/nvidia/23.3` | `cc90` | (off) |
-| `spacehpc_nvf` | ESA SpaceHPC (4 H100 per node): `module load nvhpc-hpcx-cuda12/26.3` (nvfortran 26.3) | `lib/hdf5/develop/spacehpc/nvf/26.3` (built on the cluster) | `cc90,cuda12.9` | `,lto` |
+| Varset | Machine and toolchain | `$NVF_CC` | `$NVF_LTO` |
+|---|---|---|---|
+| `local_gnu` (default) | workstation: gfortran 16.2.0 + Open MPI 5.0.11 | — | — |
+| `local_nvf` | workstation: nvfortran 26.9 | `cc89` | `,lto` |
+| `ci_gnu` | GitHub Actions: the fortran-toolchains `gnu-16.2` image | — | — |
+| `iac_gnu` | medooza cluster: gfortran 16.2.0 + Open MPI 5.0.11 | — | — |
+| `iac_nvf` | medooza cluster: nvfortran 26.9, CUDA 12.9 | `cc80,cuda12.9` | `,lto` |
+| `leonardo` | Leonardo, Spack NVHPC 24.5 | `cc80` | (off) |
+| `spacehpc` | Cray PE (stale: nvidia 23.3) | `cc90` | (off) |
+| `spacehpc_nvf` | ESA SpaceHPC (4 H100 per node): `module load nvhpc-hpcx-cuda12/26.3` (nvfortran 26.3) | `cc90,cuda12.9` | `,lto` |
 
 `$NVF_CC` can also pin the CUDA toolkit, as `iac_nvf` does (`cc80,cuda12.9`, issue #102). nvfortran otherwise targets
 the CUDA of the build machine's driver, and on a node with no driver (a login node) its newest bundled CUDA: a binary
@@ -204,20 +193,18 @@ equivalent `-Mflushz`; the debug modes keep gradual underflow.
 The AMD builds use `local_amd` or `thera_amd` together with a GPU-architecture varset (`gfx90a`, `gfx942`, ...), e.g.
 `--varset "thera_amd gfx942"`.
 
-The toolchain must match the varset exactly. A mismatch stops the build at `use hdf5` ("created by a different version
-of GNU Fortran") or, under nvfortran, with an internal compiler error on a module symbol. Bring up a new machine by
-adding its own `[varset:*]` block ([New machine](#new-machine)).
+Bring up a new machine with a GPU by adding its own `[varset:*]` block ([New machine](#new-machine)).
 
 ## New machine
 
-A new workstation, cluster, compiler or GPU architecture needs one thing from ADAM: a `[varset:*]` block in `fobos`.
-The rest is the toolchain. A failure in a lower layer usually shows up as a confusing error in the layer above:
+A new GPU architecture needs one thing from ADAM: a `[varset:*]` block in `fobos`. The rest is the toolchain, and the CPU
+backend needs nothing else. A failure in a lower layer usually shows up as a confusing error in the layer above:
 
 ```
 4. regression harness  run.sh -> mpirun -np 2 -> digest.py (h5py venv)
 3. ADAM build          fobis build --mode prism-cpu-gnu --varset <name>
-2. varset (fobos)      $HDF5_PREFIX, $NVF_CC        <- the only machine-specific layer
-1. toolchain           gfortran|nvfortran + MPI + parallel HDF5 + FFTW + python3
+2. varset (fobos)      $NVF_CC                       <- the only machine-specific layer
+1. toolchain           gfortran|nvfortran + MPI + FFTW + python3
 ```
 
 ### Prerequisites
@@ -227,7 +214,6 @@ The rest is the toolchain. A failure in a lower layer usually shows up as a conf
 | gfortran (16.2.0; CI uses 14) | CPU backend | `gfortran --version` |
 | nvfortran (26.9) | FNL backend | `nvfortran --version` |
 | MPI | both | `mpirun --version` |
-| parallel HDF5 built with **that** MPI | both | `h5pfc -show` |
 | FFTW 3 | CPU backend: every PRISM mode and the FLUME `-fft` modes link `-lfftw3`; the NVIDIA FNL modes link cuFFT, part of NVHPC | `ls /usr/lib/x86_64-linux-gnu/libfftw3.so` (`apt install libfftw3-dev`) |
 | `fobis` 3.8+ | both | `fobis --version` |
 | `python3` with `venv` | the regression harness | `python3 -m venv --help` |
@@ -238,7 +224,7 @@ translated to the long form); write `fobis build --mode X --varset Y`.
 
 ### Steps
 
-1. **Load the compiler and MPI first**, before building HDF5 and before `fobis`: `fobis` calls `mpif90`, and a missing
+1. **Load the compiler and MPI first**, before `fobis`: `fobis` calls `mpif90`, and a missing
    module shows up as `FileNotFoundError: [Errno 2] No such file or directory: 'mpif90'`.
 
    ```bash
@@ -246,21 +232,11 @@ translated to the long form); write `fobis build --mode X --varset Y`.
    module load nvhpc/26.9                           # GPU: nvfortran 26.9 + bundled HPC-X Open MPI
    ```
 
-2. **Find or build a parallel HDF5.** Look for one first (`h5pfc -show`, `module avail hdf5`). Otherwise build it with
-   `scripts/hdf5_build.sh` ([Install External Dependencies](#install-external-dependencies)): it compiles with the
-   `mpicc` and `mpif90` on `PATH`, so the MPI loaded at step 1 is the MPI ADAM must use. `scripts/hdf5_build.sh -h`
-   lists its options (`-use-autot` swaps CMake for autotools). The in-tree convention for the prefix is
-   `lib/hdf5/develop/<sdk>/<version>`; any path works.
-
-3. **Add a varset** to `fobos`:
+2. **Add a varset** to `fobos`, for a GPU:
 
    ```ini
-   [varset:mymachine_gnu]
-   $HDF5_PREFIX = /path/to/parallel/hdf5
-
    [varset:mymachine_nvf]
-   $HDF5_PREFIX = /path/to/nvf/parallel/hdf5
-   $NVF_CC      = cc90                        # the GPU's compute capability
+   $NVF_CC = cc90        # the GPU's compute capability
    ```
 
    Read the compute capability off the device and map `X.Y` to `ccXY` (A100 `cc80`, Ada/RTX 40 `cc89`, H100 `cc90`,
@@ -273,20 +249,19 @@ translated to the long form); write `fobis build --mode X --varset Y`.
    `$NVF_CC` is defined only in the NVF varsets: an `*-fnl-nvf` mode built without `--varset <an nvf varset>` leaves
    `-gpu=$NVF_CC` unexpanded and dies on the first nvfortran call.
 
-4. **Build** with the new varset:
+3. **Build**:
 
    ```bash
-   fobis build --mode prism-cpu-gnu --varset mymachine_gnu   # exe/adam_prism_cpu
+   fobis build --mode prism-cpu-gnu                           # exe/adam_prism_cpu
+   fobis build --mode prism-fnl-nvf --varset mymachine_nvf   # exe/adam_prism_fnl
    ```
 
-   A `requires executable stack` linker warning on `adam_tree_bucket_object.o` is harmless. On a Cray, or wherever HDF5
-   is a system module that must be named rather than found under a prefix, `prism-fnl-nvf-spacehpc` shows the pattern
-   (`ext_libs = hdf5_fortran hdf5 z`): copy it in `fobos.d/prism.fobos` and adapt `ext_libs`.
+   A `requires executable stack` linker warning on `adam_tree_bucket_object.o` is harmless.
 
-5. **Run the first gate**, the CPU regression suite with the committed goldens:
+4. **Run the first gate**, the CPU regression suite with the committed goldens:
 
    ```bash
-   ./src/tests/prism/regression/run.sh cpu --varset mymachine_gnu   # 15 PASS, 11 SKIP, 0 FAIL
+   ./src/tests/prism/regression/run.sh cpu   # 15 PASS, 11 SKIP, 0 FAIL
    ```
 
    A port is correct when the committed goldens pass within tolerance; a new machine does not mint goldens. The GPU
@@ -296,20 +271,16 @@ translated to the long form); write `fobis build --mode X --varset Y`.
 |---|---|---|
 | `FileNotFoundError: ... 'mpif90'` | 1 | MPI module not loaded before `fobis` |
 | `-gpu=$NVF_CC` unexpanded; nvfortran dies at once | 2 | NVF mode built without `--varset <nvf varset>` |
-| HDF5 link errors (`h5open_f` undefined) | 1-2 | wrong `$HDF5_PREFIX`, or HDF5 built with another MPI |
-| `use hdf5`: "created by a different version of GNU Fortran" | 1-2 | the toolchain does not match the varset; build clean |
-| run hangs at the first I/O | 1 | serial HDF5, or HDF5's MPI is not the application's |
 
 Checklist:
 
 ```
 [ ] fobis 3.8+; `fobis fetch` run on the fresh clone
-[ ] compiler + MPI modules loaded BEFORE building HDF5 and BEFORE fobis
-[ ] parallel HDF5 built against THAT MPI
-[ ] [varset:<machine>] in fobos with $HDF5_PREFIX (+ $NVF_CC for the GPU)
-[ ] $NVF_CC matches `nvidia-smi --query-gpu=compute_cap`
-[ ] fobis build --mode prism-cpu-gnu --varset <machine> succeeds
-[ ] run.sh cpu --varset <machine> passes every goldened case
+[ ] compiler + MPI modules loaded BEFORE fobis
+[ ] (GPU) [varset:<machine>_nvf] in fobos with $NVF_CC
+[ ] (GPU) $NVF_CC matches `nvidia-smi --query-gpu=compute_cap`
+[ ] fobis build --mode prism-cpu-gnu succeeds
+[ ] run.sh cpu passes every goldened case
 [ ] (GPU) GPU-aware MPI; run.sh fnl --varset <machine>_nvf passes (cookbook T7)
 [ ] (GPU) the WSL2 settings NOT copied into a cluster job script
 ```

@@ -10,7 +10,7 @@ template = template-gnu
 mod_dir  = ./mod/gnu-fft/
 obj_dir  = ./obj/gnu-fft/
 preproc  = -D_MPI_ -D_FFTW -w
-ext_libs = z hdf5_fortran dl fftw3
+ext_libs = dl fftw3
 target   = test_elliptic_adapter.F90
 
 [test-elliptic-adapter-gnu-debug]
@@ -18,7 +18,7 @@ template = template-gnu-debug
 mod_dir  = ./mod/gnu-fft/debug/
 obj_dir  = ./obj/gnu-fft/debug/
 preproc  = -D_MPI_ -D_FFTW -w
-ext_libs = z hdf5_fortran dl fftw3
+ext_libs = dl fftw3
 target   = test_elliptic_adapter.F90
 
 [test-elliptic-adapter-fnl-nvf]
@@ -35,5 +35,5 @@ template = template-gnu
 mod_dir  = ./mod/gnu-fft/
 obj_dir  = ./obj/gnu-fft/
 preproc  = -D_MPI_ -D_FFTW -w
-ext_libs = z hdf5_fortran dl fftw3
+ext_libs = dl fftw3
 target   = test_elliptic_adapter_xfail.F90

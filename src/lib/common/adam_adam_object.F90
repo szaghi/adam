@@ -23,7 +23,6 @@ use :: motion
 use :: penf
 use :: stringifor
 use :: vtk_fortran
-use :: hdf5
 use :: mpi
 
 implicit none

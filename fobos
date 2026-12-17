@@ -20,6 +20,7 @@ HERALD     = https://github.com/szaghi/HERALD
 FoXy       = https://github.com/szaghi/FoXy
 MORTIF     = https://github.com/szaghi/MORTIF
 MOTIOn     = https://github.com/szaghi/MOTIOn
+HDFor      = https://github.com/szaghi/HDFor :: tag=v0.1.2 :: src=src/lib
 PENF       = https://github.com/szaghi/PENF
 RUTH       = https://github.com/szaghi/RUTH
 SELAH      = https://github.com/szaghi/SELAH
@@ -69,10 +70,7 @@ mpi          = True
 # also covers the `use CUDAFOR` spelling in adam_{field,ib}_nvf_kernels.F90. `cufft` and `openacc` (nvfortran
 # intrinsic modules too) serve the FNL FFT Poisson solver (issue #81).
 intrinsic_modules = cudafor cudadeviceprop cufft openacc
-ext_libs     = z hdf5_fortran dl
-libs         = $HDF5_PREFIX/lib/libhdf5_fortran.a $HDF5_PREFIX/lib/libhdf5_f90cstub.a $HDF5_PREFIX/lib/libhdf5.a
-lib_dir      = $HDF5_PREFIX/lib
-include      = $HDF5_PREFIX/include
+ext_libs     = dl
 # The fetched dependencies' docs/ hold documentation snippets (1968 of the tree's 4243 Fortran files), never used by a
 # target: before FoBiS 3.19 every non-module one was compiled serially (FoBiS#218), and every one is still parsed.
 exclude_dirs = references/

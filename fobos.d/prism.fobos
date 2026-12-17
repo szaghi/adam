@@ -11,7 +11,7 @@ template = template-gnu
 mod_dir  = ./mod/prism/gnu/
 obj_dir  = ./obj/prism/gnu/
 preproc  = -D_MPI_ -D_FFTW -w
-ext_libs = z hdf5_fortran dl fftw3
+ext_libs = dl fftw3
 target   = adam_prism_cpu.F90
 
 [prism-cpu-gnu-debug]
@@ -19,7 +19,7 @@ template = template-gnu-debug
 mod_dir  = ./mod/prism/gnu/debug/
 obj_dir  = ./obj/prism/gnu/debug/
 preproc  = -D_MPI_ -D_FFTW -w
-ext_libs = z hdf5_fortran dl fftw3
+ext_libs = dl fftw3
 target   = adam_prism_cpu.F90
 
 [prism-cpu-amd]
@@ -27,7 +27,7 @@ template = template-amd
 mod_dir  = ./mod/prism/amd/
 obj_dir  = ./obj/prism/amd/
 preproc  = -D_MPI_ -D_FFTW -w
-ext_libs = z hdf5_fortran dl fftw3
+ext_libs = dl fftw3
 target   = adam_prism_cpu.F90
 
 [prism-cpu-amd-debug]
@@ -35,7 +35,7 @@ template = template-amd
 mod_dir  = ./mod/prism/amd/debug/
 obj_dir  = ./obj/prism/amd/debug/
 preproc  = -D_MPI_ -D_FFTW -w
-ext_libs = z hdf5_fortran dl fftw3
+ext_libs = dl fftw3
 target   = adam_prism_cpu.F90
 
 [prism-fnl-nvf]
@@ -61,15 +61,13 @@ obj_dir   = ./obj/prism/nvf-spacehpc/
 preproc   = -D_FNL -D_MPI_ -DDEV_OAC -DHERALD_OAC -DCOMPILER_NVF -D_CUFFT -w
 lflags    = -acc -gpu=$NVF_CC$NVF_LTO -fast -Minfo=all -cudalib=cufft $NVF_SPLIT
 target    = adam_prism_fnl.F90
-libs      =
-ext_libs  = hdf5_fortran hdf5 z
 
 [prism-fnl-omp-amd]
 template = template-omp-amd
 mod_dir  = ./mod/prism/amd/omp/
 obj_dir  = ./obj/prism/amd/omp/
 preproc  = -D_FNL -D_MPI_ -DDEV_OMP -DHERALD_OMP -DDEV_HIP -DHERALD_HIP -D_FFTW -w
-ext_libs = z hdf5_fortran dl fftw3
+ext_libs = dl fftw3
 target   = adam_prism_fnl.F90
 
 [prism-fnl-omp-amd-debug]
@@ -77,5 +75,5 @@ template = template-omp-amd-debug
 mod_dir  = ./mod/prism/amd/omp/debug/
 obj_dir  = ./obj/prism/amd/omp/debug/
 preproc  = -D_FNL -D_MPI_ -DDEV_OMP -DHERALD_OMP -DDEV_HIP -DHERALD_HIP -D_FFTW -w
-ext_libs = z hdf5_fortran dl fftw3
+ext_libs = dl fftw3
 target   = adam_prism_fnl.F90
