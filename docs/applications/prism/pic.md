@@ -114,7 +114,14 @@ The particle closure of a face is derived from its field kind, with no key of it
 `[PIC] initialization = coherent` (the only value) builds the initial field from the initial particles: their charge is
 deposited and, with `electric_field_elliptic_initialization` (default on), the electric field of that charge is solved
 for, so $\nabla_h\cdot\mathbf D = \rho$ to round-off at t0; with `magnetic_field_elliptic_initialization` (default on)
-the magnetic field of the initial current is added ([numerics](./numerics#t0-elliptic-solves)). Between PEC walls
+the magnetic field of the initial current is added ([numerics](./numerics#t0-elliptic-solves)). With the conserving
+current the initial current is the instantaneous one of the particles, the $\Delta t \to 0$ limit of the Esirkepov
+chord $\mathbf x \mp \Delta t\,\mathbf v/2$: the first order of the decomposition in $\Delta t\,\mathbf v$, with the exact
+derivative of the shape, through the same matched filters or line solves as the evolution. A finite chord across a point
+where the shape's second derivative jumps (a cell face for the TSC) is off the instantaneous current by $O(\Delta t)$, an
+error the t0 magnetic solve spreads over the whole field: a particle gyrating from a face converged at first order in
+$\Delta t$ (`pic-t0-current`). Shapes without a derivative (NGP, the filtered B-splines of a non-matched solver) keep
+the finite chord. Between PEC walls
 along one axis, with the others periodic, `elliptic_initialization_closure = isolated` gives the mean fields of the
 plasma in open space along that axis instead of zero (between grounded walls the dipole of the particle positions and
 the first moment of the current shift the whole field off open space by a uniform amount). The charge in the null

@@ -5656,8 +5656,12 @@ contains
    !< Deposit rho (esirkepov_Q<N>) and the conserving current at t=0 on device, then return them to the host q.
    !< CPU twins: deposit_pic_modified_charge + initialize_pic_conserving_current_time_zero, called at the same point of
    !< set_initial_conditions (before the host-side elliptic solves that read rho and J).
+   !< The current is the instantaneous one, the dt -> 0 limit of the chord q -+ dt/2 v (the kernels' `linear`, exact shape
+   !< derivative), as on the CPU; shapes without a derivative (NGP, the filtered B-splines of a non-matched solver) keep
+   !< the finite chord.
    implicit none
    class(prism_fnl_object), intent(inout) :: self !< The equation.
+   logical                                :: lin  !< The instantaneous current (else the finite chord).
 
    associate(cc=>self%conserving_fnl)
    ! geometry may have changed in the IC/AMR loop: refresh the device copies the kernels read
@@ -5677,11 +5681,20 @@ contains
                                       grid=self%adam%grid, q=self%q_gpu, nv=self%nv)
    endif
 
-   ! the virtual interval is centered on the real particle positions and uses the first CFL step
+   ! the solvers divide the charge change by the first CFL step (the finite chord spans it); with lin the chord has
+   ! zero length (q_ref = q_next = the particles) and the kernels take its first order
    call self%compute_dt
    if (self%time%it_max <= 0_I4P) self%time%dt = min(self%time%dt, self%time%time_max)
    if (self%time%dt <= 0._R8P) call mpih%error_stop(msg=': nonpositive initial PIC timestep')
-   call cc%build_centered_trajectory(q_pic=self%pic_fnl%q_pic_gpu, dt=self%time%dt)
+   select case(trim(self%pic%particle_weighting_model))
+   case('Gaussian')
+      lin = .true.
+   case('CIC', 'TSC', 'cubic', 'quartic', 'quintic', 'sextic')
+      lin = self%pic%matched_current() .or. (.not.self%pic%filter_deposition)
+   case default
+      lin = .false.
+   endselect
+   call cc%build_centered_trajectory(q_pic=self%pic_fnl%q_pic_gpu, dt=merge(0._R8P, self%time%dt, lin))
    if (cc%blocks) then
       ! issue #112, M3 F3: the matched current on the blocks of this rank
       call cc%prepare_blocks(maps=self%adam%maps, tree=self%adam%tree, grid=self%adam%grid)
@@ -5689,15 +5702,17 @@ contains
                                              tree=self%adam%tree, grid=self%adam%grid, q=self%q_gpu, &
                                              var_jx=self%physics%var_jx, q_ref=cc%q_ref_gpu, q_to=cc%q_next_gpu, &
                                              owner=self%pic_fnl%neighbour_list_gpu, p_first=1_I4P,              &
-                                             p_last=cc%particle_number, dt=self%time%dt, stage=1_I4P)
+                                             p_last=cc%particle_number, dt=self%time%dt, stage=1_I4P, linear=lin)
       call cc%store_block_current(field_fnl=self%field_fnl, maps=self%adam%maps, q=self%q_gpu, &
                                   var_jx=self%physics%var_jx)
    elseif (cc%box_current) then
       call cc%deposit_matched_current_box(q_ref=cc%q_ref_gpu, q_to=cc%q_next_gpu, h=cc%h_gpu(:,:,:,:,:,1), &
-                                          p_first=1_I4P, p_last=cc%particle_number, dt=self%time%dt, stage=1_I4P)
+                                          p_first=1_I4P, p_last=cc%particle_number, dt=self%time%dt, stage=1_I4P, &
+                                          linear=lin)
    else
       call cc%esirkepov_displacement(field_fnl=self%field_fnl, q_ref=cc%q_ref_gpu, q_to=cc%q_next_gpu, &
-                                     h=cc%h_gpu(:,:,:,:,:,1), p_first=1_I4P, p_last=cc%particle_number, stage=1_I4P)
+                                     h=cc%h_gpu(:,:,:,:,:,1), p_first=1_I4P, p_last=cc%particle_number, stage=1_I4P, &
+                                     linear=lin, dt=self%time%dt)
    endif
    ! the source of the particles of all the ranks
    if (.not.cc%blocks) call cc%reduce_virtual(a=cc%h_gpu(:,:,:,:,:,1), boxed=cc%box_current)
@@ -5711,7 +5726,7 @@ contains
       call cc%solve_modified_with_cleanup(pic_fnl=self%pic_fnl, field_fnl=self%field_fnl, q=self%q_gpu, &
                                           var_jx=self%physics%var_jx, q_ref=cc%q_ref_gpu, q_hist=cc%q_hist_gpu, &
                                           active_stage=0_I4P, st=self%ts%st, dt=self%time%dt, &
-                                          mixed_source=cc%h_gpu(:,:,:,:,:,1))
+                                          mixed_source=cc%h_gpu(:,:,:,:,:,1), linear=lin)
    else
       call cc%solve_dispatch(field_fnl=self%field_fnl, q=self%q_gpu, var_jx=self%physics%var_jx, &
                              hq=cc%h_gpu(:,:,:,:,:,1), dt=self%time%dt, stage=1_I4P)

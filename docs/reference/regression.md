@@ -333,6 +333,10 @@ at `-np 2`, which the single-rank CPU leg refuses; `run.sh` reports them as SKIP
 | `pic-periodic`   | uniform plasma periodic on every face, plane wave of one box length, 32×24×24 cells, 40 steps: periodic current fold and particle wrap on three axes |
 | `pic-slab-pulse` | a plasma slab 3 c/ω_pe thick, PEC along x and periodic in y, z, `gaussian_derivative_pulse` through the slab, 384×24×24 cells, 1152 steps |
 
+`pic-t0-current` (own `check.sh <cpu|fnl>`, no golden): one electron at a TSC cell face moving at 0.2 c in a uniform
+B_z, TSC + `esirkepov_Q10`, 24³ cells, step 0 at CFL 0.5 and 0.25: the t0 conserving current, the Δt → 0 limit of the
+Esirkepov chord, must not depend on the step (J equal to 1e-12; the finite chord gave 1.0e-3).
+
 #### Capacity probes (no golden)
 
 `memory-scaling` runs a minimal EM case (`it_max = 1`) at `-np 1` and `-np 2` and asserts, through `scaling.sh`, how the

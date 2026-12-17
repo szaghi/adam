@@ -4589,13 +4589,19 @@ contains
    if (allocated(j_box)) deallocate(j_box)
    endsubroutine integrate_rk_ssp_pic_charge_conserving
 
-   subroutine compute_pic_esirkepov_displacement(self, q_ref, q_to, h_dir, particle)
+   subroutine compute_pic_esirkepov_displacement(self, q_ref, q_to, h_dir, particle, linear)
    !< Symmetric Esirkepov density decomposition for the same separable shape used by rho.
+   !< linear = .true. (the t0 current): the first order in dt of the decomposition of the chord q_ref -+ dt/2 v, i.e. the
+   !< instantaneous directional charge change of the particles at q_ref with their velocities, h_d = rho_q dt v_d
+   !< dw_d/dx w_e1 w_e2 (exact shape derivative; Gaussian and unfiltered B-splines of order >= 1 only). q_to is not read.
    implicit none
    class(prism_cpu_object), intent(in)    :: self
    real(R8P),               intent(in)    :: q_ref(1:,1:), q_to(1:,1:)
    real(R8P),               intent(inout) :: h_dir(1:,1-self%ngc:,1-self%ngc:,1-self%ngc:,1:)
    integer(I4P), optional,  intent(in)    :: particle
+   logical,      optional,  intent(in)    :: linear
+   logical                                :: lin
+   real(R8P)                              :: hx, hy, hz
    integer(I4P)                           :: p, b, bt, ip, jp, kp, it, jt, kt
    integer(I4P)                           :: p_first, p_last
    integer(I4P)                           :: rx, ry, rz, i0, i1, j0, j1, k0, k1, i, j, k
@@ -4621,6 +4627,9 @@ contains
    endselect
    closed = order >= 0_I4P .and. .not.(self%pic%filter_deposition .and. &
             (.not.self%pic%matched_current()))
+   lin = .false. ; if (present(linear)) lin = linear
+   if (lin .and. .not.(gaussian .or. (closed .and. order >= 1_I4P))) &
+      call mpih%error_stop(msg=': the t0 current limit needs a Gaussian or an unfiltered B-spline of order >= 1')
    if (gaussian .or. closed) then
       if (gaussian .and. (self%pic%sigma <= 0._R8P .or. self%pic%cutoff_sigma <= 0._R8P .or. &
           self%pic%gaussian_support_cells < 0_I4P)) &
@@ -4645,10 +4654,13 @@ contains
    do p=p_first,p_last
       xr = q_ref(1:3,p) - shift
       xt = q_to(1:3,p) - shift
+      if (lin) xt = xr
       call find_pic_position_cell(self=self, q_pos=xr, b=b, i=ip, j=jp, k=kp)
       call find_pic_position_cell(self=self, q_pos=xt, b=bt, i=it, j=jt, k=kt)
       if (bt /= b) call mpih%error_stop(msg=': esirkepov particle crossed a block; inter-block current is unsupported')
-      if (q_ref(7,p) /= q_to(7,p)) call mpih%error_stop(msg=': esirkepov particle charge changed during an RK stage')
+      if (.not.lin) then
+         if (q_ref(7,p) /= q_to(7,p)) call mpih%error_stop(msg=': esirkepov particle charge changed during an RK stage')
+      endif
       call particle_weighting_radius(self=self, b=b, rx=rx, ry=ry, rz=rz)
       if (self%pic%filter_deposition .and. &
           (.not.self%pic%matched_current())) then
@@ -4675,7 +4687,32 @@ contains
       enddo
       if (any(lo < 1_I4P-mw) .or. any(hi > nn+mw)) &
          call mpih%error_stop(msg=': esirkepov particle shape beyond an absorbing face by more than its weight arrays')
-      if (gaussian) then
+      if (lin .and. gaussian) then
+         ! slot 2 holds the first-order weight change dt v dw/dx
+         call compute_esirkepov_gaussian_shape_1d(self=self, x=xr(1), x_cell=self%adam%field%x_cell(1:self%ni,b), &
+                                                   dx=self%adam%field%dxyz(1,b), ip=ip, radius=rx, &
+                                                   lo=i0, hi=i1, w=wx(i0:i1,1), dw=wx(i0:i1,2))
+         call compute_esirkepov_gaussian_shape_1d(self=self, x=xr(2), x_cell=self%adam%field%y_cell(1:self%nj,b), &
+                                                   dx=self%adam%field%dxyz(2,b), ip=jp, radius=ry, &
+                                                   lo=j0, hi=j1, w=wy(j0:j1,1), dw=wy(j0:j1,2))
+         call compute_esirkepov_gaussian_shape_1d(self=self, x=xr(3), x_cell=self%adam%field%z_cell(1:self%nk,b), &
+                                                   dx=self%adam%field%dxyz(3,b), ip=kp, radius=rz, &
+                                                   lo=k0, hi=k1, w=wz(k0:k1,1), dw=wz(k0:k1,2))
+         wx(i0:i1,2) = self%time%dt*q_ref(4,p)*wx(i0:i1,2)
+         wy(j0:j1,2) = self%time%dt*q_ref(5,p)*wy(j0:j1,2)
+         wz(k0:k1,2) = self%time%dt*q_ref(6,p)*wz(k0:k1,2)
+      elseif (lin) then
+         wx = 0._R8P ; wy = 0._R8P ; wz = 0._R8P
+         call closed_shape_1d(x=xr(1), x_cell=self%adam%field%x_cell(:,b), ic=ip, dx=self%adam%field%dxyz(1,b), &
+                              lw=1_I4P-mw, w=wx(:,1), dw=wx(:,2))
+         call closed_shape_1d(x=xr(2), x_cell=self%adam%field%y_cell(:,b), ic=jp, dx=self%adam%field%dxyz(2,b), &
+                              lw=1_I4P-mw, w=wy(:,1), dw=wy(:,2))
+         call closed_shape_1d(x=xr(3), x_cell=self%adam%field%z_cell(:,b), ic=kp, dx=self%adam%field%dxyz(3,b), &
+                              lw=1_I4P-mw, w=wz(:,1), dw=wz(:,2))
+         wx(:,2) = self%time%dt*q_ref(4,p)*wx(:,2)
+         wy(:,2) = self%time%dt*q_ref(5,p)*wy(:,2)
+         wz(:,2) = self%time%dt*q_ref(6,p)*wz(:,2)
+      elseif (gaussian) then
          call compute_esirkepov_gaussian_shape_1d(self=self, x=xr(1), x_cell=self%adam%field%x_cell(1:self%ni,b), &
                                                    dx=self%adam%field%dxyz(1,b), ip=ip, radius=rx, &
                                                    lo=i0, hi=i1, w=wx(i0:i1,1))
@@ -4720,6 +4757,7 @@ contains
                                            dx=self%adam%field%dxyz(3,b), w=c1)
          endif
          dc = c1-c0
+         if (lin) dc = c1
          do j=j0,j1
             if (gaussian .or. closed) then
                b0 = wy(j,1) ; b1 = wy(j,2)
@@ -4730,6 +4768,7 @@ contains
                                               dx=self%adam%field%dxyz(2,b), w=b1)
             endif
             db = b1-b0
+            if (lin) db = b1
             do i=i0,i1
                if (gaussian .or. closed) then
                   a0 = wx(i,1) ; a1 = wx(i,2)
@@ -4740,10 +4779,21 @@ contains
                                                  dx=self%adam%field%dxyz(1,b), w=a1)
                endif
                da = a1-a0
+               if (lin) then
+                  ! first order: the transverse weights at q_ref, no transverse change
+                  da = a1
+                  hx = charge_density*da*(b0*c0)
+                  hy = charge_density*db*(a0*c0)
+                  hz = charge_density*dc*(a0*b0)
+               else
+                  hx = charge_density*da*(b0*c0 + 0.5_R8P*(db*c0+b0*dc) + db*dc/3._R8P)
+                  hy = charge_density*db*(a0*c0 + 0.5_R8P*(da*c0+a0*dc) + da*dc/3._R8P)
+                  hz = charge_density*dc*(a0*b0 + 0.5_R8P*(da*b0+a0*db) + da*db/3._R8P)
+               endif
                if (i >= 1_I4P .and. i <= self%ni .and. j >= 1_I4P .and. j <= self%nj .and. k >= 1_I4P .and. k <= self%nk) then
-               h_dir(1,i,j,k,b) = h_dir(1,i,j,k,b) + charge_density*da*(b0*c0 + 0.5_R8P*(db*c0+b0*dc) + db*dc/3._R8P)
-               h_dir(2,i,j,k,b) = h_dir(2,i,j,k,b) + charge_density*db*(a0*c0 + 0.5_R8P*(da*c0+a0*dc) + da*dc/3._R8P)
-               h_dir(3,i,j,k,b) = h_dir(3,i,j,k,b) + charge_density*dc*(a0*b0 + 0.5_R8P*(da*b0+a0*db) + da*db/3._R8P)
+               h_dir(1,i,j,k,b) = h_dir(1,i,j,k,b) + hx
+               h_dir(2,i,j,k,b) = h_dir(2,i,j,k,b) + hy
+               h_dir(3,i,j,k,b) = h_dir(3,i,j,k,b) + hz
                else
                   ! beyond an absorbing face (truncated shape): only the normal component of a cell beyond one face only
                   ! is kept, summed into the boundary slot of its line (ghost 0 or n+1, read by modified_current_line as
@@ -4754,14 +4804,11 @@ contains
                      slot = cell ; slot(d) = merge(0_I4P, nn(d)+1_I4P, cell(d) < 1_I4P)
                      select case(d)
                      case(1)
-                        h_dir(1,slot(1),j,k,b) = h_dir(1,slot(1),j,k,b) + &
-                                                 charge_density*da*(b0*c0 + 0.5_R8P*(db*c0+b0*dc) + db*dc/3._R8P)
+                        h_dir(1,slot(1),j,k,b) = h_dir(1,slot(1),j,k,b) + hx
                      case(2)
-                        h_dir(2,i,slot(2),k,b) = h_dir(2,i,slot(2),k,b) + &
-                                                 charge_density*db*(a0*c0 + 0.5_R8P*(da*c0+a0*dc) + da*dc/3._R8P)
+                        h_dir(2,i,slot(2),k,b) = h_dir(2,i,slot(2),k,b) + hy
                      case(3)
-                        h_dir(3,i,j,slot(3),b) = h_dir(3,i,j,slot(3),b) + &
-                                                 charge_density*dc*(a0*b0 + 0.5_R8P*(da*b0+a0*db) + da*db/3._R8P)
+                        h_dir(3,i,j,slot(3),b) = h_dir(3,i,j,slot(3),b) + hz
                      endselect
                   endif
                endif
@@ -4770,12 +4817,14 @@ contains
       enddo
    enddo
    contains
-      subroutine closed_shape_1d(x, x_cell, ic, dx, lw, w)
+      subroutine closed_shape_1d(x, x_cell, ic, dx, lw, w, dw)
       !< Closed B-spline weights of one endpoint on its deposition stencil (zero elsewhere). Beyond the cell-center arrays
-      !< (a shape beyond an absorbing face) the centers are the analytic ones of the uniform block.
-      real(R8P),    intent(in)    :: x, x_cell(1-self%ngc:), dx
-      integer(I4P), intent(in)    :: ic, lw
-      real(R8P),    intent(inout) :: w(lw:)
+      !< (a shape beyond an absorbing face) the centers are the analytic ones of the uniform block. dw, when present: the
+      !< derivative of the weights with respect to x (the t0 current).
+      real(R8P),    intent(in)              :: x, x_cell(1-self%ngc:), dx
+      integer(I4P), intent(in)              :: ic, lw
+      real(R8P),    intent(inout)           :: w(lw:)
+      real(R8P),    intent(inout), optional :: dw(lw:)
       real(R8P)                   :: pu_error
       integer(I4P)                :: smin, smax
 
@@ -4783,9 +4832,14 @@ contains
       if (smin >= lbound(x_cell,1) .and. smax <= ubound(x_cell,1)) then
          call set_bspline_stencil(order=order, x_p=x, x_c=x_cell(ic), i_p=ic, i_min=smin, i_max=smax)
          call bspline_closed_weights(order=order, x_p=x, x_cell=x_cell(smin:smax), dx=dx, w=w(smin:smax), pu_error=pu_error)
+         if (present(dw)) call bspline_closed_derivative_weights(order=order, x_p=x, x_cell=x_cell(smin:smax), dx=dx, &
+                                                                 dw=dw(smin:smax))
       else
          call bspline_closed_weights(order=order, x_p=x, x_cell=analytic_centers(x_cell(1), dx, smin, smax), dx=dx, &
                                      w=w(smin:smax), pu_error=pu_error)
+         if (present(dw)) call bspline_closed_derivative_weights(order=order, x_p=x, &
+                                                                 x_cell=analytic_centers(x_cell(1), dx, smin, smax), &
+                                                                 dx=dx, dw=dw(smin:smax))
       endif
       ! NGP is discontinuous: a raw weight of 0 on the owning cell (tie between ceiling and x_cell) is closed to 1, not an error
       if (order > 0_I4P .and. pu_error > tau_pu) &
@@ -4794,14 +4848,16 @@ contains
    endsubroutine compute_pic_esirkepov_displacement
 
 
-   subroutine compute_esirkepov_gaussian_shape_1d(self, x, x_cell, dx, ip, radius, lo, hi, w)
+   subroutine compute_esirkepov_gaussian_shape_1d(self, x, x_cell, dx, ip, radius, lo, hi, w, dw)
    !< Normalize the filtered Gaussian on the endpoint's own deposition stencil.
    !< Its tensor product equals Gaussian_charge_weighting's 3D normalization up to roundoff.
+   !< dw, when present: the derivative of the normalized weights with respect to x (the t0 current).
    implicit none
-   class(prism_cpu_object), intent(in)  :: self
-   real(R8P),               intent(in)  :: x, x_cell(1:), dx
-   integer(I4P),            intent(in)  :: ip, radius, lo, hi
-   real(R8P),               intent(out) :: w(lo:hi)
+   class(prism_cpu_object), intent(in)            :: self
+   real(R8P),               intent(in)            :: x, x_cell(1:), dx
+   integer(I4P),            intent(in)            :: ip, radius, lo, hi
+   real(R8P),               intent(out)           :: w(lo:hi)
+   real(R8P),               intent(out), optional :: dw(lo:hi)
    integer(I4P)                         :: i
    real(R8P)                            :: cutoff_limit, weight_sum, shift
 
@@ -4818,6 +4874,15 @@ contains
    if (weight_sum <= tiny(1._R8P)) &
       call mpih%error_stop(msg=': empty Gaussian deposition support in Esirkepov current')
    w = w / weight_sum
+   if (present(dw)) then
+      dw = 0._R8P
+      do i=ip-radius, ip+radius
+         dw(i) = effective_gaussian_derivative(r=(x-x_cell(i))/self%pic%sigma, shift=shift, &
+                                               cutoff_limit=cutoff_limit, filter=self%pic%filter_deposition .and. &
+                                               (.not.self%pic%matched_current()))/self%pic%sigma
+      enddo
+      dw = (dw - w*sum(dw)) / weight_sum
+   endif
    endsubroutine compute_esirkepov_gaussian_shape_1d
 
    subroutine esirkepov_shape_weight_1d(self, x, xc, dx, w)
@@ -5387,18 +5452,20 @@ contains
    enddo
    endsubroutine filter_matched_passes
 
-   subroutine matched_shape_1d(self, axis, b, x, ic, radius, w)
+   subroutine matched_shape_1d(self, axis, b, x, ic, radius, w, dw)
    !< Base-shape weights of the matched current and charge along one axis, on the cells ic-radius..ic+radius: closed
    !< B-spline (bspline_closed_weights) or Gaussian normalized on the stencil, as compute_pic_esirkepov_displacement. Cell
    !< indices are unwrapped (any i, center emin+(i-1/2)dx), so that a shape across a periodic face is built in one piece and
    !< folded afterwards; the current and the charge take the same weights, so the continuity is exact to roundoff.
+   !< dw, when present: the derivative of the weights with respect to x (the t0 current, deposit_matched_current linear).
    implicit none
-   class(prism_cpu_object), intent(in)  :: self
-   integer(I4P),            intent(in)  :: axis, b, ic, radius
-   real(R8P),               intent(in)  :: x
-   real(R8P),               intent(out) :: w(ic-radius:ic+radius)
+   class(prism_cpu_object), intent(in)            :: self
+   integer(I4P),            intent(in)            :: axis, b, ic, radius
+   real(R8P),               intent(in)            :: x
+   real(R8P),               intent(out)           :: w(ic-radius:ic+radius)
+   real(R8P),               intent(out), optional :: dw(ic-radius:ic+radius)
    real(R8P), parameter                 :: tau_pu = 1.e-10_R8P !< Max |raw weight sum - 1| before the closure.
-   real(R8P)                            :: xc(ic-radius:ic+radius), dx, cutoff_limit, weight_sum, pu_error
+   real(R8P)                            :: xc(ic-radius:ic+radius), dx, cutoff_limit, weight_sum, pu_error, dweight_sum
    integer(I4P)                         :: i, order, smin, smax
 
    dx = self%adam%field%dxyz(axis,b)
@@ -5423,12 +5490,26 @@ contains
       weight_sum = sum(w)
       if (weight_sum <= tiny(1._R8P)) call mpih%error_stop(msg=': empty Gaussian support in the matched current')
       w = w / weight_sum
+      if (present(dw)) then
+         ! d/dx of g_i / sum g: (g_i' - w_i sum g') / sum g, g' = d g / d r / sigma
+         do i=ic-radius, ic+radius
+            dw(i) = effective_gaussian_derivative(r=(x-xc(i))/self%pic%sigma, shift=dx/self%pic%sigma, &
+                                                  cutoff_limit=cutoff_limit, filter=.false.)/self%pic%sigma
+         enddo
+         dweight_sum = sum(dw)
+         dw = (dw - w*dweight_sum) / weight_sum
+      endif
       return
    case default
       call mpih%error_stop(msg=': unsupported particle weighting in the matched current')
    endselect
    call set_bspline_stencil(order=order, x_p=x, x_c=xc(ic), i_p=ic, i_min=smin, i_max=smax)
    call bspline_closed_weights(order=order, x_p=x, x_cell=xc(smin:smax), dx=dx, w=w(smin:smax), pu_error=pu_error)
+   if (present(dw)) then
+      if (order < 1_I4P) call mpih%error_stop(msg=': the t0 current needs a shape derivative: NGP has none')
+      dw = 0._R8P
+      call bspline_closed_derivative_weights(order=order, x_p=x, x_cell=xc(smin:smax), dx=dx, dw=dw(smin:smax))
+   endif
    ! NGP is discontinuous: a raw weight of 0 on the owning cell (tie between ceiling and x_cell) is closed to 1, not an error
    if (order > 0_I4P .and. pu_error > tau_pu) &
       call mpih%error_stop(msg=': matched-current B-spline weights do not sum to one on the deposition stencil')
@@ -5484,7 +5565,7 @@ contains
    enddo
    endfunction fold_matched_cell
 
-   subroutine deposit_matched_current(self, q_ref, q_to, jc)
+   subroutine deposit_matched_current(self, q_ref, q_to, jc, linear)
    !< Matched current (totorica, esirkepov_Q<N>) of the trajectories q_ref -> q_to, folded into the block interior:
    !<   J_d = Q_d P_e1 P_e2 F_d^E,   F_d^E(f) = -dx_d/dt sum_{i<=f} W_d(i),
    !< W_d being Esirkepov's directional charge change. W_d = rho_q dL (x) [t0 (x) (s0 + ds/2) + dt (x) (s0/2 + ds/3)], with dL,
@@ -5501,11 +5582,21 @@ contains
    !< centers (the image). In exact arithmetic it equals the line solve of the summed source
    !< (solve_pic_charge_conserving_current_modified, its boundary slots included). Single block
    !< (check_conserving_single_block). FNL twin: deposit_matched_current_box.
+   !<
+   !< linear = .true. (the t0 current, initialize_pic_conserving_current_time_zero): the dt -> 0 limit of the chord, the
+   !< instantaneous current of the particles at q_ref with their velocities. The weight change along d is its first order
+   !< dt v_d dw_d/dx (exact derivative of the shape, matched_shape_1d) and the transverse factors are the weights at q_ref
+   !< (their changes are of higher order): J_d = rho_q v_d dx_d (-sum_{i<=f} dw_d/dx) w_e1 w_e2, then Q P P as above. A
+   !< symmetric chord q -+ dt/2 v across a point where the shape's second derivative jumps (a TSC face) is off it by O(dt);
+   !< the limit is not. q_to is not read.
    implicit none
    class(prism_cpu_object), intent(inout) :: self
    real(R8P),               intent(in)    :: q_ref(1:,1:), q_to(1:,1:)
    real(R8P),               intent(out)   :: jc(1:,1:,1:,1:,1:) !< Current (3, ni, nj, nk, nb), block interior.
+   logical, optional,       intent(in)    :: linear             !< The instantaneous current of q_ref (t0).
    real(R8P), allocatable               :: w0(:,:), w1(:,:)    !< Endpoint weights (cell, axis).
+   real(R8P), allocatable               :: dl(:,:), dt_(:,:)   !< Weight change along d, transverse weight change.
+   logical                              :: lin
    real(R8P), allocatable               :: g(:), fa(:,:,:), fb(:,:,:)
    real(R8P), allocatable               :: slot_x(:,:), slot_y(:,:), slot_z(:,:) !< Flux through the low walls (face 0).
    real(R8P)                            :: p(-7:7), qw(0:9), shift(3), xr(3), xt(3), rho_q, value, s0, ds
@@ -5513,6 +5604,7 @@ contains
    integer(I4P)                         :: r(3), icr(3), ict(3), lo(3), hi(3), idx(3)
    logical                              :: absorbing
 
+   lin = .false. ; if (present(linear)) lin = linear
    call modified_kernels(self=self, p=p, qw=qw, radius=radius, qfirst=qfirst, nq=nq)
    shift = modified_position_shift(self)
    jc = 0._R8P
@@ -5522,9 +5614,12 @@ contains
    b = 1_I4P
    call particle_weighting_radius(self=self, b=b, rx=r(1), ry=r(2), rz=r(3))
    do part=1, self%pic%particle_number
-      if (q_ref(7,part) /= q_to(7,part)) call mpih%error_stop(msg=': particle charge changed during an RK stage')
+      if (.not.lin) then
+         if (q_ref(7,part) /= q_to(7,part)) call mpih%error_stop(msg=': particle charge changed during an RK stage')
+      endif
       xr = q_ref(1:3,part) - shift
       xt = q_to(1:3,part) - shift
+      if (lin) xt = xr
       do a=1, 3
          icr(a) = ceiling((xr(a) - self%adam%field%emin(a,b)) / self%adam%field%dxyz(a,b))
          ict(a) = ceiling((xt(a) - self%adam%field%emin(a,b)) / self%adam%field%dxyz(a,b))
@@ -5533,11 +5628,24 @@ contains
       enddo
       call check_matched_support(self=self, lo=lo, hi=hi)
       allocate(w0(minval(lo):maxval(hi),3), w1(minval(lo):maxval(hi),3))
+      allocate(dl(minval(lo):maxval(hi),3), dt_(minval(lo):maxval(hi),3))
       w0 = 0._R8P ; w1 = 0._R8P
-      do a=1, 3
-         call matched_shape_1d(self=self, axis=a, b=b, x=xr(a), ic=icr(a), radius=r(a), w=w0(icr(a)-r(a):icr(a)+r(a),a))
-         call matched_shape_1d(self=self, axis=a, b=b, x=xt(a), ic=ict(a), radius=r(a), w=w1(ict(a)-r(a):ict(a)+r(a),a))
-      enddo
+      if (lin) then
+         ! the first order of the weight change along d, dt v_d dw_d/dx; no transverse change
+         do a=1, 3
+            call matched_shape_1d(self=self, axis=a, b=b, x=xr(a), ic=icr(a), radius=r(a), &
+                                  w=w0(icr(a)-r(a):icr(a)+r(a),a), dw=w1(icr(a)-r(a):icr(a)+r(a),a))
+            dl(:,a) = self%time%dt*q_ref(3+a,part)*w1(:,a)
+         enddo
+         dt_ = 0._R8P
+      else
+         do a=1, 3
+            call matched_shape_1d(self=self, axis=a, b=b, x=xr(a), ic=icr(a), radius=r(a), w=w0(icr(a)-r(a):icr(a)+r(a),a))
+            call matched_shape_1d(self=self, axis=a, b=b, x=xt(a), ic=ict(a), radius=r(a), w=w1(ict(a)-r(a):ict(a)+r(a),a))
+         enddo
+         dl = w1 - w0
+         dt_ = dl
+      endif
       rho_q = q_ref(7,part) / product(self%adam%field%dxyz(:,b))
       do d=1, 3
          select case(d)
@@ -5550,17 +5658,17 @@ contains
          g(lo(d)-1) = 0._R8P
          last = lo(d) - 1_I4P
          do f=lo(d), hi(d)
-            g(f) = g(f-1) - self%adam%field%dxyz(d,b)*rho_q*(w1(f,d) - w0(f,d))/self%time%dt
-            if (w1(f,d) /= w0(f,d)) last = f
+            g(f) = g(f-1) - self%adam%field%dxyz(d,b)*rho_q*dl(f,d)/self%time%dt
+            if (dl(f,d) /= 0._R8P) last = f
          enddo
          ! closure residual (sum of the weight change): the current_solver_residual of the line solves
          self%current_solver_residual_max = max(self%current_solver_residual_max, abs(g(hi(d))))
          ! Esirkepov current on the faces lo..last-1 times the transverse weights t0, dt (e1) and s0+ds/2, s0/2+ds/3 (e2)
          do k=lo(e2), hi(e2)
-            s0 = w0(k,e2) ; ds = w1(k,e2) - w0(k,e2)
+            s0 = w0(k,e2) ; ds = dt_(k,e2)
             do j=lo(e1), hi(e1)
                do f=lo(d), last-1
-                  value = g(f)*(w0(j,e1)*(s0 + 0.5_R8P*ds) + (w1(j,e1) - w0(j,e1))*(0.5_R8P*s0 + ds/3._R8P))
+                  value = g(f)*(w0(j,e1)*(s0 + 0.5_R8P*ds) + dt_(j,e1)*(0.5_R8P*s0 + ds/3._R8P))
                   if (value == 0._R8P) cycle
                   idx(d) = f ; idx(e1) = j ; idx(e2) = k
                   select case(fold_matched_cell(self=self, idx=idx, face_axis=d))
@@ -5578,7 +5686,7 @@ contains
          enddo
          deallocate(g)
       enddo
-      deallocate(w0, w1)
+      deallocate(w0, w1, dl, dt_)
    enddo
    ! Q along d (faces to cells), then P along the transverse axes, on the block
    allocate(fa(self%ni,self%nj,self%nk), fb(self%ni,self%nj,self%nk))
@@ -5780,35 +5888,52 @@ contains
    endsubroutine deposit_pic_modified_charge
 
    subroutine initialize_pic_conserving_current_time_zero(self)
-   !< Deposit the current at t=0 using the same trajectory operator as the PIC evolution.
+   !< Deposit the current at t=0 with the same operators as the PIC evolution (matched current, or Esirkepov decomposition
+   !< and line solves), applied to the instantaneous motion: the dt -> 0 limit of the chord q -+ dt/2 v, i.e. the first
+   !< order of the decomposition in dt v (exact derivative of the shape; `linear` of deposit_matched_current and
+   !< compute_pic_esirkepov_displacement). The t0 current feeds the t0 magnetic solve: a finite chord across a point where
+   !< the shape's second derivative jumps (a TSC face) would put an O(dt) error in it, and in B, that the evolution does
+   !< not remove (the gyration of a particle starting on a face converged at first order in dt). Shapes without a
+   !< derivative (NGP, the filtered B-splines of a non-matched solver) keep the finite chord.
    implicit none
    class(prism_cpu_object), intent(inout) :: self
    real(R8P), allocatable                 :: q_minus(:,:), q_plus(:,:), q_plus_history(:,:,:)
    real(R8P), allocatable                 :: h_dir(:,:,:,:,:)
    real(R8P), allocatable                 :: j_box(:,:,:,:,:)
+   logical                                :: lin !< The instantaneous current (else the finite chord).
 
    call check_conserving_single_block(self=self)
-   ! The virtual interval is centered on the real particle positions and uses the first CFL step.
+   ! The solvers divide the charge change by the first CFL step (the finite chord spans it).
    call self%compute_dt
    if (self%time%it_max <= 0_I4P) self%time%dt = min(self%time%dt, self%time%time_max)
    if (self%time%dt <= 0._R8P) call mpih%error_stop(msg=': nonpositive initial PIC timestep')
+   select case(trim(self%pic%particle_weighting_model))
+   case('Gaussian')
+      lin = .true.
+   case('CIC', 'TSC', 'cubic', 'quartic', 'quintic', 'sextic')
+      lin = self%pic%matched_current() .or. (.not.self%pic%filter_deposition)
+   case default
+      lin = .false.
+   endselect
    allocate(q_minus, mold=self%q_pic)
    allocate(q_plus, mold=self%q_pic)
    allocate(h_dir(1:3,1-self%ngc:self%ni+self%ngc,1-self%ngc:self%nj+self%ngc, &
                       1-self%ngc:self%nk+self%ngc,1:self%blocks_number))
    q_minus = self%q_pic
    q_plus = self%q_pic
-   q_minus(1:3,:) = self%q_pic(1:3,:) - 0.5_R8P*self%time%dt*self%q_pic(4:6,:)
-   q_plus(1:3,:) = self%q_pic(1:3,:) + 0.5_R8P*self%time%dt*self%q_pic(4:6,:)
+   if (.not.lin) then
+      q_minus(1:3,:) = self%q_pic(1:3,:) - 0.5_R8P*self%time%dt*self%q_pic(4:6,:)
+      q_plus(1:3,:) = self%q_pic(1:3,:) + 0.5_R8P*self%time%dt*self%q_pic(4:6,:)
+   endif
 
    if (self%pic%matched_current() .and. (.not.self%pic%esirkepov_tail_cleanup)) then
       ! matched current particle by particle on the trajectory boxes (deposit_matched_current), as the evolution
       allocate(j_box(1:3,1:self%ni,1:self%nj,1:self%nk,1:self%blocks_number))
-      call deposit_matched_current(self=self, q_ref=q_minus, q_to=q_plus, jc=j_box)
+      call deposit_matched_current(self=self, q_ref=q_minus, q_to=q_plus, jc=j_box, linear=lin)
       call store_matched_current(self=self, q=self%q, jc=j_box)
       return
    endif
-   call compute_pic_esirkepov_displacement(self=self, q_ref=q_minus, q_to=q_plus, h_dir=h_dir)
+   call compute_pic_esirkepov_displacement(self=self, q_ref=q_minus, q_to=q_plus, h_dir=h_dir, linear=lin)
 
    if (self%pic%esirkepov_tail_cleanup) then
       if (.not.self%pic%matched_current()) &
@@ -5816,7 +5941,8 @@ contains
       allocate(q_plus_history(1:PIC_VARIABLES,1:self%pic%particle_number,1:1))
       q_plus_history(:,:,1) = q_plus
       call solve_modified_current_with_cleanup(self=self, q=self%q, q_ref=q_minus, &
-                                               q_to_history=q_plus_history, active_stage=0_I4P, mixed_source=h_dir)
+                                               q_to_history=q_plus_history, active_stage=0_I4P, mixed_source=h_dir, &
+                                               linear=lin)
    else
       call solve_pic_charge_conserving_current_dispatch(self=self, q=self%q, hq=h_dir)
    endif
@@ -5942,14 +6068,17 @@ contains
    call impose_odd_current_ghosts(self=self,q=q)
    endsubroutine solve_pic_charge_conserving_current_modified
 
-   subroutine solve_modified_current_with_cleanup(self, q, q_ref, q_to_history, active_stage, mixed_source)
+   subroutine solve_modified_current_with_cleanup(self, q, q_ref, q_to_history, active_stage, mixed_source, linear)
    !< Reconstruct one particle's SSP source at a time, clean its matched current, then accumulate.
+   !< linear = .true. (the t0 current, active_stage 0): each particle's source is the instantaneous one at q_ref
+   !< (compute_pic_esirkepov_displacement linear).
    implicit none
    class(prism_cpu_object), intent(inout) :: self
    real(R8P), intent(inout) :: q(1:,1-self%ngc:,1-self%ngc:,1-self%ngc:,1:)
    real(R8P), intent(in) :: q_ref(1:,1:), q_to_history(1:,1:,1:)
    integer(I4P), intent(in) :: active_stage
    real(R8P), optional, intent(in) :: mixed_source(1:,1-self%ngc:,1-self%ngc:,1-self%ngc:,1:)
+   logical,   optional, intent(in) :: linear
    real(R8P), allocatable :: source(:,:,:,:,:), source_stage(:,:,:,:,:,:), q_particle(:,:,:,:,:)
    real(R8P) :: shift(3)
    type(box) :: bx_h !< Box of the sources (the whole array).
@@ -5977,7 +6106,7 @@ contains
       else
          do t=1,stage_count
             call compute_pic_esirkepov_displacement(self=self,q_ref=q_ref,q_to=q_to_history(:,:,t), &
-                                                    h_dir=source,particle=particle)
+                                                    h_dir=source,particle=particle,linear=linear)
             if (active_stage == 0_I4P) then
                source_stage(:,:,:,:,:,t) = source
             else

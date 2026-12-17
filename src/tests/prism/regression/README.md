@@ -181,6 +181,13 @@ device-path a plain field case does not:
   1e-12 beyond 3 cells of the faces (nearer, div reads the ghosts PRISM's
   Neumann field BC copies). `pic-pec-t0` has 8 blocks, all on rank 0 at np 2:
   its np 1 = np 2 leg checks the empty rank only.
+- **`pic-t0-current`** — the t0 conserving current (TSC + esirkepov_Q10) of one
+  electron at a cell face moving at 0.2 c in a uniform B_z (24³ cells, PEC):
+  `check.sh <cpu|fnl>` runs it at CFL 0.5 and 0.25 (np 1, step 0 only) and
+  requires the same J to 1e-12. The t0 current is the dt -> 0 limit of the
+  Esirkepov chord (exact shape derivative); the finite chord, across the face
+  where the TSC's second derivative jumps, gave J differing by 1.0e-3 between the
+  two steps (first order in dt, carried into B0 by the t0 magnetic solve).
 - **`pic-pml-t0`** — `pic-pec-t0` with a classic PML (7.5 mm, 6 cells) on every
   PEC face: a face covered by a PML stands for open space in every t0 solve, so
   both solves take the exact/open closure there (free-space ghosts, CG), not the

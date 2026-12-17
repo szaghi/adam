@@ -92,6 +92,7 @@ integer(I4P), parameter :: ERR_SPAN     = 6_I4P !< Trajectory support wider than
 integer(I4P), parameter :: ERR_GAUSS    = 7_I4P !< Empty Gaussian deposition support.
 integer(I4P), parameter :: ERR_PU       = 8_I4P !< B-spline weights do not sum to one on the deposition stencil.
 integer(I4P), parameter :: ERR_BLOCK    = 9_I4P !< Per-block path: trajectory box beyond the block and its ghosts.
+integer(I4P), parameter :: ERR_LINEAR   = 10_I4P !< t0 current limit: a shape without derivative (NGP, filtered B-spline).
 
 ! per-block path (issue #112, M3 F3)
 integer(I4P), parameter :: MAX_PASS_WIDTH = 3_I4P   !< Ghost cells a filter pass reads on either side (matched_factors).
@@ -1276,7 +1277,7 @@ contains
    enddo
    endsubroutine build_centered_trajectory
 
-   subroutine esirkepov_displacement(self, field_fnl, q_ref, q_to, h, p_first, p_last, stage)
+   subroutine esirkepov_displacement(self, field_fnl, q_ref, q_to, h, p_first, p_last, stage, linear, dt)
    !< Symmetric Esirkepov density decomposition. CPU twin: compute_pic_esirkepov_displacement.
    !<
    !< Absorbing PEC faces (stage present): the shape beyond a face is truncated; the normal charge change of a cell beyond
@@ -1297,6 +1298,8 @@ contains
    integer(I4P),                           intent(in)    :: p_first        !< First particle.
    integer(I4P),                           intent(in)    :: p_last         !< Last particle.
    integer(I4P), optional,                 intent(in)    :: stage          !< Stage slot of the boundary slots.
+   logical,      optional,                 intent(in)    :: linear         !< t0 current: the dt -> 0 limit of the chord.
+   real(R8P),    optional,                 intent(in)    :: dt             !< With linear: the first CFL step.
    real(R8P), pointer                                    :: vx_gpu(:), vy_gpu(:), vz_gpu(:), hb(:,:,:,:,:,:)
    logical                                               :: al1, al2, al3, ah1, ah2, ah3, absorbing, inside
    logical                                               :: lowo(3), higho(3)
@@ -1310,7 +1313,14 @@ contains
    integer(I4P)                                          :: cr(3), ct(3), lo(3), hi(3), rr(3), rad, rmod
    integer(I4P)                                          :: ni, nj, nk, shp, nn(3)
    logical                                               :: modified, filter_esk
+   logical                                               :: lin
+   real(R8P)                                             :: dtl, hx, hy, hz
 
+   ! linear (CPU twin: compute_pic_esirkepov_displacement linear): h_d = rho_q dt v_d dw_d/dx w_e1 w_e2 of the particles
+   ! at q_ref, the first order in dt of the decomposition of the chord (dt: the step the line solve divides by)
+   lin = .false. ; if (present(linear)) lin = linear
+   dtl = 0._R8P ; if (present(dt)) dtl = dt
+   if (lin .and. .not.present(dt)) call mpih%error_stop(msg=': esirkepov_displacement linear needs dt')
    call zero_h(self=self, h=h)
    absorbing = self%absorbing .and. present(stage)
    st = 1_I4P ; if (present(stage)) st = stage
@@ -1337,11 +1347,11 @@ contains
 
    !$acc parallel loop gang DEVICEVAR(q_ref,q_to,h,vx_gpu,vy_gpu,vz_gpu,hb) &
    !$acc& firstprivate(ni,nj,nk,rad,rmod,shp,modified,filter_esk,sigma,cutoff_limit,e1,e2,e3,d1,d2,d3,s1,s2,s3) &
-   !$acc& firstprivate(al1,al2,al3,ah1,ah2,ah3,absorbing,st) &
+   !$acc& firstprivate(al1,al2,al3,ah1,ah2,ah3,absorbing,st,lin,dtl) &
    !$acc& private(nn,wref,wto,xc,dxyz,xr,xt,cr,ct,lo,hi,rr,perr,charge_density,lowo,higho) reduction(max:ierr)
    !$omp OMPLOOP DEVICEPTR(q_ref,q_to,h,vx_gpu,vy_gpu,vz_gpu,hb) &
    !$omp& firstprivate(ni,nj,nk,rad,rmod,shp,modified,filter_esk,sigma,cutoff_limit,e1,e2,e3,d1,d2,d3,s1,s2,s3) &
-   !$omp& firstprivate(al1,al2,al3,ah1,ah2,ah3,absorbing,st) &
+   !$omp& firstprivate(al1,al2,al3,ah1,ah2,ah3,absorbing,st,lin,dtl) &
    !$omp& private(nn,wref,wto,xc,dxyz,xr,xt,cr,ct,lo,hi,rr,perr,charge_density,lowo,higho) reduction(max:ierr)
    do p=p_first, p_last
       perr = 0_I4P
@@ -1352,6 +1362,9 @@ contains
       ! base-shape positions (shifted by dx/2 on the dual nodes of the odd esirkepov_Q filters)
       xr(1) = q_ref(p,1) - s1 ; xr(2) = q_ref(p,2) - s2 ; xr(3) = q_ref(p,3) - s3
       xt(1) = q_to(p,1)  - s1 ; xt(2) = q_to(p,2)  - s2 ; xt(3) = q_to(p,3)  - s3
+      if (lin) then
+         xt(1) = xr(1) ; xt(2) = xr(2) ; xt(3) = xr(3)
+      endif
       ! find_pic_position_cell for both endpoints, virtual-block cells
       cr(1) = ceiling((xr(1) - e1) / d1, kind=I4P) ; ct(1) = ceiling((xt(1) - e1) / d1, kind=I4P)
       cr(2) = ceiling((xr(2) - e2) / d2, kind=I4P) ; ct(2) = ceiling((xt(2) - e2) / d2, kind=I4P)
@@ -1407,34 +1420,55 @@ contains
             call shape_weights_dev(shp=shp, filter=filter_esk, sigma=sigma, cutoff_limit=cutoff_limit, &
                                    radius=rad, x=xr(d), ic=cr(d)-lo(d)+1_I4P, span=rr(d), dx=dxyz(d), xc=xc, &
                                    w=wref(:,d), perr=perr)
-            call shape_weights_dev(shp=shp, filter=filter_esk, sigma=sigma, cutoff_limit=cutoff_limit, &
-                                   radius=rad, x=xt(d), ic=ct(d)-lo(d)+1_I4P, span=rr(d), dx=dxyz(d), xc=xc, &
-                                   w=wto(:,d), perr=perr)
+            if (lin) then
+               ! wto holds the first-order weight change dt v_d dw_d/dx
+               call shape_dweights_dev(shp=shp, filter=filter_esk, sigma=sigma, cutoff_limit=cutoff_limit, &
+                                       radius=rad, x=xr(d), ic=cr(d)-lo(d)+1_I4P, span=rr(d), dx=dxyz(d), xc=xc, &
+                                       w=wref(:,d), dw=wto(:,d), perr=perr)
+               !$acc loop seq
+               do m=1, rr(d)
+                  wto(m,d) = dtl*q_ref(p,3+d)*wto(m,d)
+               enddo
+            else
+               call shape_weights_dev(shp=shp, filter=filter_esk, sigma=sigma, cutoff_limit=cutoff_limit, &
+                                      radius=rad, x=xt(d), ic=ct(d)-lo(d)+1_I4P, span=rr(d), dx=dxyz(d), xc=xc, &
+                                      w=wto(:,d), perr=perr)
+            endif
          enddo
       endif
       if (perr /= 0_I4P) then
          ierr = max(ierr, perr)
       else
          charge_density = q_ref(p,7) / (dxyz(1)*dxyz(2)*dxyz(3))
-         !$acc loop vector collapse(3) private(a0,a1,da,b0,b1,db,c0,c1,dc,inside,nout,dout,t1,t2,side,val)
+         !$acc loop vector collapse(3) private(a0,a1,da,b0,b1,db,c0,c1,dc,inside,nout,dout,t1,t2,side,val,hx,hy,hz)
          do k=lo(3), hi(3)
          do j=lo(2), hi(2)
          do i=lo(1), hi(1)
             c0 = wref(k-lo(3)+1,3) ; c1 = wto(k-lo(3)+1,3) ; dc = c1-c0
             b0 = wref(j-lo(2)+1,2) ; b1 = wto(j-lo(2)+1,2) ; db = b1-b0
             a0 = wref(i-lo(1)+1,1) ; a1 = wto(i-lo(1)+1,1) ; da = a1-a0
+            if (lin) then
+               ! first order: wto is the change; the transverse weights at q_ref, no transverse change
+               hx = charge_density*a1*(b0*c0)
+               hy = charge_density*b1*(a0*c0)
+               hz = charge_density*c1*(a0*b0)
+            else
+               hx = charge_density*da*(b0*c0 + 0.5_R8P*(db*c0+b0*dc) + db*dc/3._R8P)
+               hy = charge_density*db*(a0*c0 + 0.5_R8P*(da*c0+a0*dc) + da*dc/3._R8P)
+               hz = charge_density*dc*(a0*b0 + 0.5_R8P*(da*b0+a0*db) + da*db/3._R8P)
+            endif
             inside = .true.
             if (absorbing) inside = i >= 1 .and. i <= ni .and. j >= 1 .and. j <= nj .and. k >= 1 .and. k <= nk
             if (inside) then
             !$acc atomic update
             !$omp atomic update
-            h(1,i,j,k,1) = h(1,i,j,k,1) + charge_density*da*(b0*c0 + 0.5_R8P*(db*c0+b0*dc) + db*dc/3._R8P)
+            h(1,i,j,k,1) = h(1,i,j,k,1) + hx
             !$acc atomic update
             !$omp atomic update
-            h(1,i,j,k,2) = h(1,i,j,k,2) + charge_density*db*(a0*c0 + 0.5_R8P*(da*c0+a0*dc) + da*dc/3._R8P)
+            h(1,i,j,k,2) = h(1,i,j,k,2) + hy
             !$acc atomic update
             !$omp atomic update
-            h(1,i,j,k,3) = h(1,i,j,k,3) + charge_density*dc*(a0*b0 + 0.5_R8P*(da*b0+a0*db) + da*db/3._R8P)
+            h(1,i,j,k,3) = h(1,i,j,k,3) + hz
             else
                ! beyond an absorbing face: the normal component of a cell beyond one face only, into its line's slot
                nout = 0 ; dout = 0
@@ -1445,13 +1479,13 @@ contains
                   select case(dout)
                   case(1)
                      t1 = j ; t2 = k ; side = merge(1, 2, i < 1)
-                     val = charge_density*da*(b0*c0 + 0.5_R8P*(db*c0+b0*dc) + db*dc/3._R8P)
+                     val = hx
                   case(2)
                      t1 = i ; t2 = k ; side = merge(1, 2, j < 1)
-                     val = charge_density*db*(a0*c0 + 0.5_R8P*(da*c0+a0*dc) + da*dc/3._R8P)
+                     val = hy
                   case default
                      t1 = i ; t2 = j ; side = merge(1, 2, k < 1)
-                     val = charge_density*dc*(a0*b0 + 0.5_R8P*(da*b0+a0*db) + da*db/3._R8P)
+                     val = hz
                   endselect
                   !$acc atomic update
                   !$omp atomic update
@@ -1466,7 +1500,7 @@ contains
    call check_particle_error(ierr)
    endsubroutine esirkepov_displacement
 
-   subroutine deposit_matched_current_box(self, q_ref, q_to, h, p_first, p_last, dt, stage)
+   subroutine deposit_matched_current_box(self, q_ref, q_to, h, p_first, p_last, dt, stage, linear)
    !< Matched current (totorica, esirkepov_Q<N>) of the trajectories q_ref -> q_to, J_d = Q_d P_e1 P_e2 F_d^E, folded into
    !< the virtual block along the periodic axes. CPU twin: deposit_matched_current (the separable factors are explained
    !< there). Used without the tail cleanup: h receives the stage current in place of the stage source, combined over the
@@ -1491,6 +1525,10 @@ contains
    !< read: nvfortran 25.11 -fast can lose a second store into a private array). The deposit is one vector lane per face
    !< and transverse cell of the Esirkepov box, atomic (particles overlap). Cells are unwrapped, center emin+(i-1/2)dx,
    !< and folded modulo n along the periodic axes; face f (between cells f and f+1) is stored at cell f.
+   !<
+   !< linear = .true. (the t0 current): the dt -> 0 limit of the chord, the instantaneous current of the particles at q_ref
+   !< with their velocities (CPU twin: deposit_matched_current linear). The weight change along d is dt v_d dw_d/dx
+   !< (shape_dweights_dev) and the transverse factors are the weights at q_ref. q_to is not read.
    class(prism_fnl_pic_conserving_object), intent(inout) :: self              !< Conserving current object.
    real(R8P),                              intent(in)    :: q_ref(1:,1:)      !< Trajectory start [np,8].
    real(R8P),                              intent(in)    :: q_to(1:,1:)       !< Trajectory end [np,8].
@@ -1499,7 +1537,10 @@ contains
    integer(I4P),                           intent(in)    :: p_last            !< Last particle.
    real(R8P),                              intent(in)    :: dt                !< Time step.
    integer(I4P), optional,                 intent(in)    :: stage             !< Stage slot of the boundary slots.
+   logical,      optional,                 intent(in)    :: linear            !< The instantaneous current of q_ref.
    real(R8P), pointer                                    :: hb(:,:,:,:,:,:)
+   real(R8P)                                             :: chg, dwa
+   logical                                               :: lin
    real(R8P)                                             :: wref(MAX_SPAN,3), wto(MAX_SPAN,3), xc(MAX_SPAN)
    real(R8P)                                             :: g(0:MAX_SPAN,3)
    real(R8P)                                             :: dxyz(3), xr(3), xt(3), emin(3)
@@ -1512,6 +1553,7 @@ contains
    logical                                               :: px, py, pz, per(3), absorbing
    logical                                               :: al1, al2, al3, ah1, ah2, ah3, lowo(3), higho(3)
 
+   lin = .false. ; if (present(linear)) lin = linear
    call zero_h(self=self, h=h)
    absorbing = self%absorbing
    st = 1_I4P ; if (present(stage)) st = stage
@@ -1533,13 +1575,13 @@ contains
    ierr = 0_I4P ; res = 0._R8P
    !$acc parallel loop gang DEVICEVAR(q_ref,q_to,h,hb) &
    !$acc& firstprivate(ni,nj,nk,rad,radius,shp,sigma,cutoff_limit,e1,e2,e3,d1,d2,d3,s1,s2,s3,px,py,pz,dt) &
-   !$acc& firstprivate(al1,al2,al3,ah1,ah2,ah3,absorbing,st) &
-   !$acc& private(nn,per,wref,wto,xc,g,dxyz,xr,xt,emin,cr,ct,lo,hi,rr,last,perr,charge_density,lowo,higho) &
+   !$acc& firstprivate(al1,al2,al3,ah1,ah2,ah3,absorbing,st,lin) &
+   !$acc& private(nn,per,wref,wto,xc,g,dxyz,xr,xt,emin,cr,ct,lo,hi,rr,last,perr,charge_density,lowo,higho,chg) &
    !$acc& private(a,b,nli,nlj,nlk) reduction(max:ierr,res)
    !$omp OMPLOOP DEVICEPTR(q_ref,q_to,h,hb) &
    !$omp& firstprivate(ni,nj,nk,rad,radius,shp,sigma,cutoff_limit,e1,e2,e3,d1,d2,d3,s1,s2,s3,px,py,pz,dt) &
-   !$omp& firstprivate(al1,al2,al3,ah1,ah2,ah3,absorbing,st) &
-   !$omp& private(nn,per,wref,wto,xc,g,dxyz,xr,xt,emin,cr,ct,lo,hi,rr,last,perr,charge_density,lowo,higho) &
+   !$omp& firstprivate(al1,al2,al3,ah1,ah2,ah3,absorbing,st,lin) &
+   !$omp& private(nn,per,wref,wto,xc,g,dxyz,xr,xt,emin,cr,ct,lo,hi,rr,last,perr,charge_density,lowo,higho,chg) &
    !$omp& private(a,b,nli,nlj,nlk) reduction(max:ierr,res)
    do part=p_first, p_last
       perr = 0_I4P
@@ -1551,6 +1593,9 @@ contains
       emin(1) = e1 ; emin(2) = e2 ; emin(3) = e3
       xr(1) = q_ref(part,1) - s1 ; xr(2) = q_ref(part,2) - s2 ; xr(3) = q_ref(part,3) - s3
       xt(1) = q_to(part,1)  - s1 ; xt(2) = q_to(part,2)  - s2 ; xt(3) = q_to(part,3)  - s3
+      if (lin) then
+         xt(1) = xr(1) ; xt(2) = xr(2) ; xt(3) = xr(3)
+      endif
       !$acc loop seq
       do d=1, 3
          cr(d) = ceiling((xr(d) - emin(d)) / dxyz(d), kind=I4P)
@@ -1583,9 +1628,20 @@ contains
             call shape_weights_dev(shp=shp, filter=.false., sigma=sigma, cutoff_limit=cutoff_limit, &
                                    radius=rad, x=xr(d), ic=cr(d)-lo(d)+1_I4P, span=rr(d), dx=dxyz(d), xc=xc, &
                                    w=wref(:,d), perr=perr)
-            call shape_weights_dev(shp=shp, filter=.false., sigma=sigma, cutoff_limit=cutoff_limit, &
-                                   radius=rad, x=xt(d), ic=ct(d)-lo(d)+1_I4P, span=rr(d), dx=dxyz(d), xc=xc, &
-                                   w=wto(:,d), perr=perr)
+            if (lin) then
+               ! wto holds the first-order weight change dt v_d dw_d/dx
+               call shape_dweights_dev(shp=shp, filter=.false., sigma=sigma, cutoff_limit=cutoff_limit, &
+                                       radius=rad, x=xr(d), ic=cr(d)-lo(d)+1_I4P, span=rr(d), dx=dxyz(d), xc=xc, &
+                                       w=wref(:,d), dw=wto(:,d), perr=perr)
+               !$acc loop seq
+               do m=1, rr(d)
+                  wto(m,d) = dt*q_ref(part,3+d)*wto(m,d)
+               enddo
+            else
+               call shape_weights_dev(shp=shp, filter=.false., sigma=sigma, cutoff_limit=cutoff_limit, &
+                                      radius=rad, x=xt(d), ic=ct(d)-lo(d)+1_I4P, span=rr(d), dx=dxyz(d), xc=xc, &
+                                      w=wto(:,d), perr=perr)
+            endif
          enddo
       endif
       if (perr /= 0_I4P) then
@@ -1599,8 +1655,13 @@ contains
             last(d) = 0_I4P
             !$acc loop seq
             do m=1, rr(d)
-               g(m,d) = g(m-1,d) - dxyz(d)*charge_density*(wto(m,d) - wref(m,d))/dt
-               if (wto(m,d) /= wref(m,d)) last(d) = m
+               if (lin) then
+                  chg = wto(m,d)
+               else
+                  chg = wto(m,d) - wref(m,d)
+               endif
+               g(m,d) = g(m-1,d) - dxyz(d)*charge_density*chg/dt
+               if (chg /= 0._R8P) last(d) = m
             enddo
             res = max(res, abs(g(rr(d),d)))
          enddo
@@ -1611,12 +1672,17 @@ contains
             a = 1_I4P + merge(1_I4P, 0_I4P, d == 1_I4P)
             b = 3_I4P - merge(1_I4P, 0_I4P, d == 3_I4P)
             nli = max(0_I4P, last(d) - 1_I4P) ; nlj = rr(a) ; nlk = rr(b)
-            !$acc loop vector collapse(3) private(value,w0,dw,ci,cj,ck,ii,jj,kk,kind,t1,t2)
+            !$acc loop vector collapse(3) private(value,w0,dw,dwa,ci,cj,ck,ii,jj,kk,kind,t1,t2)
             do lk=1, nlk
             do lj=1, nlj
             do li=1, nli
-               w0 = wref(lk,b) ; dw = wto(lk,b) - wref(lk,b)
-               value = g(li,d)*(wref(lj,a)*(w0 + 0.5_R8P*dw) + (wto(lj,a) - wref(lj,a))*(0.5_R8P*w0 + dw/3._R8P))
+               w0 = wref(lk,b)
+               if (lin) then
+                  dw = 0._R8P ; dwa = 0._R8P
+               else
+                  dw = wto(lk,b) - wref(lk,b) ; dwa = wto(lj,a) - wref(lj,a)
+               endif
+               value = g(li,d)*(wref(lj,a)*(w0 + 0.5_R8P*dw) + dwa*(0.5_R8P*w0 + dw/3._R8P))
                if (value /= 0._R8P) then
                   ci = lo(d) - 1_I4P + li
                   cj = lo(a) + lj - 1_I4P
@@ -2064,7 +2130,7 @@ contains
    endsubroutine solve_modified
 
    subroutine solve_modified_with_cleanup(self, pic_fnl, field_fnl, q, var_jx, q_ref, q_hist, active_stage, st, dt, &
-                                          mixed_source)
+                                          mixed_source, linear)
    !< Per-particle modified current with tail cleanup, then accumulation. CPU twins: solve_modified_current_with_cleanup,
    !< cleanup_modified_particle_current, report_particle_tail_error.
    !<
@@ -2084,6 +2150,7 @@ contains
    type(stepper),                          intent(in)           :: st            !< The field's stepper.
    real(R8P),                              intent(in)           :: dt            !< Time step.
    real(R8P),                              intent(in), optional :: mixed_source(1:,1:,1:,1:,1:) !< Mixed stage source.
+   logical,                                intent(in), optional :: linear        !< t0: each source the dt -> 0 limit.
    real(R8P)                                                    :: j_max(3), j_ref, bad
    type(box)                                                    :: bxs           !< The sources [1, ni, nj, nk, 3].
    integer(I4P)                                                 :: stage_count, particle, t, r, block, dir, np
@@ -2114,7 +2181,7 @@ contains
       if (.not. single) then
          do t=1, stage_count
             call self%esirkepov_displacement(field_fnl=field_fnl, q_ref=q_ref, q_to=q_hist(:,:,t), h=self%src_gpu, &
-                                             p_first=particle, p_last=particle)
+                                             p_first=particle, p_last=particle, linear=linear, dt=dt)
             if (active_stage == 0_I4P) then
                call copy_source(src=self%src_gpu, dst=self%src_stage_gpu(:,:,:,:,:,t))
             else
@@ -3867,7 +3934,7 @@ contains
    endsubroutine zero_block_variables
 
    subroutine deposit_matched_current_blocks(self, field_fnl, maps, tree, grid, q, var_jx, q_ref, q_to, owner, p_first, &
-                                             p_last, dt, stage)
+                                             p_last, dt, stage, linear)
    !< Matched current (totorica, even esirkepov_Q<N>) of the trajectories q_ref -> q_to on the blocks of this rank (issue
    !< #112, M3 F3): each particle deposits its Esirkepov current F_d^E (the per-particle prefix sum of
    !< deposit_matched_current_box) in q(J) of the block that holds it (owner, the particle-cell map), ghosts included, in
@@ -3876,6 +3943,7 @@ contains
    !< a wall are dropped and the flux through a low wall goes to its slot hb_gpu (whole wall, summed over the ranks), as on
    !< the virtual path. A trajectory box that leaves the block and its ghosts stops the run (ERR_BLOCK: the init check
    !< ngc >= support radius + 2 keeps it inside). q(J) receives the filtered stage current (combine_block_current next).
+   !< linear = .true.: the t0 current, the dt -> 0 limit of the chord (deposit_matched_current_box linear); q_to not read.
    class(prism_fnl_pic_conserving_object), intent(inout) :: self              !< Conserving current object.
    type(field_fnl_object),                 intent(inout) :: field_fnl         !< Device field helper.
    type(maps_object),                      intent(in)    :: maps              !< The realm's ghost maps.
@@ -3890,7 +3958,9 @@ contains
    integer(I4P),                           intent(in)    :: p_last            !< Last particle.
    real(R8P),                              intent(in)    :: dt                !< Time step.
    integer(I4P),                           intent(in)    :: stage             !< Stage slot of the wall fluxes.
+   logical,      optional,                 intent(in)    :: linear            !< The instantaneous current of q_ref.
    real(R8P), pointer                                    :: hb(:,:,:,:,:,:)
+   logical                                               :: lin
    integer(I4P), pointer                                 :: off(:,:)
    real(R8P)                                             :: cutoff_limit, sigma, res
    real(R8P)                                             :: e1, e2, e3, d1, d2, d3, s1, s2, s3
@@ -3898,6 +3968,7 @@ contains
    logical                                               :: px, py, pz, absorbing
    logical                                               :: al1, al2, al3, ah1, ah2, ah3
 
+   lin = .false. ; if (present(linear)) lin = linear
    vj = var_jx
    call self%prepare_blocks(maps=maps, tree=tree, grid=grid)
    call self%zero_block_variables(q=q, v_first=vj, v_last=vj+2_I4P)
@@ -3924,7 +3995,7 @@ contains
                                  vj=vj, rad=rad, radius=radius, shp=shp, sigma=sigma, cutoff_limit=cutoff_limit, &
                                  e1=e1, e2=e2, e3=e3, d1=d1, d2=d2, d3=d3, s1=s1, s2=s2, s3=s3, px=px, py=py, pz=pz, &
                                  al1=al1, al2=al2, al3=al3, ah1=ah1, ah2=ah2, ah3=ah3, absorbing=absorbing, &
-                                 ierr=ierr, res=res)
+                                 lin=lin, ierr=ierr, res=res)
    call check_particle_error(ierr)
    self%residual_max = max(self%residual_max, res)
    ! the wall fluxes of all the ranks (a few planes), the ghosts onto their owners, then the filters
@@ -3934,8 +4005,9 @@ contains
    endsubroutine deposit_matched_current_blocks
    subroutine current_blocks_particles(ngc, qf, hb, off, q_ref, q_to, owner, p_first, p_last, dt, stage, ni, nj, nk, bni, &
                                        bnj, bnk, vj, rad, radius, shp, sigma, cutoff_limit, e1, e2, e3, d1, d2, d3, s1, s2, &
-                                       s3, px, py, pz, al1, al2, al3, ah1, ah2, ah3, absorbing, ierr, res)
+                                       s3, px, py, pz, al1, al2, al3, ah1, ah2, ah3, absorbing, lin, ierr, res)
    !< The particle kernel of deposit_matched_current_blocks (q dimensioned on an explicit ngc, as the device deposits are).
+   !< lin: the t0 current limit (deposit_matched_current_box linear).
    integer(I4P),          intent(in)    :: ngc                                  !< Ghost cells.
    real(R8P),             intent(inout) :: qf(1:,1:,1:,1:,1:)                    !< Field (ghosts at 1..ngc).
    real(R8P), pointer,    intent(inout) :: hb(:,:,:,:,:,:)                      !< Wall slots.
@@ -3945,12 +4017,13 @@ contains
    integer(I4P),          intent(in)    :: p_first, p_last, stage, ni, nj, nk, bni, bnj, bnk, vj, rad, radius, shp
    real(R8P),             intent(in)    :: dt, sigma, cutoff_limit, e1, e2, e3, d1, d2, d3, s1, s2, s3
    logical,               intent(in)    :: px, py, pz, al1, al2, al3, ah1, ah2, ah3, absorbing
+   logical,               intent(in)    :: lin                                  !< The instantaneous current of q_ref.
    integer(I4P),          intent(inout) :: ierr                                 !< Error code.
    real(R8P),             intent(inout) :: res                                  !< Prefix-sum closure residual.
    real(R8P)                            :: wref(MAX_SPAN,3), wto(MAX_SPAN,3), xc(MAX_SPAN)
    real(R8P)                            :: g(0:MAX_SPAN,3)
    real(R8P)                            :: dxyz(3), xr(3), xt(3), emin(3)
-   real(R8P)                            :: charge_density, value, w0, dw
+   real(R8P)                            :: charge_density, value, w0, dw, dwa, chg
    integer(I4P)                         :: part, d, a, b, m, li, lj, lk, perr, blk
    integer(I4P)                         :: nli, nlj, nlk, ci, cj, ck, ii, jj, kk, wi, wj, wk, kind, t1, t2
    integer(I4P)                         :: o1, o2, o3, l1, l2, l3, vv, bb
@@ -3958,16 +4031,16 @@ contains
    logical                              :: per(3), lowo(3), higho(3)
 
    !$acc parallel loop gang vector DEVICEVAR(q_ref,q_to,owner,qf,hb,off) &
-   !$acc& private(value,w0,dw,ci,cj,ck,ii,jj,kk,wi,wj,wk,kind,t1,t2,l1,l2,l3,vv,bb) &
+   !$acc& private(value,w0,dw,dwa,chg,ci,cj,ck,ii,jj,kk,wi,wj,wk,kind,t1,t2,l1,l2,l3,vv,bb) &
    !$acc& firstprivate(ni,nj,nk,bni,bnj,bnk,ngc,vj,rad,radius,shp,sigma,cutoff_limit,e1,e2,e3,d1,d2,d3,s1,s2,s3,px,py,pz,dt) &
-   !$acc& firstprivate(al1,al2,al3,ah1,ah2,ah3,absorbing,stage) &
+   !$acc& firstprivate(al1,al2,al3,ah1,ah2,ah3,absorbing,stage,lin) &
    !$acc& private(nn,per,wref,wto,xc,g,dxyz,xr,xt,emin,cr,ct,lo,hi,rr,last,perr,charge_density,lowo,higho,blk,blo,bhi) &
    !$acc& private(a,b,nli,nlj,nlk,o1,o2,o3) reduction(max:ierr,res)
    !$omp OMPLOOP DEVICEPTR(q_ref,q_to,owner,qf,hb,off) &
    !$omp& firstprivate(ni,nj,nk,bni,bnj,bnk,ngc,vj,rad,radius,shp,sigma,cutoff_limit,e1,e2,e3,d1,d2,d3,s1,s2,s3,px,py,pz,dt) &
-   !$omp& firstprivate(al1,al2,al3,ah1,ah2,ah3,absorbing,stage) &
+   !$omp& firstprivate(al1,al2,al3,ah1,ah2,ah3,absorbing,stage,lin) &
    !$omp& private(nn,per,wref,wto,xc,g,dxyz,xr,xt,emin,cr,ct,lo,hi,rr,last,perr,charge_density,lowo,higho,blk,blo,bhi) &
-   !$omp& private(a,b,nli,nlj,nlk,o1,o2,o3) reduction(max:ierr,res)
+   !$omp& private(a,b,nli,nlj,nlk,o1,o2,o3,dwa,chg) reduction(max:ierr,res)
    do part=p_first, p_last
       perr = 0_I4P
       blk = owner(part,1)
@@ -3984,6 +4057,9 @@ contains
       emin(1) = e1 ; emin(2) = e2 ; emin(3) = e3
       xr(1) = q_ref(part,1) - s1 ; xr(2) = q_ref(part,2) - s2 ; xr(3) = q_ref(part,3) - s3
       xt(1) = q_to(part,1)  - s1 ; xt(2) = q_to(part,2)  - s2 ; xt(3) = q_to(part,3)  - s3
+      if (lin) then
+         xt(1) = xr(1) ; xt(2) = xr(2) ; xt(3) = xr(3)
+      endif
       !$acc loop seq
       do d=1, 3
          cr(d) = ceiling((xr(d) - emin(d)) / dxyz(d), kind=I4P)
@@ -4031,9 +4107,20 @@ contains
             call shape_weights_dev(shp=shp, filter=.false., sigma=sigma, cutoff_limit=cutoff_limit, &
                                    radius=rad, x=xr(d), ic=cr(d)-lo(d)+1_I4P, span=rr(d), dx=dxyz(d), xc=xc, &
                                    w=wref(:,d), perr=perr)
-            call shape_weights_dev(shp=shp, filter=.false., sigma=sigma, cutoff_limit=cutoff_limit, &
-                                   radius=rad, x=xt(d), ic=ct(d)-lo(d)+1_I4P, span=rr(d), dx=dxyz(d), xc=xc, &
-                                   w=wto(:,d), perr=perr)
+            if (lin) then
+               ! wto holds the first-order weight change dt v_d dw_d/dx
+               call shape_dweights_dev(shp=shp, filter=.false., sigma=sigma, cutoff_limit=cutoff_limit, &
+                                       radius=rad, x=xr(d), ic=cr(d)-lo(d)+1_I4P, span=rr(d), dx=dxyz(d), xc=xc, &
+                                       w=wref(:,d), dw=wto(:,d), perr=perr)
+               !$acc loop seq
+               do m=1, rr(d)
+                  wto(m,d) = dt*q_ref(part,3+d)*wto(m,d)
+               enddo
+            else
+               call shape_weights_dev(shp=shp, filter=.false., sigma=sigma, cutoff_limit=cutoff_limit, &
+                                      radius=rad, x=xt(d), ic=ct(d)-lo(d)+1_I4P, span=rr(d), dx=dxyz(d), xc=xc, &
+                                      w=wto(:,d), perr=perr)
+            endif
          enddo
       endif
       if (perr /= 0_I4P) then
@@ -4047,8 +4134,13 @@ contains
             last(d) = 0_I4P
             !$acc loop seq
             do m=1, rr(d)
-               g(m,d) = g(m-1,d) - dxyz(d)*charge_density*(wto(m,d) - wref(m,d))/dt
-               if (wto(m,d) /= wref(m,d)) last(d) = m
+               if (lin) then
+                  chg = wto(m,d)
+               else
+                  chg = wto(m,d) - wref(m,d)
+               endif
+               g(m,d) = g(m-1,d) - dxyz(d)*charge_density*chg/dt
+               if (chg /= 0._R8P) last(d) = m
             enddo
             res = max(res, abs(g(rr(d),d)))
          enddo
@@ -4063,8 +4155,13 @@ contains
             do lk=1, nlk
             do lj=1, nlj
             do li=1, nli
-               w0 = wref(lk,b) ; dw = wto(lk,b) - wref(lk,b)
-               value = g(li,d)*(wref(lj,a)*(w0 + 0.5_R8P*dw) + (wto(lj,a) - wref(lj,a))*(0.5_R8P*w0 + dw/3._R8P))
+               w0 = wref(lk,b)
+               if (lin) then
+                  dw = 0._R8P ; dwa = 0._R8P
+               else
+                  dw = wto(lk,b) - wref(lk,b) ; dwa = wto(lj,a) - wref(lj,a)
+               endif
+               value = g(li,d)*(wref(lj,a)*(w0 + 0.5_R8P*dw) + dwa*(0.5_R8P*w0 + dw/3._R8P))
                if (value /= 0._R8P) then
                   ci = lo(d) - 1_I4P + li
                   cj = lo(a) + lj - 1_I4P
@@ -4751,6 +4848,74 @@ contains
    endif
    endsubroutine shape_weights_dev
 
+   pure subroutine shape_dweights_dev(shp, filter, sigma, cutoff_limit, radius, x, ic, span, dx, xc, w, dw, perr)
+   !< Derivative with respect to x of the 1D weights w of shape_weights_dev (same box, same stencil): the t0 current, the
+   !< dt -> 0 limit of the Esirkepov chord. Gaussian: d/dx of g_i / sum g. Unfiltered B-spline of order m >= 1: the
+   !< cardinal identity B_m'(r) = B_(m-1)(r+1/2) - B_(m-1)(r-1/2), closed to sum to 0 by its largest entry. Other shapes:
+   !< ERR_LINEAR. CPU twins: bspline_closed_derivative_weights, matched_shape_1d (dw), compute_esirkepov_gaussian_shape_1d.
+   !$acc routine seq
+   !$omp declare target
+   integer(I4P), intent(in)    :: shp          !< Shape.
+   logical,      intent(in)    :: filter       !< Binomial filter on the Esirkepov shape.
+   real(R8P),    intent(in)    :: sigma        !< Gaussian width.
+   real(R8P),    intent(in)    :: cutoff_limit !< Gaussian cutoff.
+   integer(I4P), intent(in)    :: radius       !< Support radius.
+   real(R8P),    intent(in)    :: x            !< Particle coordinate.
+   integer(I4P), intent(in)    :: ic           !< Particle cell, local box index.
+   integer(I4P), intent(in)    :: span         !< Box cells.
+   real(R8P),    intent(in)    :: dx           !< Cell size.
+   real(R8P),    intent(in)    :: xc(MAX_SPAN) !< Cell centers of the box.
+   real(R8P),    intent(in)    :: w(MAX_SPAN)  !< Weights on the box (shape_weights_dev).
+   real(R8P),    intent(out)   :: dw(MAX_SPAN) !< Derivative of the weights [1/length].
+   integer(I4P), intent(inout) :: perr         !< Error code.
+   real(R8P)                   :: shift, raw_sum, dsum, r, sum_other
+   integer(I4P)                :: m, smin, smax, largest
+
+   do m=1, MAX_SPAN
+      dw(m) = 0._R8P
+   enddo
+   if (shp == SHAPE_GAUSSIAN) then
+      shift = dx / sigma
+      raw_sum = 0._R8P ; dsum = 0._R8P
+      do m=ic-radius, ic+radius
+         r = (x-xc(m))/sigma
+         raw_sum = raw_sum + effective_gaussian_weight_dev(r=r, shift=shift, cutoff_limit=cutoff_limit, filter=filter)
+         if (filter) then
+            dw(m) = (-0.25_R8P*(r + shift)*gaussian_weight_dev(r=r + shift, cutoff_limit=cutoff_limit) &
+                     -0.50_R8P* r         *gaussian_weight_dev(r=r,         cutoff_limit=cutoff_limit) &
+                     -0.25_R8P*(r - shift)*gaussian_weight_dev(r=r - shift, cutoff_limit=cutoff_limit))/sigma
+         else
+            dw(m) = -r*gaussian_weight_dev(r=r, cutoff_limit=cutoff_limit)/sigma
+         endif
+         dsum = dsum + dw(m)
+      enddo
+      if (raw_sum <= tiny(1._R8P)) then
+         perr = max(perr, ERR_GAUSS)
+      else
+         do m=1, span
+            dw(m) = (dw(m) - w(m)*dsum) / raw_sum
+         enddo
+      endif
+   elseif ((.not. filter) .and. shp >= 1_I4P) then
+      call set_bspline_stencil_dev(order=shp, x_p=x, x_c=xc(ic), i_p=ic, i_min=smin, i_max=smax)
+      do m=smin, smax
+         r = (x-xc(m))/dx
+         dw(m) = (bspline_weight_dev(order=shp-1_I4P, r=r+0.5_R8P) - bspline_weight_dev(order=shp-1_I4P, r=r-0.5_R8P))/dx
+      enddo
+      largest = smin
+      do m=smin+1, smax
+         if (abs(dw(m)) > abs(dw(largest))) largest = m
+      enddo
+      sum_other = 0._R8P
+      do m=smin, smax
+         if (m /= largest) sum_other = sum_other + dw(m)
+      enddo
+      dw(largest) = -sum_other
+   else
+      perr = max(perr, ERR_LINEAR)
+   endif
+   endsubroutine shape_dweights_dev
+
    pure function esirkepov_shape_weight_dev(shp, filter, x, xc, dx) result(w)
    !< Optionally binomial-filtered 1D particle shape. CPU twin: esirkepov_shape_weight_1d.
    !$acc routine seq
@@ -4894,6 +5059,8 @@ contains
                                                  trim(str(MAX_SPAN,.true.))//' cells')
    case(ERR_GAUSS)    ; call mpih%error_stop(msg=': empty Gaussian deposition support in Esirkepov current')
    case(ERR_PU)       ; call mpih%error_stop(msg=': esirkepov B-spline weights do not sum to one on the deposition stencil')
+   case(ERR_LINEAR)   ; call mpih%error_stop(msg=': the t0 current limit needs a Gaussian or an unfiltered B-spline of '// &
+                                                 'order >= 1')
    case(ERR_BLOCK)    ; call mpih%error_stop(msg=': matched current on the blocks: a trajectory box leaves its block and '// &
                                                  'its ghosts (ngc too small for the particle shape?)')
    endselect

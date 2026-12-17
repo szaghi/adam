@@ -57,6 +57,8 @@ public :: CONSERVING_CURRENT_WEIGHTING_MODEL
 public :: effective_gaussian_weight
 public :: bspline_weight
 public :: bspline_closed_weights
+public :: bspline_closed_derivative_weights
+public :: effective_gaussian_derivative
 public :: set_bspline_stencil
 !public :: CIC_charge_weighting
 !public :: NGP_charge_weighting
@@ -1855,6 +1857,53 @@ contains
    if (present(pu_error)) pu_error = abs(sum_other + w(largest) - 1._R8P)
    w(largest) = 1._R8P - sum_other
    endsubroutine bspline_closed_weights
+
+   pure subroutine bspline_closed_derivative_weights(order, x_p, x_cell, dx, dw)
+   !< Derivative with respect to the particle coordinate of the B-spline weights of one stencil, d w_i / d x_p, closed to
+   !< sum to 0 by changing only the largest in magnitude (the weights sum to 1 at every x_p). The cardinal identity
+   !< B_m'(r) = B_(m-1)(r + 1/2) - B_(m-1)(r - 1/2) gives it exactly from the weights one order lower: no difference of
+   !< nearby values, no roundoff growth. B_m' is continuous for m >= 2 (TSC and up); for CIC it is the NGP convention at a
+   !< node (the owning cell is (-1/2, +1/2]). Used by the t0 current, the dt -> 0 limit of the Esirkepov chord
+   !< (initialize_pic_conserving_current_time_zero): order >= 1 only, NGP has no derivative.
+   implicit none
+   integer(I4P), intent(in)  :: order      !< B-spline order (1=CIC ... 6=sextic).
+   real(R8P),    intent(in)  :: x_p        !< Particle coordinate.
+   real(R8P),    intent(in)  :: x_cell(1:) !< Cell centers of the stencil.
+   real(R8P),    intent(in)  :: dx         !< Cell size.
+   real(R8P),    intent(out) :: dw(1:)     !< Closed derivative weights of the stencil [1/length].
+   real(R8P)                 :: r, sum_other
+   integer(I4P)              :: i, largest, n
+
+   n = size(x_cell)
+   do i=1,n
+      r = (x_p-x_cell(i))/dx
+      dw(i) = (bspline_weight(order=order-1_I4P,r=r+0.5_R8P) - bspline_weight(order=order-1_I4P,r=r-0.5_R8P))/dx
+   enddo
+   largest = maxloc(abs(dw(1:n)),dim=1)
+   sum_other = 0._R8P
+   do i=1,n
+      if (i /= largest) sum_other = sum_other + dw(i)
+   enddo
+   dw(largest) = -sum_other
+   endsubroutine bspline_closed_derivative_weights
+
+   pure function effective_gaussian_derivative(r, shift, cutoff_limit, filter) result(dweight)
+   !< Derivative with respect to r of effective_gaussian_weight (zero beyond the cutoff, as the weight).
+   implicit none
+   real(R8P), intent(in) :: r
+   real(R8P), intent(in) :: shift
+   real(R8P), intent(in) :: cutoff_limit
+   logical,   intent(in) :: filter
+   real(R8P)             :: dweight
+
+   if (filter) then
+      dweight = -0.25_R8P*(r + shift)*gaussian_weight(r=r + shift, cutoff_limit=cutoff_limit) &
+                -0.50_R8P* r         *gaussian_weight(r=r,         cutoff_limit=cutoff_limit) &
+                -0.25_R8P*(r - shift)*gaussian_weight(r=r - shift, cutoff_limit=cutoff_limit)
+   else
+      dweight = -r*gaussian_weight(r=r, cutoff_limit=cutoff_limit)
+   endif
+   endfunction effective_gaussian_derivative
 
    subroutine Gaussian_charge_weighting(self, field, grid, q, q_PIC, nv)
    !< Gaussian weighting of particle charge density to the grid.
