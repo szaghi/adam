@@ -147,6 +147,12 @@ sharp closure). The changes from h to h/2 are sampled on the finer run's grid.*
   near-vacuum expansion is not flagged, so it is extrapolated with the linear weights and runs faster than with
   `mr-weno`. The stand-off converges onto the reference, +0.74 % at h = 1/40 and +0.08 % at h = 1/80, while the
   supersonic vortex keeps its fifth order (no switch, [numerics](../../numerics#sharp-closure-solids-closure-silw)).
+- **The conservative wall fluxes (E1, opt-in) do not help IV-7a.** With `silw_conservative = .true.` (#178 3.6) the
+  stand-off at h = 1/40 is 0.7094 (+1.45 %, outside the 1 % tolerance) and still moving at $t = 20$. Without E1 it is
+  0.7045 (+0.74 %), settled. The checkpoint budget's wall source turns from −0.16 % into +0.51 % of the stream through
+  2R: the positivity limiter's faces at the rear leak again, and the body-wide spread carries the rear's defect to the
+  front ([numerics](../../numerics#sharp-closure-solids-closure-silw)). On the closed annulus, where nothing is
+  limited, E1 keeps the mass and energy to $4\cdot10^{-16}$ (medooza job 1374125).
 - **The stand-off: Billig against the inviscid solution.** Both closures settle above Billig's correlation (+7.6 % at
   h = 1/40, +8.1 % at h = 1/80 with the sharp closure, +10.3 % with the legacy one), but Billig fits experiments, and the
   closure discretizes the Euler equations. A body-fitted solution of the same flow, with no immersed boundary

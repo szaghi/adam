@@ -888,6 +888,44 @@ $N$ = 64.
 On the supersonic vortex neither test fires, and the closure keeps its fifth order (`test_flume_silw_euler`). Runs
 print the number of fills that took the nonlinear weights (`silw_switches`) next to the fallbacks.
 
+**Conservation at the wall.** The fluid cells' fluxes on the faces they share with solid cells come from the closure's
+ghost values: high order, but those faces form a staircase across which the inclined wall is not impermeable, so mass
+and energy cross it. On the Mach 3 cylinder at h = 1/40 the wall source is −0.07 to −0.16 % of the stream through the
+frontal width (`cylinder_budget.py`, a checkpoint budget good to about 0.1 %). The `mr-weno` closure, before the bound
+on the ghosts' wave speed, measured −1.4 %. On the closed annulus the fluid mass drifts by $3\cdot10^{-4}$ over
+$t = 1$ at $N$ = 64.
+
+`silw_conservative = .true.` (opt-in; #178 3.6, E1) corrects the fluxes of these wall faces at every stage, before the
+positivity limiter. It follows the wall treatment of Ding, Shu and Zhang (2020, sections 2.1 and 2.3): mass and energy
+fluxes are corrected, momentum is not (the wall's pressure force is physical), and the defect is spread in proportion
+to the local flux magnitudes. For each body $b$, over its wall faces $f$ (owned by the block of the fluid cell;
+$\sigma_f = +1$ when the fluid cell is the lower one):
+
+$$R_b = \sum_f \sigma_f F_f A_f,\qquad S_b = \sum_f |F_f| A_f,\qquad F_f \leftarrow F_f - \sigma_f\,|F_f|\,\frac{R_b}{S_b},$$
+
+so the net outflow is zero for both components (one reduction over the ranks per stage). Unlike the paper, the
+conserved total is the staircase one, $\sum q\,V$ over the fluid cells, not a cut-cell quadrature, and the defect is
+spread over the whole body, not along each grid line. A body whose wall reaches a non-periodic domain face is skipped
+and reported: its staircase is open, and even a uniform flow has unequal outflow and inflow through it (a channel wall
+corrected this way loses free-stream preservation).
+
+E1 is exact where the limiter leaves the wall faces alone. On the closed annulus the fluid mass and energy are then
+constant to $4\cdot10^{-16}$ at every resolution, with the closure's fifth order kept. It is not the default, because
+on the Mach 3 cylinder (h = 1/40, to $t = 20$) it does harm:
+- the stand-off moves from +0.74 % to +1.45 % of the reference and has not settled by $t = 20$;
+- the limiter's Lax–Friedrichs fluxes at the rear wall leak again, a source of +0.51 % against −0.16 % without E1;
+- a defect born at the near-vacuum rear is spread over every wall face, the stagnation region included (corrections
+  up to half the faces' flux magnitude).
+
+Three other variants failed outright:
+- applied after the limiter, it scales a face's mass and energy apart and empties wall cells (the cylinder's start went
+  non-finite);
+- scaling only the larger of outflow and inflow, after the limiter, it went non-finite as well;
+- the same one-sided scaling before the limiter grew an instability on the annulus.
+
+Local corrections, together with a limiter that respects them, are the escalation of #178 phase 5 (D4). Runs with E1
+print the largest corrected relative defect $|R_b|/S_b$ at the end.
+
 **Stability.** The closure is stable for every cut fraction when $\alpha$ lies in a window that depends on the
 integrator and the CFL number (the 1-D eigenvalue analysis of `src/tests/flume/unit/silw/`, which reproduces Liu et al.
 2024, Tables 2.1–2.4, and Li, Shu, Zhang 2017, Tables 3.2–3.3): fifth-order upwind interior, two PDE-derived terms,

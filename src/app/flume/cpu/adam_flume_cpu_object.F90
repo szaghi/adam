@@ -15,6 +15,7 @@ use :: adam_parameters,           only : BC_SEAM, FEC_1_6_ARRAY, FEC_TO_DELTA
 use :: adam_realm_object,         only : realm_object, realm_pointer
 use :: adam_flume_cpu_forcing_kernels, only : add_wall_mu_t, close_wall_fluxes, overwrite_wall_fluxes, add_uniform_momentum, sum_momentum
 use :: adam_flume_cpu_hybrid_kernels, only : compute_hybrid_sensor, mask_mu_t, overwrite_central_fluxes
+use :: adam_flume_cpu_silw_kernels, only : silw_wall_budget, silw_close_wall_fluxes
 use :: adam_turbulence_kernels, only : compute_mu_t_sigma, compute_mu_t_vreman, compute_mu_t_wale
 use :: adam_turbulence_object,    only : SGS_SIGMA_MODEL, SGS_VREMAN_MODEL, SGS_WALE_MODEL
 use :: adam_seam_exchange,        only : seam_fill_all, seam_ghosts_to_state, pack_seam_rows, unpack_seam_rows
@@ -336,6 +337,8 @@ type, extends(flume_common_object) :: flume_cpu_object
       procedure, pass(self) :: update_wall_model_faces !< Flag the block faces of the wall model (issue #119, T3.3).
       procedure, pass(self) :: overwrite_wall_model_fluxes !< The wall-face fluxes of the wall model (issue #119, T3.3).
       procedure, pass(self) :: close_noslip_fluxes     !< Close the inviscid fluxes through no-slip wall faces (the #65 mass leak).
+      procedure, pass(self) :: close_silw_wall_fluxes  !< The sharp closure's conservative wall fluxes (#178 3.6).
+      procedure, pass(self) :: find_closed_solids      !< The solids not cut by a domain face (#178 3.6).
       procedure, pass(self) :: update_hybrid_faces     !< Flag the block faces of the sensor (issue #119, T2.4).
       procedure, pass(self) :: compute_mu_t            !< Compute the eddy viscosity of the model (issue #119).
       procedure, pass(self) :: update_sgs_lambda       !< Update the time step limit of the eddy viscosity (issue #119).
@@ -931,6 +934,90 @@ contains
    if (.not.self%adam%grid%null_xyz(3)) call close_wall_fluxes(d=3_I4P, di=0_I4P, dj=0_I4P, dk=1_I4P, ni=self%ni, nj=self%nj, nk=self%nk, nv=self%nv, &
         blocks_number=self%blocks_number, faces=self%ns_faces, fl=self%flz_f)
    endsubroutine close_noslip_fluxes
+
+   subroutine close_silw_wall_fluxes(self)
+   !< The conservative wall fluxes of the sharp closure (issue #178 3.6, E1; `adam_flume_cpu_silw_kernels`): per body
+   !< the net mass and energy outflow through the faces between fluid and solid cells, summed over the ranks, removed
+   !< from those faces in proportion to their flux magnitudes. Before the positivity limiter: it keeps the stage admissible (scaling a
+   !< face's mass and energy fluxes apart after it emptied wall cells of the Mach 3 cylinder in its impulsive start), so
+   !< the budget is exact where it leaves the wall faces alone. Only closed bodies: a solid cut by a non-periodic domain
+   !< face has an open staircase, whose outflow and inflow differ even in a uniform flow (a channel wall: correcting it
+   !< would break free-stream preservation); its faces are left alone, reported at the first stage. Collective (one
+   !< reduction per stage, and the closure test once).
+   class(flume_cpu_object), intent(inout) :: self !< The equation.
+   real(R8P), allocatable                 :: sums(:,:) !< [R mass, S mass, R energy, S energy; solid].
+   integer(I4P)                           :: s   !< Counter.
+
+   if (.not.allocated(self%silw_closed)) call self%find_closed_solids
+   allocate(sums(4,self%ib%solids_number))
+   call silw_wall_budget(ni=self%ni, nj=self%nj, nk=self%nk, ngc=self%ngc, blocks_number=self%blocks_number,         &
+                         solids=self%ib%solids_number, is_null=self%adam%grid%null_xyz, dxyz=self%adam%field%dxyz, &
+                         phi=self%ib%phi, flx=self%flx_f, fly=self%fly_f, flz=self%flz_f, sums=sums)
+   call MPI_ALLREDUCE(MPI_IN_PLACE, sums, size(sums), MPI_REAL8, MPI_SUM, MPI_COMM_WORLD, mpih%error)
+   do s=1, self%ib%solids_number
+      if (.not.self%silw_closed(s)) sums(:,s) = 0._R8P ! an open staircase: no correction
+      if (sums(2,s) > 0._R8P) self%silw_defect_max = max(self%silw_defect_max, abs(sums(1,s)) / sums(2,s))
+   enddo
+   call silw_close_wall_fluxes(ni=self%ni, nj=self%nj, nk=self%nk, ngc=self%ngc, blocks_number=self%blocks_number,   &
+                               solids=self%ib%solids_number, is_null=self%adam%grid%null_xyz, phi=self%ib%phi,     &
+                               sums=sums, flx=self%flx_f, fly=self%fly_f, flz=self%flz_f)
+   endsubroutine close_silw_wall_fluxes
+
+   subroutine find_closed_solids(self)
+   !< The solids whose wall faces E1 corrects (#178 3.6): a solid is open when its wall reaches a non-periodic face of
+   !< the domain, i.e. a fluid cell of the first interior layer along such a face has a neighbour in the solid
+   !< (phi(s) > 0), on any rank (the annulus's outer solid fills the box's edges but its wall is a closed circle; a
+   !< channel's walls run into the box faces). Collective; printed once.
+   class(flume_cpu_object), intent(inout) :: self      !< The equation.
+   logical, allocatable                   :: open_(:)  !< Open solids.
+   real(R8P)                              :: tol(3)    !< Half a cell, per block.
+   integer(I4P)                           :: b, i, j, k, s, d !< Counters.
+   logical                                :: edge      !< The cell touches a non-periodic domain face.
+
+   associate(g=>self%adam%grid, f=>self%adam%field, phi=>self%ib%phi)
+   allocate(open_(self%ib%solids_number), source=.false.)
+   do b=1, self%blocks_number
+      tol = 0.5_R8P * f%dxyz(:,b) * 1.01_R8P
+      do k=1, self%nk
+         do j=1, self%nj
+            do i=1, self%ni
+               edge = .false.
+               do d=1, 3
+                  if (g%null_xyz(d) .or. g%is_ijk_periodic(d)) cycle
+                  select case(d)
+                  case(1)
+                     edge = edge .or. f%x_cell(i,b) - g%domain_emin(1) < tol(1) .or. g%domain_emax(1) - f%x_cell(i,b) < tol(1)
+                  case(2)
+                     edge = edge .or. f%y_cell(j,b) - g%domain_emin(2) < tol(2) .or. g%domain_emax(2) - f%y_cell(j,b) < tol(2)
+                  case(3)
+                     edge = edge .or. f%z_cell(k,b) - g%domain_emin(3) < tol(3) .or. g%domain_emax(3) - f%z_cell(k,b) < tol(3)
+                  endselect
+               enddo
+               if (.not.edge) cycle
+               if (any(phi(1:self%ib%solids_number,i,j,k,b) > 0._R8P)) cycle ! a solid cell: not where a wall ends
+               do s=1, self%ib%solids_number
+                  if (phi(s,i-1,j,k,b) > 0._R8P .or. phi(s,i+1,j,k,b) > 0._R8P) open_(s) = .true.
+                  if (.not.g%null_xyz(2)) then
+                     if (phi(s,i,j-1,k,b) > 0._R8P .or. phi(s,i,j+1,k,b) > 0._R8P) open_(s) = .true.
+                  endif
+                  if (.not.g%null_xyz(3)) then
+                     if (phi(s,i,j,k-1,b) > 0._R8P .or. phi(s,i,j,k+1,b) > 0._R8P) open_(s) = .true.
+                  endif
+               enddo
+            enddo
+         enddo
+      enddo
+   enddo
+   call MPI_ALLREDUCE(MPI_IN_PLACE, open_, size(open_), MPI_LOGICAL, MPI_LOR, MPI_COMM_WORLD, mpih%error)
+   self%silw_closed = .not.open_
+   if (mpih%myrank == 0) then
+      do s=1, self%ib%solids_number
+         if (open_(s)) print '(A,I0,A)', 'sharp closure: solid ', s, ' is cut by a domain face: its wall fluxes are not '// &
+                                         'corrected (silw_conservative, #178 3.6)'
+      enddo
+   endif
+   endassociate
+   endsubroutine find_closed_solids
 
    subroutine overwrite_wall_model_fluxes(self)
    !< The wall-face fluxes of the wall model, after every other dissipative flux (issue #119, T3.3).
@@ -2791,6 +2878,7 @@ contains
    !< Finalize the realm: close the output files and free the data (MPI is finalized once by the forest).
    class(flume_cpu_object), intent(inout) :: self !< The equation.
    integer(I8P)                           :: n(2) !< Sharp-closure fallbacks and switches over the ranks.
+   real(R8P)                              :: dmax !< Largest corrected wall defect over the ranks.
 
    if (self%ib%solids_number > 0_I4P .and. self%ib%closure == 'silw') then ! issue #178 3.3
       n = [self%silw_fallbacks, self%silw_switches]
@@ -2800,6 +2888,10 @@ contains
          print '(A,I0,A)', 'sharp closure: ', n(2), ' ghost-point fills with the nonlinear weights over the run '// &
                            '(silw_switches, silw_extrapolation = '//trim(self%ib%silw_extrapolation)//')'
       endif
+      dmax = self%silw_defect_max
+      call MPI_ALLREDUCE(MPI_IN_PLACE, dmax, 1, MPI_REAL8, MPI_MAX, MPI_COMM_WORLD, mpih%error)
+      if (mpih%myrank == 0 .and. self%ib%silw_conservative) print '(A,ES10.3,A)', 'sharp closure: wall mass defect '// &
+         'corrected, largest |R| / S over the stages ', dmax, ' (silw_conservative, #178 3.6)'
    endif
    call self%io%close_file_residuals
    call self%diagnostics%close_file
@@ -3945,6 +4037,10 @@ contains
    if (self%numerics%is_hybrid) call self%overwrite_hybrid_fluxes
    if (self%has_noslip) call self%close_noslip_fluxes
    if (self%physics%dissipation%is_active) call self%add_dissipative_fluxes
+   ! the sharp closure's conservative wall fluxes (#178 3.6): before the positivity limiter, which keeps the stage
+   ! admissible (scaling the mass and energy fluxes of a face apart after it emptied wall cells of the Mach 3 cylinder)
+   if (self%ib%solids_number > 0_I4P .and. self%ib%closure == 'silw' .and. self%ib%silw_conservative) &
+      call self%close_silw_wall_fluxes
    if (self%numerics%positivity_limiter == POSITIVITY_LIMITER_CELL) call self%limit_positivity(q=q, &
                                                                                          flux_register=flux_register, s=s)
    if (present(flux_register) .and. present(s) .and. self%numerics%reflux) then
@@ -4199,6 +4295,10 @@ contains
       call self%compute_gravity_correction(q=q)
    if (self%has_noslip) call self%close_noslip_fluxes
    if (self%physics%dissipation%is_active) call self%add_dissipative_fluxes
+   ! the sharp closure's conservative wall fluxes (#178 3.6): before the positivity limiter, which keeps the stage
+   ! admissible (scaling the mass and energy fluxes of a face apart after it emptied wall cells of the Mach 3 cylinder)
+   if (self%ib%solids_number > 0_I4P .and. self%ib%closure == 'silw' .and. self%ib%silw_conservative) &
+      call self%close_silw_wall_fluxes
    if (self%numerics%positivity_limiter == POSITIVITY_LIMITER_CELL) call self%limit_positivity(q=q, &
                                                                                          flux_register=flux_register, s=s)
    if (present(flux_register) .and. present(s) .and. self%numerics%reflux) then

@@ -121,6 +121,10 @@ type, extends(realm_object) :: flume_common_object
                                                          !< `ADAM_IB_POINTS_REPORT` is set (1.3).
    integer(I8P)                   :: silw_fallbacks=0_I8P !< Ghost points the sharp closure filled with the wall state
                                                          !< only (an inadmissible extrapolated state), since the start.
+   logical, allocatable           :: silw_closed(:)      !< Solids whose wall faces E1 corrects: those not cut by a
+                                                         !< non-periodic domain face (#178 3.6; found at the first stage).
+   real(R8P)                      :: silw_defect_max=0._R8P !< Largest relative wall defect |R| / S of the mass
+                                                           !< flux corrected by the conservative wall fluxes (#178 3.6).
    integer(I8P)                   :: silw_switches=0_I8P  !< Ghost-point fills where `silw_extrapolation = hybrid` took
                                                          !< the nonlinear weights (the TENO indicator fired), since the
                                                          !< start (issue #178 3.5).

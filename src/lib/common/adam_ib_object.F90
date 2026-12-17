@@ -98,6 +98,9 @@ type :: ib_object
                                                                       !< closure: `hybrid` (the linear ones unless the TENO
                                                                       !< indicator flags a discontinuity, #178 3.5),
                                                                       !< `linear` or `mr-weno` (Lu et al. 2021).
+   logical                                        :: silw_conservative=.false. !< The sharp closure's conservative wall
+                                                                              !< fluxes (`[solids] silw_conservative`,
+                                                                              !< issue #178 3.6: E1, opt-in, D4 -> A).
    logical                                        :: fossil_device=.false. !< FOSSIL's distance queries on the device
                                                                            !< (`[solids] fossil_device`, issue #170 3.2).
    ! (field is accessed via the adam_field_global module-level singleton)
@@ -304,6 +307,9 @@ contains
    ! the eikonal sweeps act only on solids (issue #80: read on demand)
    if (self%solids_number >= 1_I4P) then
       call ini_get(file_parameters, INI_SECTION_NAME//'s', 'fossil_device', self%fossil_device, default=.false.)
+      ! issue #178 3.6: the conservative wall fluxes of the sharp closure (opt-in: exact on closed bodies the limiter
+      ! leaves alone; on the Mach 3 cylinder they moved the stand-off by +0.7 %, and the limiter's faces leak again)
+      call ini_get(file_parameters, INI_SECTION_NAME//'s', 'silw_conservative', self%silw_conservative, default=.false.)
       ! issue #178 3.1: the wall closure; the sharp one reads its auxiliary point parameter
       call ini_get(file_parameters, INI_SECTION_NAME//'s', 'closure', buffer, default='legacy')
       select case(trim(adjustl(buffer)))
