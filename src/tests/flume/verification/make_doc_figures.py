@@ -28,6 +28,7 @@ from __future__ import annotations
 
 import argparse
 import configparser
+import itertools
 import math
 import re
 import sys
@@ -469,6 +470,69 @@ def fig_ib_slip(out: Path, runs: Path) -> None:
     axs[2].legend(fontsize=8)
     axs[2].set_title("supersonic vortex, sharp closure")
     fig.savefig(out / "ib-slip-walls.png", dpi=DPI)
+    plt.close(fig)
+
+
+def fig_ib_slip_dmr(out: Path, runs: Path) -> None:
+    """IV-7b (issue #178 3.7): the double Mach reflection on the 30-degree wedge. The density of the grid-aligned
+    problem (Woodward & Colella, the double-mach faces) and of the immersed wedge rotated into the frame of the wedge at
+    the finest h, their difference, and the relative L1 difference against h (the `ib-slip-iv7b-{aligned,wedge}-hNNN`
+    runs in --runs, else the work directories of ib-slip/check.sh --legs iv7b --keep)."""
+    sys.path.insert(0, str(HERE / "ib-slip"))
+    import slip_cases  # noqa: PLC0415
+
+    slip = HERE / "ib-slip"
+    def run(kind: str, n: int) -> Path:
+        return rerun_or(runs, f"ib-slip-iv7b-{kind}-h{n:03d}", slip / f"work-ib-slip-iv7b-{kind}-silw-h{n:03d}")
+
+    levels = [n for n in (80, 160, 320) if run("aligned", n).is_dir() and run("wedge", n).is_dir()]
+    if not levels:
+        print("ib-slip-dmr: runs missing, skipped")
+        return
+    pairs = [(run("aligned", n), run("wedge", n)) for n in levels]
+    l1 = [slip_cases.dmr_compare(a, w)[1] for a, w in pairs]
+    blocks = {(k, n): slip_cases.dmr_field(run(k, n))[1] for n in levels for k in ("aligned", "wedge")}
+    # each run's own change under refinement, on the finer level's grid: the reference's and the wedge's convergence
+    self_l1 = {
+        k: [
+            slip_cases.relative_l1(
+                slip_cases.dmr_window(blocks[k, m], k, 1.0 / n), slip_cases.dmr_window(blocks[k, n], k, 1.0 / n)
+            )
+            for m, n in itertools.pairwise(levels)
+        ]
+        for k in ("aligned", "wedge")
+    }
+    ab, wb = blocks["aligned", levels[-1]], blocks["wedge", levels[-1]]
+    h = 1.0 / levels[-1]
+    x, y = np.meshgrid(np.arange(0.5 * h, 3.0, h), np.arange(0.5 * h, 1.0, h), indexing="ij")
+    ra = slip_cases.dmr_sample(ab, x, y)
+    xi = x - slip_cases.DMR_X0
+    c, s = math.cos(math.radians(30.0)), math.sin(math.radians(30.0))
+    xc = slip_cases.DMR_LAB[2]
+    rw = slip_cases.dmr_sample(wb, xc + xi * c - y * s, xi * s + y * c)
+    fig = plt.figure(figsize=(11, 7.2), constrained_layout=True)
+    gs = fig.add_gridspec(3, 2, width_ratios=[2.5, 1])
+    for k, (f, title) in enumerate(((ra, "grid-aligned (double-mach faces)"), (rw, "immersed wedge, rotated"))):
+        ax = fig.add_subplot(gs[k, 0])
+        im = ax.imshow(f.T, origin="lower", extent=[0, 3, 0, 1], cmap="viridis", vmin=1.4, vmax=22)
+        ax.set_title(f"{title}, h = 1/{levels[-1]}: $\\rho$")
+        fig.colorbar(im, ax=ax, shrink=0.9)
+    ax = fig.add_subplot(gs[2, 0])
+    im = ax.imshow((rw - ra).T, origin="lower", extent=[0, 3, 0, 1], cmap="RdBu_r", vmin=-4, vmax=4)
+    ax.set_title("difference (wedge - aligned)")
+    fig.colorbar(im, ax=ax, shrink=0.9)
+    ax = fig.add_subplot(gs[:, 1])
+    ax.loglog(levels, l1, "o-", label="wedge against aligned")
+    ax.loglog(levels[1:], self_l1["aligned"], "s--", label="aligned: change from h to h/2")
+    ax.loglog(levels[1:], self_l1["wedge"], "^--", label="wedge: change from h to h/2")
+    n = np.array([levels[0], levels[-1]], float)
+    ax.loglog(n, l1[0] * (levels[0] / n), "k:", lw=0.8, label="order 1")
+    ax.set_xlabel("1 / h")
+    ax.set_ylabel("relative $L_1(\\rho)$")
+    ax.grid(alpha=0.3, which="both")
+    ax.legend(fontsize=8)
+    ax.set_title("differences in the window")
+    fig.savefig(out / "ib-slip-dmr.png", dpi=DPI)
     plt.close(fig)
 
 
@@ -5641,7 +5705,7 @@ def fig_mhd_conservation(out: Path, runs: Path) -> None:  # noqa: ARG001
 
 
 FIGURES = {"sod": fig_sod, "lax": fig_lax, "shu-osher": fig_shu_osher, "vortex": fig_vortex,
-           "annulus-vortex": fig_annulus, "ib-slip-walls": fig_ib_slip,
+           "annulus-vortex": fig_annulus, "ib-slip-walls": fig_ib_slip, "ib-slip-dmr": fig_ib_slip_dmr,
            "shock-cylinder": fig_cylinder, "step": fig_step, "step-trees": fig_step_trees, "ghosts": fig_ghosts,
            "fossil-bodies": fig_fossil_bodies, "fossil-flow": fig_fossil_flow, "wedge-oblique": fig_wedge_oblique,
            "taylor-maccoll-cone": fig_taylor_maccoll_cone,

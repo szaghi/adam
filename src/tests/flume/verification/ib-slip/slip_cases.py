@@ -12,16 +12,20 @@ reflection of a flow parallel to the wall is the identity, and a uniform flux ha
 
 IV-7a, the Mach 3 flow past a cylinder of unit radius (the set-up of Lu, Shu, Tan, Zhang 2021, Example 3.11: the box
 (-3, 9) x (-6, 6), a uniform start), to a steady bow shock: the run must end with no non-finite value and positive
-density and pressure in the fluid, and the shock stand-off on the stagnation line is measured against Billig's
-correlation for cylinders, Delta / R = 0.386 exp(4.67 / M^2) (Billig 1967, J. Spacecraft Rockets 4: general knowledge,
-no source in the project's wiki; the ILW papers report contour plots only). The shock is where the density on the
-stagnation line first exceeds the mean of the free-stream and the post-shock (normal-shock) densities.
+density and pressure in the fluid, and the shock stand-off on the stagnation line must lie within 1 % of the
+inviscid solution of the same flow on a body-fitted grid, STANDOFF_REF = 0.6993 (polar_reference.py, HLL, dr 0.0125,
+0.1 % from dr 0.025; issue #178 D12, step 3.7). The ILW papers report contour plots only, and Billig's correlation,
+Delta / R = 0.386 exp(4.67 / M^2) = 0.6485, under-predicts the measured stand-off at M 2.7-4 (Akbarzadeh & Borazjani
+2025): it is printed for context, never a gate. The shock is where the density on the stagnation line first exceeds
+the mean of the free-stream and the post-shock (normal-shock) densities.
 
 Usage:
     slip_cases.py channel-setup <dir> --n N [--closure C]   the input, the two polygons
     slip_cases.py channel-check <work-dir> [...] [--tol T]  the largest relative deviation over the fluid cells
     slip_cases.py cylinder-setup <dir> --h-inv K [--closure C] [--tmax T]   the IV-7a input, h = 1 / K
-    slip_cases.py cylinder-check <work-dir> [...] [--tol T]  stand-off against Billig, positivity
+    slip_cases.py cylinder-check <work-dir> [...] [--tol T]  stand-off against the body-fitted reference, positivity
+    slip_cases.py dmr-setup <dir> --h-inv K --kind aligned|wedge   the IV-7b inputs
+    slip_cases.py dmr-check --aligned <dirs> --wedge <dirs>   the wedge runs against the grid-aligned ones
 """
 
 from __future__ import annotations
@@ -255,7 +259,8 @@ CFL      = {cfl}
 conservation_history_save = 10
 """
 
-BILLIG = (0.386, 4.67)  # cylinder: Delta / R = a exp(b / M^2)
+BILLIG = (0.386, 4.67)  # cylinder: Delta / R = a exp(b / M^2); context only (low at M 2.7-4), never a gate
+STANDOFF_REF = 0.6993  # Delta / R at Mach 3, the body-fitted inviscid reference (polar_reference.py, HLL, dr 0.0125)
 
 
 def frame() -> tuple[np.ndarray, np.ndarray]:
@@ -407,6 +412,269 @@ def standoff(x: np.ndarray, rho: np.ndarray, mach: float = 3.0, rho_inf: float =
     xs = x[k - 1] + (level - rho[k - 1]) * (x[k] - x[k - 1]) / (rho[k] - rho[k - 1])
     return -1.0 - xs
 
+DMR_MACH, DMR_ANGLE, DMR_X0 = 10.0, 60.0, 1.0 / 6.0  # Woodward & Colella (1984): the shock, its angle, its foot
+DMR_TMAX = 0.2
+DMR_LAB = (3.2, 2.4, 0.6)  # the lab-frame box (x, y extents) and the wedge corner x_c on its floor
+
+DMR_INI = """; FLUME verification IV-7b (issue #178 3.7): the double Mach reflection of a Mach 10 shock on a
+; 30-degree wedge, written by slip_cases.py: {what}, h = 1/{hinv}, t = {tmax}.
+[IO]
+output_basename        = dmr-{kind}-h{hinv:03d}
+it_save                = {it_save}
+restart                = .false.
+restart_basename       = dmr-{kind}-h{hinv:03d}-restart
+restart_save           = 0
+residuals_save         = 10
+save_residual_fields   = .false.
+save_auxiliary_fields  = .false.
+
+[grid]
+ni     = {ni}
+nj     = {nj}
+nk     = 1
+ngc    = 3
+emin_x = 0.0
+emin_y = 0.0
+emin_z = -0.5
+emax_x = {lx!r}
+emax_y = {ly!r}
+emax_z = 0.5
+null_x = .false.
+null_y = .false.
+null_z = .true.
+
+[amr]
+max_level      = 3
+ratio          = 4
+iu_ref_levels  = 3
+l_prune        = -1
+frequency      = 0
+iters          = 1
+markers_number = 0
+
+[runge_kutta]
+scheme = runge-kutta-ssp-33
+
+[weno]
+scheme = weno-u-5
+
+[solids]
+number = {nsolids}
+{solids}
+[slices]
+slices_number = 0
+
+[physics]
+physical_model = euler
+cp             = 1040.004
+cv             = 742.86
+
+[numerics]
+scheme_space             = weno
+reconstruction_variables = characteristic
+reflux                   = .true.
+positivity_limiter       = cell
+
+[bc_x_min]
+type = inflow
+r    = {r2!r}
+u    = {u2!r}
+v    = {v2!r}
+w    = 0.0
+p    = {p2!r}
+[bc_x_max]
+type = extrapolation
+{bc_y}
+[bc_z_min]
+type = extrapolation
+[bc_z_max]
+type = extrapolation
+
+{ic}
+[time]
+it_max   = -1
+time_max = {tmax}
+CFL      = {cfl}
+
+[diagnostics]
+conservation_history_save = 10
+"""
+
+
+def dmr_states() -> tuple[tuple[float, float, float], tuple[float, float]]:
+    """Return the post-shock (rho, normal velocity, p) and the pre-shock (rho, p) of the Mach 10 shock into rho 1.4,
+    p 1 at rest (rho 8, 8.25, 116.5 for gamma 1.4)."""
+    r1, p1, m = 1.4, 1.0, DMR_MACH
+    ratio = (GAMMA + 1.0) * m * m / ((GAMMA - 1.0) * m * m + 2.0)
+    un = m * math.sqrt(GAMMA * p1 / r1) * (1.0 - 1.0 / ratio)
+    return (r1 * ratio, un, p1 * (1.0 + 2.0 * GAMMA / (GAMMA + 1.0) * (m * m - 1.0))), (r1, p1)
+
+
+def dmr_setup(out: Path, hinv: int, kind: str, closure: str, extrapolation: str, cfl: float) -> None:
+    """Write the IV-7b input of `kind` for h = 1 / hinv into `out`: `aligned`, the problem of Woodward & Colella in the
+    frame of the wedge, (0, 4) x (0, 1), its wall the floor beyond x = 1/6 (the double-mach faces); `wedge`, the same
+    flow in the laboratory frame, a vertical Mach 10 shock in a tube of DMR_LAB meeting a 30-degree ramp (a FOSSIL
+    polygon, the sharp closure) at its corner at t = 0."""
+    (r2, un, p2), (r1, p1) = dmr_states()
+    out.mkdir(parents=True, exist_ok=True)
+    if kind == "aligned":
+        lx, ly = 4.0, 1.0
+        beta = math.radians(DMR_ANGLE)
+        u2, v2 = un * math.sin(beta), -un * math.cos(beta)
+        face = (f"r    = {r1!r}\np    = {p1!r}\nshock_mach  = {DMR_MACH!r}\nshock_angle = {DMR_ANGLE!r}\n"
+                f"shock_x     = {DMR_X0!r}")
+        bc_y = f"[bc_y_min]\ntype = double-mach\n{face}\n[bc_y_max]\ntype = double-mach\n{face}"
+        s0 = DMR_X0 * math.sin(beta)  # the shock line, normal (sin beta, -cos beta), through (1/6, 0)
+        ic = ("[initial_conditions]\ntype = rotated-riemann\namr_iterations = 0\n"
+              f"normal_x = {math.sin(beta)!r}\nnormal_y = {-math.cos(beta)!r}\ninterface_1 = {s0 - 500.0!r}\n"
+              f"interface_2 = {s0!r}\ninterface_2_width = 0.0\nperiod = 1000.0\n\n"
+              f"[initial_conditions_region_1]\nr = {r1!r}\nu = 0.0\nv = 0.0\nw = 0.0\np = {p1!r}\n\n"
+              f"[initial_conditions_region_2]\nr = {r2!r}\nu = {un!r}\nv = 0.0\nw = 0.0\np = {p2!r}\n")
+        solids, nsolids, what = "", 0, "the grid-aligned problem (wedge frame)"
+    else:
+        lx, ly, xc = DMR_LAB
+        u2, v2 = un, 0.0
+        bc_y = "[bc_y_min]\ntype = wall-inviscid\n[bc_y_max]\ntype = wall-inviscid"
+        x_far = lx + 1.0
+        corners = [(xc, -1.0), (x_far, -1.0), (x_far, (x_far - xc) * math.tan(math.radians(30.0))), (xc, 0.0)]
+        lines = ["# the 30-degree wedge: its ramp from the corner (x_c, 0) is the edge from the third to the fourth"]
+        lines += [f"{x:.17e} {y:.17e}" for x, y in corners]
+        (out / "wedge.loop").write_text("\n".join(lines) + "\n")
+        solids = ("" if closure == "legacy" else f"closure = {closure}\nsilw_extrapolation = {extrapolation}\n") + \
+            "\n[solid_1]\nname       = wedge\nbc_type    = 2\ndefinition = curve\nfile       = wedge.loop\n"
+        nsolids, what = 1, f"the 30-degree wedge in the laboratory frame ({closure})"
+        ic = ("[initial_conditions]\ntype = riemann-problem\namr_iterations = 0\nregions_number = 2\n\n"
+              f"[initial_conditions_region_1]\nemin_x = -1.0\nemax_x = {xc!r}\nemin_y = -1.0\nemax_y = {ly + 1.0!r}\n"
+              f"emin_z = -1.0\nemax_z = 1.0\nr = {r2!r}\nu = {un!r}\nv = 0.0\nw = 0.0\np = {p2!r}\n\n"
+              f"[initial_conditions_region_2]\nemin_x = {xc!r}\nemax_x = {lx + 1.0!r}\nemin_y = -1.0\n"
+              f"emax_y = {ly + 1.0!r}\nemin_z = -1.0\nemax_z = 1.0\nr = {r1!r}\nu = 0.0\nv = 0.0\nw = 0.0\n"
+              f"p = {p1!r}\n")
+    ni, nj = round(lx * hinv), round(ly * hinv)
+    if ni % 8 or nj % 8:
+        sys.exit(f"slip_cases: {kind}: {ni} x {nj} cells is not divisible into 8 x 8 blocks (choose --h-inv)")
+    text = DMR_INI.format(what=what, kind=kind, hinv=hinv, tmax=DMR_TMAX, it_save=10**6, ni=ni // 8, nj=nj // 8,
+                          lx=lx, ly=ly, nsolids=nsolids, solids=solids, r2=r2, u2=u2, v2=v2, p2=p2, bc_y=bc_y, ic=ic,
+                          cfl=cfl)
+    (out / f"dmr-{kind}-h{hinv:03d}.ini").write_text(text)
+
+
+def dmr_field(work: Path) -> tuple[float, list[tuple[np.ndarray, np.ndarray, float, np.ndarray]], dict[str, float]]:
+    """Return the spacing, the blocks (x centres, y centres, spacing, density) of the last checkpoint of an IV-7b run,
+    and the fluid's extrema (min rho, min p, non-finite count; the wedge's solid cells left out)."""
+    ini = read_ini(next(work.glob("dmr-*.ini")))
+    ngc = int(ini["grid"]["ngc"])
+    basename = ini["IO"]["output_basename"]
+    files = sorted(work.glob(f"{basename}-*-proc*.h5"))
+    if not files:
+        sys.exit(f"slip_cases: no {basename}-*-proc*.h5 in {work}")
+    last = max(int(f.name.split("-")[-2]) for f in files)
+    wedge = "wedge" in basename
+    xc = DMR_LAB[2]
+    blocks, ext, h = [], {"min_rho": math.inf, "min_p": math.inf, "nonfinite": 0}, math.nan
+    for path in (f for f in files if int(f.name.split("-")[-2]) == last):
+        with h5py.File(path, "r") as h5:
+            for blk in sorted({k.rsplit("-", 1)[0] for k in h5}):
+                origin, dxyz = h5[f"{blk}-origin"][()][::-1], h5[f"{blk}-dxdydz"][()][::-1]
+                h = float(dxyz[0])
+
+                def field(name: str, blk: str = blk, h5: h5py.File = h5) -> np.ndarray:
+                    return h5[f"{blk}-{name}"][()].transpose(2, 1, 0)[ngc:-ngc, ngc:-ngc, ngc:-ngc][:, :, 0]
+
+                rho = field("r")
+                xc_ = origin[0] + (np.arange(rho.shape[0]) + ngc + 0.5) * dxyz[0]
+                yc_ = origin[1] + (np.arange(rho.shape[1]) + ngc + 0.5) * dxyz[1]
+                xx, yy = np.meshgrid(xc_, yc_, indexing="ij")
+                ramp = (xx > xc) & (yy < (xx - xc) * math.tan(math.radians(30.0)))
+                fluid = ~ramp if wedge else np.ones_like(rho, bool)
+                mx, my = field("ru"), field("rv")
+                p = (GAMMA - 1.0) * (field("rE") - 0.5 * (mx * mx + my * my) / rho)
+                blocks.append((xc_, yc_, h, np.where(fluid, rho, np.nan)))  # solid cells hold ghost values: out
+                if not fluid.any():  # a block inside the wedge
+                    continue
+                ext["nonfinite"] += int((~np.isfinite(rho[fluid])).sum() + (~np.isfinite(p[fluid])).sum())
+                ext["min_rho"] = min(ext["min_rho"], float(np.nanmin(rho[fluid])))
+                ext["min_p"] = min(ext["min_p"], float(np.nanmin(p[fluid])))
+    return h, blocks, ext
+
+
+def dmr_sample(blocks: list[tuple[np.ndarray, np.ndarray, float, np.ndarray]], x: np.ndarray,
+               y: np.ndarray) -> np.ndarray:
+    """Return the density at the points (x, y), bilinear between the cell centres of the block holding each point (the
+    nearest cell where a point lies within half a cell of a block's edge), the weights renormalised over the fluid
+    cells (a solid cell's density is NaN)."""
+    out = np.full(x.shape, np.nan)
+    for xc_, yc_, h, rho in blocks:
+        x0, x1 = xc_[0] - 0.5 * h, xc_[-1] + 0.5 * h
+        y0, y1 = yc_[0] - 0.5 * h, yc_[-1] + 0.5 * h
+        inside = (x >= x0) & (x < x1) & (y >= y0) & (y < y1)
+        if not inside.any():
+            continue
+        fx = np.clip((x[inside] - xc_[0]) / h, 0.0, len(xc_) - 1.000001)
+        fy = np.clip((y[inside] - yc_[0]) / h, 0.0, len(yc_) - 1.000001)
+        i, j = np.floor(fx).astype(int), np.floor(fy).astype(int)
+        s, r = fx - i, fy - j
+        i1, j1 = np.minimum(i + 1, len(xc_) - 1), np.minimum(j + 1, len(yc_) - 1)
+        num, den = np.zeros(i.shape), np.zeros(i.shape)
+        for wgt, val in (((1 - s) * (1 - r), rho[i, j]), (s * (1 - r), rho[i1, j]), ((1 - s) * r, rho[i, j1]),
+                         (s * r, rho[i1, j1])):
+            ok = np.isfinite(val)
+            num += np.where(ok, wgt * np.nan_to_num(val), 0.0)
+            den += np.where(ok, wgt, 0.0)
+        out[inside] = np.where(den > 1e-12, num / np.maximum(den, 1e-300), np.nan)
+    return out
+
+
+def dmr_compare(aligned: Path, wedge: Path) -> tuple[float, float, float, float, dict[str, float]]:
+    """Return the spacing, the relative L1 difference of the density over the window (the wedge run rotated into the
+    frame of the wedge, sampled at the aligned run's cell centres with 1/6 <= x <= 2.75, 0 <= y <= 0.9), the Mach stem's
+    foot on the wall in each run (where the wall-row density, from the right, first exceeds the mean of the pre- and
+    post-shock densities), and the wedge run's extrema."""
+    h, ab, _ = dmr_field(aligned)
+    hw, wb, ext = dmr_field(wedge)
+    if abs(h - hw) > 1e-12:
+        sys.exit(f"slip_cases: the two runs have different spacings ({h}, {hw})")
+    xc = DMR_LAB[2]
+    c, s = math.cos(math.radians(30.0)), math.sin(math.radians(30.0))
+    xs, ys, rs = [], [], []
+    for xc_, yc_, _, rho in ab:
+        xx, yy = np.meshgrid(xc_, yc_, indexing="ij")
+        sel = (xx >= DMR_X0) & (xx <= 2.75) & (yy <= 0.9)
+        xs.append(xx[sel]), ys.append(yy[sel]), rs.append(rho[sel])
+    x, y, ra = np.concatenate(xs), np.concatenate(ys), np.concatenate(rs)
+    xi = x - DMR_X0
+    rw = dmr_sample(wb, xc + xi * c - y * s, xi * s + y * c)
+    ok = np.isfinite(rw)
+    l1 = float(np.abs(rw[ok] - ra[ok]).sum() / np.abs(ra[ok]).sum())
+    (r2, _, _), (r1, _) = dmr_states()
+    level = 0.5 * (r1 + r2)
+    wall = np.abs(y - 0.5 * h) < 1e-9
+    order = np.argsort(x[wall])
+    xa, a_row, w_row = x[wall][order], ra[wall][order], rw[wall][order]
+
+    def foot(row: np.ndarray) -> float:
+        k = np.where(row > level)[0]
+        return float(xa[k[-1]]) if k.size else math.nan
+
+    return h, l1, foot(a_row), foot(w_row), ext
+
+
+def dmr_window(blocks: list, kind: str, h: float) -> np.ndarray:
+    """Return the density of an IV-7b run (`dmr_field`'s blocks; kind aligned or wedge, the wedge rotated into the frame
+    of the wedge) at the cell centres of spacing h in dmr_compare's window, NaN in the wedge's solid: a common grid on
+    which runs of different spacings, or of the two kinds, are compared."""
+    x, y = np.meshgrid(np.arange(DMR_X0 + 0.5 * h, 2.75, h), np.arange(0.5 * h, 0.9, h), indexing="ij")
+    if kind == "aligned":
+        return dmr_sample(blocks, x, y)
+    xi = x - DMR_X0
+    c, s = math.cos(math.radians(30.0)), math.sin(math.radians(30.0))
+    return dmr_sample(blocks, DMR_LAB[2] + xi * c - y * s, xi * s + y * c)
+
+
+def relative_l1(a: np.ndarray, b: np.ndarray) -> float:
+    """Return sum |a - b| / sum |b| over the points where both are finite."""
+    ok = np.isfinite(a) & np.isfinite(b)
+    return float(np.abs(a[ok] - b[ok]).sum() / np.abs(b[ok]).sum())
+
 
 def main() -> int:
     """Dispatch the subcommand; return the exit status."""
@@ -425,9 +693,20 @@ def main() -> int:
                     help="silw_extrapolation, mr-weno (default: linear goes non-finite in the impulsive start at h = 1/40)")
     cy.add_argument("--cfl", type=float, default=0.3,
                     help="CFL number (default 0.3: at 0.5 the sharp closure goes non-finite in the impulsive start)")
-    cc = sub.add_parser("cylinder-check", help="IV-7a: positivity and the stand-off against Billig")
+    cc = sub.add_parser("cylinder-check", help="IV-7a: positivity and the stand-off against the body-fitted reference")
     cc.add_argument("work", type=Path, nargs="+")
-    cc.add_argument("--tol", type=float, default=0.05, help="relative stand-off tolerance (default 0.05)")
+    cc.add_argument("--tol", type=float, default=0.01, help="relative stand-off tolerance (default 0.01)")
+    ds = sub.add_parser("dmr-setup", help="write an IV-7b input (aligned: Woodward-Colella; wedge: the IB wedge)")
+    ds.add_argument("out", type=Path)
+    ds.add_argument("--h-inv", type=int, required=True, help="1 / h (multiple of 8 for the aligned box, of 10 too)")
+    ds.add_argument("--kind", choices=("aligned", "wedge"), required=True)
+    ds.add_argument("--closure", default="silw", help="the wedge's closure (default silw)")
+    ds.add_argument("--extrapolation", default="mr-weno", help="silw_extrapolation of the wedge (default mr-weno)")
+    ds.add_argument("--cfl", type=float, default=0.3, help="CFL number of both runs (default 0.3)")
+    dc = sub.add_parser("dmr-check", help="IV-7b: the wedge runs against the grid-aligned runs at the same h")
+    dc.add_argument("--aligned", type=Path, nargs="+", required=True, help="aligned work directories, coarse to fine")
+    dc.add_argument("--wedge", type=Path, nargs="+", required=True, help="wedge work directories, same order")
+    dc.add_argument("--feet", type=float, default=2.0, help="Mach stem feet agreement in cells (default 2)")
     c = sub.add_parser("channel-check", help="free-stream preservation of IV-5 runs")
     c.add_argument("work", type=Path, nargs="+")
     c.add_argument("--tol", type=float, default=1e-10, help="largest relative deviation allowed (default 1e-10)")
@@ -439,6 +718,27 @@ def main() -> int:
     if a.cmd == "cylinder-setup":
         cylinder_setup(a.out, a.h_inv, a.closure, a.tmax, a.extrapolation, a.cfl)
         return 0
+    if a.cmd == "dmr-setup":
+        dmr_setup(a.out, a.h_inv, a.kind, a.closure, a.extrapolation, a.cfl)
+        return 0
+    if a.cmd == "dmr-check":
+        if len(a.aligned) != len(a.wedge):
+            sys.exit("slip_cases: dmr-check needs as many --aligned as --wedge directories")
+        status, prev = 0, math.nan
+        for al, we in zip(a.aligned, a.wedge, strict=True):
+            h, l1, fa, fw, ext = dmr_compare(al, we)
+            pos = ext["nonfinite"] == 0 and ext["min_rho"] > 0.0 and ext["min_p"] > 0.0
+            ok_f = abs(fw - fa) <= a.feet * h
+            trend = "" if math.isnan(prev) else f", ratio to the coarser {prev / l1:.2f}"
+            ok_t = math.isnan(prev) or l1 < prev
+            print(f"h 1/{round(1 / h)}: relative L1(rho) difference {l1:.4e}{trend}: "
+                  f"{'PASS' if ok_t else 'FAIL'}; Mach stem foot {fw:.4f} (wedge) vs {fa:.4f} (aligned), "
+                  f"{(fw - fa) / h:+.2f} cells (tol {a.feet:g}): "
+                  f"{'PASS' if ok_f else 'FAIL'}; min rho {ext['min_rho']:.4f}, min p {ext['min_p']:.4f}, "
+                  f"non-finite {ext['nonfinite']}: {'PASS' if pos else 'FAIL'}")
+            status |= 0 if (ok_t and ok_f and pos) else 1
+            prev = l1
+        return status
     if a.cmd == "cylinder-check":
         billig = BILLIG[0] * math.exp(BILLIG[1] / 9.0)
         status = 0
@@ -451,10 +751,12 @@ def main() -> int:
             steps = sorted({int(f.name.split("-")[-2]) for f in files})
             d_prev = standoff(*cylinder_line(w, steps[-2])[2:4]) if len(steps) > 1 else math.nan
             pos = ext["nonfinite"] == 0 and ext["min_rho"] > 0.0 and ext["min_p"] > 0.0
-            ok_d = abs(d / billig - 1.0) <= a.tol
-            print(f"h 1/{round(1 / h)}: step {it}: stand-off {d:.4f} (previous checkpoint {d_prev:.4f}), Billig {billig:.4f}, "
-                  f"relative {d / billig - 1.0:+.3%} (tol {a.tol:.0%}): {'PASS' if ok_d else 'FAIL'}; min rho {ext['min_rho']:.4f}, "
-                  f"min p {ext['min_p']:.4f}, non-finite {ext['nonfinite']}: {'PASS' if pos else 'FAIL'}")
+            ok_d = abs(d / STANDOFF_REF - 1.0) <= a.tol
+            print(f"h 1/{round(1 / h)}: step {it}: stand-off {d:.4f} (previous checkpoint {d_prev:.4f}), body-fitted "
+                  f"reference {STANDOFF_REF:.4f}, relative {d / STANDOFF_REF - 1.0:+.3%} (tol {a.tol:.0%}): "
+                  f"{'PASS' if ok_d else 'FAIL'} [Billig {billig:.4f}, {d / billig - 1.0:+.1%}, context]; min rho "
+                  f"{ext['min_rho']:.4f}, min p {ext['min_p']:.4f}, non-finite {ext['nonfinite']}: "
+                  f"{'PASS' if pos else 'FAIL'}")
             status |= 0 if (ok_d and pos) else 1
         return status
     status = 0
