@@ -1,5 +1,6 @@
 #!/usr/bin/env bash
-# Shared driver of the PIC regression cases (pic-periodic, pic-slab-pulse, pic-pec-absorb, pic-mix-absorb), called by each
+# Shared driver of the PIC regression cases (pic-periodic, pic-slab-pulse, pic-pec-absorb, pic-mix-absorb, the reflecting
+# pic-pec-specular, pic-pec-diffuse, pic-pec-diffuse-elastic), called by each
 # case's check.sh.
 #
 # The cases run the PIC path of the production runs: TSC, conserving current esirkepov_Q10 with the coherent gather, the
@@ -21,6 +22,9 @@
 #   pic-mix-absorb the plasma of pic-pec-absorb with PEC faces along x only and periodic faces along y and z: the
 #                  absorbing closure next to periodic faces (particles wrapped across y and z, absorbed at the x walls),
 #                  same checks as pic-pec-absorb.
+#   pic-pec-specular, pic-pec-diffuse, pic-pec-diffuse-elastic
+#                  the plasma of pic-pec-absorb with the PEC faces reflecting the particles (wall_model; diffuse at
+#                  wall_temperature 3e8 K): no particle leaves, same checks as pic-pec-absorb (PIC_CHECK_ABSORBING=1).
 # Times of one run (pic-periodic / pic-slab-pulse, 2026-11-23): CPU np 1 ~15 / ~20 s, FNL np 1 ~20 s / ~3 min (RTX 4070
 # laptop), FNL np 2 ~1.2 / ~3 min (two A30, medooza); the restart legs about double them.
 #

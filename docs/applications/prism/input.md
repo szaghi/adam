@@ -269,9 +269,15 @@ The backend constraints are in the [PML hazards](./hazards#pml-constraints).
 | `charge_conservation_save` | int | no | `0` (no history) | `>= 0`, otherwise fatal | Write `<basename>-charge_conservation_history.dat` every N steps; 0 skips the diagnostic and its ghost exchange per stage ([#111](https://github.com/szaghi/adam/issues/111)). |
 | `snapshot_save` | int | no | `0` (no snapshot) | `>= 0`, otherwise fatal | Write the light particle snapshot `<basename>-particles-<it>-proc<rank>.ppd` every N steps ([particle snapshots](./pic#particle-identifier-and-snapshots)). |
 | `snapshot_stride` | int | no | `1` | `>= 1`, otherwise fatal | Keep one particle every N in the snapshots, chosen by identifier (the same particles in every frame). |
+| `wall_model` | string | no | `absorb` | `absorb`, `specular`, `diffuse`, `diffuse_elastic`; other values are fatal; a reflection needs the absorbing-closure deposit (matched conserving current, B-spline shape, no tail cleanup) | Particle wall of every PEC face ([particle boundaries](./pic#particle-boundaries)). |
+| `wall_model_<face>` | string | no | `wall_model` | as `wall_model`; `<face>` is `x_min` ... `z_max`; a reflection on a non-PEC face is fatal | The wall of one face. |
+| `wall_temperature` | real | cond. (a `diffuse` face) | `0` | `> 0` K with a `diffuse` face, otherwise fatal | Temperature of the diffuse walls. |
+| `wall_drift_x`, `wall_drift_y`, `wall_drift_z` | real | no | `0` | the normal component must not point out of the domain at a `diffuse` face, otherwise fatal | Mean velocity (m/s) of the diffuse re-emission. |
+| `wall_seed` | int | no | `20261218` | — | Seed of the counter-based random numbers of the diffuse walls. |
 
-The particle closure at the domain faces is not an input key: it follows the field `[bc_*] type` (periodic faces wrap
-the particles, every other kind keeps the legacy closure, where a particle leaving the domain stops the run).
+The particle closure at the domain faces follows the field `[bc_*] type`: periodic faces wrap the particles, PEC faces
+are walls (`wall_model`: absorbing or reflecting), every other kind keeps the legacy closure, where a particle leaving
+the domain stops the run.
 
 ---
 

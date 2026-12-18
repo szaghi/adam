@@ -105,6 +105,20 @@ The particle closure of a face is derived from its field kind, with no key of it
   ghosts are images of the opposite interior), so deposits fold back and gathers read the images. Its position is
   wrapped by $\pm L$ at the end of the step only, never inside the Runge–Kutta stages (whose positions combine linearly),
   after the end-of-step deposit and before the migration.
+- **`PEC`**, with a matched conserving current (totorica, `esirkepov_Q6/Q8/Q10`, B-spline shape, no tail cleanup): a
+  wall, whose model is `[PIC] wall_model` (or `wall_model_<face>`, e.g. `wall_model_x_min`), `absorb` by default:
+  - `absorb`: a grounded sink. The part of the shape beyond the wall goes to ground (the normal flux through the wall is
+    the charge leaving), the filters close as the PEC images of the field ghosts, and the particle is removed at the
+    end of the step once its base shape has left the domain (`ngc >= o/2 + 1` for a B-spline of order o).
+  - `specular`, `diffuse`, `diffuse_elastic`: a reflection. Within the step the trajectory goes on beyond the wall
+    (unfolded); its deposit is the sum of two sinks, the unfolded particle going into the wall and its mirror image
+    coming out of it, whose wall fluxes cancel: the charge stays in the domain, continuity and Gauss's law hold to
+    round-off as for the sink. The gather of a particle beyond the wall reads the interior fields mirrored with the
+    vector parity (D_n odd, D_t even, B_n even, B_t odd). At the end of the step the position is mirrored back and the
+    velocity set by the model: `specular` v_n -> -v_n; `diffuse` resampled from the flux-weighted Maxwellian of the
+    wall (`wall_temperature` in K, mean `wall_drift_{x,y,z}`; mean re-emitted energy 2 k T_w); `diffuse_elastic` |v|
+    kept, direction by the cosine law. The random numbers are counter-based (seed `wall_seed`, particle identifier,
+    step): no state, the same on CPU and FNL and for any number of ranks.
 - **every other kind**: the legacy closure, with a warning at initialization: a particle leaving the domain stops the
   run, a conserving current whose support reaches the face stops the run, and the standard deposit drops what spills
   into the boundary ghosts.
