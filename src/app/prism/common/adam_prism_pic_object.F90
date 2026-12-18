@@ -12,7 +12,8 @@ use :: adam_mpih_global,  only : mpih
 use :: mpi
 ! PRISM modules
 use :: adam_prism_parameters
-use :: adam_prism_pic_bc_object, only : prism_pic_bc_object
+use :: adam_prism_pic_bc_object, only : prism_pic_bc_object, wall_model_from_name, FACE_NAMES, WALL_MODEL_ABSORB, &
+                                     WALL_MODEL_NAMES
 use :: adam_prism_physics_object, only : prism_physics_object, is_adim_model
 ! third party modules
 use :: finer, only : file_ini
@@ -635,6 +636,9 @@ contains
    ! the absorbing closure of the PEC faces, also next to periodic faces: the matched current is built on the trajectory
    ! boxes for both, closed axis by axis (circular along a periodic axis, odd/even mirror at an absorbing face)
    call self%bc%initialize(grid=grid, absorb=self%absorbing_closure_supported())
+   if (self%bc%any_reflecting()) &
+      call mpih%error_stop(msg=': reflecting PIC walls (wall_model specular/diffuse/diffuse_elastic) are not implemented '// &
+                               'yet (particle_outflow phase R2)')
    if (self%bc%any_absorbing()) then
       if (self%shape_order() + 2_I4P > 2_I4P*grid%ngc) &
          call mpih%error_stop(msg=': the absorbing PEC closure locates a particle in the boundary ghosts until its shape '// &
@@ -1047,6 +1051,8 @@ contains
       call mpih%error_stop(msg=': ['//INI_SECTION_NAME//'].(snapshot_stride) must be >= 1, got '// &
                                trim(str(self%snapshot_stride)))
 
+   call load_wall_models
+
    self%esirkepov_tail_cleanup = .false.
    call ini_get(file_parameters, INI_SECTION_NAME, 'esirkepov_tail_cleanup', self%esirkepov_tail_cleanup, default=.false.)
 
@@ -1225,6 +1231,53 @@ contains
       call mpih%print_message(msg='warning: numerical scheme "'//trim(buff)//'" unknown. Revert back to RK scheme')
       self%scheme_time = NUM_SCHEME_TIME_PIC_RUNGE_KUTTA
    endselect
+   contains
+      subroutine load_wall_models
+      !< Load the wall models of the PEC faces (particle_outflow plan, phase R): `wall_model` for every PEC face
+      !< (absorb, default, specular, diffuse, diffuse_elastic), `wall_model_<face>` (face: x_min ... z_max) to override
+      !< it on one face, `wall_temperature` (K, the diffuse walls), `wall_drift_{x,y,z}` (m/s, mean velocity of the
+      !< diffuse re-emission, default 0), `wall_seed` (counter-based random numbers of the diffuse walls).
+      character(99) :: model_buff !< Option value.
+      integer(I4P)  :: model      !< Wall model.
+      integer(I4P)  :: f          !< Counter.
+
+      model_buff = ''
+      call ini_get(file_parameters, INI_SECTION_NAME, 'wall_model', model_buff, default='absorb')
+      call ini_check()
+      model = wall_model_from_name(model_buff)
+      if (model < 0_I4P) call mpih%error_stop(msg=': ['//INI_SECTION_NAME//'].(wall_model) unknown: "'//trim(model_buff)// &
+                                                  '"; accepted: absorb, specular, diffuse, diffuse_elastic')
+      self%bc%wall_model = model
+      self%bc%wall_model_set = .false.
+      do f=1, 6
+         model_buff = ''
+         call ini_get(file_parameters, INI_SECTION_NAME, 'wall_model_'//FACE_NAMES(f)(4:8), model_buff, default='')
+         call ini_check()
+         if (len_trim(model_buff) == 0) cycle
+         model = wall_model_from_name(model_buff)
+         if (model < 0_I4P) call mpih%error_stop(msg=': ['//INI_SECTION_NAME//'].(wall_model_'//FACE_NAMES(f)(4:8)// &
+                                                     ') unknown: "'//trim(model_buff)//'"; accepted: absorb, specular, '// &
+                                                     'diffuse, diffuse_elastic')
+         self%bc%wall_model(f) = model
+         self%bc%wall_model_set(f) = .true.
+      enddo
+      call ini_get(file_parameters, INI_SECTION_NAME, 'wall_temperature', self%bc%wall_temperature, default=0._R8P)
+      call ini_get(file_parameters, INI_SECTION_NAME, 'wall_drift_x', self%bc%wall_drift(1), default=0._R8P)
+      call ini_get(file_parameters, INI_SECTION_NAME, 'wall_drift_y', self%bc%wall_drift(2), default=0._R8P)
+      call ini_get(file_parameters, INI_SECTION_NAME, 'wall_drift_z', self%bc%wall_drift(3), default=0._R8P)
+      call ini_get(file_parameters, INI_SECTION_NAME, 'wall_seed', self%bc%wall_seed, default=20261218_I4P)
+      call ini_check()
+      if (self%bc%wall_temperature < 0._R8P) &
+         call mpih%error_stop(msg=': ['//INI_SECTION_NAME//'].(wall_temperature) must be >= 0 K')
+      if (any(self%bc%wall_model /= WALL_MODEL_ABSORB) .and. mpih%myrank == 0) &
+         call mpih%print_message('PIC wall models of the PEC faces (x-, x+, y-, y+, z-, z+): '// &
+                                 trim(WALL_MODEL_NAMES(self%bc%wall_model(1)))//' '// &
+                                 trim(WALL_MODEL_NAMES(self%bc%wall_model(2)))//' '// &
+                                 trim(WALL_MODEL_NAMES(self%bc%wall_model(3)))//' '// &
+                                 trim(WALL_MODEL_NAMES(self%bc%wall_model(4)))//' '// &
+                                 trim(WALL_MODEL_NAMES(self%bc%wall_model(5)))//' '// &
+                                 trim(WALL_MODEL_NAMES(self%bc%wall_model(6))))
+      endsubroutine load_wall_models
    endsubroutine load_from_file
 
    subroutine particle_cartesian_grid_index(self, field, grid, q_pic, owned_only)

@@ -338,6 +338,9 @@ contains
    self%stencil_radius    = pic%stencil_radius_cells()
    self%is_periodic       = pic%bc%is_periodic
    self%is_absorbing      = pic%bc%is_absorbing
+   if (pic%bc%any_reflecting()) &
+      call mpih%error_stop(msg=': reflecting PIC walls (wall_model specular/diffuse/diffuse_elastic) are not ported to '// &
+                               'the FNL backend yet (particle_outflow phase R4)')
    self%domain_emin       = pic%bc%domain_emin
    self%domain_emax       = pic%bc%domain_emax
    self%domain_length     = pic%bc%domain_length
