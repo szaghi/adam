@@ -38,8 +38,10 @@ use :: adam_parameters,       only : BC_PERIODIC
 use :: adam_mpih_global,      only : mpih
 ! PRISM modules
 use :: adam_prism_bc_object,  only : BC_EXTRAPOLATION, BC_NEUMANN, BC_DIRICHLET, BC_Silver_Muller, BC_radiative, BC_PEC
+use :: adam_prism_parameters, only : K_B, PIC_VAR_ID
+use :: adam_prism_pic_wall_sampling, only : wall_thermal_velocity, wall_elastic_velocity, WALL_REJECTION_TRIES
 ! third party modules
-use :: penf,                  only : I4P, R8P, str
+use :: penf,                  only : I4P, I8P, R8P, str
 
 implicit none
 private
@@ -348,14 +350,35 @@ contains
       !< Velocity after the reflection by a face of normal axis d.
       integer(I4P), intent(in) :: face   !< Face.
       integer(I4P), intent(in) :: d      !< Normal axis.
+      integer(I4P)             :: t1, t2 !< Tangential axes.
+      integer(I8P)             :: id     !< Particle identifier.
+      integer(I4P)             :: ierr   !< Error flag.
+      real(R8P)                :: v_n, v_t1, v_t2, sgn
 
       hit = .true.
+      t1 = mod(d, 3_I4P) + 1_I4P ; t2 = mod(d+1_I4P, 3_I4P) + 1_I4P
+      sgn = merge(1._R8P, -1._R8P, mod(face, 2_I4P) == 1_I4P) ! inward normal: +1 at a low face
+      id = nint(q_pic(PIC_VAR_ID,n), I8P)
       select case(self%wall_model(face))
       case(WALL_MODEL_SPECULAR)
          q_pic(3+d,n) = -q_pic(3+d,n)
+      case(WALL_MODEL_DIFFUSE)
+         call wall_thermal_velocity(seed=self%wall_seed, id=id, step=step, k0=8_I4P*(d-1_I4P)+1_I4P,                 &
+                                    sigma=sqrt(K_B*self%wall_temperature/q_pic(8,n)), drift_n=abs(self%wall_drift(d)), &
+                                    drift_t1=self%wall_drift(t1), drift_t2=self%wall_drift(t2),                       &
+                                    v_n=v_n, v_t1=v_t1, v_t2=v_t2, ierr=ierr)
+         if (ierr /= 0_I4P) call mpih%error_stop(msg=': diffuse wall: the drifting flux sampling did not accept in '// &
+                                                     trim(str(WALL_REJECTION_TRIES,.true.))//' tries')
+         q_pic(3+d,n) = sgn*v_n ; q_pic(3+t1,n) = v_t1 ; q_pic(3+t2,n) = v_t2
+         resampled = .true.
+      case(WALL_MODEL_DIFFUSE_ELASTIC)
+         call wall_elastic_velocity(seed=self%wall_seed, id=id, step=step, k0=8_I4P*(d-1_I4P)+1_I4P, &
+                                    speed=sqrt(q_pic(4,n)**2 + q_pic(5,n)**2 + q_pic(6,n)**2), v_n=v_n, v_t1=v_t1, v_t2=v_t2)
+         q_pic(3+d,n) = sgn*v_n ; q_pic(3+t1,n) = v_t1 ; q_pic(3+t2,n) = v_t2
+         resampled = .true.
       case default
          call mpih%error_stop(msg=': wall model '//trim(WALL_MODEL_NAMES(self%wall_model(face)))//' of ['// &
-                                  FACE_NAMES(face)//'] not implemented yet (particle_outflow phase R3)')
+                                  FACE_NAMES(face)//'] is not a reflection')
       endselect
       endsubroutine set_velocity
    endsubroutine reflect_particles

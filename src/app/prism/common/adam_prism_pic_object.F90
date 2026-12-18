@@ -13,7 +13,7 @@ use :: mpi
 ! PRISM modules
 use :: adam_prism_parameters
 use :: adam_prism_pic_bc_object, only : prism_pic_bc_object, wall_model_from_name, FACE_NAMES, WALL_MODEL_ABSORB, &
-                                     WALL_MODEL_NAMES, WALL_MODEL_SPECULAR
+                                     WALL_MODEL_NAMES
 use :: adam_prism_physics_object, only : prism_physics_object, is_adim_model
 ! third party modules
 use :: finer, only : file_ini
@@ -636,9 +636,6 @@ contains
    ! the absorbing closure of the PEC faces, also next to periodic faces: the matched current is built on the trajectory
    ! boxes for both, closed axis by axis (circular along a periodic axis, odd/even mirror at an absorbing face)
    call self%bc%initialize(grid=grid, absorb=self%absorbing_closure_supported())
-   if (any(self%bc%is_reflecting .and. self%bc%wall_model /= WALL_MODEL_SPECULAR)) &
-      call mpih%error_stop(msg=': diffuse PIC walls (wall_model diffuse/diffuse_elastic) are not implemented yet '// &
-                               '(particle_outflow phase R3)')
    if (self%bc%any_wall()) then
       if (self%shape_order() + 2_I4P > 2_I4P*grid%ngc) &
          call mpih%error_stop(msg=': the absorbing or reflecting PEC closure locates a particle in the boundary ghosts '// &
