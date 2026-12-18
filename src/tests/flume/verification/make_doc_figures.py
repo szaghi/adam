@@ -402,28 +402,21 @@ def fig_annulus(out: Path, runs: Path) -> None:
     plt.close(fig)
 
 
-def fig_ib_slip(out: Path, runs: Path) -> None:
-    """IV-7a and IV-8 (issue #178 3.3): the sharp slip wall. Mach 3 flow past the unit cylinder at the last checkpoint of
-    each run (pressure, h = 1/80, t = 20), the density along the stagnation line at h = 1/40 and 1/80 against Billig's
-    stand-off (and the legacy closure's at h = 1/40, the run `ib-slip-iv7a-legacy-h040` in --runs, when present), and
-    the convergence of the supersonic vortex on the 2-D and the 3-D grid (the `ib-slip-*` runs in --runs, else the work
-    directories of ib-slip/check.sh --keep and ib-annulus/check.sh --closure silw)."""
-    sys.path.insert(0, str(HERE / "ib-slip"))
-    sys.path.insert(0, str(HERE / "ib-annulus"))
-    import annulus_oracle  # noqa: PLC0415
-    import slip_cases  # noqa: PLC0415
-
+def fig_ib_slip_cylinder(out: Path, runs: Path) -> None:
+    """IV-7a (issue #178 3.3, 3.5, 3.7): Mach 3 flow past the unit cylinder with the sharp closure's defaults: the
+    pressure at h = 1/80, t = 20, and the density along the stagnation line at h = 1/40 and 1/80 against the stand-off
+    of the body-fitted inviscid reference (Billig's correlation for context). Runs `ib-slip-iv7a-h040`, `-h080` in
+    --runs (the `check.sh --legs iv7a --keep` work directories of the defaults otherwise)."""
+    sc, _ = _slip_modules()
     slip = HERE / "ib-slip"
-    cyl = {h: rerun_or(runs, f"ib-slip-iv7a-h{h:03d}", slip / f"work-ib-slip-iv7a-silw-mr-weno-h{h}") for h in (40, 80)}
-    iv8 = [rerun_or(runs, f"ib-slip-iv8-n{n:03d}", slip / f"work-ib-slip-iv8-silw-n{n:03d}") for n in (64, 128, 256)]
-    iv0 = [rerun_or(runs, f"annulus-silw-n{n:03d}", HERE / "ib-annulus" / "missing") for n in (64, 128, 256, 512)]
-    if not all(d.is_dir() for d in [*cyl.values(), *iv8]):
-        print("ib-slip: runs missing, skipped")
+    cyl = {h: rerun_or(runs, f"ib-slip-iv7a-h{h:03d}", slip / f"work-ib-slip-iv7a-silw-hybrid-h{h}") for h in (40, 80)}
+    if not all(d.is_dir() for d in cyl.values()):
+        print("ib-slip-cylinder: runs missing, skipped")
         return
     work = cyl[80]
     ini = read_ini(next(work.glob("cylinder-*.ini")))
     gamma, ngc = gamma_of(ini), int(ini["grid"]["ngc"])
-    bl = first_plane(blocks(work, ngc, EULER))
+    bl = [b for b in first_plane(blocks(work, ngc, EULER)) if b["lo"][0] < 3.0 and abs(b["lo"][1]) < 4.5]
 
     def pressure(b: dict) -> np.ndarray:
         v = plane(b, gamma, "p")
@@ -433,43 +426,107 @@ def fig_ib_slip(out: Path, runs: Path) -> None:
         xx, yy = np.meshgrid(xc, yc, indexing="ij")
         return np.ma.masked_where(xx * xx + yy * yy < 1.0, v)
 
-    bl = [b for b in bl if b["lo"][0] < 3.0 and abs(b["lo"][1]) < 4.5]
-    fig, axs = plt.subplots(1, 3, figsize=(15, 4.6), constrained_layout=True)
+    fig, axs = plt.subplots(1, 2, figsize=(12, 4.8), constrained_layout=True)
     im = field_map(axs[0], bl, pressure, cmap="viridis")
     axs[0].add_patch(Circle((0.0, 0.0), 1.0, fill=False, ec="0.5", lw=0.6))
     axs[0].set_xlim(-3.0, 3.0)
     axs[0].set_ylim(-3.0, 3.0)
     fig.colorbar(im, ax=axs[0], label="$p / p_\\infty$", shrink=0.85)
-    axs[0].set_title("Mach 3 cylinder, h = 1/80, t = 20: pressure")
-    billig = slip_cases.BILLIG[0] * math.exp(slip_cases.BILLIG[1] / 9.0)
+    axs[0].set_title("h = 1/80, t = 20: pressure")
+    billig = sc.BILLIG[0] * math.exp(sc.BILLIG[1] / 9.0)
     for h, fmt in ((40, "-"), (80, "--")):
-        _, _, x, rho, _ = slip_cases.cylinder_line(cyl[h])
-        d = slip_cases.standoff(x, rho)
-        axs[1].plot(x, rho, fmt, label=f"h = 1/{h}: stand-off {d:.3f}")
-    legacy = runs / "ib-slip-iv7a-legacy-h040"
-    if legacy.is_dir():
-        _, _, x, rho, _ = slip_cases.cylinder_line(legacy)
-        axs[1].plot(x, rho, "-.", lw=0.9, label=f"legacy, h = 1/40: stand-off {slip_cases.standoff(x, rho):.3f}")
-    axs[1].axvline(-1.0 - billig, color="k", lw=0.8, ls=":", label=f"Billig: stand-off {billig:.3f}")
-    axs[1].set_xlim(-3.0, -1.0)
+        _, _, x, rho, _ = sc.cylinder_line(cyl[h])
+        axs[1].plot(x, rho, fmt, label=f"h = 1/{h}: stand-off {sc.standoff(x, rho):.4f}")
+    axs[1].axvline(-1.0 - sc.STANDOFF_REF, color="k", lw=0.9, label=f"body-fitted reference {sc.STANDOFF_REF:.4f}")
+    axs[1].axvline(-1.0 - billig, color="0.5", lw=0.8, ls=":", label=f"Billig (context) {billig:.4f}")
+    axs[1].set_xlim(-2.2, -1.0)
     axs[1].set_xlabel("x (y = 0)")
     axs[1].set_ylabel("$\\rho$")
     axs[1].grid(alpha=0.3)
     axs[1].legend(fontsize=8)
-    axs[1].set_title("stagnation line")
-    for dirs, fmt, lab in ((iv0, "o-", "2-D (IV-0)"), (iv8, "s--", "3-D octree (IV-8)")):
+    axs[1].set_title("stagnation line, t = 20")
+    fig.savefig(out / "ib-slip-cylinder.png", dpi=DPI)
+    plt.close(fig)
+
+
+def fig_ib_slip_octree(out: Path, runs: Path) -> None:
+    """IV-8 (issue #178 3.3): the supersonic vortex with the sharp closure on a 3-D octree against the 2-D grid (IV-0):
+    the L1 error of the density against the cells per side (runs `ib-slip-iv8-nNNN` and `annulus-silw-nNNN` in --runs,
+    else the work directories of ib-slip/check.sh --keep and ib-annulus/check.sh --closure silw)."""
+    sys.path.insert(0, str(HERE / "ib-annulus"))
+    import annulus_oracle  # noqa: PLC0415
+
+    slip = HERE / "ib-slip"
+    iv8 = [rerun_or(runs, f"ib-slip-iv8-n{n:03d}", slip / f"work-ib-slip-iv8-silw-n{n:03d}") for n in (64, 128, 256)]
+    iv0 = [rerun_or(runs, f"annulus-silw-n{n:03d}", HERE / "ib-annulus" / "missing") for n in (64, 128, 256, 512)]
+    if not all(d.is_dir() for d in iv8):
+        print("ib-slip-octree: runs missing, skipped")
+        return
+    fig, ax = plt.subplots(figsize=(6.5, 4.6), constrained_layout=True)
+    for dirs, fmt, lab in ((iv0, "o-", "2-D grid (IV-0)"), (iv8, "s--", "3-D octree, cubic cells (IV-8)")):
         if not all(d.is_dir() for d in dirs):
             continue
         res = sorted(annulus_oracle.run_error(d, "rho") for d in dirs)
-        axs[2].loglog([r[0] for r in res], [r[1] for r in res], fmt, label=lab)
+        ax.loglog([r[0] for r in res], [r[1] for r in res], fmt, label=lab)
     n = np.array([64, 512])
-    axs[2].loglog(n, 3e-3 * (64 / n) ** 5, "k--", lw=0.8, label="order 5")
-    axs[2].set_xlabel("cells per side")
-    axs[2].set_ylabel("$L_1(\\rho)$ (mean over the fluid cells)")
-    axs[2].grid(alpha=0.3, which="both")
-    axs[2].legend(fontsize=8)
-    axs[2].set_title("supersonic vortex, sharp closure")
-    fig.savefig(out / "ib-slip-walls.png", dpi=DPI)
+    ax.loglog(n, 3e-3 * (64 / n) ** 5, "k--", lw=0.8, label="order 5")
+    ax.set_xlabel("cells per side")
+    ax.set_ylabel("$L_1(\\rho)$ (mean over the fluid cells)")
+    ax.grid(alpha=0.3, which="both")
+    ax.legend(fontsize=8)
+    ax.set_title("supersonic vortex, sharp closure")
+    fig.savefig(out / "ib-slip-octree.png", dpi=DPI)
+    plt.close(fig)
+
+
+def fig_ib_slip_channel(out: Path, runs: Path) -> None:
+    """IV-5 (issue #178 3.3): free-stream preservation in a channel at arctan(1/2) to the grid between two immersed
+    walls: the largest relative deviation from the stream per fluid cell at N = 128 (log scale) and the largest one at
+    N = 64, 128 (runs `ib-slip-iv5-nNNN` in --runs, else the work directories of ib-slip/check.sh --keep)."""
+    sc, _ = _slip_modules()
+    slip = HERE / "ib-slip"
+    dirs = {n: rerun_or(runs, f"ib-slip-iv5-n{n:03d}", slip / f"work-ib-slip-iv5-silw-n{n}") for n in (64, 128)}
+    if not all(d.is_dir() for d in dirs.values()):
+        print("ib-slip-channel: runs missing, skipped")
+        return
+    work = dirs[128]
+    ini = read_ini(next(work.glob("channel-*.ini")))
+    gamma, ngc = gamma_of(ini), int(ini["grid"]["ngc"])
+    region = ini["initial_conditions_region_1"]
+    r0, u0, v0, p0 = (float(region[k]) for k in ("r", "u", "v", "p"))
+    s0 = math.hypot(u0, v0)
+    _, nn = sc.frame()
+
+    def deviation(b: dict) -> np.ndarray:
+        f = {k: v[:, :, 0] for k, v in b["f"].items()}
+        r, u, v = f["r"], f["ru"] / f["r"], f["rv"] / f["r"]
+        p = (gamma - 1.0) * (f["rE"] - 0.5 * r * (u * u + v * v))
+        d = np.maximum.reduce([np.abs(r / r0 - 1.0), np.abs(u - u0) / s0, np.abs(v - v0) / s0, np.abs(p / p0 - 1.0)])
+        nx, ny = d.shape
+        xc = b["lo"][0] + (np.arange(nx) + 0.5) * b["d"][0]
+        yc = b["lo"][1] + (np.arange(ny) + 0.5) * b["d"][1]
+        xx, yy = np.meshgrid(xc, yc, indexing="ij")
+        fluid = np.abs((xx - sc.CENTRE[0]) * nn[0] + (yy - sc.CENTRE[1]) * nn[1]) < sc.W
+        return np.ma.masked_where(~fluid, np.log10(np.maximum(d, 1e-17)))
+
+    fig, axs = plt.subplots(1, 2, figsize=(12, 4.8), constrained_layout=True, gridspec_kw={"width_ratios": [1.6, 1]})
+    im = field_map(axs[0], first_plane(blocks(work, ngc, EULER)), deviation, cmap="viridis")
+    fig.colorbar(im, ax=axs[0], label="log$_{10}$ largest relative deviation", shrink=0.85)
+    axs[0].set_title("N = 128, the last checkpoint")
+    ns, devs = [], []
+    for n, d in dirs.items():
+        _, dev, _ = sc.channel_deviation(d)
+        ns.append(n)
+        devs.append(dev)
+    axs[1].semilogy(ns, devs, "o-", label="sharp closure")
+    axs[1].axhline(1e-10, color="k", lw=0.8, ls="--", label="the gate, $10^{-10}$")
+    axs[1].set_xticks(ns)
+    axs[1].set_xlabel("cells per side")
+    axs[1].set_ylabel("largest relative deviation over the fluid")
+    axs[1].grid(alpha=0.3, which="both")
+    axs[1].legend(fontsize=8)
+    axs[1].set_title("free-stream preservation")
+    fig.savefig(out / "ib-slip-channel.png", dpi=DPI)
     plt.close(fig)
 
 
@@ -503,14 +560,16 @@ def fig_ib_slip_dmr(out: Path, runs: Path) -> None:
     ax = fig.add_subplot(gs[0, 0])
     im = ax.imshow(f["ramp"].T, origin="lower", extent=ext, cmap="viridis", vmin=1.4, vmax=22)
     ax.set_title(f"reference: the wedge in its own frame, h = 1/{levels[-1]}: $\\rho$")
-    fig.colorbar(im, ax=ax, shrink=0.9)
+    fig.colorbar(im, ax=ax, shrink=0.9, label="$\\rho$")
     for row, (k, title) in enumerate((("wedge", "immersed wedge (laboratory frame, rotated) - reference"),
                                       ("aligned", "Woodward & Colella's grid-aligned problem - reference")), start=1):
         ax = fig.add_subplot(gs[row, 0])
         im = ax.imshow((f[k] - f["ramp"]).T, origin="lower", extent=ext, cmap="RdBu_r", vmin=-4, vmax=4)
         ax.set_title(title)
-        fig.colorbar(im, ax=ax, shrink=0.9)
+        fig.colorbar(im, ax=ax, shrink=0.9, label="$\\Delta\\rho$")
     ax = fig.add_subplot(gs[:, 1])
+    ax.yaxis.set_label_position("right")
+    ax.yaxis.tick_right()
     ax.loglog(levels, l1["wedge"], "o-", label="immersed wedge against reference")
     ax.loglog(levels, l1["aligned"], "D-", label="grid-aligned against reference")
     for k, mk in zip(kinds, ("v", "^", "s"), strict=True):
@@ -5697,8 +5756,171 @@ def fig_mhd_conservation(out: Path, runs: Path) -> None:  # noqa: ARG001
     plt.close(fig)
 
 
+def _slip_modules():  # noqa: ANN202
+    """Import slip_cases and cylinder_budget of ib-slip (issue #178)."""
+    sys.path.insert(0, str(HERE / "ib-slip"))
+    import cylinder_budget  # noqa: PLC0415
+    import slip_cases  # noqa: PLC0415
+
+    return slip_cases, cylinder_budget
+
+
+def _cylinder_series(work: Path) -> dict[str, np.ndarray]:
+    """Per checkpoint of an IV-7a run: time, stand-off, largest fluid speed, fluid mass and the box's net inflow."""
+    sc, cb = _slip_modules()
+    if (work / "series.txt").is_file():  # cylinder_budget.py --series, where the checkpoints were not copied
+        a = np.loadtxt(work / "series.txt", ndmin=2)
+        return {"t": a[:, 1], "standoff": a[:, 2], "speed": a[:, 3], "mass": a[:, 4], "net": a[:, 5]}
+    base = next(work.glob("cylinder-*.ini")).stem
+    hist = np.loadtxt(next(work.glob("*conservation_history.dat")), skiprows=1, usecols=(0, 1), ndmin=2)
+    steps = sorted({int(f.name.split("-")[-2]) for f in work.glob(f"{base}-*-proc000000.h5")})
+    rows = []
+    for it in steps:
+        t = float(np.interp(it, hist[:, 0], hist[:, 1]))
+        h, _, x, rho, ext = sc.cylinder_line(work, it)
+        d = sc.standoff(x, rho) if it > 0 else math.nan
+        c = cb.checkpoint_row(cb.read_blocks(work, base, it)) if it > 0 else None
+        rows.append((t, d, ext["max_speed"], c["mass"] if c else math.nan,
+                     (c["f_in"] - c["f_out"]) if c else math.nan))
+    a = np.array(rows)
+    return {"t": a[:, 0], "standoff": a[:, 1], "speed": a[:, 2], "mass": a[:, 3], "net": a[:, 4]}
+
+
+def fig_ib_slip_start(out: Path, runs: Path) -> None:
+    """IV-7a, the impulsive start (issue #178 3.5): the largest speed in the fluid against time at CFL 0.5, h = 1/40, for
+    the extrapolations `linear`, `mr-weno` and `hybrid` (the default), with the stream's unsteady escape speed (the
+    gate) and its steady-expansion limit (the runs `ib-slip-start-<extrapolation>` in --runs)."""
+    sc, _ = _slip_modules()
+    names = ("linear", "mr-weno", "hybrid")
+    dirs = {e: runs / f"ib-slip-start-{e}" for e in names}
+    if not all(d.is_dir() for d in dirs.values()):
+        print("ib-slip-start: runs missing, skipped")
+        return
+    fig, ax = plt.subplots(figsize=(7.5, 4.6), constrained_layout=True)
+    for e, fmt in zip(names, (":", "--", "-"), strict=True):
+        s = _cylinder_series(dirs[e])
+        ax.semilogy(s["t"], s["speed"], fmt, label=f"{e}: peak {np.nanmax(s['speed']):.3g}")
+    ax.axhline(sc.UNSTEADY_ESCAPE_SPEED, color="k", lw=0.9, label="escape speed $u + 2c/(\\gamma - 1)$ = 8 (the gate)")
+    ax.axhline(sc.STEADY_EXPANSION_SPEED, color="0.5", lw=0.8, ls="-.", label="steady-expansion limit 3.74")
+    ax.set_xlabel("t")
+    ax.set_ylabel("largest speed in the fluid (log)")
+    ax.set_ylim(2.5, 1000.0)
+    ax.grid(alpha=0.3, which="both")
+    ax.legend(fontsize=8)
+    ax.set_title("Mach 3 cylinder, impulsive start, CFL 0.5, h = 1/40 (linear stopped at its time limit)")
+    fig.savefig(out / "ib-slip-start.png", dpi=DPI)
+    plt.close(fig)
+
+
+def _switch_points(work: Path, step: int) -> np.ndarray:
+    """The ghost points of an `ADAM_SILW_SWITCH_STEPS` report: x, y, switched, closure applied."""
+    rows = [np.loadtxt(f, ndmin=2) for f in sorted(work.glob(f"silw-switches-{step:09d}-proc*.txt"))]
+    rows = [r for r in rows if r.size]
+    return np.vstack(rows)[:, [0, 1, 3, 4]] if rows else np.zeros((0, 4))
+
+
+def fig_ib_slip_switches(out: Path, runs: Path) -> None:
+    """IV-7a (issue #178 3.5): where the hybrid extrapolation takes the nonlinear weights, in the impulsive start (the
+    run `ib-slip-start-hybrid`, its reported steps) and at steady state (`ib-slip-iv7a-h040`, its reported step): the
+    ghost points of the cylinder, coloured by the closure's choice."""
+    start, steady = runs / "ib-slip-start-hybrid", runs / "ib-slip-iv7a-h040"
+    reps = []
+    for work in (start, steady):
+        steps = sorted({int(f.name.split("-")[2]) for f in work.glob("silw-switches-*-proc*.txt")}) if work.is_dir() else []
+        reps.append((work, steps))
+    if not reps[0][1] or not reps[1][1]:
+        print("ib-slip-switches: reports missing, skipped")
+        return
+    panels = [(start, reps[0][1][1]), (start, reps[0][1][-1]), (steady, reps[1][1][-1])]
+    fig, axs = plt.subplots(1, 3, figsize=(14, 4.8), constrained_layout=True)
+    for ax, (work, step) in zip(axs, panels, strict=True):
+        pts = _switch_points(work, step)
+        hist = np.loadtxt(next(work.glob("*conservation_history.dat")), skiprows=1, usecols=(0, 1), ndmin=2)
+        t = float(np.interp(step, hist[:, 0], hist[:, 1]))
+        lin = (pts[:, 2] == 0) & (pts[:, 3] == 1)
+        nl = (pts[:, 2] == 1) & (pts[:, 3] == 1)
+        fb = pts[:, 3] == 0
+        ax.scatter(pts[lin, 0], pts[lin, 1], s=3, c="0.6", label=f"linear weights ({lin.sum()})")
+        ax.scatter(pts[nl, 0], pts[nl, 1], s=5, c="C3", label=f"nonlinear weights ({nl.sum()})")
+        ax.scatter(pts[fb, 0], pts[fb, 1], s=9, c="k", marker="x", label=f"fallback ({fb.sum()})")
+        ax.add_patch(Circle((0.0, 0.0), 1.0, fill=False, ec="0.3", lw=0.6))
+        ax.set_aspect("equal")
+        ax.set_xlim(-1.3, 1.3)
+        ax.set_ylim(-1.3, 1.3)
+        ax.set_title(f"t = {t:.2f} (step {step})")
+        ax.legend(fontsize=7, loc="lower left")
+    fig.suptitle("Mach 3 cylinder, h = 1/40: the ghost points of the hybrid extrapolation")
+    fig.savefig(out / "ib-slip-switches.png", dpi=DPI)
+    plt.close(fig)
+
+
+def fig_ib_slip_budget(out: Path, runs: Path) -> None:
+    """IV-7a (issue #178 3.6): the stand-off and the wall's mass budget against time, with and without the conservative
+    wall fluxes (E1, `silw_conservative`), at h = 1/40 and 1/80. The wall source is the fluid mass minus the box's net
+    inflow integrated in time, over the stream through the frontal width (its slope is the leak, a fraction of the
+    stream, which cylinder_budget.py reports; the checkpoint budget is good to about 0.1 %). Runs `ib-slip-iv7a[-e1]-h040`, `-h080` in --runs."""
+    sc, cb = _slip_modules()
+    cases = [(f"ib-slip-iv7a-h{h:03d}", f"h = 1/{h}, E1 off", fmt) for h, fmt in ((40, "C0-"), (80, "C1-"))]
+    cases += [(f"ib-slip-iv7a-e1-h{h:03d}", f"h = 1/{h}, E1 on", fmt) for h, fmt in ((40, "C0--"), (80, "C1--"))]
+    cases = [c for c in cases if (runs / c[0]).is_dir()]
+    if not cases:
+        print("ib-slip-budget: runs missing, skipped")
+        return
+    stream = cb.RHO * cb.U * 2.0
+    fig, axs = plt.subplots(1, 2, figsize=(13, 4.6), constrained_layout=True)
+    for name, lab, fmt in cases:
+        s = _cylinder_series(runs / name)
+        ok = np.isfinite(s["mass"])
+        t, m, net = s["t"][ok], s["mass"][ok], s["net"][ok]
+        inflow = np.concatenate([[0.0], np.cumsum(0.5 * (net[1:] + net[:-1]) * np.diff(t))])
+        w = (m - m[0] - inflow) / stream
+        axs[0].plot(s["t"][ok], s["standoff"][ok], fmt, label=lab)
+        axs[1].plot(t, w, fmt, label=lab)
+    axs[0].axhline(sc.STANDOFF_REF, color="k", lw=0.9, label="body-fitted reference 0.6993")
+    axs[0].axhspan(sc.STANDOFF_REF * 0.99, sc.STANDOFF_REF * 1.01, color="0.85", lw=0, label="1 % tolerance")
+    axs[0].set_ylim(0.66, 0.74)
+    axs[0].set_xlabel("t")
+    axs[0].set_ylabel("stand-off $\\Delta / R$")
+    axs[0].grid(alpha=0.3)
+    axs[0].legend(fontsize=8)
+    axs[0].set_title("the bow shock's stand-off")
+    axs[1].set_xlabel("t")
+    axs[1].set_ylabel("mass through the wall / ($\\rho U \\cdot 2R$)")
+    axs[1].grid(alpha=0.3)
+    axs[1].legend(fontsize=8)
+    axs[1].set_title("the wall's mass budget (> 0: a source)")
+    fig.savefig(out / "ib-slip-budget.png", dpi=DPI)
+    plt.close(fig)
+
+
+def fig_annulus_conservation(out: Path, runs: Path) -> None:
+    """IV-0 (issue #178 3.6): the fluid cells' mass and energy against time on the closed annulus, relative to t = 0,
+    with and without the conservative wall fluxes (E1), N = 64 .. 512 (runs `annulus-silw[-e1]-nNNN` in --runs)."""
+    levels = (64, 128, 256, 512)
+    have = [(n, e) for n in levels for e in ("", "-e1") if (runs / f"annulus-silw{e}-n{n:03d}").is_dir()]
+    if not have:
+        print("annulus-conservation: runs missing, skipped")
+        return
+    fig, axs = plt.subplots(1, 2, figsize=(13, 4.6), constrained_layout=True)
+    for n, e in have:
+        h = np.loadtxt(next((runs / f"annulus-silw{e}-n{n:03d}").glob("*conservation_history.dat")), skiprows=1, ndmin=2)
+        for ax, col in zip(axs, (2, 6), strict=True):
+            ax.semilogy(h[:, 1], np.maximum(np.abs(h[:, col] / h[0, col] - 1.0), 1e-17), "-" if e else "--",
+                        color=f"C{levels.index(n)}", lw=0.6 if e else 1.4, label=f"N = {n}, E1 {'on' if e else 'off'}")
+    for ax, what in zip(axs, ("mass", "total energy"), strict=True):
+        ax.set_xlabel("t")
+        ax.set_ylabel(f"|{what}(t) / {what}(0) - 1| of the fluid cells")
+        ax.grid(alpha=0.3, which="both")
+        ax.legend(fontsize=7, ncol=2)
+        ax.set_title(f"closed annulus: {what}")
+    fig.savefig(out / "annulus-conservation.png", dpi=DPI)
+    plt.close(fig)
+
+
 FIGURES = {"sod": fig_sod, "lax": fig_lax, "shu-osher": fig_shu_osher, "vortex": fig_vortex,
-           "annulus-vortex": fig_annulus, "ib-slip-walls": fig_ib_slip, "ib-slip-dmr": fig_ib_slip_dmr,
+           "annulus-vortex": fig_annulus, "ib-slip-cylinder": fig_ib_slip_cylinder, "ib-slip-octree": fig_ib_slip_octree,
+           "ib-slip-channel": fig_ib_slip_channel, "ib-slip-dmr": fig_ib_slip_dmr, "ib-slip-start": fig_ib_slip_start, "ib-slip-switches": fig_ib_slip_switches,
+           "ib-slip-budget": fig_ib_slip_budget, "annulus-conservation": fig_annulus_conservation,
            "shock-cylinder": fig_cylinder, "step": fig_step, "step-trees": fig_step_trees, "ghosts": fig_ghosts,
            "fossil-bodies": fig_fossil_bodies, "fossil-flow": fig_fossil_flow, "wedge-oblique": fig_wedge_oblique,
            "taylor-maccoll-cone": fig_taylor_maccoll_cone,

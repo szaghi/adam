@@ -97,9 +97,34 @@ errors of density, pressure and speed against the resolution, the legacy closure
 | 256 | $9.78\cdot10^{-7}$ | 4.73 | $1.33\cdot10^{-5}$ | 4.03 | $9.73\cdot10^{-7}$ | 4.87 | $5.83\cdot10^{-7}$ | 4.82 |
 | 512 | $2.94\cdot10^{-8}$ | 5.05 | $8.73\cdot10^{-7}$ | 3.93 | $2.88\cdot10^{-8}$ | 5.08 | $1.99\cdot10^{-8}$ | 4.88 |
 
-*Measured: the night-2026-12-15 tree (#178 3.1), CPU, medooza gnode02, 16 ranks (jobs 1373746, 1373766). At $N = 512$
-the density error is $3\cdot10^{5}$ times the legacy closure's smaller; the finest-pair $L_1$ order (5.05) passes the
-gate of #178 3.3 ($\ge 4.5$, $L_\infty \ge 3.5$).*
+*Measured: the sharp closure with its defaults (`silw_extrapolation = hybrid`, whose discontinuity tests never fire on
+this flow, so the ghost values are those of the linear weights), CPU, medooza gnode02, 16 ranks: the night-2026-12-15
+tree (jobs 1373746, 1373766) and, to every digit, develop 91d84126 (job 1374173). At $N = 512$ the density error is
+$3\cdot10^{5}$ times smaller than the legacy closure's; the finest-pair $L_1$ order (5.05) passes the gate of #178 3.3
+($\ge 4.5$, $L_\infty \ge 3.5$).*
+
+### Mass and energy of the fluid cells
+
+The annulus is closed: nothing enters or leaves the fluid between the two walls, so the totals of the fluid cells are
+constant for the exact solution. The staircase of faces between fluid and solid cells lets a little through
+([numerics](../../numerics#sharp-closure-solids-closure-silw)); the opt-in conservative wall fluxes
+(`[solids] silw_conservative = .true.`, #178 3.6) remove it.
+
+![Mass and energy of the closed annulus](/flume/annulus-conservation.png)
+
+*The relative change of the fluid cells' mass (left) and total energy (right) against time, $N$ = 64 to 512: the
+defaults (dashed) and with the conservative wall fluxes (thin, solid, at round-off).*
+
+| $N$ | mass drift at $t = 1$, defaults | order | total energy drift | order | with `silw_conservative` |
+|---|---|---|---|---|---|
+| 64 | $3.2\cdot10^{-4}$ | | $2.0\cdot10^{-4}$ | | $\le 4.4\cdot10^{-16}$ |
+| 128 | $2.2\cdot10^{-6}$ | 7.2 | $2.8\cdot10^{-6}$ | 6.1 | the same |
+| 256 | $1.1\cdot10^{-7}$ | 4.4 | $1.2\cdot10^{-7}$ | 4.6 | the same |
+| 512 | $3.1\cdot10^{-9}$ | 5.1 | $3.6\cdot10^{-9}$ | 5.0 | the same |
+
+*Measured: CPU, medooza, develop 91d84126 (defaults, job 1374173, 16 ranks) and the #178 3.6 tree with
+`silw_conservative = .true.` (job 1374125, 32 ranks). The leak converges at about the wall order, which is why the
+conservative fluxes are opt-in (#178 D4).*
 
 ## Findings
 

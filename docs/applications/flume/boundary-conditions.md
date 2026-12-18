@@ -199,7 +199,7 @@ face, the reflected shock within $0.06^\circ$ of the exact regular reflection an
 ### `double-mach`: the faces of the double Mach reflection
 
 Added for the grid-aligned reference of the immersed wedge ([#178](https://github.com/szaghi/adam/issues/178) 3.7,
-[sharp slip walls](./verification/euler/ib-slip-walls)). The problem of Woodward and Colella (1984): a plane shock of
+[the double Mach reflection on a wedge](./verification/euler/ib-slip-dmr)). The problem of Woodward and Colella (1984): a plane shock of
 Mach `shock_mach` moving into the gas at rest `r, p`, its line at `shock_angle` degrees to the x axis, meeting the floor
 at `shock_x` at $t = 0$; the post-shock state follows from the normal-shock relations, its velocity along the shock
 normal $(\sin\beta, -\cos\beta)$ (for Mach 10 into $\rho = 1.4$, $p = 1$, $\gamma = 1.4$: $\rho = 8$, $|u| = 8.25$,

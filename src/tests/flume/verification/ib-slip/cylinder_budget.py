@@ -15,13 +15,18 @@ F_in - F_out integrated in time by the trapezoidal rule over the checkpoints (de
 hundred steps), as a percentage of the stream through the cylinder's frontal width 2R.
 
 Usage:
-    cylinder_budget.py <work-dir> [--every K]
+    cylinder_budget.py <work-dir> [--every K] [--series FILE]
+
+`--series FILE` writes instead one row per checkpoint (it, t, stand-off, the largest speed in the fluid, the fluid
+mass, the box's net inflow F_in - F_out): the time series the figures of #178 3.9 draw, small enough to copy where
+the checkpoints are not.
 """
 
 from __future__ import annotations
 
 import argparse
 import math
+import sys
 from pathlib import Path
 
 import h5py
@@ -104,6 +109,7 @@ def main() -> int:
     ap = argparse.ArgumentParser(description=__doc__.splitlines()[0])
     ap.add_argument("work", type=Path, help="the run's work directory")
     ap.add_argument("--every", type=int, default=1, help="every K-th checkpoint (default 1)")
+    ap.add_argument("--series", type=Path, default=None, help="write the per-checkpoint series to this file and stop")
     a = ap.parse_args()
     base = next(a.work.glob("cylinder-*.ini")).stem
     hist = np.loadtxt(next(a.work.glob("*conservation_history.dat")), skiprows=1, usecols=(0, 1))
@@ -111,6 +117,18 @@ def main() -> int:
     steps = [s for s in steps if s > 0][:: a.every]
     print("# it t stand-off M_fluid F_in F_out | wall dH/H mean,max: phi 0-45 45-90 90-135 135-180 | "
           "stagnation s/s2-1 | front layer dH/H")
+    if a.series is not None:
+        sys.path.insert(0, str(Path(__file__).resolve().parent))
+        import slip_cases  # noqa: PLC0415
+
+        with a.series.open("w") as fh:
+            fh.write("# it t stand-off max-speed M_fluid F_in-F_out\n")
+            for it in steps:
+                t = float(np.interp(it, hist[:, 0], hist[:, 1]))
+                c = checkpoint_row(read_blocks(a.work, base, it))
+                speed = slip_cases.cylinder_line(a.work, it)[4]["max_speed"]
+                fh.write(f"{it} {t:.9e} {c['standoff']:.9e} {speed:.9e} {c['mass']:.12e} {c['f_in'] - c['f_out']:.12e}\n")
+        return 0
     rows = []
     for it in steps:
         t = float(np.interp(it, hist[:, 0], hist[:, 1]))

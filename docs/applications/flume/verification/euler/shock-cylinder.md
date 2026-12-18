@@ -87,15 +87,16 @@ cd ../riemann-flux && ./check.sh --legs cylinder                              # 
 **The sharp closure** (`[solids] closure = silw`, [#178](https://github.com/szaghi/adam/issues/178) 3.3; the CPU
 backend), `weno` CPU, to $t = 0.25$:
 
-| `silw_extrapolation` | relative asymmetry (bound $10^{-10}$) | min $\rho$, min $p$ | ghost points filled by the fallback over the run |
-|---|---|---|---|
-| `linear` (the default) | $6.6\cdot10^{-11}$ | 1.394, 0.994 | 36352 |
-| `mr-weno` | $1.4\cdot10^{-12}$ | 1.393, 0.994 | 0 |
+| Sharp closure | relative asymmetry (bound $10^{-10}$) | min $\rho$, min $p$ | fallbacks over the run | fills with the nonlinear weights |
+|---|---|---|---|---|
+| defaults (`silw_extrapolation = hybrid`) | $1.3\cdot10^{-13}$ | 1.299, 0.994 | 0 | 1270336 |
+| with `silw_conservative = .true.` | $2.7\cdot10^{-13}$ | 1.389, 0.995 | 0 | 1272640 |
 
-*Measured: the night-2026-12-15 tree, CPU, medooza gnode02, 4 ranks (`shock_cylinder_oracle.py`, jobs 1373766 and
-1373867). The fallback (the wall state from the cloud's degree-0 value with $m\cdot n = 0$) takes the ghost points whose
-extrapolated wall state is inadmissible: with the linear weights across the shock; the MR-WENO weights need none, and
-keep the symmetry 50 times closer.*
+*Measured: CPU, 4 ranks, `shock_cylinder_oracle.py`: the defaults on develop 91d84126 (medooza gnode02, job 1374173),
+the conservative wall fluxes on the #178 3.6 tree (job 1374125). The hybrid extrapolation takes the nonlinear weights
+where the shock crosses the ghost points' samples and needs no fallback. The closure's earlier settings (`linear`,
+`mr-weno` everywhere) are measured in the
+[#178 3.3 report](https://github.com/szaghi/adam/issues/178#issuecomment-7759968318).*
 
 Related cases: [Conservation across AMR seams](./amr-conservation) checks the reflux this case relies on; the
 regression case `shock-cylinder-ib` freezes the input at 120 steps.

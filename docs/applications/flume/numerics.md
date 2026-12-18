@@ -843,88 +843,52 @@ cells, along an axis, of a fluid cell is a ghost point; its value comes from the
    (`SPEED_CAP`); rotated back. A wall state faster than that bound takes the fallback (the mean of the cloud with
    $m\cdot n = 0$, counted in the run's `silw_fallbacks`). The cut spacing is not used.
 
-   The speed bound is a positivity condition, not an accuracy one. The positivity limiter's first-order backbone of a
-   fluid cell takes the Lax–Friedrichs flux with its ghost neighbour, so it reads the ghost's wave speed, which the time
-   step (fluid cells only) does not count. Near vacuum the per-component extrapolation can return a ghost of almost no
-   density at a finite pressure: at the Mach 3 cylinder's rear wall $\rho$ = 2·10⁻⁶, $|u| + c$ = 74 beside a flow of
-   2–6, which made the backbone's $\Delta t \sum_d (a_L + a_R)/(2\Delta x_d)$ 1.5–3 instead of at most 1, the
-   backbone inadmissible and the run non-finite (#178 R-4). With the bound a ghost face adds at most $2\times$ the
-   flow's speed: with one ghost face the sum stays below $2.5\,\mathrm{CFL}$. On smooth flow it never acts (the
-   supersonic vortex's ghost values are unchanged to the last digit).
+   The speed bound keeps the positivity limiter's first-order backbone admissible: the backbone of a fluid cell takes
+   the Lax–Friedrichs flux with its ghost neighbour and reads the ghost's wave speed, which the time step (fluid cells
+   only) does not count. On smooth flow it never acts ([Mach 3 cylinder](./verification/euler/ib-slip-cylinder);
+   [#178 R-4](https://github.com/szaghi/adam/issues/178#issuecomment-7779797441)).
 
 `silw_extrapolation` selects the extrapolation weights:
-- `linear`: the degree-4 interpolant of the samples, fifth order on smooth walls;
-- `mr-weno`: the multi-resolution WENO weights of Lu, Shu, Tan, Zhang 2021, computed on the data scaled to unit size so
-  that they are free of units;
-- `hybrid` (the default, #178 3.5): the linear weights, unless a discontinuity indicator flags the ghost point's samples,
-  then the MR-WENO ones.
+- `linear`: the degree-4 interpolant of the samples, fifth order on smooth walls, unstable at a bow shock;
+- `mr-weno`: the multi-resolution WENO weights of Lu, Shu, Tan, Zhang 2021, on the samples divided by their largest
+  magnitude (free of units); first order on smooth walls with strong gradients;
+- `hybrid` (the default): the linear weights, unless one of two tests flags the ghost point's five samples along the
+  normal, then the MR-WENO ones. The ILW papers do the same: Lagrange or least squares where the solution is smooth,
+  the WENO-type weights only near shocks (Ding, Shu, Zhang 2020; Lu et al. 2021, Remark 2.3).
 
-Neither fixed choice serves both kinds of wall. The published nonlinear weights pick the constant member on smooth walls
-with strong gradients: on the [supersonic vortex](./verification/euler/annulus-vortex) up to 256 cells per side they
-make the closure first order. The linear weights blow up at the Mach 3 cylinder's bow shock
-([sharp slip walls](./verification/euler/ib-slip-walls)). The ILW papers extrapolate with Lagrange or least squares
-where the solution is smooth and with the WENO-type weights only near shocks (Ding, Shu, Zhang 2020; Lu et al. 2021,
-Remark 2.3; the llm-wiki's *weighted extrapolation* page).
-
-The hybrid switches on two tests, applied once per ghost point to the five samples along the normal ($\sigma$ = 0..4).
-
-The first is the TENO-based discontinuity indicator of Fu (2019b), on the samples of density and of total energy.
-SETH supplies it as `seth_sensor_teno_5` (#139: ADAM writes no indicator). It uses WENO-5's three candidates, the
-stencils $\{0,1,2\}$, $\{1,2,3\}$, $\{2,3,4\}$, each with its Jiang–Shu indicator $\beta_k$ on the middle sample:
+The hybrid's first test is the TENO-based discontinuity indicator of Fu (2019b) on the samples of density and of total
+energy, from SETH (`seth_sensor_teno_5`). It uses WENO-5's three candidates $\{0,1,2\}$, $\{1,2,3\}$, $\{2,3,4\}$, each
+with its Jiang–Shu indicator $\beta_k$ on the middle sample:
 
 $$\gamma_k = (\beta_k + \varepsilon)^{-q},\qquad \chi_k = \frac{\gamma_k}{\sum_l \gamma_l},$$
 
-with $q$ = 6, $\varepsilon$ = 10⁻⁴. The ghost point is flagged when some $\chi_k$ falls below $C_T$ = 5·10⁻⁴; these
-are Fu's 1-D values. The samples are divided by their largest magnitude, because the published $\varepsilon$ is
-absolute and the flag would otherwise change with the units of the data (#49). On unit sines sampled five at a time
-the indicator stays quiet below $k = 1.03$ per sample (SETH's tests).
+with Fu's 1-D values $q$ = 6, $\varepsilon$ = 10⁻⁴; the point is flagged when some $\chi_k < C_T$ = 5·10⁻⁴. The samples
+are divided by their largest magnitude, because the published $\varepsilon$ is absolute (#49). The second test flags
+the steep near-vacuum expansions the indicator calls smooth: the density or the pressure of the samples spans more than
+a ratio of 4, or a sample is inadmissible. Neither test fires on the supersonic vortex, where the closure keeps its
+fifth order; runs print the fills that took the nonlinear weights (`silw_switches`) next to the fallbacks, and
+`ADAM_SILW_SWITCH_STEPS` writes them per ghost point at the listed steps. The tests' effect is shown on the
+[Mach 3 cylinder](./verification/euler/ib-slip-cylinder).
 
-The second test catches steep near-vacuum expansions, which the indicator calls smooth. The ghost point is flagged
-when the density or the pressure of the samples spans more than a ratio of 4, or when a sample is inadmissible. In the
-impulsive start of the Mach 3 cylinder the linear extrapolation of such a profile, behind the shoulder, drove the
-flow to 8.5, above the stream's unsteady escape speed of 8. The vortex's samples span at most 2.5 in pressure at
-$N$ = 64.
-
-On the supersonic vortex neither test fires, and the closure keeps its fifth order (`test_flume_silw_euler`). Runs
-print the number of fills that took the nonlinear weights (`silw_switches`) next to the fallbacks.
-
-**Conservation at the wall.** The fluid cells' fluxes on the faces they share with solid cells come from the closure's
-ghost values: high order, but those faces form a staircase across which the inclined wall is not impermeable, so mass
-and energy cross it. On the Mach 3 cylinder at h = 1/40 the wall source is −0.07 to −0.16 % of the stream through the
-frontal width (`cylinder_budget.py`, a checkpoint budget good to about 0.1 %). The `mr-weno` closure, before the bound
-on the ghosts' wave speed, measured −1.4 %. On the closed annulus the fluid mass drifts by $3\cdot10^{-4}$ over
-$t = 1$ at $N$ = 64.
-
-`silw_conservative = .true.` (opt-in; #178 3.6, E1) corrects the fluxes of these wall faces at every stage, before the
-positivity limiter. It follows the wall treatment of Ding, Shu and Zhang (2020, sections 2.1 and 2.3): mass and energy
-fluxes are corrected, momentum is not (the wall's pressure force is physical), and the defect is spread in proportion
-to the local flux magnitudes. For each body $b$, over its wall faces $f$ (owned by the block of the fluid cell;
-$\sigma_f = +1$ when the fluid cell is the lower one):
+**Conservation at the wall** (`silw_conservative`, opt-in). The fluid cells' fluxes on the faces they share with
+solid cells come from the ghost values, and the staircase of those faces lets a little mass and energy through the
+wall. The leak converges with the closure's order on the [supersonic vortex](./verification/euler/annulus-vortex)
+and is about 0.1 % of the stream on the [Mach 3 cylinder](./verification/euler/ib-slip-cylinder). With
+`silw_conservative = .true.` the fluxes of these wall faces are corrected at every stage, before the positivity
+limiter, after the wall treatment of Ding, Shu and Zhang (2020, sections 2.1 and 2.3): mass and energy fluxes, never
+momentum, the defect spread in proportion to the local flux magnitudes. For each body $b$, over its wall faces $f$
+(owned by the block of the fluid cell; $\sigma_f = +1$ when the fluid cell is the lower one):
 
 $$R_b = \sum_f \sigma_f F_f A_f,\qquad S_b = \sum_f |F_f| A_f,\qquad F_f \leftarrow F_f - \sigma_f\,|F_f|\,\frac{R_b}{S_b},$$
 
-so the net outflow is zero for both components (one reduction over the ranks per stage). Unlike the paper, the
-conserved total is the staircase one, $\sum q\,V$ over the fluid cells, not a cut-cell quadrature, and the defect is
-spread over the whole body, not along each grid line. A body whose wall reaches a non-periodic domain face is skipped
-and reported: its staircase is open, and even a uniform flow has unequal outflow and inflow through it (a channel wall
-corrected this way loses free-stream preservation).
-
-E1 is exact where the limiter leaves the wall faces alone. On the closed annulus the fluid mass and energy are then
-constant to $4\cdot10^{-16}$ at every resolution, with the closure's fifth order kept. It is not the default, because
-on the Mach 3 cylinder (h = 1/40, to $t = 20$) it does harm:
-- the stand-off moves from +0.74 % to +1.45 % of the reference and has not settled by $t = 20$;
-- the limiter's Lax–Friedrichs fluxes at the rear wall leak again, a source of +0.51 % against −0.16 % without E1;
-- a defect born at the near-vacuum rear is spread over every wall face, the stagnation region included (corrections
-  up to half the faces' flux magnitude).
-
-Three other variants failed outright:
-- applied after the limiter, it scales a face's mass and energy apart and empties wall cells (the cylinder's start went
-  non-finite);
-- scaling only the larger of outflow and inflow, after the limiter, it went non-finite as well;
-- the same one-sided scaling before the limiter grew an instability on the annulus.
-
-Local corrections, together with a limiter that respects them, are the escalation of #178 phase 5 (D4). Runs with E1
-print the largest corrected relative defect $|R_b|/S_b$ at the end.
+so the net outflow is zero for both components (one reduction over the ranks per stage). Unlike the paper the conserved
+total is the staircase one, $\sum q\,V$ over the fluid cells, and the defect is spread over the whole body. A body whose
+wall reaches a non-periodic domain face is skipped and reported: its staircase is open, and correcting it would break
+free-stream preservation. The correction is exact where the limiter leaves the wall faces alone; it is not the default
+because on the Mach 3 cylinder the limiter's faces leak again and the body-wide spread moves the bow shock
+([the measurements](./verification/euler/ib-slip-cylinder); the variants tried, in the
+[#178 3.6 report](https://github.com/szaghi/adam/issues/178#issuecomment-7818722257)). Runs print the largest corrected
+relative defect $|R_b|/S_b$ at the end.
 
 **Stability.** The closure is stable for every cut fraction when $\alpha$ lies in a window that depends on the
 integrator and the CFL number (the 1-D eigenvalue analysis of `src/tests/flume/unit/silw/`, which reproduces Liu et al.
