@@ -125,6 +125,9 @@ type, extends(realm_object) :: flume_common_object
                                                          !< non-periodic domain face (#178 3.6; found at the first stage).
    real(R8P)                      :: silw_defect_max=0._R8P !< Largest relative wall defect |R| / S of the mass
                                                            !< flux corrected by the conservative wall fluxes (#178 3.6).
+   integer(I4P), allocatable      :: silw_report_steps(:) !< Steps at which the fills are written per ghost point
+                                                         !< (`ADAM_SILW_SWITCH_STEPS`, comma-separated; #178 3.9).
+   integer(I4P)                   :: silw_report_done=-1  !< The last step written.
    integer(I8P)                   :: silw_switches=0_I8P  !< Ghost-point fills where `silw_extrapolation = hybrid` took
                                                          !< the nonlinear weights (the TENO indicator fired), since the
                                                          !< start (issue #178 3.5).
@@ -4018,6 +4021,11 @@ contains
    !< and the remote ones gathered from their ranks). A ghost point whose extrapolated wall state is inadmissible gets
    !< its degree-0 state with m.n = 0 (counted in `silw_fallbacks`); a fill where `hybrid` took the nonlinear weights is
    !< counted in `silw_switches`. Collective (the gather).
+   !<
+   !< With `ADAM_SILW_SWITCH_STEPS` set to a comma-separated list of steps, the first fill of each listed step writes
+   !< `silw-switches-<step>-proc<rank>.txt` in the working directory: per ghost point the centre of its cell, whether
+   !< the hybrid took the nonlinear weights and whether the closure applied (a diagnostic for the figures of #178 3.9;
+   !< nothing changes in the solution).
    class(flume_common_object), intent(inout) :: self !< The equation.
    real(R8P),                  intent(inout) :: q(1:,1-self%ngc:,1-self%ngc:,1-self%ngc:,1:) !< State.
    real(R8P), allocatable                    :: buffer(:,:) !< Remote nodes' values.
@@ -4027,7 +4035,26 @@ contains
    logical                                   :: switched    !< The hybrid weights switched to the nonlinear ones.
    integer(I4P)                              :: mode        !< Extrapolation weights.
    integer(I4P)                              :: g, c, m     !< Counters, cloud size.
+   logical                                   :: report      !< This fill is written.
+   integer(I4P)                              :: u           !< Report unit.
+   character(512)                            :: v           !< Environment value.
+   integer(I4P)                              :: st, k       !< Status, counter.
 
+   if (.not.allocated(self%silw_report_steps)) then
+      call get_environment_variable('ADAM_SILW_SWITCH_STEPS', v, status=st)
+      if (st == 0 .and. len_trim(v) > 0) then
+         allocate(self%silw_report_steps(count([(v(k:k) == ',', k=1, len_trim(v))]) + 1))
+         read(v, *) self%silw_report_steps
+      else
+         allocate(self%silw_report_steps(0))
+      endif
+   endif
+   report = any(self%silw_report_steps == self%time%it) .and. self%silw_report_done /= self%time%it
+   if (report) then
+      open(newunit=u, file='silw-switches-'//trim(strz(self%time%it, 9))//'-proc'//trim(strz(mpih%myrank, 6))//'.txt', &
+           status='replace', action='write')
+      write(u, '(A)') '# x y z switched closure-applied (step '//trim(str(self%time%it, .true.))//')'
+   endif
    select case(trim(self%ib%silw_extrapolation))
    case('linear')
       mode = SILW_EXTRAP_LINEAR
@@ -4060,8 +4087,16 @@ contains
       if (.not.ok) self%silw_fallbacks = self%silw_fallbacks + 1_I8P
       if (switched) self%silw_switches = self%silw_switches + 1_I8P
       q(1:5,p%gp_cell(1,g),p%gp_cell(2,g),p%gp_cell(3,g),p%gp_cell(4,g)) = qg
+      if (report) write(u, '(3ES16.8,2I2)') self%adam%field%x_cell(p%gp_cell(1,g),p%gp_cell(4,g)),                  &
+                                           self%adam%field%y_cell(p%gp_cell(2,g),p%gp_cell(4,g)),                  &
+                                           self%adam%field%z_cell(p%gp_cell(3,g),p%gp_cell(4,g)),                  &
+                                           merge(1, 0, switched), merge(1, 0, ok)
    enddo
    endassociate
+   if (report) then
+      close(u)
+      self%silw_report_done = self%time%it
+   endif
    endsubroutine silw_fill
 
    subroutine check_dissipation(self)
