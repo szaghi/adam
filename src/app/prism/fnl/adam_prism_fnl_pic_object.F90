@@ -13,6 +13,7 @@ use :: adam_fnl_library
 use :: adam_prism_common_library
 ! third party modules
 use :: fundal
+use :: adam_prism_pic_wall_sampling, only : wall_thermal_velocity, wall_elastic_velocity
 use, intrinsic :: iso_c_binding, only : c_f_pointer, c_loc
 use :: penf
 
@@ -54,6 +55,12 @@ type :: prism_fnl_pic_object
    integer(I4P)          :: stencil_radius = 0_I4P           !< Max cells reached by deposit/gather stencils (multi-block check).
    logical               :: is_periodic(3) = .false.         !< Periodic particle closure along each axis (host pic%bc).
    logical               :: is_absorbing(6) = .false.        !< Absorbing particle closure of each face (host pic%bc).
+   logical               :: is_wall(6) = .false.             !< Absorbing or reflecting closure of each face (host pic%bc).
+   logical               :: is_reflecting(6) = .false.       !< Reflecting closure of each face (host pic%bc).
+   integer(I4P)          :: wall_model(6) = 0_I4P            !< Wall model of each face (host pic%bc).
+   real(R8P)             :: wall_temperature = 0.0_R8P       !< Temperature of the diffuse walls, K (host pic%bc).
+   real(R8P)             :: wall_drift(3) = 0.0_R8P          !< Mean velocity of the diffuse re-emission (host pic%bc).
+   integer(I4P)          :: wall_seed = 0_I4P                !< Seed of the wall random numbers (host pic%bc).
    real(R8P)             :: domain_emin(3) = 0.0_R8P         !< Domain minimum coordinates (host pic%bc).
    real(R8P)             :: domain_emax(3) = 0.0_R8P         !< Domain maximum coordinates (host pic%bc).
    real(R8P)             :: domain_length(3) = 0.0_R8P       !< Domain lengths (host pic%bc).
@@ -77,6 +84,7 @@ contains
    procedure, pass(self) :: particle_cartesian_grid_index_dev_impl
    procedure, pass(self) :: wrap_periodic_positions_dev
    procedure, pass(self) :: remove_absorbed_dev
+   procedure, pass(self) :: reflect_particles_dev
    procedure, pass(self) :: NGP_charge_weighting_dev
    procedure, pass(self) :: CIC_charge_weighting_dev
    procedure, pass(self) :: TSC_charge_weighting_dev
@@ -338,9 +346,12 @@ contains
    self%stencil_radius    = pic%stencil_radius_cells()
    self%is_periodic       = pic%bc%is_periodic
    self%is_absorbing      = pic%bc%is_absorbing
-   if (pic%bc%any_reflecting()) &
-      call mpih%error_stop(msg=': reflecting PIC walls (wall_model specular/diffuse/diffuse_elastic) are not ported to '// &
-                               'the FNL backend yet (particle_outflow phase R4)')
+   self%is_wall           = pic%bc%is_wall
+   self%is_reflecting     = pic%bc%is_reflecting
+   self%wall_model        = pic%bc%wall_model
+   self%wall_temperature  = pic%bc%wall_temperature
+   self%wall_drift        = pic%bc%wall_drift
+   self%wall_seed         = pic%bc%wall_seed
    self%domain_emin       = pic%bc%domain_emin
    self%domain_emax       = pic%bc%domain_emax
    self%domain_length     = pic%bc%domain_length
@@ -735,9 +746,10 @@ contains
    dmin_x = grid%domain_emin(1) ; dmin_y = grid%domain_emin(2) ; dmin_z = grid%domain_emin(3)
    dmax_x = grid%domain_emax(1) ; dmax_y = grid%domain_emax(2) ; dmax_z = grid%domain_emax(3)
    per_x = self%is_periodic(1) ; per_y = self%is_periodic(2) ; per_z = self%is_periodic(3)
-   abs_xl = self%is_absorbing(1) ; abs_xh = self%is_absorbing(2) ; abs_yl = self%is_absorbing(3)
-   abs_yh = self%is_absorbing(4) ; abs_zl = self%is_absorbing(5) ; abs_zh = self%is_absorbing(6)
-   absorbing = any(self%is_absorbing)
+   ! the walls: absorbing and reflecting faces (beyond a reflecting face a particle is unfolded within the step)
+   abs_xl = self%is_wall(1) ; abs_xh = self%is_wall(2) ; abs_yl = self%is_wall(3)
+   abs_yh = self%is_wall(4) ; abs_zl = self%is_wall(5) ; abs_zh = self%is_wall(6)
+   absorbing = any(self%is_wall)
    deep = 0_I4P
    blocks_number = field_fnl%blocks_number
    x_cell_gpu => field_fnl%x_cell_gpu
@@ -880,6 +892,106 @@ contains
    self%particle_number = pic%particle_number
    call self%particle_cartesian_grid_index_dev(field_fnl=field_fnl, field=field, grid=grid, q_pic_gpu=self%q_pic_gpu)
    endsubroutine remove_absorbed_dev
+
+   subroutine reflect_particles_dev(self, step)
+   !< Mirror back the particles beyond a reflecting face (end of a step, after the end-of-step deposit and the sink
+   !< removal, before the periodic wrap and the migration), velocities by the wall model of the face. CPU twin, same
+   !< arithmetic and the same counter-based random numbers: prism_pic_bc_object%reflect_particles.
+   class(prism_fnl_pic_object), intent(inout) :: self           !< PIC object on device.
+   integer(I4P),                intent(in)    :: step           !< Time step (counter of the random numbers).
+   real(R8P), pointer                         :: q_pic_gpu(:,:) !< PIC variables on device.
+   integer(I4P)                               :: n, d, f, np, t1, t2, seed, ierr, errs, model
+   integer(I4P)                               :: wm1, wm2, wm3, wm4, wm5, wm6
+   integer(I8P)                               :: id
+   logical                                    :: rl1, rh1, rl2, rh2, rl3, rh3, rlo, rhi, hit_lo, hit_hi, resampled
+   real(R8P)                                  :: emin1, emin2, emin3, emax1, emax2, emax3, lo, hi, tw, dr1, dr2, dr3
+   real(R8P)                                  :: inward(3), drift(3), v_n, v_t1, v_t2, sgn, kbt
+
+   if (.not.any(self%is_reflecting) .or. self%particle_number == 0_I4P .or. .not.associated(self%q_pic_gpu)) return
+   q_pic_gpu => self%q_pic_gpu
+   np = self%particle_number
+   rl1 = self%is_reflecting(1) ; rh1 = self%is_reflecting(2) ; rl2 = self%is_reflecting(3)
+   rh2 = self%is_reflecting(4) ; rl3 = self%is_reflecting(5) ; rh3 = self%is_reflecting(6)
+   wm1 = self%wall_model(1) ; wm2 = self%wall_model(2) ; wm3 = self%wall_model(3)
+   wm4 = self%wall_model(4) ; wm5 = self%wall_model(5) ; wm6 = self%wall_model(6)
+   emin1 = self%domain_emin(1) ; emin2 = self%domain_emin(2) ; emin3 = self%domain_emin(3)
+   emax1 = self%domain_emax(1) ; emax2 = self%domain_emax(2) ; emax3 = self%domain_emax(3)
+   dr1 = self%wall_drift(1) ; dr2 = self%wall_drift(2) ; dr3 = self%wall_drift(3)
+   tw = self%wall_temperature ; seed = self%wall_seed ; kbt = K_B*tw
+   errs = 0_I4P
+   !$acc parallel loop independent DEVICEVAR(q_pic_gpu) &
+   !$acc& firstprivate(rl1,rh1,rl2,rh2,rl3,rh3,wm1,wm2,wm3,wm4,wm5,wm6,emin1,emin2,emin3,emax1,emax2,emax3) &
+   !$acc& firstprivate(dr1,dr2,dr3,seed,kbt,step) &
+   !$acc& private(d,f,t1,t2,ierr,model,id,rlo,rhi,hit_lo,hit_hi,resampled,lo,hi,inward,drift,v_n,v_t1,v_t2,sgn) &
+   !$acc& reduction(+:errs)
+   !$omp OMPLOOP DEVICEPTR(q_pic_gpu) &
+   !$omp& firstprivate(rl1,rh1,rl2,rh2,rl3,rh3,wm1,wm2,wm3,wm4,wm5,wm6,emin1,emin2,emin3,emax1,emax2,emax3) &
+   !$omp& firstprivate(dr1,dr2,dr3,seed,kbt,step) &
+   !$omp& private(d,f,t1,t2,ierr,model,id,rlo,rhi,hit_lo,hit_hi,resampled,lo,hi,inward,drift,v_n,v_t1,v_t2,sgn) &
+   !$omp& reduction(+:errs)
+   do n=1, np
+      resampled = .false.
+      inward(1) = 0._R8P ; inward(2) = 0._R8P ; inward(3) = 0._R8P
+      drift(1) = dr1 ; drift(2) = dr2 ; drift(3) = dr3
+      !$acc loop seq
+      do d=1, 3
+         select case(d)
+         case(1) ; rlo = rl1 ; rhi = rh1 ; lo = emin1 ; hi = emax1
+         case(2) ; rlo = rl2 ; rhi = rh2 ; lo = emin2 ; hi = emax2
+         case default ; rlo = rl3 ; rhi = rh3 ; lo = emin3 ; hi = emax3
+         endselect
+         hit_lo = rlo .and. q_pic_gpu(n,d) <= lo
+         hit_hi = (.not.hit_lo) .and. rhi .and. q_pic_gpu(n,d) > hi
+         if (hit_lo .or. hit_hi) then
+            if (hit_lo) then
+               q_pic_gpu(n,d) = 2._R8P*lo - q_pic_gpu(n,d)
+               if (q_pic_gpu(n,d) <= lo) q_pic_gpu(n,d) = nearest(lo, 1._R8P)
+               f = 2_I4P*d - 1_I4P ; sgn = 1._R8P
+            else
+               q_pic_gpu(n,d) = 2._R8P*hi - q_pic_gpu(n,d)
+               f = 2_I4P*d ; sgn = -1._R8P
+            endif
+            inward(d) = sgn
+            select case(f)
+            case(1) ; model = wm1
+            case(2) ; model = wm2
+            case(3) ; model = wm3
+            case(4) ; model = wm4
+            case(5) ; model = wm5
+            case default ; model = wm6
+            endselect
+            t1 = mod(d, 3_I4P) + 1_I4P ; t2 = mod(d+1_I4P, 3_I4P) + 1_I4P
+            id = nint(q_pic_gpu(n,PIC_VAR_ID), I8P)
+            if (model == 1_I4P) then       ! specular
+               q_pic_gpu(n,3+d) = -q_pic_gpu(n,3+d)
+            elseif (model == 2_I4P) then   ! diffuse (thermal)
+               call wall_thermal_velocity(seed=seed, id=id, step=step, k0=8_I4P*(d-1_I4P)+1_I4P,                    &
+                                          sigma=sqrt(kbt/q_pic_gpu(n,8)), drift_n=abs(drift(d)), drift_t1=drift(t1), &
+                                          drift_t2=drift(t2), v_n=v_n, v_t1=v_t1, v_t2=v_t2, ierr=ierr)
+               errs = errs + ierr
+               q_pic_gpu(n,3+d) = sgn*v_n ; q_pic_gpu(n,3+t1) = v_t1 ; q_pic_gpu(n,3+t2) = v_t2
+               resampled = .true.
+            elseif (model == 3_I4P) then   ! diffuse_elastic
+               call wall_elastic_velocity(seed=seed, id=id, step=step, k0=8_I4P*(d-1_I4P)+1_I4P,                    &
+                                          speed=sqrt(q_pic_gpu(n,4)**2 + q_pic_gpu(n,5)**2 + q_pic_gpu(n,6)**2), &
+                                          v_n=v_n, v_t1=v_t1, v_t2=v_t2)
+               q_pic_gpu(n,3+d) = sgn*v_n ; q_pic_gpu(n,3+t1) = v_t1 ; q_pic_gpu(n,3+t2) = v_t2
+               resampled = .true.
+            endif
+         endif
+         if ((rlo .and. q_pic_gpu(n,d) <= lo) .or. (rhi .and. q_pic_gpu(n,d) > hi)) errs = errs + 1000000_I4P
+      enddo
+      if (resampled) then
+         !$acc loop seq
+         do d=1, 3
+            if (inward(d) /= 0._R8P) q_pic_gpu(n,3+d) = inward(d)*abs(q_pic_gpu(n,3+d))
+         enddo
+      endif
+   enddo
+   if (errs >= 1000000_I4P) call mpih%error_stop(msg=': PIC particle(s) beyond a reflecting face by more than the '// &
+                                                     'domain length in a step')
+   if (errs > 0_I4P) call mpih%error_stop(msg=': diffuse wall: the drifting flux sampling did not accept')
+   endsubroutine reflect_particles_dev
 
    subroutine wrap_periodic_positions_dev(self)
    !< Bring the particles that crossed a periodic face back in the domain (emin, emax], by one domain length. Particles
@@ -1313,7 +1425,7 @@ contains
       enddo
    enddo
 
-   absorbing = any(self%is_absorbing)
+   absorbing = any(self%is_wall)
    !$acc parallel loop independent DEVICEVAR(q_gpu, q_pic_gpu, x_cell_gpu, y_cell_gpu, z_cell_gpu, dxyz_gpu, neighbour_list_gpu)&
    !$acc& private(block_p, i_p, j_p, k_p, i_min, i_max, j_min, j_max, k_min, k_max, dx, dy, dz, charge_density, wx, wy, wz, weight)&
    !$acc& private(closed, xcx, xcy, xcz, wx7, wy7, wz7, pu_error, m, i_lo, j_lo, k_lo)

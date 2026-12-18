@@ -5696,6 +5696,12 @@ contains
    call self%pic_fnl%remove_absorbed_dev(pic=self%pic, q_pic=self%q_pic, field_fnl=self%field_fnl, field=self%adam%field, &
                                          grid=self%adam%grid)
    if (any(self%pic%bc%is_absorbing)) call self%sync_particle_number
+   ! reflecting faces: the particles beyond them mirrored back, velocities by the wall model (CPU twin)
+   if (self%pic%bc%any_reflecting()) then
+      call self%pic_fnl%reflect_particles_dev(step=self%time%it)
+      call self%pic_fnl%particle_cartesian_grid_index_dev(field_fnl=self%field_fnl, field=self%adam%field, &
+                                                          grid=self%adam%grid, q_pic_gpu=self%pic_fnl%q_pic_gpu)
+   endif
    ! periodic faces: positions wrapped after the end-of-step deposit, before the migration (as integrate_rk_ssp_pic)
    call self%pic_fnl%wrap_periodic_positions_dev
    ! hand the particles that left the blocks of this rank to their new owners
