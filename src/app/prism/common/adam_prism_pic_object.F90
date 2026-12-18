@@ -13,7 +13,7 @@ use :: mpi
 ! PRISM modules
 use :: adam_prism_parameters
 use :: adam_prism_pic_bc_object, only : prism_pic_bc_object, wall_model_from_name, FACE_NAMES, WALL_MODEL_ABSORB, &
-                                     WALL_MODEL_NAMES
+                                     WALL_MODEL_NAMES, WALL_MODEL_SPECULAR
 use :: adam_prism_physics_object, only : prism_physics_object, is_adim_model
 ! third party modules
 use :: finer, only : file_ini
@@ -636,12 +636,13 @@ contains
    ! the absorbing closure of the PEC faces, also next to periodic faces: the matched current is built on the trajectory
    ! boxes for both, closed axis by axis (circular along a periodic axis, odd/even mirror at an absorbing face)
    call self%bc%initialize(grid=grid, absorb=self%absorbing_closure_supported())
-   if (self%bc%any_reflecting()) &
-      call mpih%error_stop(msg=': reflecting PIC walls (wall_model specular/diffuse/diffuse_elastic) are not implemented '// &
-                               'yet (particle_outflow phase R2)')
-   if (self%bc%any_absorbing()) then
+   if (any(self%bc%is_reflecting .and. self%bc%wall_model /= WALL_MODEL_SPECULAR)) &
+      call mpih%error_stop(msg=': diffuse PIC walls (wall_model diffuse/diffuse_elastic) are not implemented yet '// &
+                               '(particle_outflow phase R3)')
+   if (self%bc%any_wall()) then
       if (self%shape_order() + 2_I4P > 2_I4P*grid%ngc) &
-         call mpih%error_stop(msg=': the absorbing PEC closure locates a particle in the boundary ghosts until its shape '// &
+         call mpih%error_stop(msg=': the absorbing or reflecting PEC closure locates a particle in the boundary ghosts '// &
+                                  'until its shape '// &
                                   'has left the domain: ngc >= (shape order)/2 + 1 is needed (ngc '//trim(str(grid%ngc,.true.))//')')
    endif
    call self%set_particle_number(emin=grid%domain_emin, emax=grid%domain_emax, physics=physics)
@@ -1306,7 +1307,7 @@ contains
    integer(I4P)                                  :: d                  !< Counter.
 
    owned_only_ = .false. ; if (present(owned_only)) owned_only_ = owned_only
-   absorbing = self%bc%any_absorbing()
+   absorbing = self%bc%any_wall()
    associate(blocks_number=>field%blocks_number, ni=>grid%ni, nj=>grid%nj,                                   &
             nk=>grid%nk, ngc=>grid%ngc, dx => field%dxyz(1,:), dy => field%dxyz(2,:), dz => field%dxyz(3,:), &
             np => self%particle_number, emin => field%emin, neighbour_list => self%neighbour_list)
@@ -1332,8 +1333,8 @@ contains
       x_own = q_pic(1:3,n)
       if (absorbing) then
          do d=1, 3
-            if (self%bc%is_absorbing(2*d-1)) x_own(d) = max(x_own(d), self%bc%domain_emin(d) + 0.5_R8P*field%dxyz(d,1))
-            if (self%bc%is_absorbing(2*d  )) x_own(d) = min(x_own(d), self%bc%domain_emax(d) - 0.5_R8P*field%dxyz(d,1))
+            if (self%bc%is_wall(2*d-1)) x_own(d) = max(x_own(d), self%bc%domain_emin(d) + 0.5_R8P*field%dxyz(d,1))
+            if (self%bc%is_wall(2*d  )) x_own(d) = min(x_own(d), self%bc%domain_emax(d) - 0.5_R8P*field%dxyz(d,1))
          enddo
       endif
       do b = 1, blocks_number
@@ -1546,8 +1547,8 @@ contains
       ! beyond an absorbing face (not yet removed) a particle belongs to the block on that face, as in the localization
       x_own = all_departing(1:3,n)
       do d=1, 3
-         if (self%bc%is_absorbing(2*d-1)) x_own(d) = max(x_own(d), self%bc%domain_emin(d) + 0.5_R8P*field%dxyz(d,1))
-         if (self%bc%is_absorbing(2*d  )) x_own(d) = min(x_own(d), self%bc%domain_emax(d) - 0.5_R8P*field%dxyz(d,1))
+         if (self%bc%is_wall(2*d-1)) x_own(d) = max(x_own(d), self%bc%domain_emin(d) + 0.5_R8P*field%dxyz(d,1))
+         if (self%bc%is_wall(2*d  )) x_own(d) = min(x_own(d), self%bc%domain_emax(d) - 0.5_R8P*field%dxyz(d,1))
       enddo
       do b=1, field%blocks_number
          i_p = ceiling((x_own(1) - emin(1,b)) / dx(b))
@@ -1826,7 +1827,7 @@ contains
       in_bounds = i_min >= lbound(x_cell,1) .and. i_max <= ubound(x_cell,1) .and. &
                   j_min >= lbound(y_cell,1) .and. j_max <= ubound(y_cell,1) .and. &
                   k_min >= lbound(z_cell,1) .and. k_max <= ubound(z_cell,1)
-      if (closed .and. (.not.in_bounds) .and. self%bc%any_absorbing()) then
+      if (closed .and. (.not.in_bounds) .and. self%bc%any_wall()) then
          ! a particle beyond an absorbing face: its stencil may pass the ghost cells, whose part is dropped below; the
          ! closed weights on the analytic centers of the whole stencil, as the Esirkepov current builds them
          i_lo = i_min ; j_lo = j_min ; k_lo = k_min
@@ -2828,6 +2829,8 @@ contains
    real(R8P), allocatable                 :: q_dual(:,:)           !< Particles seen at x-dx/2 (odd esirkepov_Q<N>).
    real(R8P), allocatable                 :: t(:,:,:,:)            !< Swap of a and z (factorized passes).
    integer(I4P)                           :: b, n, axis, f         !< Counters.
+   integer(I4P)                           :: c                     !< Component counter.
+   real(R8P)                              :: sgn6(6)               !< Mirror signs of a reflecting face.
 
    if (.not.self%matched_gather()) then
       call self%shape_field_weighting(field=field, grid=grid, pic_fields=pic_fields, q=q, q_pic=q_pic, nv=nv, &
@@ -2848,22 +2851,22 @@ contains
          do axis=1, 3
             do f=1, self%gather_nf
                call transposed_filter_axis(input=a, output=z, axis=axis, p=self%gather_pass(:,f), radius=3_I4P, &
-                                           periodic=self%bc%is_periodic(axis), odd_lo=self%bc%is_absorbing(2*axis-1), &
-                                           odd_hi=self%bc%is_absorbing(2*axis))
+                                           periodic=self%bc%is_periodic(axis), odd_lo=self%bc%is_wall(2*axis-1), &
+                                           odd_hi=self%bc%is_wall(2*axis))
                call move_alloc(z, t) ; call move_alloc(a, z) ; call move_alloc(t, a)
             enddo
          enddo
          call move_alloc(a, t) ; call move_alloc(z, a) ; call move_alloc(t, z)
       else
          call transposed_filter_axis(input=a, output=z, axis=1_I4P, p=self%gather_p, radius=self%gather_radius, &
-                                     periodic=self%bc%is_periodic(1), odd_lo=self%bc%is_absorbing(1), &
-                                     odd_hi=self%bc%is_absorbing(2))
+                                     periodic=self%bc%is_periodic(1), odd_lo=self%bc%is_wall(1), &
+                                     odd_hi=self%bc%is_wall(2))
          call transposed_filter_axis(input=z, output=a, axis=2_I4P, p=self%gather_p, radius=self%gather_radius, &
-                                     periodic=self%bc%is_periodic(2), odd_lo=self%bc%is_absorbing(3), &
-                                     odd_hi=self%bc%is_absorbing(4))
+                                     periodic=self%bc%is_periodic(2), odd_lo=self%bc%is_wall(3), &
+                                     odd_hi=self%bc%is_wall(4))
          call transposed_filter_axis(input=a, output=z, axis=3_I4P, p=self%gather_p, radius=self%gather_radius, &
-                                     periodic=self%bc%is_periodic(3), odd_lo=self%bc%is_absorbing(5), &
-                                     odd_hi=self%bc%is_absorbing(6))
+                                     periodic=self%bc%is_periodic(3), odd_lo=self%bc%is_wall(5), &
+                                     odd_hi=self%bc%is_wall(6))
       endif
       q_filtered(1:6,1:ni,1:nj,1:nk,b) = z
       ! periodic axes: the ghosts are the periodic images (a particle beyond the face gathers them), axis by axis so that
@@ -2883,6 +2886,26 @@ contains
             q_filtered(:,:,:,1-n,b) = q_filtered(:,:,:,nk+1-n,b) ; q_filtered(:,:,:,nk+n,b) = q_filtered(:,:,:,n,b)
          enddo
       endif
+      ! reflecting faces: P^T closes odd as at an absorbing face (the deposit of a reflection is the sum of two sinks, the
+      ! unfolded particle and its mirror image); the ghosts are the mirror images of the filtered interior with the vector
+      ! parity (E_n odd, E_t even, B_n even, B_t odd; prism_pic_bc_object%mirror_signs): a particle beyond the face
+      ! (unfolded within the step) reads with its nodes there the force on its mirror image, mirrored
+      do f=1, 6
+         if (.not.self%bc%is_reflecting(f)) cycle
+         sgn6 = self%bc%mirror_signs(f)
+         do n=1, ngc
+            do c=1, 6
+               select case(f)
+               case(1) ; q_filtered(c,1-n,:,:,b)  = sgn6(c)*q_filtered(c,n,:,:,b)
+               case(2) ; q_filtered(c,ni+n,:,:,b) = sgn6(c)*q_filtered(c,ni+1-n,:,:,b)
+               case(3) ; q_filtered(c,:,1-n,:,b)  = sgn6(c)*q_filtered(c,:,n,:,b)
+               case(4) ; q_filtered(c,:,nj+n,:,b) = sgn6(c)*q_filtered(c,:,nj+1-n,:,b)
+               case(5) ; q_filtered(c,:,:,1-n,b)  = sgn6(c)*q_filtered(c,:,:,n,b)
+               case(6) ; q_filtered(c,:,:,nk+n,b) = sgn6(c)*q_filtered(c,:,:,nk+1-n,b)
+               endselect
+            enddo
+         enddo
+      enddo
    enddo
    endassociate
    if (self%gather_dual) then

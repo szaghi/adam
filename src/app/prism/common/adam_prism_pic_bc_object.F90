@@ -19,10 +19,12 @@ module adam_prism_pic_bc_object
 !<  of a step, when its base shape is entirely beyond the face (removal_depth).
 !<+ `PEC` with `[PIC] wall_model` (or `wall_model_<face>`) `specular`, `diffuse` or `diffuse_elastic`, same deposit
 !<  requirements -> PIC_BC_REFLECT: the particle is reflected by the face (particle_outflow plan, phase R). Within a step
-!<  the trajectory goes on beyond the face (the particle "unfolded"); its deposit is folded back EVEN across the face
+!<  the trajectory goes on beyond the face (the particle "unfolded"); its deposit is the sum of two sinks, the unfolded
+!<  particle going into the wall and its mirror image coming out of it: the raw weights folded back even across the face
 !<  (rho and the tangential current even, the normal current odd: no net flux through the face, the charge stays in the
-!<  domain), the gather reads the interior fields mirrored with the vector parity (E_n odd, E_t even, B_n even, B_t
-!<  odd), and at the end of the step the position is mirrored back (the deposited one) and the velocity is set by the
+!<  domain), the filters closed as at an absorbing face (the PEC images); the gather of a particle beyond the face reads
+!<  the interior fields mirrored with the vector parity (E_n odd, E_t even, B_n even, B_t odd, mirror_signs), and at the
+!<  end of the step the position is mirrored back (the deposited one) and the velocity is set by the
 !<  wall model: specular (v_n -> -v_n), diffuse (resampled from the flux-weighted Maxwellian of the wall at
 !<  wall_temperature, drift wall_drift) or diffuse_elastic (|v| kept, direction by the cosine law).
 !<+ every other kind -> PIC_BC_LEGACY, with a warning: no particle closure, a particle must stay far from the face (a
@@ -96,6 +98,8 @@ type :: prism_pic_bc_object
       procedure, pass(self) :: any_absorbing           !< True if a face has the absorbing closure.
       procedure, pass(self) :: any_reflecting          !< True if a face has the reflecting closure.
       procedure, pass(self) :: any_wall                !< True if a face has the absorbing or the reflecting closure.
+      procedure, pass(self) :: mirror_signs            !< Mirror signs of the D and B components at a reflecting face.
+      procedure, pass(self) :: reflect_particles       !< Mirror the particles beyond a reflecting face back (end of step).
       procedure, pass(self) :: wrap_periodic_positions !< Bring the particles that crossed a periodic face back in the domain.
 endtype prism_pic_bc_object
 
@@ -270,6 +274,91 @@ contains
 
    wall = any(self%is_wall)
    endfunction any_wall
+
+   pure function mirror_signs(self, face) result(sgn)
+   !< Signs of the mirror images of (Dx, Dy, Dz, Bx, By, Bz) across a reflecting face, zero elsewhere: the vector parity
+   !< of the reflection about the face, normal axis d: D_d odd, the tangential D even, B_d even (pseudovector), the
+   !< tangential B odd. They make the force read by a particle beyond the face (unfolded) the mirror of the force on the
+   !< reflected particle, and the odd D_n is the transpose of the odd normal current of the even fold.
+   class(prism_pic_bc_object), intent(in) :: self   !< PIC BC object.
+   integer(I4P),               intent(in) :: face   !< Face (1..6: x-, x+, y-, y+, z-, z+).
+   real(R8P)                              :: sgn(6) !< Mirror signs.
+   integer(I4P)                           :: d      !< Normal axis.
+
+   sgn = 0._R8P
+   if (.not.self%is_reflecting(face)) return
+   d = (face + 1_I4P) / 2_I4P
+   sgn(1:3) = 1._R8P ; sgn(4:6) = -1._R8P
+   sgn(d) = -1._R8P ; sgn(3+d) = 1._R8P
+   endfunction mirror_signs
+
+   subroutine reflect_particles(self, q_pic, particle_number, step)
+   !< Mirror back the particles beyond a reflecting face (end of a step, after the end-of-step deposit, before the
+   !< migration and the periodic wrap): within the step the trajectory went on beyond the face (unfolded) and its deposit
+   !< was folded back, so the mirrored position is the deposited one (the continuity is untouched). The velocity is set by
+   !< the wall model of the face, in the frame of the face (normal axis d, tangential axes t1, t2 cyclic):
+   !<+ specular: v_n -> -v_n;
+   !<+ diffuse: resampled from the flux-weighted Maxwellian of the wall (wall_temperature, wall_drift; mass in q_pic(8));
+   !<+ diffuse_elastic: |v| kept, direction by the cosine law about the inward normal.
+   !< The random numbers are counter-based (adam_prism_pic_wall_sampling): seed, particle identifier, step and the draw
+   !< 8 (d-1) + 1 .. of the face's axis, so the result does not depend on ranks, order or backend. Each axis on its own;
+   !< at an edge or a corner a later diffuse face resamples the whole velocity, then (only if a diffuse face was crossed)
+   !< every crossed axis keeps its normal component inward; a specular reflection alone is the exact mirror (a particle
+   !< beyond the face moving back towards it keeps moving towards it once mirrored). A position exactly on the face
+   !< (outside, (emin, emax]) is moved to the next double inside.
+   class(prism_pic_bc_object), intent(inout) :: self            !< PIC BC object.
+   real(R8P),                  intent(inout) :: q_pic(1:,1:)    !< PIC variables [variable, particle].
+   integer(I4P),               intent(in)    :: particle_number !< Number of particles.
+   integer(I4P),               intent(in)    :: step            !< Time step (counter of the random numbers).
+   integer(I4P)                              :: n, d            !< Counters.
+   logical                                   :: hit             !< The particle crossed a reflecting face.
+   logical                                   :: resampled       !< A diffuse face resampled the velocity.
+   real(R8P)                                 :: inward(3)       !< Inward sign of the crossed axes (0: not crossed).
+
+   if (.not.self%any_reflecting()) return
+   do n=1, particle_number
+      hit = .false. ; resampled = .false.
+      inward = 0._R8P
+      do d=1, 3
+         if (self%is_reflecting(2*d-1) .and. q_pic(d,n) <= self%domain_emin(d)) then
+            q_pic(d,n) = 2._R8P*self%domain_emin(d) - q_pic(d,n)
+            if (q_pic(d,n) <= self%domain_emin(d)) q_pic(d,n) = nearest(self%domain_emin(d), 1._R8P)
+            inward(d) = 1._R8P
+            call set_velocity(face=2_I4P*d-1_I4P, d=d)
+         elseif (self%is_reflecting(2*d) .and. q_pic(d,n) > self%domain_emax(d)) then
+            q_pic(d,n) = 2._R8P*self%domain_emax(d) - q_pic(d,n)
+            inward(d) = -1._R8P
+            call set_velocity(face=2_I4P*d, d=d)
+         endif
+         if (q_pic(d,n) <= self%domain_emin(d) .and. self%is_reflecting(2*d-1) .or. &
+             q_pic(d,n) >  self%domain_emax(d) .and. self%is_reflecting(2*d)) &
+            call mpih%error_stop(msg=': PIC particle '//trim(str(n,.true.))//' beyond a reflecting face by more than the '// &
+                                     'domain length in a step')
+      enddo
+      if (hit) self%reflected_number = self%reflected_number + 1_I4P
+      if (resampled) then
+         ! edges and corners with a diffuse face: every crossed axis keeps its normal component inward
+         do d=1, 3
+            if (inward(d) /= 0._R8P) q_pic(3+d,n) = inward(d)*abs(q_pic(3+d,n))
+         enddo
+      endif
+   enddo
+   contains
+      subroutine set_velocity(face, d)
+      !< Velocity after the reflection by a face of normal axis d.
+      integer(I4P), intent(in) :: face   !< Face.
+      integer(I4P), intent(in) :: d      !< Normal axis.
+
+      hit = .true.
+      select case(self%wall_model(face))
+      case(WALL_MODEL_SPECULAR)
+         q_pic(3+d,n) = -q_pic(3+d,n)
+      case default
+         call mpih%error_stop(msg=': wall model '//trim(WALL_MODEL_NAMES(self%wall_model(face)))//' of ['// &
+                                  FACE_NAMES(face)//'] not implemented yet (particle_outflow phase R3)')
+      endselect
+      endsubroutine set_velocity
+   endsubroutine reflect_particles
 
    subroutine wrap_periodic_positions(self, q_pic, particle_number)
    !< Bring the particles that crossed a periodic face back in the domain (emin, emax], by one domain length (a particle

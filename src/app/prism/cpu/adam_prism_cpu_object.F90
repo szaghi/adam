@@ -4575,6 +4575,12 @@ contains
       call self%pic%remove_absorbed(q_pic=self%q_pic, dxyz=self%adam%field%dxyz(:,1))
       call self%pic%particle_cartesian_grid_index(field=self%adam%field, grid=self%adam%grid, q_pic=self%q_pic)
    endif
+   ! reflecting faces: the particles beyond them mirrored back (the deposited positions), velocities by the wall model
+   if (self%pic%bc%any_reflecting()) then
+      call self%pic%bc%reflect_particles(q_pic=self%q_pic, particle_number=self%pic%particle_number, &
+                                         step=self%time%it)
+      call self%pic%particle_cartesian_grid_index(field=self%adam%field, grid=self%adam%grid, q_pic=self%q_pic)
+   endif
    ! periodic faces: positions wrapped after the end-of-step deposit (as integrate_rk_ssp_pic, single rank here)
    call self%pic%bc%wrap_periodic_positions(q_pic=self%q_pic, particle_number=self%pic%particle_number)
    ! the map of the wrapped positions (issue #129, R7)
@@ -5526,30 +5532,53 @@ contains
    margin = modified_filter_radius(self)
    do a=1, 3
       if (self%pic%bc%is_periodic(a)) cycle
-      if ((lo(a) <= margin .and. .not.self%pic%bc%is_absorbing(2*a-1)) .or. &
-          (n(a)-hi(a) <= margin .and. .not.self%pic%bc%is_absorbing(2*a))) &
+      if ((lo(a) <= margin .and. .not.self%pic%bc%is_wall(2*a-1)) .or. &
+          (n(a)-hi(a) <= margin .and. .not.self%pic%bc%is_wall(2*a))) &
          call mpih%error_stop(msg=': '//self%pic%conserving_solver_name()//' P filter support reaches a boundary '// &
                                   'without particle closure')
    enddo
    endsubroutine check_matched_support
 
-   function fold_matched_cell(self, idx, face_axis) result(kind)
+   function fold_matched_cell(self, idx, face_axis, sgn) result(kind)
    !< Fold an unwrapped cell into the block interior along the periodic axes. Across an absorbing face the cell is
    !< dropped (the charge gone to ground; its image is made by the odd/even mirrors of the filters), except the face 0
    !< of the low wall along face_axis (the axis of a face-centered current, 0 for the charge): the boundary slot of the
-   !< flux through that wall. Along the other axes the cell must be inside. kind: 0 dropped, 1 interior, 2 slot.
+   !< flux through that wall. Across a reflecting face the cell is folded back even (centers c <-> 1-c, c <-> 2n+1-c) and
+   !< the faces along face_axis odd (f <-> -f, f <-> 2n-f, sgn negated; the face on the wall itself dropped: its folded
+   !< flux is zero): a reflection is the sum of two sinks, the unfolded particle going into the wall and its mirror image
+   !< coming out of it, whose wall fluxes cancel; so the filters close as at an absorbing face (P odd, Q even, the PEC
+   !< images of the field ghosts) and Gauss holds as for the sink. Along the other axes the cell must be inside. kind: 0
+   !< dropped, 1 interior, 2 slot.
    implicit none
    class(prism_cpu_object), intent(in)    :: self
    integer(I4P),            intent(inout) :: idx(3)
    integer(I4P),            intent(in)    :: face_axis
+   real(R8P),               intent(out)   :: sgn       !< Sign of the folded value (-1: odd image of a normal flux).
    integer(I4P)                           :: kind
    integer(I4P)                           :: a, n(3)
 
    n = [self%ni, self%nj, self%nk]
    kind = 1_I4P
+   sgn = 1._R8P
    do a=1, 3
       if (self%pic%bc%is_periodic(a)) then
          idx(a) = modulo(idx(a)-1_I4P, n(a)) + 1_I4P
+      elseif (a == face_axis .and. idx(a) <= 0_I4P .and. self%pic%bc%is_reflecting(2*a-1)) then
+         if (idx(a) == 0_I4P) then
+            kind = 0_I4P
+         else
+            idx(a) = -idx(a) ; sgn = -sgn
+         endif
+      elseif (a == face_axis .and. idx(a) >= n(a) .and. self%pic%bc%is_reflecting(2*a)) then
+         if (idx(a) == n(a)) then
+            kind = 0_I4P
+         else
+            idx(a) = 2_I4P*n(a) - idx(a) ; sgn = -sgn
+         endif
+      elseif (a /= face_axis .and. idx(a) < 1_I4P .and. self%pic%bc%is_reflecting(2*a-1)) then
+         idx(a) = 1_I4P - idx(a)
+      elseif (a /= face_axis .and. idx(a) > n(a) .and. self%pic%bc%is_reflecting(2*a)) then
+         idx(a) = 2_I4P*n(a) + 1_I4P - idx(a)
       elseif (idx(a) < 1_I4P .and. self%pic%bc%is_absorbing(2*a-1)) then
          if (a == face_axis .and. idx(a) == 0_I4P) then
             if (kind == 1_I4P) kind = 2_I4P
@@ -5599,7 +5628,7 @@ contains
    logical                              :: lin
    real(R8P), allocatable               :: g(:), fa(:,:,:), fb(:,:,:)
    real(R8P), allocatable               :: slot_x(:,:), slot_y(:,:), slot_z(:,:) !< Flux through the low walls (face 0).
-   real(R8P)                            :: p(-7:7), qw(0:9), shift(3), xr(3), xt(3), rho_q, value, s0, ds
+   real(R8P)                            :: p(-7:7), qw(0:9), shift(3), xr(3), xt(3), rho_q, value, s0, ds, sgn
    integer(I4P)                         :: radius, qfirst, nq, part, b, a, d, e1, e2, j, k, f, last
    integer(I4P)                         :: r(3), icr(3), ict(3), lo(3), hi(3), idx(3)
    logical                              :: absorbing
@@ -5608,7 +5637,7 @@ contains
    call modified_kernels(self=self, p=p, qw=qw, radius=radius, qfirst=qfirst, nq=nq)
    shift = modified_position_shift(self)
    jc = 0._R8P
-   absorbing = self%pic%bc%any_absorbing()
+   absorbing = self%pic%bc%any_wall()
    allocate(slot_x(self%nj,self%nk), slot_y(self%ni,self%nk), slot_z(self%ni,self%nj))
    slot_x = 0._R8P ; slot_y = 0._R8P ; slot_z = 0._R8P
    b = 1_I4P
@@ -5671,9 +5700,9 @@ contains
                   value = g(f)*(w0(j,e1)*(s0 + 0.5_R8P*ds) + dt_(j,e1)*(0.5_R8P*s0 + ds/3._R8P))
                   if (value == 0._R8P) cycle
                   idx(d) = f ; idx(e1) = j ; idx(e2) = k
-                  select case(fold_matched_cell(self=self, idx=idx, face_axis=d))
+                  select case(fold_matched_cell(self=self, idx=idx, face_axis=d, sgn=sgn))
                   case(1)
-                     jc(d,idx(1),idx(2),idx(3),b) = jc(d,idx(1),idx(2),idx(3),b) + value
+                     jc(d,idx(1),idx(2),idx(3),b) = jc(d,idx(1),idx(2),idx(3),b) + sgn*value
                   case(2)
                      select case(d)
                      case(1) ; slot_x(idx(2),idx(3)) = slot_x(idx(2),idx(3)) + value
@@ -5706,21 +5735,21 @@ contains
             select case(d)
             case(1)
                call filter_matched_faces_axis(input=jc(d,:,:,:,b), slot=slot_x, output=fa, axis=d, qw=qw, qfirst=qfirst, &
-                                              nq=nq, even_lo=self%pic%bc%is_absorbing(1), even_hi=self%pic%bc%is_absorbing(2))
+                                              nq=nq, even_lo=self%pic%bc%is_wall(1), even_hi=self%pic%bc%is_wall(2))
             case(2)
                call filter_matched_faces_axis(input=jc(d,:,:,:,b), slot=slot_y, output=fa, axis=d, qw=qw, qfirst=qfirst, &
-                                              nq=nq, even_lo=self%pic%bc%is_absorbing(3), even_hi=self%pic%bc%is_absorbing(4))
+                                              nq=nq, even_lo=self%pic%bc%is_wall(3), even_hi=self%pic%bc%is_wall(4))
             case(3)
                call filter_matched_faces_axis(input=jc(d,:,:,:,b), slot=slot_z, output=fa, axis=d, qw=qw, qfirst=qfirst, &
-                                              nq=nq, even_lo=self%pic%bc%is_absorbing(5), even_hi=self%pic%bc%is_absorbing(6))
+                                              nq=nq, even_lo=self%pic%bc%is_wall(5), even_hi=self%pic%bc%is_wall(6))
             endselect
          endif
          call filter_matched_box_axis(input=fa, output=fb, axis=e1, w=p(-radius:radius), first=-radius, &
                                       periodic=self%pic%bc%is_periodic(e1), &
-                                      odd_lo=self%pic%bc%is_absorbing(2*e1-1), odd_hi=self%pic%bc%is_absorbing(2*e1))
+                                      odd_lo=self%pic%bc%is_wall(2*e1-1), odd_hi=self%pic%bc%is_wall(2*e1))
          call filter_matched_box_axis(input=fb, output=fa, axis=e2, w=p(-radius:radius), first=-radius, &
                                       periodic=self%pic%bc%is_periodic(e2), &
-                                      odd_lo=self%pic%bc%is_absorbing(2*e2-1), odd_hi=self%pic%bc%is_absorbing(2*e2))
+                                      odd_lo=self%pic%bc%is_wall(2*e2-1), odd_hi=self%pic%bc%is_wall(2*e2))
       elseif (self%pic%factorized_filters) then
          fa = jc(d,:,:,:,b)
          call filter_matched_passes(self=self, kernel='Q', fa=fa, fb=fb, axis=d)
@@ -5762,7 +5791,7 @@ contains
    class(prism_cpu_object), intent(inout) :: self
    real(R8P),               intent(inout) :: q(1:,1-self%ngc:,1-self%ngc:,1-self%ngc:,1:)
    real(R8P), allocatable                 :: w(:,:), fa(:,:,:), fb(:,:,:)
-   real(R8P)                              :: p(-7:7), qw(0:9), shift(3), x(3), rho_q, value
+   real(R8P)                              :: p(-7:7), qw(0:9), shift(3), x(3), rho_q, value, sgn
    integer(I4P)                           :: radius, qfirst, nq, part, b, a, i, j, k
    integer(I4P)                           :: r(3), ic(3), lo(3), hi(3), idx(3)
 
@@ -5789,7 +5818,7 @@ contains
                value = rho_q*w(i-lo(1),1)*w(j-lo(2),2)*w(k-lo(3),3)
                if (value == 0._R8P) cycle
                idx = [i, j, k]
-               if (fold_matched_cell(self=self, idx=idx, face_axis=0_I4P) /= 1_I4P) cycle
+               if (fold_matched_cell(self=self, idx=idx, face_axis=0_I4P, sgn=sgn) /= 1_I4P) cycle
                q(self%nv,idx(1),idx(2),idx(3),b) = q(self%nv,idx(1),idx(2),idx(3),b) + value
             enddo
          enddo
@@ -5797,17 +5826,18 @@ contains
    enddo
    ! P along every axis, on the block
    allocate(fa(self%ni,self%nj,self%nk), fb(self%ni,self%nj,self%nk))
-   if (self%pic%bc%any_absorbing()) then
-      ! absorbing faces: the full P with the odd mirror of the centers (the image of the grounded wall)
+   if (self%pic%bc%any_wall()) then
+      ! absorbing and reflecting faces: the full P with the odd mirror of the centers (the image of the PEC wall; a
+      ! reflection is the sum of two sinks, the unfolded particle and its mirror image, see fold_matched_cell)
       call filter_matched_box_axis(input=q(self%nv,1:self%ni,1:self%nj,1:self%nk,b), output=fa, axis=1_I4P, &
                                    w=p(-radius:radius), first=-radius, periodic=self%pic%bc%is_periodic(1), &
-                                   odd_lo=self%pic%bc%is_absorbing(1), odd_hi=self%pic%bc%is_absorbing(2))
+                                   odd_lo=self%pic%bc%is_wall(1), odd_hi=self%pic%bc%is_wall(2))
       call filter_matched_box_axis(input=fa, output=fb, axis=2_I4P, w=p(-radius:radius), first=-radius, &
                                    periodic=self%pic%bc%is_periodic(2), &
-                                   odd_lo=self%pic%bc%is_absorbing(3), odd_hi=self%pic%bc%is_absorbing(4))
+                                   odd_lo=self%pic%bc%is_wall(3), odd_hi=self%pic%bc%is_wall(4))
       call filter_matched_box_axis(input=fb, output=fa, axis=3_I4P, w=p(-radius:radius), first=-radius, &
                                    periodic=self%pic%bc%is_periodic(3), &
-                                   odd_lo=self%pic%bc%is_absorbing(5), odd_hi=self%pic%bc%is_absorbing(6))
+                                   odd_lo=self%pic%bc%is_wall(5), odd_hi=self%pic%bc%is_wall(6))
    elseif (self%pic%factorized_filters) then
       fa = q(self%nv,1:self%ni,1:self%nj,1:self%nk,b)
       call filter_matched_passes(self=self, kernel='P', fa=fa, fb=fb, axis=1_I4P)
@@ -6318,7 +6348,7 @@ contains
       endif
    enddo
    ! beyond an absorbing face (single block): the cell beyond the face, within the ghosts
-   if (self%pic%bc%any_absorbing() .and. self%blocks_number == 1_I4P) then
+   if (self%pic%bc%any_wall() .and. self%blocks_number == 1_I4P) then
       if (axis_ok(i, self%ni, 1_I4P) .and. axis_ok(j, self%nj, 2_I4P) .and. axis_ok(k, self%nk, 3_I4P)) then
          b = 1_I4P
          return
@@ -6332,8 +6362,8 @@ contains
       logical                  :: ok
 
       ok = (c >= 1_I4P .and. c <= n) .or. &
-           (c <  1_I4P .and. c >= 1_I4P-self%ngc .and. self%pic%bc%is_absorbing(2*d-1)) .or. &
-           (c >  n     .and. c <= n+self%ngc     .and. self%pic%bc%is_absorbing(2*d))
+           (c <  1_I4P .and. c >= 1_I4P-self%ngc .and. self%pic%bc%is_wall(2*d-1)) .or. &
+           (c >  n     .and. c <= n+self%ngc     .and. self%pic%bc%is_wall(2*d))
       endfunction axis_ok
    endsubroutine find_pic_position_cell
 
@@ -6559,8 +6589,8 @@ contains
 
    subroutine impose_odd_current_ghosts(self, q)
    !< Zero normal face flux: J outside the face is the odd mirror of J inside. Along a periodic axis the ghosts are the
-   !< periodic images instead (single block: the opposite interior of the same block). Across an absorbing PEC face the
-   !< normal current is the even mirror (the charge leaving through the face, as the PEC field ghosts see it).
+   !< periodic images instead (single block: the opposite interior of the same block). Across an absorbing or reflecting
+   !< PEC face the normal current is the even mirror (as the PEC field ghosts see it).
    implicit none
    class(prism_cpu_object), intent(in)    :: self
    real(R8P),               intent(inout) :: q(1:,1-self%ngc:,1-self%ngc:,1-self%ngc:,1:)
@@ -6568,8 +6598,8 @@ contains
    real(R8P)                              :: slo(3), shi(3) !< Mirror signs of the normal current at the low/high face.
 
    do v=1, 3
-      slo(v) = merge(1._R8P, -1._R8P, self%pic%bc%is_absorbing(2*v-1))
-      shi(v) = merge(1._R8P, -1._R8P, self%pic%bc%is_absorbing(2*v))
+      slo(v) = merge(1._R8P, -1._R8P, self%pic%bc%is_wall(2*v-1))
+      shi(v) = merge(1._R8P, -1._R8P, self%pic%bc%is_wall(2*v))
    enddo
 
    if (self%ngc > min(self%ni,self%nj,self%nk)) &
