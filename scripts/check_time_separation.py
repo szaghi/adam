@@ -60,11 +60,16 @@ RK4 = re.compile(r'\bk1\b\s*\+\s*2\w*\s*\*\s*k2\b', re.IGNORECASE)
 _LIM = ("the positivity limiter's gravity work rho g . (u + g h/2) of one forward-Euler step h, the stage's "
         "(SELAH's stage_euler_fraction, #134 D4): the exact work of a constant-g kick over h, not a split")
 _T0 = 'the PIC t0 centring drift x -+ dt/2 v builds J(t0) from the initial particles; it advances no state'
+_MON = ("the conservation monitors of the solids (#178 5.1) sum a stage's wall and domain-face mass fluxes with the "
+        "stepper's own weight (stage_weight, SELAH's) times dt, the mass the flux difference applies: a diagnostic, "
+        "it advances no state")
 EXEMPT: dict[str, list[tuple[str, str]]] = {
     'adam_prism_cpu_object.F90': [(r'q_pic_(minus|plus)|0\.5_R8P\s*\*\s*self%time%dt\s*\*\s*self%q_pic', _T0)],
     'adam_prism_fnl_pic_conserving_object.F90': [(r'half_dt|0\.5_R8P\s*\*\s*dt', _T0)],
     'adam_flume_cpu_positivity_kernels_agnostic.INC': [(r'0\.5_R8P\s*\*\s*dt\s*\*\s*q', _LIM)],
     'adam_flume_fnl_positivity_kernels_agnostic.INC': [(r'0\.5_R8P\s*\*\s*dt\s*\*\s*q', _LIM)],
+    'adam_flume_cpu_object.F90': [(r'w\s*=\s*self%ts%stage_weight\(s\)\s*\*\s*self%time%dt', _MON)],
+    'adam_flume_fnl_object.F90': [(r'w\s*=\s*self%ts%stage_weight\(s\)\s*\*\s*self%time%dt', _MON)],
 }
 # file name -> [(pattern, the issue that moves the statement to SELAH)]: must stay empty (#134 D7)
 WAIVERS: dict[str, list[tuple[str, str]]] = {}
