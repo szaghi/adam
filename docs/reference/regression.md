@@ -181,6 +181,7 @@ cuFFT on FNL), since every self-gravity solve needs an FFT; the CI job installs 
 | `shock-cylinder-ib` | [shock over a cylinder](/applications/flume/verification/euler/shock-cylinder), immersed boundary, 120 steps | [#35](https://github.com/szaghi/adam/issues/35) |
 | `shock-cylinder-curve` | `shock-cylinder-ib` with the cylinder a [FOSSIL](/applications/flume/verification/euler/fossil-geometry) curve (a 256-gon, `cylinder-256.loop` next to the input): the FOSSIL distance function, the stored wall normals | [#170](https://github.com/szaghi/adam/issues/170) |
 | `shock-sphere-stl` | a Mach 2 shock over a sphere, the sphere a FOSSIL STL (an icosphere of 1280 facets, binary, `sphere-1280.stl`), 32³ cells, 20 steps | [#170](https://github.com/szaghi/adam/issues/170) |
+| `shock-cylinder-ib-silw`, `shock-cylinder-curve-silw`, `shock-sphere-stl-silw` | the three cases above with the sharp closure (`[solids] closure = silw`, the default since #178 3.4; the three above state `closure = legacy`, their goldens unchanged): figure below | [#178](https://github.com/szaghi/adam/issues/178) |
 | `sod-2realm`, `sod-2realm-blocks`, `sod-amr`, `sod-amr-2realm`, `sod-amr-refined` | [multi-realm runs](/applications/flume/verification/euler/multi-realm): mirror seams lined up or not, a 2:1 face, the refined coupling | [#37](https://github.com/szaghi/adam/issues/37), [#51](https://github.com/szaghi/adam/issues/51), [#52](https://github.com/szaghi/adam/issues/52) |
 | `rj2a-x`, `rj2a-y`, `rj2a-z` | [Ryu–Jones 2a](/applications/flume/verification/mhd/ryu-jones-2a) | [#41](https://github.com/szaghi/adam/issues/41) |
 | `rj2a-hlld` | Ryu–Jones 2a on `weno-riemann`, HLLD | [#47](https://github.com/szaghi/adam/issues/47) |
@@ -266,6 +267,24 @@ and the barotropic GLM LLF.
 The self-gravity goldens agree across the backends to $9\cdot10^{-14}$ relative in the volume integrals and $E + W$,
 and to $1.8\cdot10^{-18}$ absolute in the momentum, which is round-off.
 
+
+
+**The default switch** ([#178](https://github.com/szaghi/adam/issues/178) 3.4). The three solid cases with the legacy
+closure (their goldens) and the sharp one (the `-silw` cases), final steps: the pressure of the fluid cells within 1.5 h
+of the wall against the angle from the upstream stagnation point, and along the line through the body's centre
+(`make_doc_figures.py ib-closure-switch`):
+
+![The three solid regression cases, legacy against the sharp closure](/flume/ib-closure-switch.png)
+
+The shocks stand at the same places. Right after the impact (the cylinders at t = 0.126, 0.04 after the incident shock
+reached the front), the sharp closure's pressure at the upstream stagnation point is below the legacy one (the mean of
+the fluid cells within 1.5 h of the wall and 10° of the stagnation point: 11.41 against 12.03). Under refinement of the
+solid band (the case's input with `max_level` 4 and 5, to the same time; medooza job 1374417) the gap closes, not
+monotonically: legacy 12.03, 12.14 at h = 1/128, 1/256; sharp 11.41, 12.56, 12.08 at h = 1/128, 1/256, 1/512. The
+golden change is a discretisation difference at the regression's resolution. Both closures keep the cylinders' mirror
+symmetry to round-off (density: legacy 2e-15 and 1e-14, sharp 1.4e-14 and 7e-14 on the analytic circle and the 256-gon)
+since the tie rule of `convex_edge_foot` (#178 3.4: the 256-gon's feet at its vertices depended on the segment order,
+1e-2).
 
 ## PRISM suite
 

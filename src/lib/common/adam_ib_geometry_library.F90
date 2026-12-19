@@ -22,6 +22,7 @@ use :: penf, only : I4P, R8P
 implicit none
 private
 public :: convex_edge_tie
+public :: convex_edge_foot
 public :: wall_point_circle
 public :: wall_point_rectangle
 public :: wall_point_sphere
@@ -39,6 +40,32 @@ contains
    ok = .true.
    if (la > 0._R8P .and. lb > 0._R8P) ok = dot_product(a, b) > -0.5_R8P * la * lb
    endfunction convex_edge_tie
+
+   pure subroutine convex_edge_foot(a, b, nref, offset, normal, distance)
+   !< The foot of a point tied between two feet across a convex edge (or vertex), built from both alike (issue #178
+   !< 3.4): the point on the edge along the bisector of the directions `a`, `b` from the point to its two feet, at the
+   !< distance where the bisector meets the two faces' planes (their mean, exact when the feet lie inside the faces), and
+   !< the bisector as the normal, oriented as `nref`. Symmetric in `a` and `b` (sums only), so two mirror-image points
+   !< get mirror-image feet whichever foot the query returned first: taking the query's own foot made the sharp closure
+   !< of a 256-gon cylinder 1e-2 asymmetric at its 45-degree vertices. Both directions must be nonzero and within 120
+   !< degrees (`convex_edge_tie`).
+   real(R8P), intent(in)  :: a(3), b(3) !< Directions to the two feet.
+   real(R8P), intent(in)  :: nref(3)    !< Reference orientation of the normal.
+   real(R8P), intent(out) :: offset(3)  !< Foot minus point.
+   real(R8P), intent(out) :: normal(3)  !< Unit normal, oriented as nref.
+   real(R8P), intent(out) :: distance   !< |offset|.
+   real(R8P)              :: ea(3), eb(3), m(3), la, lb, c !< Unit directions, bisector, lengths, cosine.
+
+   la = sqrt(dot_product(a, a)) ; lb = sqrt(dot_product(b, b))
+   ea = a / la ; eb = b / lb
+   m = ea + eb
+   m = m / sqrt(dot_product(m, m))
+   c = 0.5_R8P * (dot_product(m, ea) + dot_product(m, eb))
+   distance = 0.5_R8P * (la + lb) / c
+   offset = distance * m
+   normal = m
+   if (dot_product(m, nref) < 0._R8P) normal = -m
+   endsubroutine convex_edge_foot
 
    pure subroutine wall_point_sphere(center, radius, inside_fluid, x, foot, normal, distance, feature, found)
    !< Wall point of a sphere: the radial projection of x on the sphere.

@@ -46,6 +46,23 @@ ratio (the plateau is at round-off of the measure from level 3). The region at t
 shock leaving through the extrapolated top boundary: outside the window, it cannot reach it (the flow there is
 supersonic).
 
+### The sharp closure (the default since #178 3.4)
+
+Since [#178](https://github.com/szaghi/adam/issues/178) 3.4 the CPU runs of `check.sh` take the sharp closure (the
+input states no `closure`); the table above is the legacy closure's (`[solids] closure = legacy`). With the sharp one,
+CPU, 16 ranks (medooza jobs 1374332 and 1374337, the same numbers before and after the tie rule of `convex_edge_foot`):
+
+| Level | $dx$ | $\beta$ | error | $p_2/p_1$ | error |
+|---|---|---|---|---|---|
+| 2 | 1/128 | 39.9436° | 0.201° | 1.68365 | 0.745 % |
+| 3 | 1/256 | 40.1669° | 0.022° | 1.69723 | 0.056 % |
+| 4 | 1/512 | 40.1333° | 0.011° | 1.69601 | 0.016 % |
+
+Both gates hold and both errors fall with $dx$ (orders 3.2 and 1.0 for the angle, 3.7 and 1.8 for the pressure ratio),
+but the sharp closure is less accurate than the legacy one on this case at every level (0.011° against 0.0007° at
+level 4): measured, not explained (an untested candidate: the wedge's tip, a convex corner of the FOSSIL polygon, where
+the sharp closure's clouds and feet are least regular).
+
 ## The extension depth: `[solids] n_eikonal`
 
 With the library default `n_eikonal = 2` the same runs give $\beta$ errors 0.039°, 0.052°, 0.050° and $p_2/p_1$ errors

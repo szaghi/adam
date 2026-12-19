@@ -669,6 +669,56 @@ def fig_ib_slip_dmr_stem(out: Path, runs: Path) -> None:
     plt.close(fig)
 
 
+def fig_ib_closure_switch(out: Path, runs: Path) -> None:
+    """#178 3.4: the three solid regression cases with the legacy closure (their goldens) and the sharp one (the
+    default since 3.4, the `-silw` cases): the pressure of the fluid cells next to the wall (within 1.5 h of it) against
+    the angle from the upstream stagnation point, and the pressure along the line through the body's centre parallel to
+    the flow (the shock positions). Runs in --runs: `reg-<case>` and `reg-<case>-silw` (the cases' work directories)."""
+    cases = (("shock-cylinder-ib", "analytic circle, solid AMR"), ("shock-cylinder-curve", "FOSSIL 256-gon, solid AMR"),
+             ("shock-sphere-stl", "FOSSIL STL sphere, 32$^3$"))
+    centre, radius = np.array([0.5, 0.5, 0.5]), 0.13
+    fig, axs = plt.subplots(2, 3, figsize=(15, 8.2), constrained_layout=True)
+    for col, (case, label) in enumerate(cases):
+        for tag, style in (("legacy", dict(c="C0", ls="-")), ("silw", dict(c="C3", ls="--"))):
+            work = runs / (f"reg-{case}" + ("-silw" if tag == "silw" else ""))
+            ini = read_ini(next(work.glob("*.ini")))
+            gamma, ngc = gamma_of(ini), int(ini["grid"]["ngc"])
+            bl = slab_blocks(work, ngc, EULER, z=0.5) if case.endswith("stl") else first_plane(blocks(work, ngc, EULER))
+            ang, pw, xl, pl = [], [], [], []
+            for b in bl:
+                p = plane(b, gamma, "p")
+                nx, ny = p.shape
+                xc = b["lo"][0] + (np.arange(nx) + 0.5) * b["d"][0]
+                yc = b["lo"][1] + (np.arange(ny) + 0.5) * b["d"][1]
+                xx, yy = np.meshgrid(xc, yc, indexing="ij")
+                dist = np.hypot(xx - centre[0], yy - centre[1]) - radius
+                h = float(b["d"][0])
+                near = (dist > 0.0) & (dist <= 1.5 * h)
+                ang.extend(np.degrees(np.arctan2(np.abs(yy[near] - centre[1]), centre[0] - xx[near])))
+                pw.extend(p[near])
+                j = np.argmin(np.abs(yc - centre[1]))
+                if abs(yc[j] - centre[1]) <= h:
+                    keep = np.hypot(xc - centre[0], yc[j] - centre[1]) > radius
+                    xl.extend(xc[keep])
+                    pl.extend(p[keep, j])
+            o = np.argsort(ang)
+            axs[0, col].plot(np.array(ang)[o], np.array(pw)[o], marker=".", ms=3, lw=0.6, label=tag, **style)
+            o = np.argsort(xl)
+            xs, ps = np.array(xl)[o], np.array(pl)[o]
+            gap = np.flatnonzero(np.diff(xs) > 0.05) + 1  # the body: no line across it
+            axs[1, col].plot(np.insert(xs, gap, np.nan), np.insert(ps, gap, np.nan), lw=1.0, label=tag, **style)
+        axs[0, col].set_title(f"{case}: {label}")
+        axs[0, col].set_xlabel("angle from the upstream stagnation point (deg)")
+        axs[0, col].set_ylabel("p, fluid cells within 1.5 h of the wall")
+        axs[1, col].set_xlabel("x (line through the centre, y = 0.5)")
+        axs[1, col].set_ylabel("p")
+        for ax in axs[:, col]:
+            ax.legend()
+    fig.suptitle("The default switch (#178 3.4): legacy closure (the goldens) against the sharp closure (silw), final steps")
+    fig.savefig(out / "ib-closure-switch.png", dpi=DPI)
+    plt.close(fig)
+
+
 def fig_cylinder(out: Path, runs: Path) -> None:
     """V6: Mach 2 shock over a cylinder, immersed boundary and solid AMR: density with block outlines, Mach (the
     make_doc_runs.sh `shock-cylinder-hllc` run in --runs when present, else riemann-flux/check.sh's work directory)."""
@@ -6000,7 +6050,7 @@ def fig_annulus_conservation(out: Path, runs: Path) -> None:
 
 FIGURES = {"sod": fig_sod, "lax": fig_lax, "shu-osher": fig_shu_osher, "vortex": fig_vortex,
            "annulus-vortex": fig_annulus, "ib-slip-cylinder": fig_ib_slip_cylinder, "ib-slip-octree": fig_ib_slip_octree,
-           "ib-slip-channel": fig_ib_slip_channel, "ib-slip-dmr": fig_ib_slip_dmr, "ib-slip-dmr-stem": fig_ib_slip_dmr_stem, "ib-slip-start": fig_ib_slip_start, "ib-slip-switches": fig_ib_slip_switches,
+           "ib-slip-channel": fig_ib_slip_channel, "ib-slip-dmr": fig_ib_slip_dmr, "ib-slip-dmr-stem": fig_ib_slip_dmr_stem, "ib-closure-switch": fig_ib_closure_switch, "ib-slip-start": fig_ib_slip_start, "ib-slip-switches": fig_ib_slip_switches,
            "ib-slip-budget": fig_ib_slip_budget, "annulus-conservation": fig_annulus_conservation,
            "shock-cylinder": fig_cylinder, "step": fig_step, "step-trees": fig_step_trees, "ghosts": fig_ghosts,
            "fossil-bodies": fig_fossil_bodies, "fossil-flow": fig_fossil_flow, "wedge-oblique": fig_wedge_oblique,

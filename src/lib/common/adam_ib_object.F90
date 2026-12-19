@@ -5,7 +5,7 @@ module adam_ib_object
 ! ADAM singleton objects
 use :: adam_field_object, only : field_object
 use :: adam_grid_object,  only : grid_object
-use :: adam_ib_geometry_library, only : convex_edge_tie, wall_point_circle, wall_point_rectangle, wall_point_sphere
+use :: adam_ib_geometry_library, only : convex_edge_tie, convex_edge_foot, wall_point_circle, wall_point_rectangle, wall_point_sphere
 use :: adam_ini_library, only : ini_check, ini_count_sections, ini_get
 use :: adam_mpih_global,  only : mpih
 ! third party modules
@@ -730,8 +730,10 @@ contains
    !< or a corner: of a rectangle, or a facet edge or vertex of a FOSSIL surface), with `found = .false.` where the foot
    !< point is not unique (a medial axis). FOSSIL reports a point as ambiguous when a second facet (segment) is within a
    !< relative 1e-6 of its distance; inside a faceted body that is every point near the bisector of a convex edge, where
-   !< either foot is a closest wall point and the closure along it is consistent: such a point keeps FOSSIL's foot, with
-   !< `feature = 1`, when the directions to its two feet are within 120 degrees (issue #178 3.2). Feet in opposed
+   !< either foot is a closest wall point: when the directions to its two feet are within 120 degrees such a point is
+   !< accepted, with `feature = 1` (issue #178 3.2), and takes the edge point along the bisector of the two directions
+   !< and the bisector as its normal (`convex_edge_foot`, 3.4: FOSSIL's own foot depends on the facet order, so mirror
+   !< images got feet on different sides). Feet in opposed
    !< directions (a thin solid, both faces at the same distance) stay `found = .false.`. Exact for the analytic solids (`adam_ib_geometry_library`); for the FOSSIL
    !< solids FOSSIL's closest point on the facets (`query_many`, body frame mapped back), whose wall position converges
    !< as O(l^2) in the facet size and the normal as O(l). `inside = fluid` solids are handled by both paths.
@@ -750,6 +752,8 @@ contains
    logical,          allocatable :: amb(:)           !< FOSSIL ambiguous feet.
    real(R8P),        allocatable :: f2(:,:)          !< FOSSIL second feet (body frame).
    integer(I4P)                  :: n, i, axis, ax(2) !< Points, counter, axes.
+   real(R8P)                     :: ta(3), tb(3)     !< Directions to the two tied feet (body frame).
+   real(R8P)                     :: off(3), nn(3), dd !< Tied foot offset, normal, distance (body frame).
 
    n = size(x, dim=2)
    inside_fluid = .false.
@@ -791,9 +795,17 @@ contains
          distance(i) = fs%scale * abs(d(i))
          feature(i) = merge(0_I4P, 1_I4P, feat(i) == FEATURE_FACE)
          found(i) = .not.amb(i)
-         if (amb(i)) then ! a convex edge's bisector, not a thin solid: keep the foot (issue #178 3.2)
-            found(i) = convex_edge_tie(a=fb(:,i) - [p(i)%x, p(i)%y, p(i)%z], b=f2(:,i) - [p(i)%x, p(i)%y, p(i)%z])
-            if (found(i)) feature(i) = 1_I4P
+         if (amb(i)) then ! a convex edge's bisector, not a thin solid: the edge point along it (issue #178 3.2, 3.4)
+            ta = fb(:,i) - [p(i)%x, p(i)%y, p(i)%z] ; tb = f2(:,i) - [p(i)%x, p(i)%y, p(i)%z]
+            found(i) = convex_edge_tie(a=ta, b=tb)
+            if (found(i)) then
+               feature(i) = 1_I4P
+               if (norm2(ta) > 0._R8P .and. norm2(tb) > 0._R8P) then
+                  call convex_edge_foot(a=ta, b=tb, nref=normal(:,i), offset=off, normal=normal(:,i), distance=dd)
+                  foot(:,i) = x(:,i) + fs%scale * off
+                  distance(i) = fs%scale * dd
+               endif
+            endif
          endif
       enddo
       endassociate
@@ -814,9 +826,18 @@ contains
          distance(i) = fs%scale * abs(d(i))
          feature(i) = merge(0_I4P, 1_I4P, feat(i) == 0_I4P) ! the closest vertex, 0 inside a segment
          found(i) = .not.amb(i)
-         if (amb(i)) then ! a convex vertex's bisector, not a thin solid: keep the foot (issue #178 3.2)
-            found(i) = convex_edge_tie(a=[fb(:,i) - uv(:,i), 0._R8P], b=[f2(:,i) - uv(:,i), 0._R8P])
-            if (found(i)) feature(i) = 1_I4P
+         if (amb(i)) then ! a convex vertex's bisector, not a thin solid: the vertex along it (issue #178 3.2, 3.4)
+            ta = [fb(:,i) - uv(:,i), 0._R8P] ; tb = [f2(:,i) - uv(:,i), 0._R8P]
+            found(i) = convex_edge_tie(a=ta, b=tb)
+            if (found(i)) then
+               feature(i) = 1_I4P
+               if (norm2(ta) > 0._R8P .and. norm2(tb) > 0._R8P) then
+                  call convex_edge_foot(a=ta, b=tb, nref=[normal(ax,i), 0._R8P], offset=off, normal=nn, distance=dd)
+                  foot(ax,i) = x(ax,i) + fs%scale * off(1:2)
+                  normal(ax,i) = nn(1:2)
+                  distance(i) = fs%scale * dd
+               endif
+            endif
          endif
       enddo
       endassociate
