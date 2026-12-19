@@ -822,7 +822,7 @@ The default stays the host path: the device's distances differ from the host's b
 
 The new simplified inverse Lax–Wendroff closure (SILW) of Liu, Li, Cheng, Jiang, Shu, Zhang (2024)
 ([#178](https://github.com/szaghi/adam/issues/178), the method in [#64](https://github.com/szaghi/adam/issues/64)
-§4), the default since #178 3.4 where it runs: Euler slip walls (`[solid_N] wall = slip`), the inviscid Euler equations, SSP-33 or SSP-54, the CPU and FNL backends (the FNL fill since #178 4.1: one device thread per ghost point, the same two passes; the conservative wall fluxes `silw_conservative` stay CPU-only and stop an FNL run); elsewhere, or where its point sets are incomplete (checked before the first time step), `[solids] closure` falls back to `legacy` with a note, and `closure = legacy` selects the extension sweeps anywhere. Every solid cell within `ngc`
+§4), the default since #178 3.4 where it runs: Euler slip walls (`[solid_N] wall = slip`), the inviscid Euler equations, SSP-33 or SSP-54, the CPU and FNL backends (the FNL fill since #178 4.1: one device thread per ghost point, the same two passes; on an A30 it is the costliest part of a stage, 88 % of the device time of a 32³ sphere where the legacy sweeps take 3 %: [performance](./performance#the-sharp-immersed-boundary-closure-on-an-a30); the conservative wall fluxes `silw_conservative` stay CPU-only and stop an FNL run); elsewhere, or where its point sets are incomplete (checked before the first time step), `[solids] closure` falls back to `legacy` with a note, and `closure = legacy` selects the extension sweeps anywhere. Every solid cell within `ngc`
 cells, along an axis, of a fluid cell is a ghost point; its value comes from the wall, not from a mirror:
 
 1. **Wall point and clouds** (`adam_ib_points_object`): the foot point $P_a$ on the wall and the normal $n$ into the
@@ -830,7 +830,12 @@ cells, along an axis, of a fluid cell is a ghost point; its value comes from the
    fluid side of the tangent plane, grown until a degree-4 least-squares fit has full rank, and the weights of 11
    functionals of that fit (values along $-n$ at $P_j = P_a - jhn$, $j = 0..4$; tangential derivatives at $P_a$; values
    at the auxiliary points $A_k = P_a - k\alpha\delta n$, $\delta$ the cell diagonal, $\alpha$ = `silw_alpha`), built at
-   every change of $\phi$. Cloud cells on other ranks are gathered once per fill.
+   every change of $\phi$. Cloud cells on other ranks are gathered once per fill. A ghost point inside a FOSSIL solid
+   on the bisector of a convex edge or vertex is equidistant from two faces: it takes the edge point along the bisector
+   of the directions to its two feet, and the bisector as its normal (`convex_edge_foot`, built from sums only, so
+   mirror-image points get mirror-image feet; with the query's own foot, which depends on the facet order, a 256-gon
+   cylinder was $10^{-2}$ asymmetric, #178 3.4). Feet in opposite directions (a thin solid) stop the build, or, under
+   the default closure, make the run take `legacy`.
 2. **Wall state** (wall frame, $\hat U = (\rho, m\cdot n, m\cdot t_1, m\cdot t_2, E)$): the samples are extrapolated to the
    wall, the left eigenvectors frozen there; with $u_n = 0$ only the family $u_n - a$ enters the fluid, so
    $U^*(0)$ solves $m\cdot n = 0$ and $l_j\cdot U = V_{j,\mathrm{ext}}$, $j = 2..5$; its normal derivative solves the

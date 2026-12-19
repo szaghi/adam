@@ -40,6 +40,15 @@ generator in the domain, against Taylor–Maccoll's $p(\psi)$ at each cell; the 
 
 ## Results
 
+**The closure.** Since [#178](https://github.com/szaghi/adam/issues/178) 3.4 the default closure is the sharp one where
+it runs (`[solids] closure`, [library input](/reference/library-input)). On this case it does not: near the domain
+faces (the cone's tip on the symmetry axis, its base at $x$ = 1) the clouds of 20 ghost points have no full-rank fit
+within $8h$, so the run takes the legacy closure before its first time step, with the note
+`[solids] closure: legacy (the default: the sharp closure cannot fill ... 20 without a full-rank cloud ...)`.
+Every number on this page is therefore the legacy closure's: the default reproduces the level 1 and 2 rows below to
+every digit (medooza job 1374410; level 2: 40.8962°, 0.369 %, field 0.093 %). An explicit `closure = silw` stops the
+run at the same build.
+
 ![The Taylor–Maccoll cone: the pressure next to the symmetry plane and the surface pressure along the generator](/flume/taylor-maccoll-cone.png)
 
 Fig. 257 condition, sagitta $10^{-3}$ (WSL CPU):
