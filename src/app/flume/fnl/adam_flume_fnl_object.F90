@@ -1836,10 +1836,10 @@ contains
    memory_avail_ = real(dev_memory_total, R8P) / 1e9_R8P * self%memory_share / real(mpih%device%sharers, R8P)
    ! the time integrator is SELAH's (stepper_object, #132), on the (b, i, j, k, v) device fields
    self%selah_layout = LAYOUT_V_LAST
+   ! issue #178: the sharp closure runs on the CPU backend; its device port is #178 phase 4 (check_silw: the default
+   ! closure is the legacy one here, an explicit `silw` stops)
+   self%silw_backend = .false.
    call self%flume_common_object%initialize(filename=filename, memory_avail=memory_avail_, verbose=.true.)
-   ! issue #178: the sharp closure runs on the CPU backend; its device port is #178 phase 4
-   if (self%ib%solids_number > 0_I4P .and. self%ib%closure == 'silw') &
-      call mpih%error_stop(msg=': [solids].(closure) = silw runs on the CPU backend only (the FNL port is #178 phase 4)')
    ! issue #178 3.7: the double Mach faces are a CPU test fixture (time-dependent ghosts, the stage time)
    if (any(self%bc%bc_type == BC_DOUBLE_MACH)) &
       call mpih%error_stop(msg=': [bc_y_*].(type) = double-mach runs on the CPU backend only (a verification fixture)')

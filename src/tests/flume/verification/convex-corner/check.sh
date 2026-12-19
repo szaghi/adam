@@ -41,7 +41,7 @@ rm -rf "$work"
 lim="--limiter" ; [[ $WITHOUT -eq 1 ]] && lim=""
 "$VENV_PY" "$REPO_ROOT/iris/scripts/make_album3d.py" "$work" fig259 --base --level 3 --n-eikonal 4 --tmax 1.5 \
    --it-save 50 $lim > /dev/null || exit 2
-[[ $CLOSURE == legacy ]] || sed -i "/^\[solids\]/a closure = $CLOSURE" "$work/fig259.ini"
+sed -i "/^\[solids\]/a closure = $CLOSURE" "$work/fig259.ini" # explicit: the default is silw where it runs (#178 3.4)
 echo ">> convex corner: fig259 with its base, level 3, n_eikonal 4, limiter $( [[ $WITHOUT -eq 1 ]] && echo off || echo on ), closure $CLOSURE: mpirun -np $NP $(basename "$EXE")"
 (cd "$work" && mpirun -np "$NP" ${MPIRUN_ARGS:-} "$EXE" fig259.ini > log.txt 2>&1)
 rc=$?

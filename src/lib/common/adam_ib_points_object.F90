@@ -167,7 +167,8 @@ contains
             g = idx(minloc(merge(1, 0, found), dim=1))
             if (self%strict) &
                call mpih%error_stop(msg=': the ghost point at '//trim(str(x(:,g)))//' of solid '//trim(str(s, .true.))// &
-                                        ' has no unique foot point (a medial axis within the stencil reach)')
+                                        ' has no unique foot point (a medial axis within the stencil reach; '// &
+                                        '[solids] closure = legacy runs without the sharp closure)')
             self%n_ambiguous = self%n_ambiguous + count(.not.found)
             where (.not.found) self%gp_solid(idx) = -s ! marked: no weights are built for it
          endif
@@ -369,7 +370,8 @@ contains
       if (r > CLOUD_RADIUS_MAX) then
          if (self%strict) &
             call mpih%error_stop(msg=': the cloud of the ghost point at '//trim(str(cell_centre(field, self%gp_cell(:,g))))//&
-                                     ' has no full-rank degree-4 fit within '//trim(str(CLOUD_RADIUS_MAX))//' cells')
+                                     ' has no full-rank degree-4 fit within '//trim(str(CLOUD_RADIUS_MAX))//' cells '// &
+                                     '([solids] closure = legacy runs without the sharp closure)')
          self%n_rank_deficient = self%n_rank_deficient + 1_I4P
          deallocate(cloud%cell, cloud%rank, cloud%x, cloud%w)
          allocate(cloud%cell(4,0), cloud%rank(0), cloud%x(3,0), cloud%w(NFUN,0))
@@ -462,7 +464,8 @@ contains
             if (any(dl /= field%dxyz(:,self%gp_cell(4,g)) .and. .not.grid%null_xyz)) then
                if (self%strict) call mpih%error_stop(msg=': the cloud of the ghost point at '//trim(str(xg))// &
                                                          ' reaches a block of another level at '//trim(str(xc))// &
-                                                         ' (the solid band must stay on the finest level, #178 D3)')
+                                                         ' (the solid band must stay on the finest level, #178 D3; '// &
+                                                         '[solids] closure = legacy runs without the sharp closure)')
                self%n_level = self%n_level + 1_I4P
                fluid = .false.
                return

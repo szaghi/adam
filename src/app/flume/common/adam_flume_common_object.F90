@@ -119,6 +119,8 @@ type, extends(realm_object) :: flume_common_object
    type(ib_points_object)         :: ib_points           !< Point sets of the sharp closure (issue #178): built with phi
                                                          !< with `[solids] closure = silw` (3.1), or when
                                                          !< `ADAM_IB_POINTS_REPORT` is set (1.3).
+   logical                        :: silw_backend=.true. !< The backend runs the sharp closure (the FNL one until its
+                                                         !< port, #178 phase 4, sets it false before initialize).
    integer(I8P)                   :: silw_fallbacks=0_I8P !< Ghost points the sharp closure filled with the wall state
                                                          !< only (an inadmissible extrapolated state), since the start.
    logical, allocatable           :: silw_closed(:)      !< Solids whose wall faces E1 corrects: those not cut by a
@@ -208,7 +210,7 @@ type, extends(realm_object) :: flume_common_object
       procedure, pass(self) :: make_ib_maps          !< Build the ghost maps of the eikonal sweeps (#156 L2).
       procedure, pass(self) :: report_ib_points      !< Build the sharp closure's point sets and report them (#178 1.3).
       procedure, pass(self) :: silw_fill             !< Fill the ghost points with the sharp closure (#178 3.1).
-      procedure, pass(self), private :: check_silw   !< Refuse what the sharp closure does not handle (#178 3.1).
+      procedure, pass(self), private :: check_silw   !< Resolve the closure, refuse what silw does not handle (#178).
       procedure, pass(self) :: destroy_common        !< Free common data.
       procedure, pass(self) :: glm_lambda            !< Return the GLM bound of the local dt, c_h max sum_d 1/dx_d.
       procedure, pass(self) :: initialize            !< Initialize the common data.
@@ -3993,26 +3995,43 @@ contains
    endfunction poisson_iterations
 
    subroutine check_silw(self)
-   !< Refuse what the sharp closure (`[solids] closure = silw`, issue #178 3.1) does not handle yet: models other than
-   !< `euler` and the dissipative terms (the time step and the walls of a viscous run: #178 phase 6), walls other than
-   !< the Euler slip wall (`bc_type = 2`; the no-slip walls are #178 phase 6), and the
+   !< Resolve the wall closure and refuse what the sharp closure (`[solids] closure = silw`, issue #178 3.1) does not
+   !< handle yet: models other than `euler` and the dissipative terms (the time step and the walls of a viscous run: #178
+   !< phase 6), walls other than the Euler slip wall (`wall = slip`; the no-slip walls are #178 phase 6), the
    !< integrators with which the 5th-order upwind interior is already unstable (forward Euler and SSP-22: the stability
-   !< lab of #178 2.2, decision D9).
-   class(flume_common_object), intent(in) :: self !< The equation.
+   !< lab of #178 2.2, decision D9), and a backend without it (`silw_backend`). Without the key (`auto`, #178 3.4) the
+   !< closure is the sharp one where none of these applies, the legacy one elsewhere, with a note naming the reason; an
+   !< explicit `silw` on any of them stops the run.
+   class(flume_common_object), intent(inout) :: self   !< The equation.
+   character(:), allocatable                 :: reason !< What the sharp closure does not handle here ('' if nothing).
 
    if (self%ib%solids_number < 1_I4P) return
-   if (self%ib%closure /= 'silw') return
-   if (self%physics%model /= MODEL_EULER) &
-      call mpih%error_stop(msg=': [solids].(closure) = silw requires [physics].(physical_model) = euler (#178)')
-   if (self%physics%dissipation%is_active) &
-      call mpih%error_stop(msg=': [solids].(closure) = silw supports the inviscid Euler equations only; the viscous '// &
-                               'walls are #178 phase 6')
-   if (any(self%ib%bc_type /= 2_I4P)) &
-      call mpih%error_stop(msg=': [solids].(closure) = silw supports the Euler slip wall only ([solid_N].(wall) = slip); '// &
-                               'the no-slip walls are #178 phase 6')
-   if (any(trim(self%ts%scheme) == [character(len=20) :: RK_1, RK_2, RK_SSP_11, RK_SSP_22])) &
-      call mpih%error_stop(msg=': [solids].(closure) = silw refuses [runge_kutta].(scheme) = '//trim(self%ts%scheme)// &
-                               ': the 5th-order upwind interior is unstable with it (#178 2.2); use runge-kutta-ssp-33 or -54')
+   if (self%ib%closure == 'legacy') return
+   reason = ''
+   if (self%physics%model /= MODEL_EULER) then
+      reason = 'it requires [physics].(physical_model) = euler (#178)'
+   elseif (self%physics%dissipation%is_active) then
+      reason = 'it supports the inviscid Euler equations only; the viscous walls are #178 phase 6'
+   elseif (any(self%ib%bc_type /= 2_I4P)) then
+      reason = 'it supports the Euler slip wall only ([solid_N].(wall) = slip); the no-slip walls are #178 phase 6'
+   elseif (any(trim(self%ts%scheme) == [character(len=20) :: RK_1, RK_2, RK_SSP_11, RK_SSP_22])) then
+      reason = 'it refuses [runge_kutta].(scheme) = '//trim(self%ts%scheme)// &
+               ': the 5th-order upwind interior is unstable with it (#178 2.2); use runge-kutta-ssp-33 or -54'
+   elseif (.not.self%silw_backend) then
+      reason = 'it runs on the CPU backend only (the FNL port is #178 phase 4)'
+   endif
+   if (self%ib%closure == 'auto') then
+      if (len(reason) == 0) then
+         self%ib%closure = 'silw'
+         if (mpih%myrank == 0) print '(A)', mpih%myrankstr//'[solids] closure: silw (the default, #178 3.4)'
+      else
+         self%ib%closure = 'legacy'
+         if (mpih%myrank == 0) print '(A)', mpih%myrankstr//'note: [solids] closure: legacy (the default where the '// &
+                                            'sharp closure does not run: '//reason//')'
+      endif
+   elseif (len(reason) > 0) then
+      call mpih%error_stop(msg=': [solids].(closure) = silw: '//reason)
+   endif
    endsubroutine check_silw
 
    subroutine silw_fill(self, q)

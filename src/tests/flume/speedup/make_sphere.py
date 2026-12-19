@@ -108,7 +108,7 @@ def sphere_ini(args: argparse.Namespace) -> str:
     lines += [
         "[runge_kutta]", "scheme = runge-kutta-ssp-33",
         "[weno]", f"scheme              = weno-u-{args.weno}",
-        "[solids]", "number    = 1",
+        "[solids]", "number    = 1", "closure   = legacy           ; the timings on record (#178 3.4)",
         "[solid_1]", "name            = sphere", "bc_type         = 2                 ; Euler wall",
         "definition      = analytical_sphere", "sphere_center_x = 0.5", "sphere_center_y = 0.5",
         "sphere_center_z = 0.5", f"sphere_radius   = {args.radius!r}",

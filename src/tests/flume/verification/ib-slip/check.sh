@@ -104,7 +104,7 @@ for leg in ${LEGS//,/ }; do
                 -e "s/^nk     = 1/nk     = 3/" -e "s/^null_z = .true./null_z = .false./" -e "s/^ratio          = 4/ratio          = 8/" \
                 -e "s/^emin_z = -0.5/emin_z = -$hz/" -e "s/^emax_z = 0.5/emax_z = $hz/" \
                 "$CASE_DIR/../ib-annulus/annulus.ini.in" > "$w/annulus-n$nn.ini"
-            [[ $CLOSURE == legacy ]] || sed -i "/^\[solids\]/a closure = $CLOSURE" "$w/annulus-n$nn.ini"
+            sed -i "/^\[solids\]/a closure = $CLOSURE" "$w/annulus-n$nn.ini" # explicit (#178 3.4)
             echo ">> iv8 N $n (3-D), closure $CLOSURE: mpirun -np $NP $(basename "$EXE")"
             (cd "$w" && mpirun -np "$NP" ${MPIRUN_ARGS:-} "$EXE" "annulus-n$nn.ini" > log.txt 2>&1) \
                || { echo "   run failed (rc $?): $w/log.txt" ; status=1 ; continue ; }

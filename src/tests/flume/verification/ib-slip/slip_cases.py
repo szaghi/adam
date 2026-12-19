@@ -294,7 +294,7 @@ def channel_setup(out: Path, n: int, closure: str) -> None:
     p = 1.0 / GAMMA
     text = CHANNEL_INI.format(
         w=W, cx=CENTRE[0], cy=CENTRE[1], mach=MACH, n=n, ni=n // 8,
-        closure="" if closure == "legacy" else f"closure = {closure}\n",
+        closure=f"closure = {closure}\n",
         u=float(MACH * t[0]), v=float(MACH * t[1]), p=p,
     )
     (out / f"channel-n{n:03d}.ini").write_text(text)
@@ -357,7 +357,7 @@ def cylinder_setup(out: Path, hinv: int, closure: str, tmax: float, extrapolatio
     steps = int(tmax / (cfl / hinv / 4.0))  # about the steps of the run (|u| + c <= 4)
     text = CYLINDER_INI.format(
         hinv=hinv, ni=12 * hinv // 8, tmax=tmax, it_save=max(steps // 4, 1), cfl=cfl,
-        closure="" if closure == "legacy" else f"closure = {closure}\nsilw_extrapolation = {extrapolation}\n",
+        closure=f"closure = {closure}\n" if closure == "legacy" else f"closure = {closure}\nsilw_extrapolation = {extrapolation}\n",
     )
     (out / f"cylinder-h{hinv:03d}.ini").write_text(text)
 
@@ -564,7 +564,7 @@ def dmr_setup(out: Path, hinv: int, kind: str, closure: str, extrapolation: str,
             lines = ["# the 30-degree wedge in its own frame: the upstream wall, rising to the left of the corner (1/6, 0)"]
             lines += [f"{x:.17e} {y:.17e}" for x, y in corners]
             (out / "ramp.loop").write_text("\n".join(lines) + "\n")
-            solids = ("" if closure == "legacy" else f"closure = {closure}\nsilw_extrapolation = {extrapolation}\n") + \
+            solids = (f"closure = {closure}\n" if closure == "legacy" else f"closure = {closure}\nsilw_extrapolation = {extrapolation}\n") + \
                 "\n[solid_1]\nname       = wedge\nwall       = slip\ndefinition = curve\nfile       = ramp.loop\n"
             nsolids, what = 1, f"the 30-degree wedge in its own frame, the upstream wall immersed ({closure})"
             if kind == "rampimm":
@@ -578,7 +578,7 @@ def dmr_setup(out: Path, hinv: int, kind: str, closure: str, extrapolation: str,
         lines = ["# the 30-degree wedge: its ramp from the corner (x_c, 0) is the edge from the third to the fourth"]
         lines += [f"{x:.17e} {y:.17e}" for x, y in corners]
         (out / "wedge.loop").write_text("\n".join(lines) + "\n")
-        solids = ("" if closure == "legacy" else f"closure = {closure}\nsilw_extrapolation = {extrapolation}\n") + \
+        solids = (f"closure = {closure}\n" if closure == "legacy" else f"closure = {closure}\nsilw_extrapolation = {extrapolation}\n") + \
             "\n[solid_1]\nname       = wedge\nwall       = slip\ndefinition = curve\nfile       = wedge.loop\n"
         nsolids, what = 1, f"the 30-degree wedge in the laboratory frame ({closure})"
         ic = ("[initial_conditions]\ntype = riemann-problem\namr_iterations = 0\nregions_number = 2\n\n"

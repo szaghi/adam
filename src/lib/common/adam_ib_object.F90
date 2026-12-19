@@ -92,7 +92,9 @@ type :: ib_object
    integer(I4P)                                   :: n_eikonal=2     !< Number of eikonal integration steps: default
                                                                      !< ngc + 1, at least ngc (issue #178 0.2).
    character(6)                                   :: closure='legacy' !< Wall closure: `legacy` (the extension sweeps and the
-                                                                      !< inversion) or `silw` (the sharp closure, #178 3.1).
+                                                                      !< inversion), `silw` (the sharp closure, #178 3.1) or
+                                                                      !< `auto` (the key absent: the application takes `silw`
+                                                                      !< where it supports it, `legacy` elsewhere, #178 3.4).
    real(R8P)                                      :: silw_alpha=1.25_R8P !< Auxiliary point parameter of the sharp closure.
    character(7)                                   :: silw_extrapolation='hybrid' !< Extrapolation weights of the sharp
                                                                       !< closure: `hybrid` (the linear ones unless the TENO
@@ -310,15 +312,17 @@ contains
       ! issue #178 3.6: the conservative wall fluxes of the sharp closure (opt-in: exact on closed bodies the limiter
       ! leaves alone; on the Mach 3 cylinder they moved the stand-off by +0.7 %, and the limiter's faces leak again)
       call ini_get(file_parameters, INI_SECTION_NAME//'s', 'silw_conservative', self%silw_conservative, default=.false.)
-      ! issue #178 3.1: the wall closure; the sharp one reads its auxiliary point parameter
-      call ini_get(file_parameters, INI_SECTION_NAME//'s', 'closure', buffer, default='legacy')
+      ! issue #178 3.1: the wall closure; the sharp one reads its auxiliary point parameter. Without the key (3.4) the
+      ! closure is `auto`: the application resolves it, the sharp one where it supports it (FLUME's check_silw)
+      call ini_get(file_parameters, INI_SECTION_NAME//'s', 'closure', buffer, default='auto')
       select case(trim(adjustl(buffer)))
-      case('legacy', 'silw')
+      case('legacy', 'silw', 'auto')
          self%closure = trim(adjustl(buffer))
       case default
-         call mpih%error_stop(msg=': unknown [solids].(closure) "'//trim(adjustl(buffer))//'"; accepted: legacy, silw')
+         call mpih%error_stop(msg=': unknown [solids].(closure) "'//trim(adjustl(buffer))// &
+                                  '"; accepted: legacy, silw, auto (the default)')
       endselect
-      if (self%closure == 'silw') then
+      if (self%closure /= 'legacy') then
          call ini_get(file_parameters, INI_SECTION_NAME//'s', 'silw_alpha', self%silw_alpha, default=1.25_R8P)
          ! the window where the closure is stable with WENO-5 for every cut fraction: SSP-33 at its CFL limit 1.435
          ! ([0.928, 5.070]) within SSP-54's at CFL 0.8 ([0.508, 10]) (src/tests/flume/unit/silw, issue #178 2.2)

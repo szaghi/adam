@@ -150,6 +150,7 @@ scheme              = weno-u-5
 
 [solids]
 number    = 1
+closure   = legacy           ; the closure of the published figures (the default is silw since #178 3.4)
 {fdev}n_eikonal = {neik}                ; 4 covers the WENO-5 stencil in the solid (#170 4.1); see --n-eikonal
 
 [solid_1]
