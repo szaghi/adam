@@ -33,10 +33,13 @@ use :: adam_fnl_field_kernels,    only : compute_normL2_residuals_dev, pack_bloc
 use :: adam_fnl_field_object,     only : field_fnl_object
 use :: adam_fnl_maps_object,      only : maps_fnl_object
 use :: adam_fnl_ib_object,        only : ib_fnl_object
+use :: adam_fnl_ib_points_object, only : ib_points_fnl_object
 ! ADAM singleton objects
 use :: adam_fnl_device,          only : bind_device
 use :: adam_mpih_global,          only : mpih
+use :: adam_ib_silw_library,       only : SILW_EXTRAP_HYBRID, SILW_EXTRAP_LINEAR, SILW_EXTRAP_MR_WENO
 ! FLUME modules
+use :: adam_flume_fnl_silw_kernels,    only : silw_fill_dev, silw_scatter_dev
 use :: adam_flume_common_library,      only : flume_common_object, regrid_phases_t, flume_seam_sync_object,        &
                                               seam_face_cells,                                                         &
                                               REFLUX_POLICY_TROUBLED, IA_R, IA_U, IA_P, FLUX_CORRECTION_SENSOR_TAU,     &
@@ -378,6 +381,7 @@ type, extends(flume_common_object) :: flume_fnl_object
    ! FNL helpers
    type(field_fnl_object) :: field_fnl                    !< Field helper (coordinates, maps, ghost exchange).
    type(ib_fnl_object)    :: ib_fnl                       !< Immersed boundary helper.
+   type(ib_points_fnl_object) :: ib_points_fnl            !< Device twin of the sharp closure's point sets (#178 4.1).
    type(maps_fnl_object)  :: ib_maps_fnl                  !< Device copy of ib_maps, the eikonal sweeps' ghost maps (#156 L2).
    integer(I4P)           :: ib_maps_fnl_generation=0_I4P !< The ib_maps build the device copy holds (0: none).
    ! device data
@@ -466,6 +470,9 @@ type, extends(flume_common_object) :: flume_fnl_object
       procedure, pass(self) :: inflow_rr_to_device     !< Copy the recycling inflow ghost rows to the device (issue #121, S5).
       procedure, pass(self) :: wall_history_to_host    !< Copy the state to the host for the wall-model history (issue #119).
       procedure, pass(self) :: copy_phi_gpu            !< Copy the immersed solids distance function to the device.
+      procedure, pass(self) :: silw_fill_gpu           !< Fill the ghost points with the sharp closure (#178 4.1).
+      procedure, pass(self) :: silw_mask_phi           !< The device array of the solid-cell mask (#178 4.1).
+      procedure, pass(self) :: silw_mask_slot          !< The slot of the solid-cell mask, 0 without it (#178 4.1).
       procedure, pass(self) :: refresh_potential       !< Set the gravitational potential and copy it to the device.
       procedure, pass(self) :: copy_potential_gpu      !< Copy the gravitational potential to the device.
       procedure, pass(self) :: solve_potential_gpu     !< Solve the self-gravity potential of a device state.
@@ -1649,7 +1656,9 @@ contains
    !< staged it through a host buffer of the capacity's size, touched every page of it, and read `phi` past the blocks in
    !< use, which the host no longer initializes); no loop reads `phi_gpu` past `blocks_number`. The runtime regrid
    !< (issue #75) used to be the only bounded copy.
-   class(flume_fnl_object), intent(inout) :: self !< The equation.
+   class(flume_fnl_object), intent(inout) :: self   !< The equation.
+   real(R8P), allocatable                 :: aux(:) !< Auxiliary spacing per ghost point (the sharp closure).
+   integer(I4P)                           :: g      !< Counter.
 
    if (self%ib%solids_number == 0_I4P) return
    call copy_blocks_transposed(blocks_number=self%blocks_number, ni=self%ni, nj=self%nj, nk=self%nk, ngc=self%ngc, &
@@ -1659,7 +1668,72 @@ contains
       call copy_blocks_transposed(blocks_number=self%blocks_number, ni=self%ni, nj=self%nj, nk=self%nk, ngc=self%ngc, &
                                   nv=3*self%ib%solids_number, a=self%ib%normal, a_gpu=self%ib_fnl%normal_gpu,          &
                                   to_device=.true.)
+   ! the sharp closure's point sets (#178 4.1), built with phi on the host (initialization, restart, every regrid)
+   if (self%ib%closure == 'silw') then
+      associate(p=>self%ib_points)
+      allocate(aux(p%ngp))
+      do g=1, p%ngp
+         aux(g) = p%alpha * sqrt(sum(self%adam%field%dxyz(:,p%gp_cell(4,g))**2, mask=.not.self%adam%grid%null_xyz))
+      enddo
+      call self%ib_points_fnl%upload(points=p, aux_spacing=aux, nv=5_I4P)
+      endassociate
+   endif
    endsubroutine copy_phi_gpu
+
+   subroutine silw_fill_gpu(self, q_gpu)
+   !< Fill the ghost points with the sharp closure on the device (issue #178 4.1), the CPU's `silw_fill` (its two passes):
+   !< the remote cloud nodes gathered, every ghost value computed into the point sets' `gp_val`, then scattered into the
+   !< interior solid cells of q (the caller publishes them with the ghost exchange). Collective (the gather). The switch
+   !< report of `ADAM_SILW_SWITCH_STEPS` is the CPU's only.
+   class(flume_fnl_object), intent(inout) :: self                                           !< The equation.
+   real(R8P),               intent(inout) :: q_gpu(1:,1-self%ngc:,1-self%ngc:,1-self%ngc:,1:) !< State [b, i, j, k, v].
+   integer(I4P)                           :: mode                                           !< Extrapolation weights.
+   integer(I8P)                           :: nf, nsw                                        !< Fallbacks, switches.
+
+   select case(trim(self%ib%silw_extrapolation))
+   case('linear')
+      mode = SILW_EXTRAP_LINEAR
+   case('mr-weno')
+      mode = SILW_EXTRAP_MR_WENO
+   case default
+      mode = SILW_EXTRAP_HYBRID
+   endselect
+   associate(p=>self%ib_points_fnl)
+   call p%gather(q_gpu=q_gpu, ngc=self%ngc)
+   if (p%ngp < 1_I4P) return
+   call silw_fill_dev(ngp=p%ngp, ngc=self%ngc, gamma=self%physics%gamma, mode=mode, gp_solid_gpu=p%gp_solid_gpu,       &
+                      gp_frame_gpu=p%gp_frame_gpu, gp_geom_gpu=p%gp_geom_gpu, cl_off_gpu=p%cl_off_gpu,               &
+                      cl_cell_gpu=p%cl_cell_gpu, cl_slot_gpu=p%cl_slot_gpu, cl_w_gpu=p%cl_w_gpu, q_gpu=q_gpu,         &
+                      buf_gpu=p%buf_gpu, gp_val_gpu=p%gp_val_gpu, fallbacks=nf, switches=nsw)
+   self%silw_fallbacks = self%silw_fallbacks + nf
+   self%silw_switches = self%silw_switches + nsw
+   call silw_scatter_dev(ngp=p%ngp, ngc=self%ngc, gp_cell_gpu=p%gp_cell_gpu, gp_solid_gpu=p%gp_solid_gpu, &
+                         gp_val_gpu=p%gp_val_gpu, q_gpu=q_gpu)
+   endassociate
+   endsubroutine silw_fill_gpu
+
+   pure function silw_mask_slot(self) result(ns)
+   !< The all-solids slot of phi that masks the solid cells out of the time step and the positivity limiter under the
+   !< sharp closure (#178 3.2, D5; 4.1), 0 without it.
+   class(flume_fnl_object), intent(in) :: self !< The equation.
+   integer(I4P)                        :: ns   !< Slot, 0: no mask.
+
+   ns = 0_I4P
+   if (self%ib%solids_number > 0_I4P .and. self%ib%closure == 'silw') ns = self%ib%solids_number + 1_I4P
+   endfunction silw_mask_slot
+
+   function silw_mask_phi(self) result(p)
+   !< The device array the kernels' mask reads: phi under the sharp closure, otherwise any device field of the same rank
+   !< (q_gpu: an argument the kernels do not read with slot 0).
+   class(flume_fnl_object), intent(in) :: self           !< The equation.
+   real(R8P), pointer                  :: p(:,:,:,:,:)   !< Mask array.
+
+   if (self%silw_mask_slot() > 0_I4P) then
+      p => self%ib_fnl%phi_gpu
+   else
+      p => self%q_gpu
+   endif
+   endfunction silw_mask_phi
 
    subroutine refresh_potential(self)
    !< Set the gravitational potential of the current grid on the host (`set_potential`, issue #81) and copy it to the
@@ -1805,6 +1879,7 @@ contains
    if (allocated(self%skin_faces)) deallocate(self%skin_faces)
    if (allocated(self%buf_5D_R8P)) deallocate(self%buf_5D_R8P)
    call self%ib_fnl%destroy()
+   call self%ib_points_fnl%destroy()
    call self%field_fnl%destroy()
    call self%destroy_common
    nullify(self%compute_residuals_dev)
@@ -1836,10 +1911,10 @@ contains
    memory_avail_ = real(dev_memory_total, R8P) / 1e9_R8P * self%memory_share / real(mpih%device%sharers, R8P)
    ! the time integrator is SELAH's (stepper_object, #132), on the (b, i, j, k, v) device fields
    self%selah_layout = LAYOUT_V_LAST
-   ! issue #178: the sharp closure runs on the CPU backend; its device port is #178 phase 4 (check_silw: the default
-   ! closure is the legacy one here, an explicit `silw` stops)
-   self%silw_backend = .false.
    call self%flume_common_object%initialize(filename=filename, memory_avail=memory_avail_, verbose=.true.)
+   ! issue #178 4.1: the sharp closure runs on the device; its conservative wall fluxes (3.6, opt-in) on the CPU only
+   if (self%ib%solids_number > 0_I4P .and. self%ib%closure == 'silw' .and. self%ib%silw_conservative) &
+      call mpih%error_stop(msg=': [solids].(silw_conservative) = .true. runs on the CPU backend only (#178 4.1)')
    ! issue #178 3.7: the double Mach faces are a CPU test fixture (time-dependent ghosts, the stage time)
    if (any(self%bc%bc_type == BC_DOUBLE_MACH)) &
       call mpih%error_stop(msg=': [bc_y_*].(type) = double-mach runs on the CPU backend only (a verification fixture)')
@@ -1904,6 +1979,8 @@ contains
                                                                  1:)         !< Conservative variables of the stage.
    class(flux_register_object), intent(in),    optional :: flux_register !< Forest's flux register.
    integer(I4P),                intent(in),    optional :: s             !< Stage (absent: the step dt).
+   integer(I4P)                                         :: nsm           !< All-solids slot of the mask, 0: none.
+   real(R8P), pointer                                   :: ibp(:,:,:,:,:) !< The mask (phi under the sharp closure).
    integer(I4P)                                         :: counts(5)     !< Inadmissible backbones, limited faces per
                                                                          !< direction, cells with a non-finite flux.
    integer(I4P), allocatable                            :: ridx(:,:)     !< Register index when the map is unallocated.
@@ -1913,6 +1990,8 @@ contains
 
    call self%set_limiter_dt(s=s)
    counts = 0_I4P
+   nsm = self%silw_mask_slot() ! the solid cells under the sharp closure are not limited (#178 3.2, 4.1)
+   ibp => self%silw_mask_phi()
    seam = .false.
    if (present(flux_register)) then
       select type(flux_register)
@@ -1944,63 +2023,63 @@ contains
                                                 dxyz_gpu=dxyz_gpu, is_null=is_null,                                   &
                                                 q_gpu=q_gpu, q_aux_gpu=self%q_aux_gpu, flx_gpu=self%flx_f_gpu,         &
                                                 fly_gpu=self%fly_f_gpu, flz_gpu=self%flz_f_gpu, gc_gpu=self%gcor_gpu,  &
-                                                lam_gpu=self%lam_gpu, bad=counts(1), nonfinite=counts(5))
+                                                lam_gpu=self%lam_gpu, bad=counts(1), nonfinite=counts(5), ns=nsm, ib_phi_gpu=ibp)
    case(MODEL_EULER_PS)
       call compute_positivity_factors_euler_ps_dev(ni=ni, nj=nj, nk=nk, ngc=ngc, blocks_number=nb, gamma=gamma, ch=ch,    &
                                                 damping=0._R8P, hs=hs, dt=dt, g=g, has_phi=has_phi, phi_gpu=self%phi_grav_gpu, &
                                                 dxyz_gpu=dxyz_gpu, is_null=is_null,                                   &
                                                 q_gpu=q_gpu, q_aux_gpu=self%q_aux_gpu, flx_gpu=self%flx_f_gpu,         &
                                                 fly_gpu=self%fly_f_gpu, flz_gpu=self%flz_f_gpu, gc_gpu=self%gcor_gpu,  &
-                                                lam_gpu=self%lam_gpu, bad=counts(1), nonfinite=counts(5))
+                                                lam_gpu=self%lam_gpu, bad=counts(1), nonfinite=counts(5), ns=nsm, ib_phi_gpu=ibp)
    case(MODEL_EULER_DE_PS)
       call compute_positivity_factors_euler_de_ps_dev(ni=ni, nj=nj, nk=nk, ngc=ngc, blocks_number=nb, gamma=gamma, ch=ch,    &
                                                 damping=0._R8P, hs=hs, dt=dt, g=g, has_phi=has_phi, phi_gpu=self%phi_grav_gpu, &
                                                 dxyz_gpu=dxyz_gpu, is_null=is_null,                                   &
                                                 q_gpu=q_gpu, q_aux_gpu=self%q_aux_gpu, flx_gpu=self%flx_f_gpu,         &
                                                 fly_gpu=self%fly_f_gpu, flz_gpu=self%flz_f_gpu, gc_gpu=self%gcor_gpu,  &
-                                                lam_gpu=self%lam_gpu, bad=counts(1), nonfinite=counts(5))
+                                                lam_gpu=self%lam_gpu, bad=counts(1), nonfinite=counts(5), ns=nsm, ib_phi_gpu=ibp)
    case(MODEL_EULER_DE)
       call compute_positivity_factors_euler_de_dev(ni=ni, nj=nj, nk=nk, ngc=ngc, blocks_number=nb, gamma=gamma, ch=ch,    &
                                                 damping=0._R8P, hs=hs, dt=dt, g=g, has_phi=has_phi, phi_gpu=self%phi_grav_gpu, &
                                                 dxyz_gpu=dxyz_gpu, is_null=is_null,                                   &
                                                 q_gpu=q_gpu, q_aux_gpu=self%q_aux_gpu, flx_gpu=self%flx_f_gpu,         &
                                                 fly_gpu=self%fly_f_gpu, flz_gpu=self%flz_f_gpu, gc_gpu=self%gcor_gpu,  &
-                                                lam_gpu=self%lam_gpu, bad=counts(1), nonfinite=counts(5))
+                                                lam_gpu=self%lam_gpu, bad=counts(1), nonfinite=counts(5), ns=nsm, ib_phi_gpu=ibp)
    case(MODEL_EULER_ISO) ! issue #100, P4: the density-only limiter (internal_energy = rho)
       call compute_positivity_factors_euler_iso_dev(ni=ni, nj=nj, nk=nk, ngc=ngc, blocks_number=nb, gamma=gamma, ch=ch,    &
                                                 damping=0._R8P, hs=hs, dt=dt, g=g, has_phi=has_phi, phi_gpu=self%phi_grav_gpu, &
                                                 dxyz_gpu=dxyz_gpu, is_null=is_null,                                   &
                                                 q_gpu=q_gpu, q_aux_gpu=self%q_aux_gpu, flx_gpu=self%flx_f_gpu,         &
                                                 fly_gpu=self%fly_f_gpu, flz_gpu=self%flz_f_gpu, gc_gpu=self%gcor_gpu,  &
-                                                lam_gpu=self%lam_gpu, bad=counts(1), nonfinite=counts(5))
+                                                lam_gpu=self%lam_gpu, bad=counts(1), nonfinite=counts(5), ns=nsm, ib_phi_gpu=ibp)
    case(MODEL_EULER_BARO) ! issue #100, P4: the density-only limiter (internal_energy = rho)
       call compute_positivity_factors_euler_baro_dev(ni=ni, nj=nj, nk=nk, ngc=ngc, blocks_number=nb, gamma=gamma, ch=ch,    &
                                                 damping=0._R8P, hs=hs, dt=dt, g=g, has_phi=has_phi, phi_gpu=self%phi_grav_gpu, &
                                                 dxyz_gpu=dxyz_gpu, is_null=is_null,                                   &
                                                 q_gpu=q_gpu, q_aux_gpu=self%q_aux_gpu, flx_gpu=self%flx_f_gpu,         &
                                                 fly_gpu=self%fly_f_gpu, flz_gpu=self%flz_f_gpu, gc_gpu=self%gcor_gpu,  &
-                                                lam_gpu=self%lam_gpu, bad=counts(1), nonfinite=counts(5))
+                                                lam_gpu=self%lam_gpu, bad=counts(1), nonfinite=counts(5), ns=nsm, ib_phi_gpu=ibp)
    case(MODEL_MHD)
       call compute_positivity_factors_mhd_dev(ni=ni, nj=nj, nk=nk, ngc=ngc, blocks_number=nb, gamma=gamma, ch=ch,      &
                                               damping=0._R8P, hs=hs, dt=dt, g=g, has_phi=has_phi, phi_gpu=self%phi_grav_gpu, &
                                               dxyz_gpu=dxyz_gpu, is_null=is_null,                                     &
                                               q_gpu=q_gpu, q_aux_gpu=self%q_aux_gpu, flx_gpu=self%flx_f_gpu,           &
                                               fly_gpu=self%fly_f_gpu, flz_gpu=self%flz_f_gpu, gc_gpu=self%gcor_gpu,    &
-                                              lam_gpu=self%lam_gpu, bad=counts(1), nonfinite=counts(5))
+                                              lam_gpu=self%lam_gpu, bad=counts(1), nonfinite=counts(5), ns=nsm, ib_phi_gpu=ibp)
    case(MODEL_MHD_ISO) ! issue #100, P5
       call compute_positivity_factors_mhd_iso_dev(ni=ni, nj=nj, nk=nk, ngc=ngc, blocks_number=nb, gamma=gamma, ch=ch,      &
                                               damping=0._R8P, hs=hs, dt=dt, g=g, has_phi=has_phi, phi_gpu=self%phi_grav_gpu, &
                                               dxyz_gpu=dxyz_gpu, is_null=is_null,                                     &
                                               q_gpu=q_gpu, q_aux_gpu=self%q_aux_gpu, flx_gpu=self%flx_f_gpu,           &
                                               fly_gpu=self%fly_f_gpu, flz_gpu=self%flz_f_gpu, gc_gpu=self%gcor_gpu,    &
-                                              lam_gpu=self%lam_gpu, bad=counts(1), nonfinite=counts(5))
+                                              lam_gpu=self%lam_gpu, bad=counts(1), nonfinite=counts(5), ns=nsm, ib_phi_gpu=ibp)
    case(MODEL_MHD_BARO) ! issue #100, P5
       call compute_positivity_factors_mhd_baro_dev(ni=ni, nj=nj, nk=nk, ngc=ngc, blocks_number=nb, gamma=gamma, ch=ch,      &
                                               damping=0._R8P, hs=hs, dt=dt, g=g, has_phi=has_phi, phi_gpu=self%phi_grav_gpu, &
                                               dxyz_gpu=dxyz_gpu, is_null=is_null,                                     &
                                               q_gpu=q_gpu, q_aux_gpu=self%q_aux_gpu, flx_gpu=self%flx_f_gpu,           &
                                               fly_gpu=self%fly_f_gpu, flz_gpu=self%flz_f_gpu, gc_gpu=self%gcor_gpu,    &
-                                              lam_gpu=self%lam_gpu, bad=counts(1), nonfinite=counts(5))
+                                              lam_gpu=self%lam_gpu, bad=counts(1), nonfinite=counts(5), ns=nsm, ib_phi_gpu=ibp)
    case(MODEL_MHD_EGLM)
       call compute_positivity_factors_mhd_eglm_dev(ni=ni, nj=nj, nk=nk, ngc=ngc, blocks_number=nb, gamma=gamma, ch=ch, &
                                                    damping=self%physics%mhd%glm_damping, hs=hs, dt=dt, g=g,                 &
@@ -2009,7 +2088,7 @@ contains
                                                    q_aux_gpu=self%q_aux_gpu, flx_gpu=self%flx_f_gpu,                   &
                                                    fly_gpu=self%fly_f_gpu, flz_gpu=self%flz_f_gpu,                     &
                                                    gc_gpu=self%gcor_gpu, lam_gpu=self%lam_gpu, bad=counts(1),          &
-                                                   nonfinite=counts(5))
+                                                   nonfinite=counts(5), ns=nsm, ib_phi_gpu=ibp)
    case default
       call mpih%error_stop(msg=': no FNL positivity limiter for physical model "'//self%physics%physical_model//'"')
    endselect
@@ -3125,11 +3204,12 @@ contains
                                            blocks_number=self%blocks_number, gamma=self%physics%eos_arg, R=self%physics%R, &
                                            dxyz_gpu=self%field_fnl%dxyz_gpu, is_null=self%adam%grid%null_xyz,           &
                                            q_gpu=self%q_gpu, lambda_max=lambda_max)
-      case(MODEL_EULER)
+      case(MODEL_EULER) ! with the sharp closure the fluid cells only (#178 3.2, D5; 4.1)
          call compute_lambda_max_euler_dev(ni=self%ni, nj=self%nj, nk=self%nk, ngc=self%ngc,                              &
                                            blocks_number=self%blocks_number, gamma=self%physics%gamma, R=self%physics%R, &
                                            dxyz_gpu=self%field_fnl%dxyz_gpu, is_null=self%adam%grid%null_xyz,           &
-                                           q_gpu=self%q_gpu, lambda_max=lambda_max)
+                                           q_gpu=self%q_gpu, lambda_max=lambda_max, ns=self%silw_mask_slot(),          &
+                                           ib_phi_gpu=self%silw_mask_phi())
       case(MODEL_EULER_PS)
          call compute_lambda_max_euler_ps_dev(ni=self%ni, nj=self%nj, nk=self%nk, ngc=self%ngc,                              &
                                            blocks_number=self%blocks_number, gamma=self%physics%gamma, R=self%physics%R, &
@@ -3370,7 +3450,17 @@ contains
    subroutine finalize_forest(self)
    !< Finalize the realm: close the output files and free device and host data (MPI is finalized once by the forest).
    class(flume_fnl_object), intent(inout) :: self !< The equation.
+   integer(I8P)                           :: n(2) !< Sharp-closure fallbacks and switches over the ranks.
 
+   if (self%ib%solids_number > 0_I4P .and. self%ib%closure == 'silw') then ! issue #178 3.3, 4.1: as the CPU's
+      n = [self%silw_fallbacks, self%silw_switches]
+      call MPI_ALLREDUCE(MPI_IN_PLACE, n, 2, MPI_INTEGER8, MPI_SUM, MPI_COMM_WORLD, mpih%error)
+      if (mpih%myrank == 0) then
+         print '(A,I0,A)', 'sharp closure: ', n(1), ' ghost-point fallbacks to the wall state over the run (silw_fallbacks)'
+         print '(A,I0,A)', 'sharp closure: ', n(2), ' ghost-point fills with the nonlinear weights over the run '// &
+                           '(silw_switches, silw_extrapolation = '//trim(self%ib%silw_extrapolation)//')'
+      endif
+   endif
    call self%io%close_file_residuals
    call self%diagnostics%close_file
    call self%destroy
@@ -4025,7 +4115,11 @@ contains
    logical                                              :: is_char           !< Characteristic reconstruction flag.
    integer(I4P)                                         :: e                 !< Eikonal iterations counter.
 
-   if (self%ib%solids_number > 0_I4P) then
+   if (self%ib%solids_number > 0_I4P .and. self%ib%closure == 'silw') then
+      ! the sharp closure (issue #178 4.1): the clouds read interior cells only (local, or gathered from their ranks), so
+      ! no exchange precedes the fill; the main exchange below publishes the filled solid cells
+      call self%silw_fill_gpu(q_gpu=q_gpu)
+   elseif (self%ib%solids_number > 0_I4P) then
       ! the sweeps read only the ghost cells next to a solid cell on a block face: the exchanges before and between them
       ! fill those (ib_maps); the main exchange below fills every ghost (issue #156, lever 2)
       call self%update_ghost(q_gpu=q_gpu, ib_rows=.true.)
@@ -4289,7 +4383,7 @@ contains
       if (flux_register%nfaces > 0_I4P .and. self%numerics%reflux_policy == REFLUX_POLICY_TROUBLED) &
          call self%flag_troubled_seam_cells(flux_register=flux_register)
    endif
-   if (self%ib%solids_number > 0_I4P) then
+   if (self%ib%solids_number > 0_I4P .and. self%ib%closure /= 'silw') then ! the sharp closure: no cut spacing (#178 D5)
       call compute_flux_difference_ib_dev(nv=self%physics%nv, ni=ni, nj=nj, nk=nk, ngc=ngc, blocks_number=nb,           &
                                           is_null=is_null, freeze=self%null_freeze(), dxyz_gpu=self%field_fnl%dxyz_gpu, &
                                           flx_f_gpu=self%flx_f_gpu,                                                      &
@@ -4363,7 +4457,11 @@ contains
    procedure(compute_riemann_face_fluxes_euler_llf_dev), pointer :: face_fluxes !< Kernel of the (model, solver) pair.
    integer(I4P)                                         :: fallbacks(3)      !< Riemann solver fallbacks per direction.
 
-   if (self%ib%solids_number > 0_I4P) then
+   if (self%ib%solids_number > 0_I4P .and. self%ib%closure == 'silw') then
+      ! the sharp closure (issue #178 4.1): the clouds read interior cells only (local, or gathered from their ranks), so
+      ! no exchange precedes the fill; the main exchange below publishes the filled solid cells
+      call self%silw_fill_gpu(q_gpu=q_gpu)
+   elseif (self%ib%solids_number > 0_I4P) then
       ! the sweeps read only the ghost cells next to a solid cell on a block face: the exchanges before and between them
       ! fill those (ib_maps); the main exchange below fills every ghost (issue #156, lever 2)
       call self%update_ghost(q_gpu=q_gpu, ib_rows=.true.)
@@ -4541,7 +4639,7 @@ contains
       if (flux_register%nfaces > 0_I4P .and. self%numerics%reflux_policy == REFLUX_POLICY_TROUBLED) &
          call self%flag_troubled_seam_cells(flux_register=flux_register)
    endif
-   if (self%ib%solids_number > 0_I4P) then
+   if (self%ib%solids_number > 0_I4P .and. self%ib%closure /= 'silw') then ! the sharp closure: no cut spacing (#178 D5)
       call compute_flux_difference_ib_dev(nv=self%physics%nv, ni=ni, nj=nj, nk=nk, ngc=ngc, blocks_number=nb,           &
                                           is_null=is_null, freeze=self%null_freeze(), dxyz_gpu=self%field_fnl%dxyz_gpu, &
                                           flx_f_gpu=self%flx_f_gpu,                                                      &

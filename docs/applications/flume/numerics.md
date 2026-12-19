@@ -822,7 +822,7 @@ The default stays the host path: the device's distances differ from the host's b
 
 The new simplified inverse Lax–Wendroff closure (SILW) of Liu, Li, Cheng, Jiang, Shu, Zhang (2024)
 ([#178](https://github.com/szaghi/adam/issues/178), the method in [#64](https://github.com/szaghi/adam/issues/64)
-§4), the default since #178 3.4 where it runs: Euler slip walls (`[solid_N] wall = slip`), the inviscid Euler equations, SSP-33 or SSP-54, the CPU backend (the FNL port is #178 phase 4); elsewhere `[solids] closure` falls back to `legacy` with a note, and `closure = legacy` selects the extension sweeps anywhere. Every solid cell within `ngc`
+§4), the default since #178 3.4 where it runs: Euler slip walls (`[solid_N] wall = slip`), the inviscid Euler equations, SSP-33 or SSP-54, the CPU and FNL backends (the FNL fill since #178 4.1: one device thread per ghost point, the same two passes; the conservative wall fluxes `silw_conservative` stay CPU-only and stop an FNL run); elsewhere `[solids] closure` falls back to `legacy` with a note, and `closure = legacy` selects the extension sweeps anywhere. Every solid cell within `ngc`
 cells, along an axis, of a fluid cell is a ghost point; its value comes from the wall, not from a mirror:
 
 1. **Wall point and clouds** (`adam_ib_points_object`): the foot point $P_a$ on the wall and the normal $n$ into the

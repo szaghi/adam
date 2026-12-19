@@ -83,8 +83,10 @@ contains
    integrals = [s1, s2, s3, s4, s5]
    endsubroutine compute_conservation_dev
 
-   subroutine compute_lambda_max_dev(ni, nj, nk, ngc, blocks_number, gamma, R, dxyz_gpu, is_null, q_gpu, lambda_max)
-   !< Compute `max(sum_d (|u_d| + a) / dx_d)` over the interior cells (null directions excluded).
+   subroutine compute_lambda_max_dev(ni, nj, nk, ngc, blocks_number, gamma, R, dxyz_gpu, is_null, q_gpu, lambda_max, ns, &
+                                     ib_phi_gpu)
+   !< Compute `max(sum_d (|u_d| + a) / dx_d)` over the interior cells (null directions excluded); with `ns > 0` (the
+   !< sharp immersed-boundary closure, issue #178 3.2, D5; 4.1) over the fluid cells only, `ib_phi_gpu(:,:,:,:,ns) <= 0`.
    integer(I4P), intent(in)  :: ni, nj, nk, ngc                   !< Grid dimensions.
    integer(I4P), intent(in)  :: blocks_number                     !< Actual blocks number.
    real(R8P),    intent(in)  :: gamma                             !< Specific heats ratio.
@@ -93,6 +95,8 @@ contains
    logical,      intent(in)  :: is_null(3)                        !< Null directions.
    real(R8P),    intent(in)  :: q_gpu(1:,1-ngc:,1-ngc:,1-ngc:,1:) !< Conservative variables.
    real(R8P),    intent(out) :: lambda_max                        !< Maximum of sum_d (|u_d| + a) / dx_d.
+   integer(I4P), intent(in)  :: ns                                !< All-solids slot of ib_phi_gpu, 0: every cell.
+   real(R8P),    intent(in)  :: ib_phi_gpu(1:,1-ngc:,1-ngc:,1-ngc:,1:) !< Immersed solids' distance (read with ns > 0).
    real(R8P)                 :: wx, wy, wz                        !< Direction weights: 1 active, 0 null.
    real(R8P)                 :: q_(NV_K)                          !< Private conservative variables of one cell.
    real(R8P)                 :: qa_(NV_AUX_K)                     !< Private auxiliary variables of one cell.
@@ -103,16 +107,19 @@ contains
    wy = merge(0._R8P, 1._R8P, is_null(2))
    wz = merge(0._R8P, 1._R8P, is_null(3))
    lambda_max = 0._R8P
-   !$acc parallel loop independent gang vector collapse(4) DEVICEVAR(dxyz_gpu,q_gpu) &
-   !$acc& firstprivate(ni,nj,nk,blocks_number,gamma,R,wx,wy,wz) private(q_,qa_,lambda) &
+   !$acc parallel loop independent gang vector collapse(4) DEVICEVAR(dxyz_gpu,q_gpu,ib_phi_gpu) &
+   !$acc& firstprivate(ni,nj,nk,blocks_number,gamma,R,wx,wy,wz,ns) private(q_,qa_,lambda) &
    !$acc& reduction(max:lambda_max)
-   !$omp OMPLOOP collapse(4) DEVICEPTR(dxyz_gpu,q_gpu) &
-   !$omp& firstprivate(ni,nj,nk,blocks_number,gamma,R,wx,wy,wz) private(q_,qa_,lambda) &
+   !$omp OMPLOOP collapse(4) DEVICEPTR(dxyz_gpu,q_gpu,ib_phi_gpu) &
+   !$omp& firstprivate(ni,nj,nk,blocks_number,gamma,R,wx,wy,wz,ns) private(q_,qa_,lambda) &
    !$omp& reduction(max:lambda_max)
    do k=1, nk
    do j=1, nj
    do i=1, ni
    do b=1, blocks_number
+      if (ns > 0_I4P) then
+         if (ib_phi_gpu(b,i,j,k,ns) > 0._R8P) cycle ! a solid cell under the sharp closure (#178 3.2, 4.1)
+      endif
       !$acc loop seq
       do v=1, NV_K
          q_(v) = q_gpu(b,i,j,k,v)

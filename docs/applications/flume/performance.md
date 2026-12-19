@@ -419,6 +419,28 @@ named instance, the id a run-time value: 0.980 of the named instance at width 5 
 spreads ≤ 0.4 %, results bitwise; job 1371576). FLUME keeps the named instances (D2 R); the dispatcher costs nothing
 here.
 
+## The sharp immersed-boundary closure on an A30
+
+The sharp closure (`[solids] closure = silw`, the default since [#178](https://github.com/szaghi/adam/issues/178) 3.4;
+on the FNL backend since 4.1) against the legacy one (the eikonal sweeps and the inversion), `shock-sphere-stl` and
+`shock-sphere-stl-silw` (32³ cells, a FOSSIL sphere of radius 0.13), 100 steps, 1 rank on one A30, `nsys` kernel
+summaries (medooza job 1374344, the official `iac_nvf` build of the 4.1 tree):
+
+![The immersed boundary's share of the device time on an A30](/flume/ib-share.png)
+
+| Closure | device kernel time | IB kernels | share |
+|---|---|---|---|
+| legacy | 0.920 s | 0.027 s (the sweeps 0.026, the inversion 0.002) | 3.0 % |
+| sharp | 3.356 s | 2.969 s (the fill 2.968, the scatter 0.001) | 88.5 % |
+
+The device fill runs one thread per ghost point, which loops over its cloud (about a hundred nodes) and finishes the
+ghost value (the extrapolations, the eigenvectors, the 5 x 5 solves) in local memory: a few thousand threads, each
+with a long serial body, on a GPU that needs far more parallel work. On the CPU the same closure is cheaper than the
+sweeps (the three solid regression cases, 2 ranks: 53, 50 and 5 s against 149, 113 and 6 s). The share falls on
+larger grids (the fill grows with the wall's surface, the rest with the volume), but this case shows the cost of the
+present kernel; spreading each ghost point's cloud over a vector of threads (the sums are reductions) is the
+evident next step, not done. The legacy row counts the sweep kernels only, not their restricted ghost exchanges.
+
 ## Limits
 
 - Two machines: the full matrix on medooza (A30, Xeon Gold 6338), the uniform sphere only on ESA SpaceHPC (H100, no

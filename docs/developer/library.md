@@ -408,6 +408,15 @@ counted otherwise. FLUME builds the lists at every change of $\phi$ (initializat
 environment variable `ADAM_IB_POINTS_REPORT` is set, and prints the totals and three checksums that do not depend on
 the decomposition (`report_ib_points`); the closure itself uses them from #178 3.1.
 
+On the FNL backend (#178 4.1) `adam_fnl_ib_points_object` holds the device twin: the lists a fill reads (ghost point
+cells, frames and spacings, the CSR clouds, their gather slots and weights), uploaded after every build (with the copy
+of $\phi$), and the gather on device buffers: the device packs the cells a rank sends, the packed values cross the ranks
+through the host with the host lists' counts and order, and land in a device buffer the fill reads by slot. FLUME's fill
+(`adam_flume_fnl_silw_kernels`) runs one thread per ghost point in the CPU's two passes: it accumulates the cloud
+straight from the field and the buffer (`silw_node_accumulate`, the nodes in the cloud's order) and finishes the ghost
+value (`silw_euler_finish`, the rest of `silw_euler_ghost`, which the CPU calls in the same split, bit for bit) into a
+staging array, then a second kernel scatters the values. No per-thread copy of a cloud is made.
+
 ### `adam_turbulence_object`, `adam_turbulence_library`, `adam_turbulence_kernels`
 
 Algebraic subgrid-scale models of a realm, `[turbulence]` section. The app owns the object (a realm component), the

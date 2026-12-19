@@ -19,10 +19,12 @@
 #           unknown `inside`, `n_eikonal` below `ngc`, `wall` and `bc_type` both given, neither given, and an unknown
 #           `wall` must each stop the run with its message
 #
-# Usage: ./check.sh [--np N] [--levels "064 128 ..."] [--order-min P] [--n-eikonal N] [--closure C] [--legs LIST]
+# Usage: ./check.sh [--np N] [--levels "064 128 ..."] [--order-min P] [--n-eikonal N] [--closure C] [--backend B]
+#                  [--legs LIST]
 #        LIST: a1 defect r1, or all (default a1 defect r1). --n-eikonal sets [solids] n_eikonal (default: the code's,
 #        ngc + 1) in the a1 and defect inputs, and tags their work directories with it. --closure legacy|silw sets
 #        [solids] closure (default: the code's) in the a1 inputs and tags their work directories (#178 3.1).
+#        --backend cpu|fnl selects exe/adam_flume_cpu (default) or exe/adam_flume_fnl (#178 4.2); FLUME_EXE wins.
 #
 # FLUME_EXE overrides the executable under test (default exe/adam_flume_cpu); the caller owns the matching environment.
 set -euo pipefail
@@ -30,7 +32,7 @@ set -euo pipefail
 CASE_DIR="$(cd "$(dirname "$0")" && pwd)"
 VERIF_DIR="$(cd "$CASE_DIR/.." && pwd)"
 REPO_ROOT="$(cd "$CASE_DIR/../../../../.." && pwd)"
-EXE="${FLUME_EXE:-$REPO_ROOT/exe/adam_flume_cpu}"
+BACKEND=cpu
 NP=4
 LEVELS="064 128 256 512"
 ORDER_MIN=""
@@ -47,12 +49,18 @@ while [[ $# -gt 0 ]]; do
       --order-min)   ORDER_MIN="$2" ; shift 2 ;;
       --n-eikonal)   NEIK="$2" ; shift 2 ;;
       --closure)     CLOSURE="$2" ; shift 2 ;;
+      --backend)     BACKEND="$2" ; shift 2 ;;
       --legs)        legs_select "$2" ; shift 2 ;;
-      *)             echo "check.sh: unknown argument '$1' (accepted: --np N, --levels LIST, --order-min P, --n-eikonal N, --closure C, --legs LIST)" >&2
+      *)             echo "check.sh: unknown argument '$1' (accepted: --np N, --levels LIST, --order-min P, --n-eikonal N, --closure C, --backend B, --legs LIST)" >&2
                      exit 2 ;;
    esac
 done
 legs_resolve check.sh
+case "$BACKEND" in
+   cpu|fnl) ;;
+   *) echo "check.sh: --backend must be cpu or fnl, not '$BACKEND'" >&2 ; exit 2 ;;
+esac
+EXE="${FLUME_EXE:-$REPO_ROOT/exe/adam_flume_$BACKEND}"
 
 if [[ ! -x "$EXE" ]]; then
    echo "check.sh: executable '$EXE' not found (build it or set FLUME_EXE)" >&2

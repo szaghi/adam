@@ -719,6 +719,41 @@ def fig_ib_closure_switch(out: Path, runs: Path) -> None:
     plt.close(fig)
 
 
+IB_KERNELS = ("silw_fill_dev", "silw_scatter_dev", "pack_cells_dev", "eikonal")  # the closures' kernels (#178 4.2)
+
+
+def _nsys_kernels(work: Path) -> dict[str, float]:
+    """Total time (ns) per kernel of `nsys stats --report cuda_gpu_kern_sum --format csv` in a run directory."""
+    import csv  # noqa: PLC0415
+
+    path = next(work.glob("kern*.csv"))
+    rows = list(csv.reader(path.open()))
+    head = rows[0]
+    it, iname = head.index("Total Time (ns)"), head.index("Name")
+    return {r[iname]: float(r[it]) for r in rows[1:] if len(r) > iname}
+
+
+def fig_ib_share(out: Path, runs: Path) -> None:
+    """#178 4.2: the immersed boundary's share of the device time on an A30, shock-sphere-stl (legacy: the eikonal
+    sweeps and the inversion) and shock-sphere-stl-silw (the gather's pack, the fill, the scatter), 100 steps, 1 rank
+    (`nsys-<case>` in --runs: the kernel summaries of 06c)."""
+    cases = (("legacy (eikonal sweeps + inversion)", "nsys-shock-sphere-stl"), ("sharp (fill + scatter + pack)", "nsys-shock-sphere-stl-silw"))
+    fig, ax = plt.subplots(figsize=(7.5, 4.4), constrained_layout=True)
+    for x, (label, name) in enumerate(cases):
+        k = _nsys_kernels(runs / name)
+        total = sum(k.values())
+        ib = sum(v for n, v in k.items() if any(t in n for t in IB_KERNELS))
+        ax.bar(x, 100.0 * ib / total, color=f"C{x}")
+        ax.annotate(f"{100.0 * ib / total:.1f} %\n({ib * 1e-9:.3f} of {total * 1e-9:.3f} s)", (x, 100.0 * ib / total),
+                    ha="center", va="bottom", fontsize=9)
+    ax.set_xticks(range(len(cases)), [c[0] for c in cases])
+    ax.set_ylabel("share of the device kernel time (%)")
+    ax.set_ylim(0, 110)
+    ax.set_title("IB share of the device time, A30, shock-sphere-stl 32$^3$, 100 steps, 1 rank (#178 4.2)", fontsize=10)
+    fig.savefig(out / "ib-share.png", dpi=DPI)
+    plt.close(fig)
+
+
 def fig_cylinder(out: Path, runs: Path) -> None:
     """V6: Mach 2 shock over a cylinder, immersed boundary and solid AMR: density with block outlines, Mach (the
     make_doc_runs.sh `shock-cylinder-hllc` run in --runs when present, else riemann-flux/check.sh's work directory)."""
@@ -6050,7 +6085,7 @@ def fig_annulus_conservation(out: Path, runs: Path) -> None:
 
 FIGURES = {"sod": fig_sod, "lax": fig_lax, "shu-osher": fig_shu_osher, "vortex": fig_vortex,
            "annulus-vortex": fig_annulus, "ib-slip-cylinder": fig_ib_slip_cylinder, "ib-slip-octree": fig_ib_slip_octree,
-           "ib-slip-channel": fig_ib_slip_channel, "ib-slip-dmr": fig_ib_slip_dmr, "ib-slip-dmr-stem": fig_ib_slip_dmr_stem, "ib-closure-switch": fig_ib_closure_switch, "ib-slip-start": fig_ib_slip_start, "ib-slip-switches": fig_ib_slip_switches,
+           "ib-slip-channel": fig_ib_slip_channel, "ib-slip-dmr": fig_ib_slip_dmr, "ib-slip-dmr-stem": fig_ib_slip_dmr_stem, "ib-closure-switch": fig_ib_closure_switch, "ib-share": fig_ib_share, "ib-slip-start": fig_ib_slip_start, "ib-slip-switches": fig_ib_slip_switches,
            "ib-slip-budget": fig_ib_slip_budget, "annulus-conservation": fig_annulus_conservation,
            "shock-cylinder": fig_cylinder, "step": fig_step, "step-trees": fig_step_trees, "ghosts": fig_ghosts,
            "fossil-bodies": fig_fossil_bodies, "fossil-flow": fig_fossil_flow, "wedge-oblique": fig_wedge_oblique,

@@ -24,7 +24,9 @@ use :: penf,                 only : I4P, R8P
 implicit none
 private
 public :: euler_wall_state
+public :: silw_euler_finish
 public :: silw_euler_ghost
+public :: silw_node_accumulate
 public :: wave_speed
 public :: SPEED_CAP
 
@@ -162,6 +164,10 @@ contains
    !< that one is inadmissible too (a degree-4 fit across a shock), the mean of the cloud's states with m.n = 0 (a convex
    !< combination of fluid states: zeroing m.n at a fixed energy only raises the pressure). A non-finite Hermite value
    !< takes the wall state U*(0) (issue #178 3.3: the Mach 3 cylinder went non-finite at t 0.71 without these guards).
+   !<
+   !< The two parts are `silw_node_accumulate` (one cloud node's contribution to the samples, called per node in the
+   !< cloud's order) and `silw_euler_finish` (the rest, from the accumulated sums): the device fill (#178 4.1) accumulates
+   !< straight from the field and the gathered buffer, with no per-thread copy of the cloud.
    !$acc routine seq
    real(R8P),    intent(in)  :: gamma              !< Specific heats ratio.
    real(R8P),    intent(in)  :: n(3), t1(3), t2(3) !< Wall frame (n into the solid).
@@ -176,29 +182,81 @@ contains
    real(R8P),    intent(out) :: theta              !< Positivity blend factor.
    logical,      intent(out) :: ok                 !< The closure applied (not the fallback).
    logical,      intent(out) :: switched           !< `mode` hybrid and the indicator fired: the nonlinear weights.
-   real(R8P)                 :: un(5), s(5,0:4), u_q0(5), ua(5,3), dt1, dt2, u_ext(5), slope, el(5,5), vs(0:4)
-   real(R8P)                 :: v_ext(5), dv_ext(5), vq0, u0(5), u1(5), ug(5), qb(5), gm1, p_wall
-   real(R8P)                 :: ubar(5)            !< Mean of the cloud's rotated states.
-   real(R8P)                 :: s_cap              !< Bound of the ghost's wave speed.
-   logical                   :: linear             !< The linear weights for this ghost point.
-   integer(I4P)              :: c, j, k, it        !< Counters.
+   real(R8P)                 :: s(5,0:4), u_q0(5), ua(5,3), dt1, dt2 !< Samples, degree-0, auxiliary values, derivatives.
+   real(R8P)                 :: ubar(5)            !< Sum of the cloud's rotated states.
+   real(R8P)                 :: s_cap              !< Largest wave speed of the cloud.
+   integer(I4P)              :: c                  !< Counter.
 
-   gm1 = gamma - 1._R8P
    s = 0._R8P ; u_q0 = 0._R8P ; ua = 0._R8P ; dt1 = 0._R8P ; dt2 = 0._R8P ; ubar = 0._R8P ; s_cap = 0._R8P
    do c=1, m
-      call rotate_to_wall(q=qn(:,c), n=n, t1=t1, t2=t2, u=un)
-      ubar = ubar + un
-      s_cap = max(s_cap, wave_speed(gamma, un))
-      do j=0, 4
-         s(:,j) = s(:,j) + w(1+j,c) * un
-      enddo
-      u_q0 = u_q0 + w(6,c) * un
-      do j=1, 3
-         ua(:,j) = ua(:,j) + w(8+j,c) * un
-      enddo
-      dt1 = dt1 + w(7,c) * un(2) * un(3) / un(1)
-      dt2 = dt2 + w(8,c) * un(2) * un(4) / un(1)
+      call silw_node_accumulate(gamma=gamma, n=n, t1=t1, t2=t2, qn=qn(:,c), w=w(:,c), s=s, u_q0=u_q0, ua=ua, dt1=dt1, &
+                                dt2=dt2, ubar=ubar, s_cap=s_cap)
    enddo
+   call silw_euler_finish(gamma=gamma, n=n, t1=t1, t2=t2, h=h, a=a, d=d, m=m, s=s, u_q0=u_q0, ua=ua, dt1=dt1, dt2=dt2, &
+                          ubar=ubar, s_cap=s_cap, mode=mode, qg=qg, theta=theta, ok=ok, switched=switched)
+   endsubroutine silw_euler_ghost
+
+   pure subroutine silw_node_accumulate(gamma, n, t1, t2, qn, w, s, u_q0, ua, dt1, dt2, ubar, s_cap)
+   !< Add one cloud node to the sums of `silw_euler_ghost` (issue #178 4.1): its state rotated to the wall frame, weighted
+   !< by its 11 functionals, into the samples P_0..P_4, the degree-0 value, the auxiliary values and the tangential
+   !< derivatives; into the sum of the rotated states and the largest wave speed. The sums start at zero; the nodes are
+   !< added in the cloud's order (the CPU's result bit for bit).
+   !$acc routine seq
+   real(R8P), intent(in)    :: gamma              !< Specific heats ratio.
+   real(R8P), intent(in)    :: n(3), t1(3), t2(3) !< Wall frame (n into the solid).
+   real(R8P), intent(in)    :: qn(5)              !< The node's state (conservative).
+   real(R8P), intent(in)    :: w(11)              !< The node's weights.
+   real(R8P), intent(inout) :: s(5,0:4)           !< Samples U^(P_j).
+   real(R8P), intent(inout) :: u_q0(5)            !< Degree-0 value.
+   real(R8P), intent(inout) :: ua(5,3)            !< Auxiliary values.
+   real(R8P), intent(inout) :: dt1, dt2           !< Tangential derivatives of m.n m.t / rho.
+   real(R8P), intent(inout) :: ubar(5)            !< Sum of the rotated states.
+   real(R8P), intent(inout) :: s_cap              !< Largest wave speed.
+   real(R8P)                :: un(5)              !< Rotated state.
+   integer(I4P)             :: j                  !< Counter.
+
+   call rotate_to_wall(q=qn, n=n, t1=t1, t2=t2, u=un)
+   ubar = ubar + un
+   s_cap = max(s_cap, wave_speed(gamma, un))
+   do j=0, 4
+      s(:,j) = s(:,j) + w(1+j) * un
+   enddo
+   u_q0 = u_q0 + w(6) * un
+   do j=1, 3
+      ua(:,j) = ua(:,j) + w(8+j) * un
+   enddo
+   dt1 = dt1 + w(7) * un(2) * un(3) / un(1)
+   dt2 = dt2 + w(8) * un(2) * un(4) / un(1)
+   endsubroutine silw_node_accumulate
+
+   pure subroutine silw_euler_finish(gamma, n, t1, t2, h, a, d, m, s, u_q0, ua, dt1, dt2, ubar, s_cap, mode, qg, theta, ok, &
+                                     switched)
+   !< The ghost value of `silw_euler_ghost` from the sums of its cloud (`silw_node_accumulate`; issue #178 4.1).
+   !$acc routine seq
+   real(R8P),    intent(in)  :: gamma              !< Specific heats ratio.
+   real(R8P),    intent(in)  :: n(3), t1(3), t2(3) !< Wall frame (n into the solid).
+   real(R8P),    intent(in)  :: h                  !< Spacing of the samples P_j.
+   real(R8P),    intent(in)  :: a                  !< Auxiliary spacing alpha delta.
+   real(R8P),    intent(in)  :: d                  !< Distance of the ghost point from the wall.
+   integer(I4P), intent(in)  :: m                  !< Cloud nodes.
+   real(R8P),    intent(in)  :: s(5,0:4)           !< Samples U^(P_j).
+   real(R8P),    intent(in)  :: u_q0(5)            !< Degree-0 value.
+   real(R8P),    intent(in)  :: ua(5,3)            !< Auxiliary values.
+   real(R8P),    intent(in)  :: dt1, dt2           !< Tangential derivatives of m.n m.t / rho.
+   real(R8P),    intent(in)  :: ubar(5)            !< Sum of the cloud's rotated states.
+   real(R8P),    intent(in)  :: s_cap              !< Largest wave speed of the cloud.
+   integer(I4P), intent(in)  :: mode               !< Extrapolation weights: SILW_EXTRAP_{LINEAR,MR_WENO,HYBRID}.
+   real(R8P),    intent(out) :: qg(5)              !< Ghost state (conservative).
+   real(R8P),    intent(out) :: theta              !< Positivity blend factor.
+   logical,      intent(out) :: ok                 !< The closure applied (not the fallback).
+   logical,      intent(out) :: switched           !< `mode` hybrid and the indicator fired: the nonlinear weights.
+   real(R8P)                 :: u_ext(5), slope, el(5,5), vs(0:4)
+   real(R8P)                 :: v_ext(5), dv_ext(5), vq0, u0(5), u1(5), ug(5), qb(5), gm1, p_wall
+   real(R8P)                 :: cap                !< Bound of the ghost's wave speed.
+   logical                   :: linear             !< The linear weights for this ghost point.
+   integer(I4P)              :: j, k, it           !< Counters.
+
+   gm1 = gamma - 1._R8P
    switched = .false.
    if (mode == SILW_EXTRAP_HYBRID) switched = teno_discontinuity(s(1,:)) .or. teno_discontinuity(s(5,:)) .or. &
                                               steep(gamma, s)
@@ -218,19 +276,19 @@ contains
       enddo
       call euler_wall_state(gamma=gamma, el=el, v_ext=v_ext, dv_ext=dv_ext, res2=-(dt1 + dt2), u0=u0, u1=u1, ok=ok)
    endif
-   s_cap = SPEED_CAP * s_cap
+   cap = SPEED_CAP * s_cap
    if (ok) then
       p_wall = gm1 * (u0(5) - 0.5_R8P * (u0(2)**2 + u0(3)**2 + u0(4)**2) / u0(1))
       ok = p_wall > 0._R8P
    endif
-   if (ok) ok = wave_speed(gamma, u0) <= s_cap ! a wall state faster than the bound: the fallback (#178 R-4)
+   if (ok) ok = wave_speed(gamma, u0) <= cap ! a wall state faster than the bound: the fallback (#178 R-4)
    theta = 1._R8P
    if (.not.ok) then
       ug = u_q0 ; ug(2) = 0._R8P
       p_wall = -1._R8P ! the pressure of the degree-0 state (no internal procedure: device code)
       if (ug(1) > 0._R8P) p_wall = gm1 * (ug(5) - 0.5_R8P * (ug(3)**2 + ug(4)**2) / ug(1))
       if (p_wall > 0._R8P) then ! the degree-0 state faster than the bound: the cloud mean too (#178 R-4)
-         if (wave_speed(gamma, ug) > s_cap) p_wall = -1._R8P
+         if (wave_speed(gamma, ug) > cap) p_wall = -1._R8P
       endif
       if (.not.(p_wall > 0._R8P)) then
          ug = ubar / real(max(m, 1_I4P), R8P) ; ug(2) = 0._R8P
@@ -243,7 +301,7 @@ contains
       do it=1, 40
          qb = theta * ug + (1._R8P - theta) * u0
          if (gm1 * (qb(5) - 0.5_R8P * (qb(2)**2 + qb(3)**2 + qb(4)**2) / qb(1)) >= 0.1_R8P * p_wall) then
-            if (wave_speed(gamma, qb) <= s_cap) exit
+            if (wave_speed(gamma, qb) <= cap) exit
          endif
          theta = 0.5_R8P * theta
       enddo
@@ -254,7 +312,7 @@ contains
       endif
    endif
    call rotate_from_wall(u=ug, n=n, t1=t1, t2=t2, q=qg)
-   endsubroutine silw_euler_ghost
+   endsubroutine silw_euler_finish
 
    pure function steep(gamma, s) result(yes)
    !< The density or the pressure of the five samples s(:, 0:4) (rotated conservative states) spans more than

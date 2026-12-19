@@ -13,7 +13,7 @@
 
    subroutine compute_positivity_factors_dev(ni, nj, nk, ngc, blocks_number, gamma, ch, damping, hs, dt, g, has_phi, &
                                              phi_gpu, dxyz_gpu, is_null, q_gpu, q_aux_gpu, flx_gpu, fly_gpu, flz_gpu, &
-                                             gc_gpu, lam_gpu, bad, nonfinite)
+                                             gc_gpu, lam_gpu, bad, nonfinite, ns, ib_phi_gpu)
    !< Compute the cell factor `Lambda` of every interior cell into `lam_gpu(:,:,:,:,1)` and count the cells whose backbone
    !< is not admissible and those with a non-finite high-order face flux (device twin of the CPU
    !< `compute_positivity_factors`).
@@ -38,6 +38,8 @@
    real(R8P),    intent(inout) :: lam_gpu(1:,1-ngc:,1-ngc:,1-ngc:,1:)    !< Cell factors (component 1).
    integer(I4P), intent(out)   :: bad                                    !< Cells with an inadmissible backbone.
    integer(I4P), intent(out)   :: nonfinite                              !< Cells with a non-finite high-order face flux.
+   integer(I4P), intent(in)    :: ns                                     !< All-solids slot of ib_phi_gpu, 0: no mask.
+   real(R8P),    intent(in)    :: ib_phi_gpu(1:,1-ngc:,1-ngc:,1-ngc:,1:) !< Immersed solids' distance (read with ns > 0).
    integer(I8P), parameter     :: EXPONENT_MASK=2047_I8P                 !< The 11 exponent bits of a binary64.
    logical                     :: isnf                                   !< Private non-finite face difference flag.
    real(R8P)                   :: qsx(NV_K,-S_MAX:S_MAX)                 !< Private stencil along x.
@@ -64,20 +66,27 @@
    bad = 0_I4P
    nonfinite = 0_I4P
    !$acc parallel loop independent gang vector collapse(4) reduction(+:bad,nonfinite)                                &
-   !$acc& DEVICEVAR(dxyz_gpu,q_gpu,q_aux_gpu,flx_gpu,fly_gpu,flz_gpu,gc_gpu,lam_gpu,phi_gpu)                          &
-   !$acc& firstprivate(ni,nj,nk,blocks_number,gamma,ch,damping,hs,dt,g,is_null,has_phi)                               &
+   !$acc& DEVICEVAR(dxyz_gpu,q_gpu,q_aux_gpu,flx_gpu,fly_gpu,flz_gpu,gc_gpu,lam_gpu,phi_gpu,ib_phi_gpu)               &
+   !$acc& firstprivate(ni,nj,nk,blocks_number,gamma,ch,damping,hs,dt,g,is_null,has_phi,ns)                            &
    !$acc& private(qsx,qsy,qsz,qac,flo,dlt,qb,dsrc,s_lo,s_hi,dc,qt,ds,w,rb,eb,er,ee,r1,e1,t,lc,dtdx,nf,isnf,sl,cc)     &
    !$acc& private(gfr,gfl,gfc,cs2)
    !$omp OMPLOOP collapse(4) reduction(+:bad,nonfinite) &
    !$omp& map(to:g,is_null) &
-   !$omp& DEVICEPTR(dxyz_gpu,q_gpu,q_aux_gpu,flx_gpu,fly_gpu,flz_gpu,gc_gpu,lam_gpu,phi_gpu) &
-   !$omp& firstprivate(ni,nj,nk,blocks_number,gamma,ch,damping,hs,dt,has_phi) &
+   !$omp& DEVICEPTR(dxyz_gpu,q_gpu,q_aux_gpu,flx_gpu,fly_gpu,flz_gpu,gc_gpu,lam_gpu,phi_gpu,ib_phi_gpu) &
+   !$omp& firstprivate(ni,nj,nk,blocks_number,gamma,ch,damping,hs,dt,has_phi,ns) &
    !$omp& private(qsx,qsy,qsz,qac,flo,dlt,qb,dsrc,s_lo,s_hi,dc,qt,ds,w,rb,eb,er,ee,r1,e1,t,lc,dtdx,nf,isnf,sl,cc) &
    !$omp& private(gfr,gfl,gfc,cs2)
    do k=1, nk
    do j=1, nj
    do i=1, ni
    do b=1, blocks_number
+      if (ns > 0_I4P) then
+         if (ib_phi_gpu(b,i,j,k,ns) > 0._R8P) then ! a solid cell under the sharp closure (#178 3.2, 4.1): not limited
+            lam_gpu(b,i,j,k,1) = 1._R8P
+            lam_gpu(b,i,j,k,2) = 0._R8P
+            cycle
+         endif
+      endif
       !$acc loop seq
       do m=-hs, hs
          !$acc loop seq

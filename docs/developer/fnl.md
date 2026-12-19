@@ -208,6 +208,16 @@ the eikonal wall enforcement. Sign convention: `phi < 0` inside the solid, `phi 
 | `invert_eikonal_q_phi_dev` | Momentum reflection at the surface |
 | `move_phi_dev`, `reduce_cell_order_phi_dev` | Level-set advection and order reduction near solids; used by no maintained application |
 
+
+### `adam_fnl_ib_points_object`
+
+The device twin of the sharp closure's point sets (#178 4.1; `adam_ib_points_object` in the
+[library](./library#adam-ib-points-object)): the lists uploaded after every build of $\phi$ (`copy_phi_gpu`), each
+device array at least one element long (a rank without ghost points or remote nodes passes them to no kernel), and the
+gather of the remote cloud nodes (device pack, host `MPI_ALLTOALLV`, device buffer). FLUME's fill and scatter kernels
+are in `adam_flume_fnl_silw_kernels`; the positivity factors and the time step mask the solid cells out under the sharp
+closure (`ns`, the all-solids slot of `phi_gpu`, 0 without the mask), as the CPU kernels' `ib_phi`.
+
 ## Communication maps
 
 ### `adam_fnl_maps_object`
