@@ -3860,9 +3860,10 @@ contains
    ! the time of the ghosts of time-dependent faces (double Mach, issue #178 3.7): the stage's
    self%bc%dm_time = self%time%time
    if (present(s)) self%bc%dm_time = self%time%time + self%ts%stage_time(s) * self%time%dt
-   ! the conservation monitors start on the committed state, before any fill (#178 5.1; the FNL backend's state too)
-   if (self%ib%conservation_history .and. present(s) .and. .not.self%ib_monitor_started) call self%ib_monitor_save(q=self%q)
    if (.not.self%silw_checked) call self%silw_check_points ! the default's fallback (#178 3.4)
+   ! the conservation monitors start on the committed state, before any fill of the stage (#178 5.1; the FNL backend's
+   ! state too), after the check: their own fill of the sharp closure meets complete point sets (#178 5.3)
+   if (self%ib%conservation_history .and. present(s) .and. .not.self%ib_monitor_started) call self%ib_monitor_save(q=self%q)
    if (self%ib%solids_number > 0_I4P .and. self%ib%closure == 'silw') then
       ! the sharp closure (issue #178 3.1): the clouds read interior cells only (local, or gathered from their ranks), so
       ! no exchange precedes the fill; the main exchange below publishes the filled solid cells
@@ -4152,9 +4153,10 @@ contains
    ! the time of the ghosts of time-dependent faces (double Mach, issue #178 3.7): the stage's
    self%bc%dm_time = self%time%time
    if (present(s)) self%bc%dm_time = self%time%time + self%ts%stage_time(s) * self%time%dt
-   ! the conservation monitors start on the committed state, before any fill (#178 5.1; the FNL backend's state too)
-   if (self%ib%conservation_history .and. present(s) .and. .not.self%ib_monitor_started) call self%ib_monitor_save(q=self%q)
    if (.not.self%silw_checked) call self%silw_check_points ! the default's fallback (#178 3.4)
+   ! the conservation monitors start on the committed state, before any fill of the stage (#178 5.1; the FNL backend's
+   ! state too), after the check: their own fill of the sharp closure meets complete point sets (#178 5.3)
+   if (self%ib%conservation_history .and. present(s) .and. .not.self%ib_monitor_started) call self%ib_monitor_save(q=self%q)
    if (self%ib%solids_number > 0_I4P .and. self%ib%closure == 'silw') then
       ! the sharp closure (issue #178 3.1): the clouds read interior cells only (local, or gathered from their ranks), so
       ! no exchange precedes the fill; the main exchange below publishes the filled solid cells

@@ -946,9 +946,13 @@ step (the first row is the start: the committed state at the run's first stage, 
   the monitors' $D_h$ on refined grids includes it.
 
 `conservation_tol` bounds $|D_h|/M_h(0)$ (a warning, or a stop with `conservation_error`). The monitors change no result
-(every golden is bitwise with them off). $M_h$ reads the solid cells' state too (the cut cells whose centre is in the
-solid), so $D_h$ includes how the closure's ghost values differ from the fluid they stand for, which converges with the
-wall order; #178 5.2 measures it.
+(every golden is bitwise with them off). $M_h$ also counts the cut cells whose centre is in the solid, at the sharp
+closure's ghost values: the monitors run the closure's fill on the committed state and keep its values apart (one
+more fill and gather per row, no scatter; the fill counters do not move). The committed state's own solid cells keep their initial values, because the fills write
+the stages' states. Counted at those values, a shock that raises the wall density would read as lost mass. Until #178
+5.3 the monitors did count them so (11 % of the $D_h$ of the shock-cylinder at $h$ = 1/64, 19 % at 1/128).
+Under `closure = legacy` they are the committed state's. So $D_h$ includes how the closure's ghost values differ from
+the fluid they stand for, which converges with the wall order; #178 5.2 measures it.
 
 ## Multi-realm runs
 

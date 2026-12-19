@@ -1365,12 +1365,19 @@ contains
    !< it writes it, t, M_h, D_h / M_h(0) with D_h = M_h - M_h(0) + B, the staircase identity
    !< (M_c - M_c(0) + B + sum_s L_h(s)) / M_c(0) (round-off when the fluid cells change only through their faces), B and
    !< every L_h(s). With `[solids] conservation_tol` > 0 a |D_h| / M_h(0) above it warns, or stops the run with
-   !< `conservation_error`. The first call sets M_h(0), M_c(0) and writes the header.
+   !< `conservation_error`. The first call sets M_h(0), M_c(0) and writes the header. The cut cells whose centre is in
+   !< the solid enter M_h with the sharp closure's ghost values of q (#178 5.3): q's own solid cells hold what the
+   !< committed state kept, the initial state under `closure = silw` (the fills write the stages' states), so the sum
+   !< takes them from the closure's fill of q, returned without a scatter (collective, the clouds' gather; no counter
+   !< moves). Under the legacy closure they are q's own.
    class(flume_common_object), intent(inout) :: self !< The equation.
-   real(R8P), intent(in) :: q(1:,1-self%ngc:,1-self%ngc:,1-self%ngc:,1:) !< Host state.
+   real(R8P), intent(inout) :: q(1:,1-self%ngc:,1-self%ngc:,1-self%ngc:,1:) !< Host state (read only; the fill's
+                                                                            !< interface, whose gather reads it).
    real(R8P), allocatable                    :: sums(:) !< M_h, M_c, B, L_h(:).
+   real(R8P), allocatable                    :: gv(:,:) !< The closure's ghost values.
    real(R8P)                                 :: vol, dh !< Cell volume, relative defect.
    integer(I4P)                              :: b, i, j, k, ns !< Counters, all-solids slot.
+   integer(I4P)                              :: g      !< Ghost point.
    character(32)                             :: fmt !< Row format.
    logical                                   :: start !< The start row.
 
@@ -1387,6 +1394,18 @@ contains
          enddo
       enddo
    enddo
+   if (self%ib%closure == 'silw') then ! the cut cells inside the solid at the closure's ghost values, not q's (#178 5.3)
+      call self%silw_fill(q=q, values=gv)
+      associate(p=>self%ib_points)
+      do g=1, p%ngp
+         if (p%gp_solid(g) < 1) cycle
+         associate(i=>p%gp_cell(1,g), j=>p%gp_cell(2,g), k=>p%gp_cell(3,g), b=>p%gp_cell(4,g))
+         sums(1) = sums(1) + self%ib_frac(i,j,k,b) * (gv(IQ_R,g) - q(IQ_R,i,j,k,b)) * &
+                             product(self%adam%field%dxyz(:,b), mask=.not.self%adam%grid%null_xyz)
+         endassociate
+      enddo
+      endassociate
+   endif
    sums(3) = self%ib_outflow ; sums(4:) = self%ib_leak
    call MPI_ALLREDUCE(MPI_IN_PLACE, sums, size(sums), MPI_REAL8, MPI_SUM, MPI_COMM_WORLD, mpih%error)
    start = .not.self%ib_monitor_started ! the start row: called by the first stage of a step, the step before it
@@ -4179,7 +4198,7 @@ contains
       ' without a full-rank cloud, '//trim(str(bad(3), .true.))//' cloud nodes on another level; #178 3.4)'
    endsubroutine silw_check_points
 
-   subroutine silw_fill(self, q)
+   subroutine silw_fill(self, q, values)
    !< Fill the ghost points of the immersed solids with the sharp closure (issue #178 3.1), on the interior cells of q
    !< (the caller publishes them with the ghost exchange): `silw_euler_ghost` on each ghost point's cloud (local cells
    !< and the remote ones gathered from their ranks). A ghost point whose extrapolated wall state is inadmissible gets
@@ -4192,9 +4211,12 @@ contains
    !< With `ADAM_SILW_SWITCH_STEPS` set to a comma-separated list of steps, the first fill of each listed step writes
    !< `silw-switches-<step>-proc<rank>.txt` in the working directory: per ghost point the centre of its cell, whether
    !< the hybrid took the nonlinear weights and whether the closure applied (a diagnostic for the figures of #178 3.9;
-   !< nothing changes in the solution).
+   !< nothing changes in the solution). With `values` the fill is the conservation monitors' (#178 5.3, on the
+   !< committed state): the ghost values are returned there, q is left alone, and it counts nothing and writes no report.
    class(flume_common_object), intent(inout) :: self !< The equation.
    real(R8P),                  intent(inout) :: q(1:,1-self%ngc:,1-self%ngc:,1-self%ngc:,1:) !< State.
+   real(R8P), allocatable, intent(out), optional :: values(:,:) !< The monitors' fill: the ghost values [5, ghost points].
+   logical                                   :: mon         !< The monitors' fill.
    real(R8P), allocatable                    :: buffer(:,:) !< Remote nodes' values.
    real(R8P), allocatable                    :: qn(:,:)     !< One cloud's states.
    real(R8P), allocatable                    :: gp_val(:,:) !< The ghost values, before their scatter.
@@ -4218,6 +4240,8 @@ contains
       endif
    endif
    report = any(self%silw_report_steps == self%time%it) .and. self%silw_report_done /= self%time%it
+   mon = present(values)
+   report = report .and. .not.mon
    if (report) then
       open(newunit=u, file='silw-switches-'//trim(strz(self%time%it, 9))//'-proc'//trim(strz(mpih%myrank, 6))//'.txt', &
            status='replace', action='write')
@@ -4253,18 +4277,24 @@ contains
                             t2=p%gp_tangent(:,2,g), h=p%gp_h(g), a=a, d=p%gp_dist(g), m=m, qn=qn(:,1:m),    &
                             w=p%cl_w(:,p%cl_off(g):p%cl_off(g+1)-1), mode=mode, qg=qg, theta=theta, ok=ok,     &
                             switched=switched)
-      if (.not.ok) self%silw_fallbacks = self%silw_fallbacks + 1_I8P
-      if (switched) self%silw_switches = self%silw_switches + 1_I8P
+      if (.not.mon) then
+         if (.not.ok) self%silw_fallbacks = self%silw_fallbacks + 1_I8P
+         if (switched) self%silw_switches = self%silw_switches + 1_I8P
+      endif
       gp_val(:,g) = qg
       if (report) write(u, '(3ES16.8,2I2)') self%adam%field%x_cell(p%gp_cell(1,g),p%gp_cell(4,g)),                  &
                                            self%adam%field%y_cell(p%gp_cell(2,g),p%gp_cell(4,g)),                  &
                                            self%adam%field%z_cell(p%gp_cell(3,g),p%gp_cell(4,g)),                  &
                                            merge(1, 0, switched), merge(1, 0, ok)
    enddo
-   do g=1, p%ngp ! the second pass: the scatter
-      if (p%gp_solid(g) < 1) cycle
-      q(1:5,p%gp_cell(1,g),p%gp_cell(2,g),p%gp_cell(3,g),p%gp_cell(4,g)) = gp_val(:,g)
-   enddo
+   if (mon) then ! the monitors': no scatter
+      call move_alloc(gp_val, values)
+   else
+      do g=1, p%ngp ! the second pass: the scatter
+         if (p%gp_solid(g) < 1) cycle
+         q(1:5,p%gp_cell(1,g),p%gp_cell(2,g),p%gp_cell(3,g),p%gp_cell(4,g)) = gp_val(:,g)
+      enddo
+   endif
    endassociate
    if (report) then
       close(u)

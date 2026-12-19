@@ -105,20 +105,33 @@ Since [#178](https://github.com/szaghi/adam/issues/178) 3.4 the sharp closure is
 
 `./check.sh --np 32 --legs budget --budget-order-min 4.5`: the input with `closure = silw` and the conservation monitors
 on uniform grids (the solid marker off, `iu_ref_levels = max_level` = 2, 3, 4: $h$ = 1/64, 1/128, 1/256), to
-$t = 0.25$ (medooza, CPU, 32 ranks, job 1374432):
+$t = 0.25$ (medooza, CPU, 32 ranks, job 1374730):
 
 | $h$ | $|D_h(T)|/M_h(0)$ | order | $L_h(T)/M_h(0)$ |
 |---|---|---|---|
-| 1/64 | $1.22\cdot10^{-2}$ | | $1.05\cdot10^{-2}$ |
-| 1/128 | $4.65\cdot10^{-3}$ | 1.40 | $3.9\cdot10^{-3}$ |
-| 1/256 | $1.90\cdot10^{-3}$ | 1.29 | $1.4\cdot10^{-3}$ |
+| 1/64 | $1.09\cdot10^{-2}$ | | $1.05\cdot10^{-2}$ |
+| 1/128 | $3.76\cdot10^{-3}$ | 1.53 | $3.9\cdot10^{-3}$ |
+| 1/256 | $1.55\cdot10^{-3}$ | 1.27 | $1.4\cdot10^{-3}$ |
 
 *The defect stays at round-off ($10^{-13}$-$10^{-12}$ on the two finer grids) until the incident shock reaches the
 cylinder ($t \approx 0.08$), then the walls' leak $L_h$ makes most of it, converging at about first order
 ([the monitors against time](./annulus-vortex#conservation-monitors-178-5-1-5-2)). IV-9's bound (the wall order of
-3.3 minus 0.5) fails here: #178 opens E2 for the conservation of the sharp wall under shocks (the opt-in
-`silw_conservative` of 3.6 closes the budget on closed bodies, but changes the stand-off at the shock). The staircase
-identity holds to $5\cdot10^{-13}$ on these grids. On the refined ring of the case's own input it does not (it reaches
+3.3 minus 0.5) fails here, and the order falls further: $1.05\cdot10^{-3}$ at $h$ = 1/512, order 0.56 (job 1374956).
+The opt-in `silw_conservative` of 3.6 removes the leak ($L_h$ at round-off) and leaves $2.8\cdot10^{-4}$,
+$1.1\cdot10^{-4}$, $1.2\cdot10^{-4}$: the change of the content between the staircase and the true wall, which stops
+converging (job 1374957). Neither it nor a per-step restoration of $M_h$ in the wall cells (#178 5.3, not kept)
+brings the solution closer to the $h$ = 1/512 run. In the density L1 error between 0.75 and 4 cells from the wall at
+$h$ = 1/64, 1/128, 1/256:
+- without either: 0.091, 0.036, 0.030;
+- with `silw_conservative`: 0.137, 0.084, 0.031;
+- with the restoration: 0.114, 0.059, 0.055.
+
+So the budget of a ghost-cell wall under shocks is closed only by cut cells: the leak is accepted for now (#178 D13)
+and tracked in [#183](https://github.com/szaghi/adam/issues/183). The staircase
+identity holds to $5\cdot10^{-13}$ on these grids. The cut cells inside the solid enter $M_h$ at the closure's ghost
+values since #178 5.3; the monitors read them before at their initial density, which the shock leaves far below the
+wall's, and gave $1.22\cdot10^{-2}$, $4.65\cdot10^{-3}$, $1.90\cdot10^{-3}$ (orders 1.40, 1.29, job 1374432): the
+defect is the walls' leak either way. On the refined ring of the case's own input it does not (it reaches
 $10^{-2}$ with either closure, while the total over every cell matches the domain faces exactly): across the 2:1 seams
 the fluid cells exchange mass that is not the sum of their face fluxes, an open finding of #178 5.1, which is why the
 leg runs on uniform grids.*

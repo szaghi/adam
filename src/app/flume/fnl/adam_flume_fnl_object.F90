@@ -4161,9 +4161,10 @@ contains
    logical                                              :: is_char           !< Characteristic reconstruction flag.
    integer(I4P)                                         :: e                 !< Eikonal iterations counter.
 
-   ! the conservation monitors start on the committed state, before any fill (#178 5.1)
-   if (self%ib%conservation_history .and. present(s) .and. .not.self%ib_monitor_started) call self%ib_monitor_save_gpu
    if (.not.self%silw_checked) call self%silw_check_points ! the default's fallback (#178 3.4)
+   ! the conservation monitors start on the committed state, before any fill of the stage (#178 5.1), after the check:
+   ! their own fill of the sharp closure meets complete point sets (#178 5.3)
+   if (self%ib%conservation_history .and. present(s) .and. .not.self%ib_monitor_started) call self%ib_monitor_save_gpu
    if (self%ib%solids_number > 0_I4P .and. self%ib%closure == 'silw') then
       ! the sharp closure (issue #178 4.1): the clouds read interior cells only (local, or gathered from their ranks), so
       ! no exchange precedes the fill; the main exchange below publishes the filled solid cells
@@ -4508,9 +4509,10 @@ contains
    procedure(compute_riemann_face_fluxes_euler_llf_dev), pointer :: face_fluxes !< Kernel of the (model, solver) pair.
    integer(I4P)                                         :: fallbacks(3)      !< Riemann solver fallbacks per direction.
 
-   ! the conservation monitors start on the committed state, before any fill (#178 5.1)
-   if (self%ib%conservation_history .and. present(s) .and. .not.self%ib_monitor_started) call self%ib_monitor_save_gpu
    if (.not.self%silw_checked) call self%silw_check_points ! the default's fallback (#178 3.4)
+   ! the conservation monitors start on the committed state, before any fill of the stage (#178 5.1), after the check:
+   ! their own fill of the sharp closure meets complete point sets (#178 5.3)
+   if (self%ib%conservation_history .and. present(s) .and. .not.self%ib_monitor_started) call self%ib_monitor_save_gpu
    if (self%ib%solids_number > 0_I4P .and. self%ib%closure == 'silw') then
       ! the sharp closure (issue #178 4.1): the clouds read interior cells only (local, or gathered from their ranks), so
       ! no exchange precedes the fill; the main exchange below publishes the filled solid cells

@@ -150,16 +150,18 @@ $4.6\cdot10^{-15}$ at $N$ = 64, 128). The `budget` leg runs every level to $t = 
 
 | $N$ | $|D_h(T)|/M_h(0)$ | order |
 |---|---|---|
-| 64 | $9.43\cdot10^{-4}$ | |
-| 128 | $7.47\cdot10^{-6}$ | 6.98 |
-| 256 | $3.62\cdot10^{-7}$ | 4.37 |
-| 512 | $1.05\cdot10^{-8}$ | 5.10 |
+| 64 | $1.26\cdot10^{-3}$ | |
+| 128 | $7.05\cdot10^{-6}$ | 7.48 |
+| 256 | $3.45\cdot10^{-7}$ | 4.35 |
+| 512 | $9.91\cdot10^{-9}$ | 5.12 |
 
 ![The conservation defect under refinement](/flume/ib-conservation-order.png)
 
-*The defect converges at the wall order (5, #178 3.3): the finest-pair order 5.10 passes IV-9's bound (the wall order
+*The defect converges at the wall order (5, #178 3.3): the finest-pair order 5.12 passes IV-9's bound (the wall order
 minus 0.5). The shock over a cylinder does not ([shock-cylinder](./shock-cylinder#the-conservation-defect-of-the-sharp-closure-178-5-2)):
-order 1.3 once the shock reaches the wall. Measured: CPU, medooza, 16 ranks, job 1374410.*
+order 1.3 once the shock reaches the wall. Measured: CPU, medooza, 32 ranks, job 1374730, with the cut cells inside the
+solid at the closure's ghost values (#178 5.3; before it the monitors read their initial state, order 5.10, job
+1374410).*
 
 ## Findings
 
