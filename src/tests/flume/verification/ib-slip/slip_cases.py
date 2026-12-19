@@ -748,27 +748,31 @@ def relative_l1(a: np.ndarray, b: np.ndarray) -> float:
 
 def dmr_check(wedge: list[Path], ramp: list[Path], aligned: list[Path], reference: str, feet: float,
               triple: float) -> int:
-    """IV-7b: gate the wedge runs (coarse to fine) against the reference runs at the same h (the Mach stem's foot and the
-    triple point's height within `feet` and `triple` cells), on their own convergence (the change from h to h/2 must
-    decrease) and on positivity; print every other pair of kinds and the L1 differences as context. Return the exit
-    status."""
+    """IV-7b: gate the wedge runs (coarse to fine) against the reference runs at the same h (#178 3.8, the owner's
+    option A, 2026-12-18): positivity; the Mach stem foot's lag behind the reference, as a length, shrinking from each h
+    to h/2; the wedge's own change from h to h/2 decreasing. The foot and the triple point in cells against the 2-cell
+    target (`feet`, `triple`) are printed as context: the immersed inclined wall holds the foot back (risk R-5, open),
+    and at h = 1/160 the time step alone moves the foot by 0.7 cells, so one run cannot decide a 2-cell bound. Every
+    other pair of kinds and the L1 differences are printed as context. Return the exit status."""
     runs = {"wedge": wedge, "ramp": ramp, "aligned": aligned}
     refs = runs[reference]
     if len(refs) != len(wedge) or any(len(v) not in (0, len(wedge)) for v in runs.values()):
         sys.exit(f"slip_cases: dmr-check needs as many --{reference} (and other kinds) as --wedge directories")
     status = 0
+    lags = []
     for n, we in enumerate(wedge):
         c = dmr_compare(refs[n], we)
         h, ext, fr, fw = c["h"], c["ext"], c["ref"], c["run"]
         pos = ext["nonfinite"] == 0 and ext["min_rho"] > 0.0 and ext["min_p"] > 0.0
-        d_foot, d_triple = (fw["foot"] - fr["foot"]) / h, (fw["triple"] - fr["triple"]) / h
-        ok_f, ok_t = abs(d_foot) <= feet, abs(d_triple) <= triple
-        print(f"h 1/{round(1 / h)}: wedge against {reference}: Mach stem foot {fw['foot']:.4f} vs {fr['foot']:.4f}, "
-              f"{d_foot:+.2f} cells (tol {feet:g}): {'PASS' if ok_f else 'FAIL'}; triple point height "
-              f"{fw['triple']:.4f} vs {fr['triple']:.4f}, {d_triple:+.2f} cells (tol {triple:g}): "
-              f"{'PASS' if ok_t else 'FAIL'}; min rho {ext['min_rho']:.4f}, min p {ext['min_p']:.4f}, non-finite "
-              f"{ext['nonfinite']}: {'PASS' if pos else 'FAIL'}")
-        status |= 0 if (ok_f and ok_t and pos) else 1
+        lag = fw["foot"] - fr["foot"]
+        lags.append(abs(lag))
+        d_foot, d_triple = lag / h, (fw["triple"] - fr["triple"]) / h
+        print(f"h 1/{round(1 / h)}: wedge against {reference}: Mach stem foot {fw['foot']:.4f} vs {fr['foot']:.4f}, lag "
+              f"{lag:+.4f} ({d_foot:+.2f} cells, R-5 target {feet:g} [context]); triple point height "
+              f"{fw['triple']:.4f} vs {fr['triple']:.4f}, {d_triple:+.2f} cells (target {triple:g} [context]); "
+              f"min rho {ext['min_rho']:.4f}, min p {ext['min_p']:.4f}, non-finite {ext['nonfinite']}: "
+              f"{'PASS' if pos else 'FAIL'}")
+        status |= 0 if pos else 1
         for k1, k2 in (("aligned", "wedge"), ("aligned", "ramp"), ("ramp", "wedge")):
             if runs[k1] and runs[k2]:
                 o = dmr_compare(runs[k1][n], runs[k2][n])
@@ -776,6 +780,11 @@ def dmr_check(wedge: list[Path], ramp: list[Path], aligned: list[Path], referenc
                       f"{(o['run']['foot'] - o['ref']['foot']) / h:+.2f} cells, triple point "
                       f"{(o['run']['triple'] - o['ref']['triple']) / h:+.2f} cells, Mach stem mean distance "
                       f"{o['stem'] / h:.2f} cells")
+    if len(lags) > 1:
+        ok = all(b < a for a, b in itertools.pairwise(lags))
+        print("wedge: the foot's lag behind the reference, as a length, " + ", ".join(f"{v:.4f}" for v in lags)
+              + f" (shrinking with h): {'PASS' if ok else 'FAIL'}")
+        status |= 0 if ok else 1
     for kind, dirs in runs.items():
         changes = [dmr_self(c, f) for c, f in itertools.pairwise(dirs)]
         if not changes:
@@ -825,8 +834,8 @@ def main() -> int:
     dc.add_argument("--ramp", type=Path, nargs="*", default=[], help="ramp work directories, same order")
     dc.add_argument("--aligned", type=Path, nargs="*", default=[], help="aligned work directories, same order")
     dc.add_argument("--reference", choices=("ramp", "aligned"), default="ramp", help="the gate's reference (ramp)")
-    dc.add_argument("--feet", type=float, default=2.0, help="Mach stem feet agreement in cells (default 2)")
-    dc.add_argument("--triple", type=float, default=2.0, help="triple point heights' agreement in cells (default 2)")
+    dc.add_argument("--feet", type=float, default=2.0, help="the R-5 target of the foot, cells (context; default 2)")
+    dc.add_argument("--triple", type=float, default=2.0, help="the triple point's target, cells (context; default 2)")
     c = sub.add_parser("channel-check", help="free-stream preservation of IV-5 runs")
     c.add_argument("work", type=Path, nargs="+")
     c.add_argument("--tol", type=float, default=1e-10, help="largest relative deviation allowed (default 1e-10)")

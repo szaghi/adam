@@ -16,9 +16,10 @@
 #         (--dmr-levels), t = 0.2: the wedge an immersed FOSSIL polygon in the laboratory frame (the run under test);
 #         the reference the wedge in its own frame (kind ramp: the ramp the exact floor, the upstream wall an immersed
 #         edge, the `double-mach` top, CPU only); Woodward & Colella's grid-aligned problem as context (its post-shock
-#         floor ahead of the corner moves the reflected shock). In the wedge frame: the Mach stem's foot and the triple
-#         point's height within 2 cells of the reference's, the wedge's change from h to h/2 decreasing, no non-finite
-#         value, positive density and pressure. Fails since 2026-12-17: the immersed ramp's Mach stem lags 0.020
+#         floor ahead of the corner moves the reflected shock). In the wedge frame (#178 3.8, option A, 2026-12-18): no
+#         non-finite value, positive density and pressure; the Mach stem foot's lag behind the reference, as a length,
+#         shrinking from h to h/2; the wedge's change from h to h/2 decreasing. The foot and the triple point in cells
+#         are printed against the 2-cell target as context: the immersed inclined ramp holds the foot back (R-5, open)
 #   iv8   the IV-0 supersonic vortex on a 3-D grid (an octree, 3 cells per block along z, 24 in all, cubic cells: the box
 #         is 24 cells deep at every N), N = 64, 128, 256 (--iv8-levels): the 3-D ghost points, clouds and gathers on the
 #         exact flow; the L1 order of the density on the finest pair must be >= 3 (the plan's floor; the 2-D annulus

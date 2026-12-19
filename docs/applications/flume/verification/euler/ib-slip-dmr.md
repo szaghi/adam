@@ -2,7 +2,7 @@
 
 | ID | Group | Milestone | Type | Backends | Figure | Regression |
 |---|---|---|---|---|---|---|
-| IV-7b | Euler | [#178](https://github.com/szaghi/adam/issues/178) 3.7 (open: 3.8, R-5) | P | CPU | yes | — |
+| IV-7b | Euler | [#178](https://github.com/szaghi/adam/issues/178) 3.7, 3.8 (R-5 open) | P | CPU | yes | — |
 
 ## Case and scope
 
@@ -22,13 +22,18 @@ point and the reflected shock where an exact wall does. Three runs at the same s
 
 The runs are compared in the frame of the wedge (the laboratory run rotated), with bilinear weights over fluid cells
 only. The shock front is traced in each row of the window $1/6 \le x \le 3.1$, $y \le 0.85$, where the density crosses
-the mean of the pre- and post-shock densities. Four checks of the immersed wedge against the reference at each h:
+the mean of the pre- and post-shock densities. The checks of the immersed wedge against the reference (#178 3.8, the
+owner's option A, 2026-12-18):
 
-- the foot of the Mach stem (the front on the wall row) within 2 cells;
-- the triple point's height (where the front, coming up the Mach stem, first lies within 2 h of the exact incident
-  shock) within 2 cells;
-- the wedge run's own change from h to h/2 (the relative $L_1$ difference of the density on the finer grid) decreasing;
-- no non-finite value, and positive density and pressure in the fluid.
+- no non-finite value, and positive density and pressure in the fluid, at each h;
+- the foot of the Mach stem (the front on the wall row) lags the reference's by less, as a length, at each finer h;
+- the wedge run's own change from h to h/2 (the relative $L_1$ difference of the density on the finer grid) decreasing.
+
+The foot and the triple point's height (where the front, coming up the Mach stem, first lies within 2 h of the exact
+incident shock) are printed against a 2-cell target as context. The plan gated on that target until the investigation
+of [the Mach stem's foot](#the-mach-stem-s-foot-r-5) showed it out of reach of the closure's parameters and, at
+h = 1/160, out of reach of a single run (the time step alone moves the foot by 0.7 cells): the lag is a documented
+limitation of the sharp closure at inclined walls carrying a wall jet (risk R-5, open).
 
 No paper reports a quantitative reference for this case (the llm-wiki's *double Mach reflection* page prints no
 triple-point positions). The reference solves the real wedge with an exact ramp; its only immersed wall carries the
@@ -72,8 +77,8 @@ against the reference, and each run's change from h to h/2.*
 
 | Check | Bound | h = 1/80 | h = 1/160 | h = 1/320 | |
 |---|---|---|---|---|---|
-| Mach stem foot: immersed wedge against the reference | 2 cells | 2.7543 against 2.7821: −2.22 cells | 2.7617 against 2.7802: −2.95 | 2.7730 against 2.7885: −4.94 | **fail** |
-| Triple point height: the same | 2 cells | 0.3848 against 0.4120: −2.17 cells | 0.4161 against 0.4265: −1.66 | 0.4351 against 0.4416: −2.11 | **fail** (1/80, 1/320) |
+| Mach stem foot: the immersed wedge's lag behind the reference, as a length | shrinking with h | 0.0278 (2.7543 against 2.7821: −2.22 cells) | 0.0185 (−2.95 cells) | 0.0155 (−4.94 cells) | pass (cells: R-5, context) |
+| Context: triple point height, the same | 2 cells (target) | 0.3848 against 0.4120: −2.17 cells | 0.4161 against 0.4265: −1.66 | 0.4351 against 0.4416: −2.11 | |
 | The immersed wedge's change from h to h/2 | decreasing | | $1.05\cdot10^{-2}$ | $6.90\cdot10^{-3}$ | pass |
 | Immersed wedge: non-finite values; min $\rho$, $p$ in the fluid | none; > 0 | none; 1.384, 0.993 | none; 1.367, 1.000 | none; 1.341, 1.000 | pass |
 | Context: relative $L_1(\rho)$, immersed wedge against the reference | | $1.89\cdot10^{-2}$ | $6.46\cdot10^{-3}$ | $4.52\cdot10^{-3}$ | |
