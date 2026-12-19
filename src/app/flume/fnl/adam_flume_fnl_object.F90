@@ -3522,6 +3522,7 @@ contains
    !< the wall model and of the hybrid scheme, the output files, the initial output, the AMR lock.
    class(flume_fnl_object), intent(inout) :: self !< The equation.
 
+   call self%silw_check_points ! the default's fallback, before the first time step (#178 3.4)
    call self%set_glm_damping
    call self%copy_cpu_gpu(verbose=.true.)
    call self%copy_phi_gpu
@@ -4115,6 +4116,7 @@ contains
    logical                                              :: is_char           !< Characteristic reconstruction flag.
    integer(I4P)                                         :: e                 !< Eikonal iterations counter.
 
+   if (.not.self%silw_checked) call self%silw_check_points ! the default's fallback (#178 3.4)
    if (self%ib%solids_number > 0_I4P .and. self%ib%closure == 'silw') then
       ! the sharp closure (issue #178 4.1): the clouds read interior cells only (local, or gathered from their ranks), so
       ! no exchange precedes the fill; the main exchange below publishes the filled solid cells
@@ -4457,6 +4459,7 @@ contains
    procedure(compute_riemann_face_fluxes_euler_llf_dev), pointer :: face_fluxes !< Kernel of the (model, solver) pair.
    integer(I4P)                                         :: fallbacks(3)      !< Riemann solver fallbacks per direction.
 
+   if (.not.self%silw_checked) call self%silw_check_points ! the default's fallback (#178 3.4)
    if (self%ib%solids_number > 0_I4P .and. self%ib%closure == 'silw') then
       ! the sharp closure (issue #178 4.1): the clouds read interior cells only (local, or gathered from their ranks), so
       ! no exchange precedes the fill; the main exchange below publishes the filled solid cells

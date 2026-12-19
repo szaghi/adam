@@ -2950,6 +2950,7 @@ contains
    !< faces of the wall model and of the hybrid scheme, the output files, the initial output, the AMR lock.
    class(flume_cpu_object), intent(inout) :: self !< The equation.
 
+   call self%silw_check_points ! the default's fallback, before the first time step (#178 3.4)
    if (self%physics%gravity%self_gravity) call self%solve_potential(q=self%q) ! the final initial state (issue #81)
    if (self%sinks%is_active) then ! the sinks' first kick needs their acceleration (issue #94)
       call self%compute_sink_accelerations
@@ -3833,6 +3834,7 @@ contains
    ! the time of the ghosts of time-dependent faces (double Mach, issue #178 3.7): the stage's
    self%bc%dm_time = self%time%time
    if (present(s)) self%bc%dm_time = self%time%time + self%ts%stage_time(s) * self%time%dt
+   if (.not.self%silw_checked) call self%silw_check_points ! the default's fallback (#178 3.4)
    if (self%ib%solids_number > 0_I4P .and. self%ib%closure == 'silw') then
       ! the sharp closure (issue #178 3.1): the clouds read interior cells only (local, or gathered from their ranks), so
       ! no exchange precedes the fill; the main exchange below publishes the filled solid cells
@@ -4120,6 +4122,7 @@ contains
    ! the time of the ghosts of time-dependent faces (double Mach, issue #178 3.7): the stage's
    self%bc%dm_time = self%time%time
    if (present(s)) self%bc%dm_time = self%time%time + self%ts%stage_time(s) * self%time%dt
+   if (.not.self%silw_checked) call self%silw_check_points ! the default's fallback (#178 3.4)
    if (self%ib%solids_number > 0_I4P .and. self%ib%closure == 'silw') then
       ! the sharp closure (issue #178 3.1): the clouds read interior cells only (local, or gathered from their ranks), so
       ! no exchange precedes the fill; the main exchange below publishes the filled solid cells

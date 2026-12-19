@@ -116,6 +116,10 @@ type, extends(realm_object) :: flume_common_object
    type(maps_object)              :: ib_maps             !< The ghost maps restricted to the cells the eikonal sweeps read
                                                          !< (#156 L2): ghost layer 1 next to a solid cell, on a block face.
    integer(I4P)                   :: ib_maps_generation=0_I4P !< Builds of ib_maps so far (a backend copy follows it).
+   logical                        :: silw_auto=.false.   !< The sharp closure is the default's (`auto`, #178 3.4): its
+                                                         !< point sets are built tolerant until the first stage, where
+                                                         !< an incomplete set falls back to `legacy` (silw_check_points).
+   logical                        :: silw_checked=.false. !< The first stage's check ran.
    type(ib_points_object)         :: ib_points           !< Point sets of the sharp closure (issue #178): built with phi
                                                          !< with `[solids] closure = silw` (3.1), or when
                                                          !< `ADAM_IB_POINTS_REPORT` is set (1.3).
@@ -209,6 +213,7 @@ type, extends(realm_object) :: flume_common_object
       procedure, pass(self) :: report_ib_points      !< Build the sharp closure's point sets and report them (#178 1.3).
       procedure, pass(self) :: silw_fill             !< Fill the ghost points with the sharp closure (#178 3.1).
       procedure, pass(self), private :: check_silw   !< Resolve the closure, refuse what silw does not handle (#178).
+      procedure, pass(self) :: silw_check_points     !< The default's fallback on incomplete point sets (#178 3.4).
       procedure, pass(self) :: destroy_common        !< Free common data.
       procedure, pass(self) :: glm_lambda            !< Return the GLM bound of the local dt, c_h max sum_d 1/dx_d.
       procedure, pass(self) :: initialize            !< Initialize the common data.
@@ -1309,9 +1314,9 @@ contains
    integer(I4P)                              :: g, c, f   !< Counters.
 
    call get_environment_variable('ADAM_IB_POINTS_REPORT', v, status=st)
-   if (self%ib%closure == 'silw') then ! the closure's lists: strict
+   if (self%ib%closure == 'silw') then ! the closure's lists: strict (the default's tolerant until its first stage)
       call self%ib_points%build(ib=self%ib, field=self%adam%field, grid=self%adam%grid, tree=self%adam%tree, &
-                                alpha=self%ib%silw_alpha, strict=.true.)
+                                alpha=self%ib%silw_alpha, strict=.not.(self%silw_auto .and. .not.self%silw_checked))
       if (st == 1) return ! no report asked
    else
       if (st == 1) return ! not set
@@ -4019,6 +4024,7 @@ contains
    if (self%ib%closure == 'auto') then
       if (len(reason) == 0) then
          self%ib%closure = 'silw'
+         self%silw_auto = .true.
          if (mpih%myrank == 0) print '(A)', mpih%myrankstr//'[solids] closure: silw (the default, #178 3.4)'
       else
          self%ib%closure = 'legacy'
@@ -4029,6 +4035,25 @@ contains
       call mpih%error_stop(msg=': [solids].(closure) = silw: '//reason)
    endif
    endsubroutine check_silw
+
+   subroutine silw_check_points(self)
+   !< At the first stage (collective; #178 3.4): under the default closure, a point set with ghost points the sharp
+   !< closure cannot fill (no unique foot point, no full-rank cloud within its largest radius, a cloud node on another
+   !< level: the domain faces truncate the clouds of the Taylor-Maccoll cone's tip) makes the run take `legacy`, with a
+   !< note; an explicit `closure = silw` has stopped at the build instead. The later builds (regrids) are strict.
+   class(flume_common_object), intent(inout) :: self    !< The equation.
+   integer(I8P)                              :: bad(3)  !< Ambiguous, rank-deficient, off-level, over the ranks.
+
+   self%silw_checked = .true.
+   if (.not.(self%silw_auto .and. self%ib%closure == 'silw')) return
+   bad = int([self%ib_points%n_ambiguous, self%ib_points%n_rank_deficient, self%ib_points%n_level], I8P)
+   call MPI_ALLREDUCE(MPI_IN_PLACE, bad, 3, MPI_INTEGER8, MPI_SUM, MPI_COMM_WORLD, mpih%error)
+   if (sum(bad) == 0_I8P) return
+   self%ib%closure = 'legacy'
+   if (mpih%myrank == 0) print '(A)', mpih%myrankstr//'note: [solids] closure: legacy (the default: the sharp closure '// &
+      'cannot fill '//trim(str(bad(1), .true.))//' ghost points without a unique foot point, '//trim(str(bad(2), .true.))// &
+      ' without a full-rank cloud, '//trim(str(bad(3), .true.))//' cloud nodes on another level; #178 3.4)'
+   endsubroutine silw_check_points
 
    subroutine silw_fill(self, q)
    !< Fill the ghost points of the immersed solids with the sharp closure (issue #178 3.1), on the interior cells of q
