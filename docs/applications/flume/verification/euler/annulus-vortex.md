@@ -31,7 +31,7 @@ What the case catches:
 | Equations | compressible Euler, ideal gas, $\gamma = 1.4$ | [models](../../models#compressible-euler) |
 | Space | WENO5 (`weno-u-5`) flux splitting on characteristic variables | `compute_residuals_weno`, [`adam_flume_cpu_object.F90`](https://github.com/szaghi/adam/blob/develop/src/app/flume/cpu/adam_flume_cpu_object.F90) |
 | Time | SSP Runge–Kutta, 3 stages (`runge-kutta-ssp-33`), CFL 0.5 | [`adam_stepper_object.F90`](https://github.com/szaghi/adam/blob/develop/src/lib/common/adam_stepper_object.F90) (SELAH) |
-| Immersed boundary | two analytical circles, Euler walls (`bc_type = 2`), the outer one `inside = fluid`; the legacy closure (the default): `n_eikonal` Jacobi extension sweeps, the normal momentum reflected, the cut spacing; or the sharp closure, `[solids] closure = silw` | `compute_phi`, `evolve_eikonal`, `invert_eikonal`, [`adam_ib_object.F90`](https://github.com/szaghi/adam/blob/develop/src/lib/common/adam_ib_object.F90); [numerics](../../numerics#immersed-boundary-euler) |
+| Immersed boundary | two analytical circles, Euler walls (`bc_type = 2`), the outer one `inside = fluid`; the sharp closure (the default since [#178](https://github.com/szaghi/adam/issues/178) 3.4, `[solids] closure = silw`) or the legacy one (`closure = legacy`: `n_eikonal` Jacobi extension sweeps, the normal momentum reflected, the cut spacing) | `compute_phi`, `evolve_eikonal`, `invert_eikonal`, [`adam_ib_object.F90`](https://github.com/szaghi/adam/blob/develop/src/lib/common/adam_ib_object.F90); [numerics](../../numerics#immersed-boundary-euler) |
 | Initial condition | [`supersonic-vortex`](../../initial-conditions#supersonic-vortex) | `supersonic_vortex`, [`adam_flume_ic_object.F90`](https://github.com/szaghi/adam/blob/develop/src/app/flume/common/adam_flume_ic_object.F90) |
 
 ## Initial and boundary conditions
@@ -56,8 +56,11 @@ What the case catches:
 | `src/tests/flume/verification/make_doc_figures.py` (`fig_annulus`) | the figure, from the `a1` work directories |
 
 ```bash
-cd src/tests/flume/verification/ib-annulus && ./check.sh --np 16             # CPU, legs a1 and defect
-FLUME_EXE=$PWD/../../../../../exe/adam_flume_fnl ./check.sh --np 4 --legs a1  # FNL
+cd src/tests/flume/verification/ib-annulus && ./check.sh --np 16             # CPU, legs a1, defect, r1 (the default closure)
+./check.sh --np 16 --legs a1 --closure legacy                                # the legacy closure
+./check.sh --backend fnl --np 4 --legs a1 --closure silw                     # FNL (#178 4.2)
+./check.sh --np 16 --leg fractions                                           # the monitors' fractions (#178 5.1)
+./check.sh --np 16 --leg budget --budget-order-min 4.5                       # the conservation defect (#178 5.2)
 cd .. && python3 make_doc_figures.py --out ../../../../docs/public/flume --only annulus-vortex --theme both
 ```
 
@@ -65,10 +68,13 @@ cd .. && python3 make_doc_figures.py --out ../../../../docs/public/flume --only 
 
 ![Supersonic vortex between immersed walls](/flume/annulus-vortex.png)
 
-*Left: the density error over the fluid cells at $t = 1$, 256 cells per side, the legacy closure (the extension sweeps
-and the inversion): it starts at both walls and runs along the Mach waves of the supersonic flow. Right: the $L_1$
-errors of density, pressure and speed against the resolution, the legacy closure (solid) and the sharp closure
-(`[solids] closure = silw`, dashed).*
+*Left: the density error over the fluid cells at $t = 1$, 256 cells per side, the default closure (the sharp one since
+#178 3.4; $10^{-5}$ at most, along the Mach waves of the supersonic flow). Right: the $L_1$ errors of density, pressure
+and speed against the resolution, the legacy closure (`closure = legacy`, solid) and the default (dashed). Drawn from
+the G3 runs: the default ladder of job 1374332 and the legacy ladder of job 1374410 (CPU, medooza, 16 ranks).*
+
+The table below is the legacy closure's measurement of #178 0.1 (the default then); the legacy ladder of the G3 runs
+(the #178 3.4 tree) gives $L_1(\rho)$ orders 1.06, 0.82, 0.90 ($6.9\cdot10^{-3}$ at $N = 512$).
 
 | $N$ | fluid cells | $L_1(\rho)$ | order | $L_\infty(\rho)$ | $L_1(p)$ | order | $L_1$(speed) | order |
 |---|---|---|---|---|---|---|---|---|
@@ -103,6 +109,11 @@ tree (jobs 1373746, 1373766) and, to every digit, develop 91d84126 (job 1374173)
 $3\cdot10^{5}$ times smaller than the legacy closure's; the finest-pair $L_1$ order (5.05) passes the gate of #178 3.3
 ($\ge 4.5$, $L_\infty \ge 3.5$).*
 
+**G3** ([#178](https://github.com/szaghi/adam/issues/178)): with the default closure (no `closure` key) every level
+resolves to the sharp one ("closure: silw (the default)") and the ladder reproduces the table above (finest-pair
+$L_1(\rho)$ order 5.05, job 1374332); on FNL (one A30 per rank, 4 ranks, `--backend fnl --closure silw`, job 1374344)
+the orders are the same ($L_1(p)$ 5.08, speed 4.88 on the finest pair).
+
 ### Mass and energy of the fluid cells
 
 The annulus is closed: nothing enters or leaves the fluid between the two walls, so the totals of the fluid cells are
@@ -125,6 +136,30 @@ defaults (dashed) and with the conservative wall fluxes (thin, solid, at round-o
 *Measured: CPU, medooza, develop 91d84126 (defaults, job 1374173, 16 ranks) and the #178 3.6 tree with
 `silw_conservative = .true.` (job 1374125, 32 ranks). The leak converges at about the wall order, which is why the
 conservative fluxes are opt-in (#178 D4).*
+
+### Conservation monitors (#178 5.1, 5.2)
+
+With `[solids] conservation_history = .true.` the run writes the budget defect with exact fluid fractions $D_h$, the
+walls' leak $L_h$ and the staircase identity ([numerics](../../numerics#conservation-monitors-of-the-solids)). The
+`fractions` leg checks the fluid measure (the sum of the fractions times the cell areas) against $\pi(r_o^2 - r_i^2)$
+and the identity at every level: $7.7\cdot10^{-16}$, $3.1\cdot10^{-16}$, $1.2\cdot10^{-15}$, $4.8\cdot10^{-15}$ relative for
+$N$ = 64 to 512, identity at most $1.9\cdot10^{-15}$ (CPU, job 1374410; FNL on WSL to $1.1\cdot10^{-15}$ and
+$4.6\cdot10^{-15}$ at $N$ = 64, 128). The `budget` leg runs every level to $t = 1$:
+
+![The conservation monitors against time](/flume/ib-monitors.png)
+
+| $N$ | $|D_h(T)|/M_h(0)$ | order |
+|---|---|---|
+| 64 | $9.43\cdot10^{-4}$ | |
+| 128 | $7.47\cdot10^{-6}$ | 6.98 |
+| 256 | $3.62\cdot10^{-7}$ | 4.37 |
+| 512 | $1.05\cdot10^{-8}$ | 5.10 |
+
+![The conservation defect under refinement](/flume/ib-conservation-order.png)
+
+*The defect converges at the wall order (5, #178 3.3): the finest-pair order 5.10 passes IV-9's bound (the wall order
+minus 0.5). The shock over a cylinder does not ([shock-cylinder](./shock-cylinder#the-conservation-defect-of-the-sharp-closure-178-5-2)):
+order 1.3 once the shock reaches the wall. Measured: CPU, medooza, 16 ranks, job 1374410.*
 
 ## Findings
 

@@ -338,22 +338,25 @@ def fig_vortex(out: Path, runs: Path) -> None:
 
 
 def fig_annulus(out: Path, runs: Path) -> None:
-    """IV-0 (issue #178 0.1): the supersonic vortex between two immersed walls, the density error over the fluid cells
-    at 256 cells per side and the convergence of density, pressure and speed (the `a1` ladder of ib-annulus/check.sh:
-    the `annulus-a1-n<N>` runs in --runs when present, else its work directories)."""
+    """IV-0 (issue #178 0.1, G3): the supersonic vortex between two immersed walls, the density error over the fluid cells
+    at 256 cells per side with the default closure (the sharp one since #178 3.4) and the convergence of density,
+    pressure and speed: the `a1` ladder of ib-annulus/check.sh with the default (`annulus-a1-n<N>` in --runs, else the
+    untagged or `-silw-` work directories) and with `--closure legacy` (`annulus-legacy-n<N>`, else `-legacy-`)."""
     sys.path.insert(0, str(HERE / "ib-annulus"))
     import annulus_oracle  # noqa: PLC0415
 
     work_dir = HERE / "ib-annulus"
     ladder = ("064", "128", "256", "512")
-    dirs = []
+    sharp, dirs = [], []
     for n in ladder:
-        found = sorted(d for d in work_dir.glob(f"work-*-a1-n{n}") if "-silw-" not in d.name)
-        dirs.append(rerun_or(runs, f"annulus-a1-n{n}", found[0] if found else work_dir / f"missing-n{n}"))
-    if not all(d.is_dir() for d in dirs):
+        found = sorted(d for d in work_dir.glob(f"work-*-a1-n{n}") if "-legacy-" not in d.name and "-ne" not in d.name)
+        sharp.append(rerun_or(runs, f"annulus-a1-n{n}", found[0] if found else work_dir / f"missing-n{n}"))
+        found = sorted(work_dir.glob(f"work-*-legacy-a1-n{n}"))
+        dirs.append(rerun_or(runs, f"annulus-legacy-n{n}", found[0] if found else work_dir / f"missing-legacy-n{n}"))
+    if not all(d.is_dir() for d in sharp):
         print("annulus: a1 ladder incomplete, skipped")
         return
-    work = dirs[2]
+    work = sharp[2]
     ini = read_ini(next(work.glob("annulus-*.ini")))
     gamma, ngc = gamma_of(ini), int(ini["grid"]["ngc"])
     xc0, yc0, r_in, r_out = annulus_oracle.walls(ini)
@@ -377,19 +380,15 @@ def fig_annulus(out: Path, runs: Path) -> None:
     axs[0].set_xlim(-1.45, 1.45)
     axs[0].set_ylim(-1.45, 1.45)
     fig.colorbar(im, ax=axs[0], label=r"$|\rho - \rho_{exact}|$", shrink=0.85)
-    axs[0].set_title(f"density error at t = 1, 256 cells per side (gamma {gamma:.2f})")
-    for var, fmt, lab in (("rho", "o-", r"$\rho$"), ("p", "s-", "$p$"), ("speed", "^-", "speed")):
-        res = sorted(annulus_oracle.run_error(d, var) for d in dirs)
-        axs[1].loglog([r[0] for r in res], [r[1] for r in res], fmt, mfc="none", label=f"legacy closure, {lab}")
-    # the sharp closure (issue #178 3.1): the `annulus-silw-n<N>` runs in --runs, else the a1 ladder with --closure silw
-    sharp = []
-    for n in ladder:
-        found = sorted(work_dir.glob(f"work-*-silw-a1-n{n}"))
-        sharp.append(rerun_or(runs, f"annulus-silw-n{n}", found[0] if found else work_dir / f"missing-silw-n{n}"))
-    if all(d.is_dir() for d in sharp):
-        for var, fmt, lab in (("rho", "o--", r"$\rho$"), ("p", "s--", "$p$"), ("speed", "^--", "speed")):
-            res = sorted(annulus_oracle.run_error(d, var) for d in sharp)
-            axs[1].loglog([r[0] for r in res], [r[1] for r in res], fmt, label=f"sharp closure, {lab}")
+    axs[0].set_title(f"density error at t = 1, 256 cells per side, sharp closure (gamma {gamma:.2f})")
+    if all(d.is_dir() for d in dirs):
+        for var, fmt, lab in (("rho", "o-", r"$\rho$"), ("p", "s-", "$p$"), ("speed", "^-", "speed")):
+            res = sorted(annulus_oracle.run_error(d, var) for d in dirs)
+            axs[1].loglog([r[0] for r in res], [r[1] for r in res], fmt, mfc="none", label=f"legacy closure, {lab}")
+    # the default: the sharp closure (#178 3.4)
+    for var, fmt, lab in (("rho", "o--", r"$\rho$"), ("p", "s--", "$p$"), ("speed", "^--", "speed")):
+        res = sorted(annulus_oracle.run_error(d, var) for d in sharp)
+        axs[1].loglog([r[0] for r in res], [r[1] for r in res], fmt, label=f"sharp closure, {lab}")
     n = np.array([64, 512])
     axs[1].loglog(n, 6e-2 * (64 / n), "k:", label="order 1")
     axs[1].loglog(n, 3e-3 * (64 / n) ** 5, "k--", lw=0.8, label="order 5")
@@ -716,6 +715,68 @@ def fig_ib_closure_switch(out: Path, runs: Path) -> None:
             ax.legend()
     fig.suptitle("The default switch (#178 3.4): legacy closure (the goldens) against the sharp closure (silw), final steps")
     fig.savefig(out / "ib-closure-switch.png", dpi=DPI)
+    plt.close(fig)
+
+
+def _ib_monitor_rows(work: Path) -> np.ndarray:
+    """The rows of a run's `<basename>-ib_conservation.dat` (#178 5.1): it, t, M_h, D_h/M_h(0), identity, B, L_h(s)."""
+    return np.loadtxt(next(work.glob("*-ib_conservation.dat")), comments="#", ndmin=2)
+
+
+def _ib_budget_runs(runs: Path) -> list[tuple[str, list[tuple[float, Path]]]]:
+    """The budget runs in --runs: `annulus-budget-n<N>` (h = 3 / N, the annulus box) and `cylinder-budget-L<l>`
+    (h = 1 / (16 2^l), uniform), each case's levels sorted by h."""
+    cases = []
+    ann = sorted((3.0 / int(w.name.rsplit("n", 1)[1]), w) for w in runs.glob("annulus-budget-n*"))
+    cyl = sorted((1.0 / (16 * 2 ** int(w.name.rsplit("L", 1)[1])), w) for w in runs.glob("cylinder-budget-L*"))
+    if ann:
+        cases.append(("annulus (supersonic vortex)", ann[::-1]))
+    if cyl:
+        cases.append(("Mach 2 shock over a cylinder", cyl[::-1]))
+    return cases
+
+
+def fig_ib_monitors(out: Path, runs: Path) -> None:
+    """#178 5.1: the conservation monitors against t, the annulus and the shock-cylinder at every level of their budget
+    legs (ib-annulus/check.sh --leg budget, shock-cylinder/check.sh --leg budget): D_h / M_h(0) and the walls' leak
+    L_h / M_h(0) (the staircase's, summed over the solids)."""
+    cases = _ib_budget_runs(runs)
+    fig, axs = plt.subplots(2, len(cases), figsize=(6.5 * len(cases), 8), constrained_layout=True, squeeze=False)
+    for col, (title, levels) in enumerate(cases):
+        for h, w in levels:
+            r = _ib_monitor_rows(w)
+            m0 = r[0, 2]
+            axs[0, col].plot(r[:, 1], np.abs(r[:, 3]) + 1e-18, label=f"h = {h:.3g}")
+            axs[1, col].plot(r[:, 1], r[:, 6:].sum(axis=1) / m0, label=f"h = {h:.3g}")
+        axs[0, col].set_yscale("log")
+        axs[0, col].set_title(f"{title}: |D_h| / M_h(0)")
+        axs[1, col].set_title(f"{title}: L_h / M_h(0), all walls")
+        for ax in axs[:, col]:
+            ax.set_xlabel("t")
+            ax.legend()
+    fig.suptitle("Conservation monitors of the sharp closure (#178 5.1): budget defect with exact fluid fractions, wall leak")
+    fig.savefig(out / "ib-monitors.png", dpi=DPI)
+    plt.close(fig)
+
+
+def fig_ib_conservation_order(out: Path, runs: Path) -> None:
+    """#178 5.2: |D_h(T)| / M_h(0) against h, the annulus and the shock-cylinder, with the measured wall order's slope
+    (5, the annulus ladder of 3.3) through each finest point."""
+    cases = _ib_budget_runs(runs)
+    fig, ax = plt.subplots(figsize=(7, 5.2), constrained_layout=True)
+    for title, levels in cases:
+        hs = np.array([h for h, _ in levels])
+        ds = np.array([abs(_ib_monitor_rows(w)[-1, 3]) for _, w in levels])
+        ax.loglog(hs, ds, "o-", label=title)
+        ax.loglog(hs, ds[-1] * (hs / hs[-1]) ** 5, ":", color="0.5")
+        for k in range(1, len(hs)):
+            ax.annotate(f"{np.log(ds[k-1] / ds[k]) / np.log(hs[k-1] / hs[k]):.2f}", (hs[k], ds[k]), fontsize=8)
+    ax.plot([], [], ":", color="0.5", label="slope 5 (the wall order, #178 3.3)")
+    ax.set_xlabel("h")
+    ax.set_ylabel("|D_h(T)| / M_h(0)")
+    ax.legend()
+    ax.set_title("The conservation defect of the sharp closure under refinement (#178 5.2)")
+    fig.savefig(out / "ib-conservation-order.png", dpi=DPI)
     plt.close(fig)
 
 
@@ -6085,7 +6146,7 @@ def fig_annulus_conservation(out: Path, runs: Path) -> None:
 
 FIGURES = {"sod": fig_sod, "lax": fig_lax, "shu-osher": fig_shu_osher, "vortex": fig_vortex,
            "annulus-vortex": fig_annulus, "ib-slip-cylinder": fig_ib_slip_cylinder, "ib-slip-octree": fig_ib_slip_octree,
-           "ib-slip-channel": fig_ib_slip_channel, "ib-slip-dmr": fig_ib_slip_dmr, "ib-slip-dmr-stem": fig_ib_slip_dmr_stem, "ib-closure-switch": fig_ib_closure_switch, "ib-share": fig_ib_share, "ib-slip-start": fig_ib_slip_start, "ib-slip-switches": fig_ib_slip_switches,
+           "ib-slip-channel": fig_ib_slip_channel, "ib-slip-dmr": fig_ib_slip_dmr, "ib-slip-dmr-stem": fig_ib_slip_dmr_stem, "ib-closure-switch": fig_ib_closure_switch, "ib-share": fig_ib_share, "ib-monitors": fig_ib_monitors, "ib-conservation-order": fig_ib_conservation_order, "ib-slip-start": fig_ib_slip_start, "ib-slip-switches": fig_ib_slip_switches,
            "ib-slip-budget": fig_ib_slip_budget, "annulus-conservation": fig_annulus_conservation,
            "shock-cylinder": fig_cylinder, "step": fig_step, "step-trees": fig_step_trees, "ghosts": fig_ghosts,
            "fossil-bodies": fig_fossil_bodies, "fossil-flow": fig_fossil_flow, "wedge-oblique": fig_wedge_oblique,

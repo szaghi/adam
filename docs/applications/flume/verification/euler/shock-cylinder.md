@@ -98,6 +98,31 @@ where the shock crosses the ghost points' samples and needs no fallback. The clo
 `mr-weno` everywhere) are measured in the
 [#178 3.3 report](https://github.com/szaghi/adam/issues/178#issuecomment-7759968318).*
 
+Since [#178](https://github.com/szaghi/adam/issues/178) 3.4 the sharp closure is the default; `shock-cylinder.ini` states
+`closure = legacy`, the closure of the measurements above (the sharp closure's are the table above and IV-7a).
+
+### The conservation defect of the sharp closure (#178 5.2)
+
+`./check.sh --np 32 --legs budget --budget-order-min 4.5`: the input with `closure = silw` and the conservation monitors
+on uniform grids (the solid marker off, `iu_ref_levels = max_level` = 2, 3, 4: $h$ = 1/64, 1/128, 1/256), to
+$t = 0.25$ (medooza, CPU, 32 ranks, job 1374432):
+
+| $h$ | $|D_h(T)|/M_h(0)$ | order | $L_h(T)/M_h(0)$ |
+|---|---|---|---|
+| 1/64 | $1.22\cdot10^{-2}$ | | $1.05\cdot10^{-2}$ |
+| 1/128 | $4.65\cdot10^{-3}$ | 1.40 | $3.9\cdot10^{-3}$ |
+| 1/256 | $1.90\cdot10^{-3}$ | 1.29 | $1.4\cdot10^{-3}$ |
+
+*The defect stays at round-off ($10^{-13}$-$10^{-12}$ on the two finer grids) until the incident shock reaches the
+cylinder ($t \approx 0.08$), then the walls' leak $L_h$ makes most of it, converging at about first order
+([the monitors against time](./annulus-vortex#conservation-monitors-178-5-1-5-2)). IV-9's bound (the wall order of
+3.3 minus 0.5) fails here: #178 opens E2 for the conservation of the sharp wall under shocks (the opt-in
+`silw_conservative` of 3.6 closes the budget on closed bodies, but changes the stand-off at the shock). The staircase
+identity holds to $5\cdot10^{-13}$ on these grids. On the refined ring of the case's own input it does not (it reaches
+$10^{-2}$ with either closure, while the total over every cell matches the domain faces exactly): across the 2:1 seams
+the fluid cells exchange mass that is not the sum of their face fluxes, an open finding of #178 5.1, which is why the
+leg runs on uniform grids.*
+
 Related cases: [Conservation across AMR seams](./amr-conservation) checks the reflux this case relies on; the
 regression case `shock-cylinder-ib` freezes the input at 120 steps.
 
