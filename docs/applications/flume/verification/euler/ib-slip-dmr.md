@@ -58,7 +58,7 @@ uniform post-shock stream along itself, and only the reflected shock's foot meet
 
 ## Input files
 
-`src/tests/flume/verification/ib-slip/slip_cases.py dmr-setup <dir> --h-inv K --kind wedge|ramp|aligned` writes the inputs
+`src/tests/flume/verification/ib-slip/slip_cases.py dmr-setup <dir> --h-inv K --kind wedge|ramp|aligned|rampimm` writes the inputs
 and the polygons; `ib-slip/check.sh --legs iv7b` runs the three kinds at each level and the oracle
 (`slip_cases.py dmr-check`).
 
@@ -92,7 +92,8 @@ The changes from h to h/2 are sampled on the finer run's grid.*
   height differs by 1.7 to 2.2 cells at every h, so the triple point converges with h. The grid-aligned problem, whose
   ramp is exact too, has the reference's foot within 0.42 cells, so the lag belongs to the immersed inclined wall. The
   immersed wedge also converges more slowly than the reference (its change from h to h/2 falls by 1.5, the reference's
-  by 2.8), mostly in the wall jet, the Mach stems and the roll-up of the slip line.
+  by 2.8), mostly in the wall jet, the Mach stems and the roll-up of the slip line. What causes it is still open: see
+  [the Mach stem's foot](#the-mach-stem-s-foot-r-5) below.
 - **Woodward and Colella's set-up is not the wedge problem at the reflected shock.** Rotated into the frame of the
   wedge, the wall upstream of the corner rises at 30° to the left of it, parallel to the post-shock stream; the classic
   set-up replaces it by post-shock data on the floor for $x < 1/6$, inside the real wedge. The post-shock stream
@@ -104,9 +105,65 @@ The changes from h to h/2 are sampled on the finer run's grid.*
   reference's ($L_1(\rho)$ difference $2.5\cdot10^{-3}$ at h = 1/320, the Mach stem's foot within 0.3 cells), so it
   remains a fair reference for the Mach stem, not for the reflected shock.
 
+## The Mach stem's foot (R-5)
+
+![The Mach stem's front and foot against the reference](/flume/ib-slip-dmr-stem.png)
+
+*Left: the front of the immersed wedge's Mach stem minus the reference's, against the height above the wall, at
+$t = 0.2$ (the grid-aligned problem and the ramp immersed but grid-aligned for comparison). Right: the foot's lag against
+time at h = 1/160, a checkpoint every 100 steps; squares: the same run at CFL 0.28, 0.29 and 0.31, each against the
+reference at its own CFL number.*
+
+The lag is largest at the wall and decays with height over about 0.1 to 0.2, a physical length, not a number of cells:
+the extent of the jet that runs along the wall behind the stem. It grows steadily with time, from 0.4 cells at
+$t$ = 0.016 to 2.8 at 0.19 (h = 1/160): the foot runs 0.65 % slower along the immersed ramp (12.99 against 13.07), it
+is not a delay from the start at the corner.
+
+At h = 1/160 the foot is sensitive to any perturbation: the time step alone (CFL 0.28 to 0.31) moves it by 0.7 cells,
+while the reference and the immersed wedge at h = 1/80 do not move (0.00 and 0.05 cells). Every variant below lies in a
+band of about 2 cells around the lag of the defaults, so none is a fix:
+
+| Variant (h = 1/160) | Foot, cells | Triple point, cells | |
+|---|---|---|---|
+| defaults (CFL 0.3); CFL 0.28, 0.29, 0.31 | −2.95; −2.23, −2.80, −2.31 | −1.66; −1.27, −1.72, −1.40 | the measurement's spread |
+| `silw_extrapolation = mr-weno` | −3.22 | −1.83 | |
+| `silw_extrapolation = linear` | — | — | non-finite at $t$ = 0.158 |
+| `positivity_limiter = none` | −2.95 | −1.66 | bitwise the defaults: the limiter never acts here |
+| the ghost speed bound off; the steep test off; both | −2.22; −2.67; −2.80 | −1.45; −1.48; −1.55 | |
+| `silw_alpha` = 0.95, 2.5, 4.5 (1.25) | −2.97, −1.87, −2.25 | −1.72, −1.38, −1.76 | |
+| cloud radius 6, 7, 8 h (5 h) | −1.22, −1.48, −3.17 | −1.15, −1.38, −1.64 | at h = 1/80: −2.28, −2.38, −2.39 (defaults −2.22) |
+| cloud fit of degree 3 (4) | −1.04 | −0.72 | pressure undershoot 8 % |
+| the wedge mirrored about the floor (a closed body), E1 off; E1 on | −2.30 (h = 1/80: −2.27); — | −1.38; — | E1 empties the pre-shock gas: not applicable here |
+| **the ramp immersed but grid-aligned** (cut at 0.37 of a cell) | **+1.52** | **+0.28** | at h = 1/80: −0.56, −0.53 |
+
+What the experiments rule out:
+
+- the positivity limiter, the ghost speed bound of R-4, the steep test and the fallbacks (none on the ramp: the switch
+  report over the run shows the nonlinear weights only within 0.05 of the foot, and a handful of ghost points just ahead
+  of it blended towards the wall state);
+- the nonlinear weights (taking them everywhere makes the lag larger) and the linear ones (unstable);
+- the wall's mass defect: the wall is a sink of 0.10 % of the inflow (the fluid mass against the exact supersonic
+  inflow of the laboratory frame), but the grid-aligned immersed ramp sinks as much (the faces' mass outflow, averaged
+  over 30 reports along the wall) and has no lag; E1 cannot test it (the wedge is cut by the box; mirrored into a closed
+  body, E1 destroys the pre-shock state where the incident shock meets the wedge, as at the cylinder's start);
+- the cloud fit smearing the stem along the wall: the clouds of the grid-aligned immersed ramp straddle the stem the
+  same way.
+
+What remains is what only the inclined wall has: on the grid-aligned ramp the stencils along the jet never read a ghost
+point (only the wall-normal ones do); on the 30° ramp both directions read ghost values, up to three cells deep. That
+candidate is not isolated. The published runs of the double Mach reflection on the real wedge with this closure (Lu et
+al. 2021, Ding, Shu & Zhang 2020) and with cut cells (Berger & Giuliani 2021) compare pictures, not the Mach stem's foot
+(llm-wiki: high-order-capturing-schemes, double-mach-reflection, inverse-lax-wendroff).
+
+*Measured: CPU, medooza, develop 9ea715a4 (the variants: builds with one constant changed), jobs 1374262, 1374267,
+1374268, 1374276, 1374283, 1374284, 1374294, 1374313, 1374318 (night 2026-12-18).*
+
 ## Reproduce
 
 ```bash
 src/tests/flume/verification/ib-slip/check.sh --legs iv7b --np 32 --keep   # --dmr-levels "80 160 320"
-python src/tests/flume/verification/make_doc_figures.py --out docs/public/flume --runs <runs> --only ib-slip-dmr --theme both
+# the stem panel: the `rampimm` kind (the ramp immersed, grid-aligned), the h = 1/160 pair with it_save = 100
+# (ib-slip-iv7b-{wedge,ramp}-h160-dense) and at CFL 0.28, 0.29, 0.31 (-h160-cflNNN, --cfl of dmr-setup)
+python src/tests/flume/verification/ib-slip/slip_cases.py dmr-setup <dir> --h-inv 160 --kind rampimm
+python src/tests/flume/verification/make_doc_figures.py --out docs/public/flume --runs <runs> --only ib-slip-dmr ib-slip-dmr-stem --theme both
 ```

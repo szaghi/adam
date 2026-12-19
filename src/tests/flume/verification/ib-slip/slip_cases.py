@@ -425,6 +425,7 @@ DMR_MACH, DMR_ANGLE, DMR_X0 = 10.0, 60.0, 1.0 / 6.0  # Woodward & Colella (1984)
 DMR_TMAX = 0.2
 DMR_LAB = (3.2, 2.4, 0.6)  # the lab-frame box (x, y extents) and the wedge corner x_c on its floor
 DMR_RAMP_X = -0.2  # the left side of the `ramp` runs' box, the aligned box extended upstream
+DMR_CUT = 0.37  # `rampimm`: the immersed floor cuts its cells at this fraction of a cell (#178 3.8)
 DMR_FRONT = (3.1, 0.85)  # the extent (x, y maxima) over which the shock front is traced in the wedge frame
 
 DMR_INI = """; FLUME verification IV-7b (issue #178 3.7): the double Mach reflection of a Mach 10 shock on a
@@ -527,20 +528,26 @@ def dmr_setup(out: Path, hinv: int, kind: str, closure: str, extrapolation: str,
     flow in the laboratory frame, a vertical Mach 10 shock in a tube of DMR_LAB meeting a 30-degree ramp (a FOSSIL
     polygon, the sharp closure) at its corner at t = 0; `ramp`, the wedge in the frame of the wedge: the aligned problem
     in a box extended upstream to x = DMR_RAMP_X, its ramp the floor (exact), and the wall upstream of the corner, which
-    rises at 30 degrees to the left of it, the edge of a FOSSIL polygon (the sharp closure) covering the floor there."""
+    rises at 30 degrees to the left of it, the edge of a FOSSIL polygon (the sharp closure) covering the floor there;
+    `rampimm`, the `ramp` problem with its ramp immersed too but grid-aligned: the box extended below the floor by
+    (8 - DMR_CUT) h and above by DMR_CUT h, so the wall cuts its cells at DMR_CUT of a cell, the floor face inside the
+    solid (#178 3.8: an immersed wall that is not inclined)."""
     (r2, un, p2), (r1, p1) = dmr_states()
     out.mkdir(parents=True, exist_ok=True)
     ex0, ey0 = 0.0, 0.0
-    if kind in ("aligned", "ramp"):
+    if kind in ("aligned", "ramp", "rampimm"):
         lx, ly = 4.0, 1.0
         beta = math.radians(DMR_ANGLE)
         u2, v2 = un * math.sin(beta), -un * math.cos(beta)
         face = (f"r    = {r1!r}\np    = {p1!r}\nshock_mach  = {DMR_MACH!r}\nshock_angle = {DMR_ANGLE!r}\n"
                 f"shock_x     = {DMR_X0!r}")
-        if kind == "ramp":
+        if kind in ("ramp", "rampimm"):
             ex0 = DMR_RAMP_X
             lx = 4.0 - ex0
         bc_y = f"[bc_y_min]\ntype = double-mach\n{face}\n[bc_y_max]\ntype = double-mach\n{face}"
+        if kind == "rampimm":
+            ey0, ly = -(8.0 - DMR_CUT) / hinv, 1.0 + 8.0 / hinv
+            bc_y = f"[bc_y_min]\ntype = extrapolation\n[bc_y_max]\ntype = double-mach\n{face}"
         s0 = DMR_X0 * math.sin(beta)  # the shock line, normal (sin beta, -cos beta), through (1/6, 0)
         ic = ("[initial_conditions]\ntype = rotated-riemann\namr_iterations = 0\n"
               f"normal_x = {math.sin(beta)!r}\nnormal_y = {-math.cos(beta)!r}\ninterface_1 = {s0 - 500.0!r}\n"
@@ -548,16 +555,20 @@ def dmr_setup(out: Path, hinv: int, kind: str, closure: str, extrapolation: str,
               f"[initial_conditions_region_1]\nr = {r1!r}\nu = 0.0\nv = 0.0\nw = 0.0\np = {p1!r}\n\n"
               f"[initial_conditions_region_2]\nr = {r2!r}\nu = {un!r}\nv = 0.0\nw = 0.0\np = {p2!r}\n")
         solids, nsolids, what = "", 0, "the grid-aligned problem (wedge frame)"
-        if kind == "ramp":
+        if kind in ("ramp", "rampimm"):
             x_far = DMR_RAMP_X - 1.0
             corners = [(x_far, -1.0), (DMR_X0, -1.0), (DMR_X0, 0.0),
                        (x_far, (DMR_X0 - x_far) * math.tan(math.radians(30.0)))]
+            if kind == "rampimm":  # the floor right of the corner immersed too
+                corners[1:2] = [(ex0 + lx + 1.0, -1.0), (ex0 + lx + 1.0, 0.0)]
             lines = ["# the 30-degree wedge in its own frame: the upstream wall, rising to the left of the corner (1/6, 0)"]
             lines += [f"{x:.17e} {y:.17e}" for x, y in corners]
             (out / "ramp.loop").write_text("\n".join(lines) + "\n")
             solids = ("" if closure == "legacy" else f"closure = {closure}\nsilw_extrapolation = {extrapolation}\n") + \
                 "\n[solid_1]\nname       = wedge\nwall       = slip\ndefinition = curve\nfile       = ramp.loop\n"
             nsolids, what = 1, f"the 30-degree wedge in its own frame, the upstream wall immersed ({closure})"
+            if kind == "rampimm":
+                what = f"the 30-degree wedge in its own frame, both walls immersed, the ramp grid-aligned ({closure})"
     else:
         lx, ly, xc = DMR_LAB
         u2, v2 = un, 0.0
@@ -590,21 +601,23 @@ def dmr_solid(kind: str, x: np.ndarray, y: np.ndarray) -> np.ndarray:
     tan30 = math.tan(math.radians(30.0))
     if kind == "wedge":
         return (x > DMR_LAB[2]) & (y < (x - DMR_LAB[2]) * tan30)
-    if kind == "ramp":
-        return (x < DMR_X0) & (y < (DMR_X0 - x) * tan30)
+    if kind in ("ramp", "rampimm"):
+        upstream = (x < DMR_X0) & (y < (DMR_X0 - x) * tan30)
+        return upstream | ((x >= DMR_X0) & (y < 0.0)) if kind == "rampimm" else upstream
     return np.zeros(x.shape, bool)
 
 
-def dmr_field(work: Path) -> tuple[float, list[tuple[np.ndarray, np.ndarray, float, np.ndarray]], dict[str, float]]:
-    """Return the spacing, the blocks (x centres, y centres, spacing, density) of the last checkpoint of an IV-7b run,
-    and the fluid's extrema (min rho, min p, non-finite count; the wedge's solid cells left out)."""
+def dmr_field(work: Path, step: int | None = None
+              ) -> tuple[float, list[tuple[np.ndarray, np.ndarray, float, np.ndarray]], dict[str, float]]:
+    """Return the spacing, the blocks (x centres, y centres, spacing, density) of the checkpoint `step` of an IV-7b run
+    (default its last), and the fluid's extrema (min rho, min p, non-finite count; the wedge's solid cells left out)."""
     ini = read_ini(next(work.glob("dmr-*.ini")))
     ngc = int(ini["grid"]["ngc"])
     basename = ini["IO"]["output_basename"]
     files = sorted(work.glob(f"{basename}-*-proc*.h5"))
     if not files:
         sys.exit(f"slip_cases: no {basename}-*-proc*.h5 in {work}")
-    last = max(int(f.name.split("-")[-2]) for f in files)
+    last = max(int(f.name.split("-")[-2]) for f in files) if step is None else step
     kind = basename.split("-")[1]
     blocks, ext, h = [], {"min_rho": math.inf, "min_p": math.inf, "nonfinite": 0}, math.nan
     for path in (f for f in files if int(f.name.split("-")[-2]) == last):
@@ -803,7 +816,7 @@ def main() -> int:
     ds = sub.add_parser("dmr-setup", help="write an IV-7b input (aligned: Woodward-Colella; wedge: the IB wedge)")
     ds.add_argument("out", type=Path)
     ds.add_argument("--h-inv", type=int, required=True, help="1 / h (multiple of 8 for the aligned box, of 10 too)")
-    ds.add_argument("--kind", choices=("aligned", "wedge", "ramp"), required=True)
+    ds.add_argument("--kind", choices=("aligned", "wedge", "ramp", "rampimm"), required=True)
     ds.add_argument("--closure", default="silw", help="the wedge's closure (default silw)")
     ds.add_argument("--extrapolation", default="hybrid", help="silw_extrapolation of the immersed walls (default hybrid)")
     ds.add_argument("--cfl", type=float, default=0.3, help="CFL number of both runs (default 0.3)")

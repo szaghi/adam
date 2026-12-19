@@ -588,6 +588,87 @@ def fig_ib_slip_dmr(out: Path, runs: Path) -> None:
     plt.close(fig)
 
 
+def _dmr_times(work: Path) -> dict[int, float]:
+    """Return the time of each step of an IV-7b run, from its residuals file (step, time every residuals_save steps)."""
+    out = {}
+    for line in next(work.glob("dmr-*-residuals.dat")).read_text().splitlines():
+        w = line.split()
+        if len(w) > 1 and not line.startswith("#"):
+            try:
+                out[int(float(w[0]))] = float(w[1])
+            except ValueError:
+                continue
+    return out
+
+
+def fig_ib_slip_dmr_stem(out: Path, runs: Path) -> None:
+    """IV-7b (issue #178 3.8, R-5): the Mach stem of the immersed 30-degree wedge against the reference (`ramp`, the
+    ramp exact). Left: the front's offset from the reference's against the height above the wall, the wedge at every h,
+    Woodward & Colella's grid-aligned problem and `rampimm` (the ramp immersed but grid-aligned) at the finest h each
+    has; right: the foot's lag against time at h = 1/160 (`ib-slip-iv7b-{wedge,ramp}-h160-dense`, a checkpoint every
+    100 steps), with the lag at t = 0.2 of the runs at other CFL numbers (`ib-slip-iv7b-{wedge,ramp}-h160-cflNNN`, each
+    against the reference at its own CFL): the spread of the measurement."""
+    sys.path.insert(0, str(HERE / "ib-slip"))
+    import slip_cases  # noqa: PLC0415
+
+    def front(work: Path, step: int | None = None) -> dict:
+        h, b, _ = slip_cases.dmr_field(work, step)
+        return slip_cases.dmr_front(b, slip_cases.dmr_kind(work), h) | {"h": h}
+
+    ref = {n: runs / f"ib-slip-iv7b-ramp-h{n:03d}" for n in (80, 160, 320)}
+    levels = [n for n in (80, 160, 320) if ref[n].is_dir() and (runs / f"ib-slip-iv7b-wedge-h{n:03d}").is_dir()]
+    if not levels:
+        print("ib-slip-dmr-stem: runs missing, skipped")
+        return
+    fig, axs = plt.subplots(1, 2, figsize=(11, 4.6), constrained_layout=True)
+    ax = axs[0]
+    curves = [(f"ib-slip-iv7b-wedge-h{n:03d}", n, f"immersed wedge, h = 1/{n}", "-") for n in levels]
+    curves += [(f"ib-slip-iv7b-aligned-h{levels[-1]:03d}", levels[-1], f"grid-aligned, h = 1/{levels[-1]}", "--")]
+    curves += [(f"ib-slip-iv7b-rampimm-h{n:03d}", n, f"ramp immersed, grid-aligned, h = 1/{n}", ":") for n in levels]
+    for name, n, label, ls in curves:
+        if not (runs / name).is_dir():
+            continue
+        fr, fw = front(ref[n]), front(runs / name)
+        keep = fr["y"] <= 0.38  # below the triple points (0.41 .. 0.44)
+        ax.plot(fw["front"][keep] - fr["front"][keep], fr["y"][keep], ls, label=label)
+    ax.axvline(0.0, color="k", lw=0.6)
+    ax.set_xlabel("front minus the reference's front, $x$ (frame of the wedge)")
+    ax.set_ylabel("height above the wall, $y$")
+    ax.set_title("the Mach stem's front against the reference, t = 0.2")
+    ax.grid(alpha=0.3)
+    ax.legend(fontsize=7)
+    ax = axs[1]
+    wd, rd = runs / "ib-slip-iv7b-wedge-h160-dense", runs / "ib-slip-iv7b-ramp-h160-dense"
+    if wd.is_dir() and rd.is_dir():
+        tw, tr = _dmr_times(wd), _dmr_times(rd)
+
+        def feet(work: Path, times: dict[int, float]) -> tuple[np.ndarray, np.ndarray]:
+            steps = sorted({int(f.name.split("-")[-2]) for f in work.glob("dmr-*-proc000000.h5")} & set(times))
+            steps = [s for s in steps if s > 0]
+            return np.array([times[s] for s in steps]), np.array([front(work, s)["foot"] for s in steps])
+
+        t_w, f_w = feet(wd, tw)
+        t_r, f_r = feet(rd, tr)
+        keep = (t_w >= t_r[0]) & (t_w <= t_r[-1])
+        lag = (f_w[keep] - np.interp(t_w[keep], t_r, f_r)) * 160.0
+        ax.plot(t_w[keep], lag, "o-", ms=3, label="immersed wedge, CFL 0.3")
+        cfl = []
+        for c in ("028", "029", "031"):
+            w, r = runs / f"ib-slip-iv7b-wedge-h160-cfl{c}", runs / f"ib-slip-iv7b-ramp-h160-cfl{c}"
+            if w.is_dir() and r.is_dir():
+                cfl.append((front(w)["foot"] - front(r)["foot"]) * 160.0)
+        if cfl:
+            ax.plot([slip_cases.DMR_TMAX] * len(cfl), cfl, "s", color="C3", label="CFL 0.28, 0.29, 0.31")
+        ax.legend(fontsize=8)
+    ax.axhline(-2.0, color="0.5", ls="--", lw=0.8)
+    ax.set_xlabel("t")
+    ax.set_ylabel("foot minus the reference's, cells")
+    ax.set_title("the Mach stem's foot, h = 1/160")
+    ax.grid(alpha=0.3)
+    fig.savefig(out / "ib-slip-dmr-stem.png", dpi=DPI)
+    plt.close(fig)
+
+
 def fig_cylinder(out: Path, runs: Path) -> None:
     """V6: Mach 2 shock over a cylinder, immersed boundary and solid AMR: density with block outlines, Mach (the
     make_doc_runs.sh `shock-cylinder-hllc` run in --runs when present, else riemann-flux/check.sh's work directory)."""
@@ -5919,7 +6000,7 @@ def fig_annulus_conservation(out: Path, runs: Path) -> None:
 
 FIGURES = {"sod": fig_sod, "lax": fig_lax, "shu-osher": fig_shu_osher, "vortex": fig_vortex,
            "annulus-vortex": fig_annulus, "ib-slip-cylinder": fig_ib_slip_cylinder, "ib-slip-octree": fig_ib_slip_octree,
-           "ib-slip-channel": fig_ib_slip_channel, "ib-slip-dmr": fig_ib_slip_dmr, "ib-slip-start": fig_ib_slip_start, "ib-slip-switches": fig_ib_slip_switches,
+           "ib-slip-channel": fig_ib_slip_channel, "ib-slip-dmr": fig_ib_slip_dmr, "ib-slip-dmr-stem": fig_ib_slip_dmr_stem, "ib-slip-start": fig_ib_slip_start, "ib-slip-switches": fig_ib_slip_switches,
            "ib-slip-budget": fig_ib_slip_budget, "annulus-conservation": fig_annulus_conservation,
            "shock-cylinder": fig_cylinder, "step": fig_step, "step-trees": fig_step_trees, "ghosts": fig_ghosts,
            "fossil-bodies": fig_fossil_bodies, "fossil-flow": fig_fossil_flow, "wedge-oblique": fig_wedge_oblique,
