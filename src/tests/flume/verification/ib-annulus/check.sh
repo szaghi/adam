@@ -18,6 +18,13 @@
 #   r1      the input contract of the walls (#178 0.2, 0.3, 3.1), on the coarsest level: an unknown `bc_type` (3), an
 #           unknown `inside`, `n_eikonal` below `ngc`, `wall` and `bc_type` both given, neither given, and an unknown
 #           `wall` must each stop the run with its message
+#   fractions the conservation monitors (#178 5.1; not in the default selection): every level with
+#           `[solids] conservation_history` for 10 steps; the fluid measure (the sum of the exact fluid fractions times
+#           the cell areas) must equal pi (r_o^2 - r_i^2) within 1e-12 relative, and the staircase identity (the
+#           fluid cells' mass change plus the wall faces' leak L_h, over the staircase mass) must stay below 1e-13
+#   budget  the conservation defect (#178 5.2; not in the default selection): every level to t = 1 with the monitors;
+#           |D_h(T)| / M_h(0) per level and its orders are printed; with --budget-order-min P the finest-pair order must
+#           reach P
 #
 # Usage: ./check.sh [--np N] [--levels "064 128 ..."] [--order-min P] [--n-eikonal N] [--closure C] [--backend B]
 #                  [--legs LIST]
@@ -40,7 +47,8 @@ NEIK=""
 CLOSURE=""
 RATIO_MIN="10"
 source "$VERIF_DIR/legs.sh"
-legs_declare "a1 defect r1"
+legs_declare "a1 defect r1 fractions budget" "a1 defect r1"
+BUDGET_MIN=""
 
 while [[ $# -gt 0 ]]; do
    case "$1" in
@@ -50,8 +58,9 @@ while [[ $# -gt 0 ]]; do
       --n-eikonal)   NEIK="$2" ; shift 2 ;;
       --closure)     CLOSURE="$2" ; shift 2 ;;
       --backend)     BACKEND="$2" ; shift 2 ;;
-      --legs)        legs_select "$2" ; shift 2 ;;
-      *)             echo "check.sh: unknown argument '$1' (accepted: --np N, --levels LIST, --order-min P, --n-eikonal N, --closure C, --backend B, --legs LIST)" >&2
+      --legs|--leg)  legs_select "$2" ; shift 2 ;;
+      --budget-order-min) BUDGET_MIN="$2" ; shift 2 ;;
+      *)             echo "check.sh: unknown argument '$1' (accepted: --np N, --levels LIST, --order-min P, --n-eikonal N, --closure C, --backend B, --legs LIST, --budget-order-min P)" >&2
                      exit 2 ;;
    esac
 done
@@ -150,6 +159,45 @@ if has_leg r1; then
    refuse wall-both "[solid_1] gives both wall and bc_type" 2 "/^wall            = slip/a bc_type = 2"
    refuse wall-none "[solid_1] names no wall" 2 "/^wall            = slip/d"
    refuse wall-unknown "unknown [solid_1].(wall) \"slippery\"" 2 "s/^wall            = slip/wall = slippery/"
+fi
+
+monitored() { # monitored <N> <work> <sed expression>: the a1 input with the conservation monitors, edited, run
+   local n=$1 work=$2 edit=$3
+   rm -rf "$work" ; mkdir -p "$work"
+   sed -e "s/@NI@/$(( 10#$n / 8 ))/g" -e "s/@N@/$n/g" -e "s/@OUTER_BC@/2/g" "$CASE_DIR/annulus.ini.in" | \
+      sed -e "/^number = 2/a conservation_history = .true." -e "$edit" > "$work/annulus-n$n.ini"
+   if [[ -n $CLOSURE ]]; then sed -i "/^number = 2/a closure = $CLOSURE" "$work/annulus-n$n.ini"; fi
+   echo ">> annulus-n$n with the monitors: mpirun -np $NP $(basename "$EXE")"
+   if ! (cd "$work" && mpirun -np "$NP" "$EXE" "annulus-n$n.ini" > log.txt 2>&1); then
+      echo "check.sh: annulus-n$n run failed, see $work/log.txt" >&2 ; exit 1
+   fi
+}
+
+if has_leg fractions; then
+   for n in $LEVELS; do
+      work="$CASE_DIR/work-$TAG-fractions-n$n"
+      monitored "$n" "$work" "s/^it_max .*/it_max   = 10/"
+      measure=$(grep -a -o 'fluid measure (sum of fractions x volumes): *[-+0-9.E]*' "$work/log.txt" | head -1 | awk '{print $NF}')
+      awk -v m="$measure" -v n="$n" 'BEGIN { a = atan2(0, -1) * (1.384^2 - 1); e = (m - a) / a; if (e < 0) e = -e;
+         printf "   N %4d: fluid measure %.16e, exact %.16e, relative %.2e %s\n", n, m, a, e, (e <= 1e-12 ? "PASS" : "FAIL");
+         exit (e <= 1e-12 ? 0 : 1) }' || status=1
+      awk -v n="$n" '!/^#/ { v = $5; if (v < 0) v = -v; if (v > m) m = v } END {
+         printf "   N %4d: staircase identity max %.2e over %d rows %s\n", n, m, NR - 1, (m <= 1e-13 ? "PASS" : "FAIL");
+         exit (m <= 1e-13 ? 0 : 1) }' "$work"/*-ib_conservation.dat || status=1
+   done
+fi
+
+if has_leg budget; then
+   rows=()
+   for n in $LEVELS; do
+      work="$CASE_DIR/work-$TAG-budget-n$n"
+      monitored "$n" "$work" "s/^ZZZ//"
+      rows+=("$n $(tail -1 "$work"/*-ib_conservation.dat | awk '{v = $4; if (v < 0) v = -v; print v, $2}')")
+   done
+   printf '%s\n' "${rows[@]}" | awk -v min="$BUDGET_MIN" '{ n[NR] = $1; d[NR] = $2;
+      printf "   N %4d: |D_h(T)| / M_h(0) = %.6e at t = %s", $1, $2, $3;
+      if (NR > 1) { o = log(d[NR-1] / d[NR]) / log(n[NR] / n[NR-1]); printf "  order %+.2f", o }; printf "\n" }
+      END { if (min != "" && NR > 1) { ok = (o >= min); printf "   finest-pair order %+.2f >= %s: %s\n", o, min, (ok ? "PASS" : "FAIL"); exit (ok ? 0 : 1) } }' || status=1
 fi
 
 if [[ $status -eq 0 ]]; then

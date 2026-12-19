@@ -15,7 +15,7 @@ use :: adam_parameters,           only : BC_SEAM, FEC_1_6_ARRAY, FEC_TO_DELTA
 use :: adam_realm_object,         only : realm_object, realm_pointer
 use :: adam_flume_cpu_forcing_kernels, only : add_wall_mu_t, close_wall_fluxes, overwrite_wall_fluxes, add_uniform_momentum, sum_momentum
 use :: adam_flume_cpu_hybrid_kernels, only : compute_hybrid_sensor, mask_mu_t, overwrite_central_fluxes
-use :: adam_flume_cpu_silw_kernels, only : silw_wall_budget, silw_close_wall_fluxes
+use :: adam_flume_cpu_silw_kernels, only : silw_wall_budget, silw_close_wall_fluxes, silw_domain_outflow
 use :: adam_turbulence_kernels, only : compute_mu_t_sigma, compute_mu_t_vreman, compute_mu_t_wale
 use :: adam_turbulence_object,    only : SGS_SIGMA_MODEL, SGS_VREMAN_MODEL, SGS_WALE_MODEL
 use :: adam_seam_exchange,        only : seam_fill_all, seam_ghosts_to_state, pack_seam_rows, unpack_seam_rows
@@ -337,6 +337,7 @@ type, extends(flume_common_object) :: flume_cpu_object
       procedure, pass(self) :: update_wall_model_faces !< Flag the block faces of the wall model (issue #119, T3.3).
       procedure, pass(self) :: overwrite_wall_model_fluxes !< The wall-face fluxes of the wall model (issue #119, T3.3).
       procedure, pass(self) :: close_noslip_fluxes     !< Close the inviscid fluxes through no-slip wall faces (the #65 mass leak).
+      procedure, pass(self) :: ib_monitor_stage              !< Add a stage's fluxes to the monitors (#178 5.1).
       procedure, pass(self) :: close_silw_wall_fluxes  !< The sharp closure's conservative wall fluxes (#178 3.6).
       procedure, pass(self) :: find_closed_solids      !< The solids not cut by a domain face (#178 3.6).
       procedure, pass(self) :: update_hybrid_faces     !< Flag the block faces of the sensor (issue #119, T2.4).
@@ -934,6 +935,30 @@ contains
    if (.not.self%adam%grid%null_xyz(3)) call close_wall_fluxes(d=3_I4P, di=0_I4P, dj=0_I4P, dk=1_I4P, ni=self%ni, nj=self%nj, nk=self%nk, nv=self%nv, &
         blocks_number=self%blocks_number, faces=self%ns_faces, fl=self%flz_f)
    endsubroutine close_noslip_fluxes
+
+   subroutine ib_monitor_stage(self, q, s)
+   !< Add stage s's wall and domain-face mass fluxes to the conservation monitors (#178 5.1), weighted by the stage's
+   !< Butcher weight times dt: the fluxes the flux difference applies (the monitors start at the residual's entry).
+   class(flume_cpu_object), intent(inout) :: self !< The equation.
+   real(R8P), intent(in) :: q(1:,1-self%ngc:,1-self%ngc:,1-self%ngc:,1:) !< The stage's state.
+   integer(I4P),            intent(in)    :: s    !< Runge-Kutta stage.
+   real(R8P), allocatable                 :: sums(:,:)              !< Wall budget [4, solids].
+   logical, allocatable                   :: on_min(:,:), on_max(:,:) !< Block faces on the domain faces.
+   real(R8P)                              :: outflow, w             !< Domain outflow, stage weight times dt.
+
+   allocate(sums(4,self%ib%solids_number))
+   call silw_wall_budget(ni=self%ni, nj=self%nj, nk=self%nk, ngc=self%ngc, blocks_number=self%blocks_number,         &
+                         solids=self%ib%solids_number, is_null=self%adam%grid%null_xyz, dxyz=self%adam%field%dxyz, &
+                         phi=self%ib%phi, flx=self%flx_f, fly=self%fly_f, flz=self%flz_f, sums=sums)
+   call self%ib_domain_faces(on_min=on_min, on_max=on_max)
+   call silw_domain_outflow(ni=self%ni, nj=self%nj, nk=self%nk, ngc=self%ngc, blocks_number=self%blocks_number,        &
+                            ns=self%ib%solids_number+1_I4P, is_null=self%adam%grid%null_xyz, dxyz=self%adam%field%dxyz,&
+                            on_min=on_min, on_max=on_max, phi=self%ib%phi, flx=self%flx_f, fly=self%fly_f,             &
+                            flz=self%flz_f, outflow=outflow)
+   w = self%ts%stage_weight(s) * self%time%dt
+   self%ib_leak = self%ib_leak + w * sums(1,:)
+   self%ib_outflow = self%ib_outflow + w * outflow
+   endsubroutine ib_monitor_stage
 
    subroutine close_silw_wall_fluxes(self)
    !< The conservative wall fluxes of the sharp closure (issue #178 3.6, E1; `adam_flume_cpu_silw_kernels`): per body
@@ -3048,6 +3073,7 @@ contains
    call self%update_sgs_lambda(realm=realm)
    call self%compute_divb_history(realm=realm)
    call self%compute_turbulence_history(realm=realm)
+   if (self%ib%conservation_history .and. self%ib_monitor_started) call self%ib_monitor_save(q=self%q) ! #178 5.1
    call self%save_simulation_data(realm=realm)
    endsubroutine post_step_forest
 
@@ -3834,6 +3860,8 @@ contains
    ! the time of the ghosts of time-dependent faces (double Mach, issue #178 3.7): the stage's
    self%bc%dm_time = self%time%time
    if (present(s)) self%bc%dm_time = self%time%time + self%ts%stage_time(s) * self%time%dt
+   ! the conservation monitors start on the committed state, before any fill (#178 5.1; the FNL backend's state too)
+   if (self%ib%conservation_history .and. present(s) .and. .not.self%ib_monitor_started) call self%ib_monitor_save(q=self%q)
    if (.not.self%silw_checked) call self%silw_check_points ! the default's fallback (#178 3.4)
    if (self%ib%solids_number > 0_I4P .and. self%ib%closure == 'silw') then
       ! the sharp closure (issue #178 3.1): the clouds read interior cells only (local, or gathered from their ranks), so
@@ -4050,6 +4078,8 @@ contains
       if (flux_register%nfaces > 0_I4P .and. self%numerics%reflux_policy == REFLUX_POLICY_TROUBLED) &
          call self%flag_troubled_seam_cells(flux_register=flux_register)
    endif
+   ! the conservation monitors of the solids (#178 5.1): the final face fluxes of the stage
+   if (self%ib%conservation_history .and. present(s)) call self%ib_monitor_stage(q=q, s=s)
    if (self%ib%closure == 'silw') then ! the sharp closure: no cut spacing (#178 D5)
       call compute_flux_difference(nv=self%physics%nv, ni=ni, nj=nj, nk=nk, ngc=ngc, blocks_number=nb, is_null=is_null,  &
                                    freeze=self%null_freeze(),                                                           &
@@ -4122,6 +4152,8 @@ contains
    ! the time of the ghosts of time-dependent faces (double Mach, issue #178 3.7): the stage's
    self%bc%dm_time = self%time%time
    if (present(s)) self%bc%dm_time = self%time%time + self%ts%stage_time(s) * self%time%dt
+   ! the conservation monitors start on the committed state, before any fill (#178 5.1; the FNL backend's state too)
+   if (self%ib%conservation_history .and. present(s) .and. .not.self%ib_monitor_started) call self%ib_monitor_save(q=self%q)
    if (.not.self%silw_checked) call self%silw_check_points ! the default's fallback (#178 3.4)
    if (self%ib%solids_number > 0_I4P .and. self%ib%closure == 'silw') then
       ! the sharp closure (issue #178 3.1): the clouds read interior cells only (local, or gathered from their ranks), so
@@ -4309,6 +4341,8 @@ contains
       if (flux_register%nfaces > 0_I4P .and. self%numerics%reflux_policy == REFLUX_POLICY_TROUBLED) &
          call self%flag_troubled_seam_cells(flux_register=flux_register)
    endif
+   ! the conservation monitors of the solids (#178 5.1): the final face fluxes of the stage
+   if (self%ib%conservation_history .and. present(s)) call self%ib_monitor_stage(q=q, s=s)
    if (self%ib%closure == 'silw') then ! the sharp closure: no cut spacing (#178 D5)
       call compute_flux_difference(nv=self%physics%nv, ni=ni, nj=nj, nk=nk, ngc=ngc, blocks_number=nb, is_null=is_null,  &
                                    freeze=self%null_freeze(),                                                           &

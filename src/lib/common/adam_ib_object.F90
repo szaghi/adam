@@ -5,6 +5,7 @@ module adam_ib_object
 ! ADAM singleton objects
 use :: adam_field_object, only : field_object
 use :: adam_grid_object,  only : grid_object
+use :: adam_ib_fractions_library, only : ball_box_volume, disc_rect_area, polygon_rect_area, rect_rect_area
 use :: adam_ib_geometry_library, only : convex_edge_tie, convex_edge_foot, wall_point_circle, wall_point_rectangle, wall_point_sphere
 use :: adam_ini_library, only : ini_check, ini_count_sections, ini_get
 use :: adam_mpih_global,  only : mpih
@@ -100,6 +101,12 @@ type :: ib_object
                                                                       !< closure: `hybrid` (the linear ones unless the TENO
                                                                       !< indicator flags a discontinuity, #178 3.5),
                                                                       !< `linear` or `mr-weno` (Lu et al. 2021).
+   logical                                        :: conservation_history=.false. !< Write the conservation monitors
+                                                                      !< of the solids (`[solids] conservation_history`,
+                                                                      !< #178 5.1).
+   real(R8P)                                      :: conservation_tol=-1._R8P !< Bound of |D_h| / M_h(0), off below 0
+                                                                      !< (`[solids] conservation_tol`, #178 5.1).
+   logical                                        :: conservation_error=.false. !< Stop, not warn, above the bound.
    logical                                        :: silw_conservative=.false. !< The sharp closure's conservative wall
                                                                               !< fluxes (`[solids] silw_conservative`,
                                                                               !< issue #178 3.6: E1, opt-in, D4 -> A).
@@ -130,6 +137,7 @@ type :: ib_object
       procedure, pass(self) :: mark_fossil             !< Blocks near the wall or a sharp feature of a FOSSIL solid.
       procedure, pass(self) :: fossil_loads            !< Wall pressure, force and moment of a FOSSIL solid.
       procedure, pass(self) :: wall_points             !< Foot points, normals, distances of points from a solid's wall.
+      procedure, pass(self) :: fluid_fractions         !< Exact fluid fractions of the interior cells (#178 5.1).
       ! private methods
       procedure, pass(self), private :: compute_phi_analytical_sphere    !< Compute distance for analytical sphere solids.
       procedure, pass(self), private :: compute_phi_analytical_circle    !< Compute distance for analytical circle solids.
@@ -312,6 +320,12 @@ contains
       ! issue #178 3.6: the conservative wall fluxes of the sharp closure (opt-in: exact on closed bodies the limiter
       ! leaves alone; on the Mach 3 cylinder they moved the stand-off by +0.7 %, and the limiter's faces leak again)
       call ini_get(file_parameters, INI_SECTION_NAME//'s', 'silw_conservative', self%silw_conservative, default=.false.)
+      ! issue #178 5.1: the conservation monitors (opt-in: they change no result); a bound implies the history
+      call ini_get(file_parameters, INI_SECTION_NAME//'s', 'conservation_tol', self%conservation_tol, default=-1._R8P)
+      call ini_get(file_parameters, INI_SECTION_NAME//'s', 'conservation_error', self%conservation_error, default=.false.)
+      call ini_get(file_parameters, INI_SECTION_NAME//'s', 'conservation_history', self%conservation_history, &
+                   default=self%conservation_tol > 0._R8P)
+      if (self%conservation_tol > 0._R8P) self%conservation_history = .true.
       ! issue #178 3.1: the wall closure; the sharp one reads its auxiliary point parameter. Without the key (3.4) the
       ! closure is `auto`: the application resolves it, the sharp one where it supports it (FLUME's check_silw)
       call ini_get(file_parameters, INI_SECTION_NAME//'s', 'closure', buffer, default='auto')
@@ -843,6 +857,117 @@ contains
       endassociate
    endselect
    endsubroutine wall_points
+
+   subroutine fluid_fractions(self, field, grid, blocks_number, frac, exact)
+   !< The fluid fraction of every interior cell (issue #178 5.1): 1 minus the measure of the solids inside the cell over
+   !< the cell's (over the non-null axes), from `adam_ib_fractions_library`: exact for the analytic circles and
+   !< rectangles and the FOSSIL curves (closed loops), a Gauss-Legendre quadrature of exact slices for the spheres (about
+   !< 1e-10 of a cell), the disc at the cell's centre for a sphere on a grid with one null axis. The FOSSIL surfaces have
+   !< no exact fractions yet (polyhedral clipping, #178 5.1, open): their cells take 0 or 1 from the sign of phi and
+   !< `exact` is false. The solids must not overlap in a cell.
+   class(ib_object),   intent(in)  :: self              !< IB.
+   type(field_object), intent(in)  :: field             !< Field.
+   type(grid_object),  intent(in)  :: grid              !< Grid.
+   integer(I4P),       intent(in)  :: blocks_number     !< Blocks in use.
+   real(R8P),          intent(out) :: frac(1:,1:,1:,1:) !< Fluid fractions [ni, nj, nk, blocks_number].
+   logical,            intent(out) :: exact             !< Every fraction exact (up to the sphere's quadrature).
+   real(R8P)                       :: lo(3), hi(3), xc(3), cell, solid, m, rr !< Cell box, centre, measures, radius.
+   integer(I4P)                    :: b, i, j, k, s, a, l, ax(2), nn         !< Counters, axes.
+   integer(I4P)                    :: f1, f2, nl, nc                         !< Loop range, loops, closed loops.
+   type :: loops_t
+      real(R8P),    allocatable :: uv(:,:)            !< Vertices (body frame) of the closed loops [2, n].
+      integer(I4P), allocatable :: first(:), last(:)  !< Range of each closed loop in uv.
+   endtype loops_t
+   type(loops_t), allocatable      :: loops(:)                               !< Closed loops of the FOSSIL curves.
+
+   allocate(loops(self%solids_number))
+   do s=1, self%solids_number ! the closed loops of the curves, once
+      allocate(loops(s)%uv(2,0), loops(s)%first(0), loops(s)%last(0))
+      if (trim(adjustl(self%definition(s))) /= trim(IB_CURVE)) cycle
+      associate(cv=>self%fossil(s)%curve)
+      nl = cv%get_loops_number()
+      nc = 0
+      do l=1, nl
+         if (.not.cv%is_loop_closed(l)) cycle
+         call cv%get_loop_range(l, f1, f2)
+         loops(s)%first = [loops(s)%first, size(loops(s)%uv, dim=2) + 1]
+         do i=f1, f2
+            loops(s)%uv = reshape([reshape(loops(s)%uv, [2*size(loops(s)%uv, dim=2)]), cv%get_vertex(i)], &
+                                  [2, size(loops(s)%uv, dim=2) + 1])
+         enddo
+         loops(s)%last = [loops(s)%last, size(loops(s)%uv, dim=2)]
+         nc = nc + 1
+      enddo
+      endassociate
+   enddo
+   exact = .true.
+   do s=1, self%solids_number
+      if (trim(adjustl(self%definition(s))) == trim(IB_STL)) exact = .false.
+      if (trim(adjustl(self%definition(s))) == trim(IB_ANALYTICAL_SPHERE) .and. count(grid%null_xyz) > 1) exact = .false.
+   enddo
+   do b=1, blocks_number
+      do k=1, grid%nk
+         do j=1, grid%nj
+            do i=1, grid%ni
+               xc = [field%x_cell(i,b), field%y_cell(j,b), field%z_cell(k,b)]
+               lo = xc - 0.5_R8P * field%dxyz(:,b) ; hi = xc + 0.5_R8P * field%dxyz(:,b)
+               cell = product(field%dxyz(:,b), mask=.not.grid%null_xyz)
+               solid = 0._R8P
+               do s=1, self%solids_number
+                  select case(trim(adjustl(self%definition(s))))
+                  case(trim(IB_ANALYTICAL_CIRCLE), trim(IB_ANALYTICAL_RECTANGLE))
+                     if (trim(adjustl(self%definition(s))) == trim(IB_ANALYTICAL_CIRCLE)) then
+                        a = index('xyz', self%sphere(s)%axis)
+                     else
+                        a = index('xyz', self%rectangle(s)%axis)
+                     endif
+                     ax = pack([1_I4P, 2_I4P, 3_I4P], [1_I4P, 2_I4P, 3_I4P] /= a)
+                     if (trim(adjustl(self%definition(s))) == trim(IB_ANALYTICAL_CIRCLE)) then
+                        m = disc_rect_area(c=self%sphere(s)%center(ax), r=self%sphere(s)%radius, lo=lo(ax), hi=hi(ax))
+                     else
+                        m = rect_rect_area(c=self%rectangle(s)%center(ax), e=self%rectangle(s)%edge, lo=lo(ax), hi=hi(ax))
+                     endif
+                     if (.not.grid%null_xyz(a)) m = m * (hi(a) - lo(a))
+                  case(trim(IB_ANALYTICAL_SPHERE))
+                     nn = count(grid%null_xyz)
+                     if (nn == 0) then
+                        m = ball_box_volume(c=self%sphere(s)%center, r=self%sphere(s)%radius, lo=lo, hi=hi)
+                     elseif (nn == 1) then
+                        a = findloc(grid%null_xyz, .true., dim=1)
+                        ax = pack([1_I4P, 2_I4P, 3_I4P], [1_I4P, 2_I4P, 3_I4P] /= a)
+                        rr = self%sphere(s)%radius**2 - (xc(a) - self%sphere(s)%center(a))**2
+                        m = 0._R8P
+                        if (rr > 0._R8P) m = disc_rect_area(c=self%sphere(s)%center(ax), r=sqrt(rr), lo=lo(ax), hi=hi(ax))
+                     else
+                        m = merge(cell, 0._R8P, self%phi(s,i,j,k,b) > 0._R8P)
+                     endif
+                  case(trim(IB_CURVE))
+                     associate(fs=>self%fossil(s))
+                     ax = PLANE_AXES(:,fs%normal_axis)
+                     m = 0._R8P
+                     do l=1, size(loops(s)%first)
+                        m = m + polygon_rect_area(u=loops(s)%uv(1,loops(s)%first(l):loops(s)%last(l)), &
+                                                  v=loops(s)%uv(2,loops(s)%first(l):loops(s)%last(l)), &
+                                                  lo=(lo(ax) - fs%translate(ax)) / fs%scale,            &
+                                                  hi=(hi(ax) - fs%translate(ax)) / fs%scale)
+                     enddo
+                     m = abs(m) * fs%scale**2
+                     if (.not.grid%null_xyz(fs%normal_axis)) m = m * (hi(fs%normal_axis) - lo(fs%normal_axis))
+                     endassociate
+                  case default ! a FOSSIL surface: the sign of phi (no exact fraction yet)
+                     m = merge(cell, 0._R8P, self%phi(s,i,j,k,b) > 0._R8P)
+                  endselect
+                  if (allocated(self%inside_fluid)) then
+                     if (self%inside_fluid(s)) m = cell - m
+                  endif
+                  solid = solid + m
+               enddo
+               frac(i,j,k,b) = min(max(1._R8P - solid / cell, 0._R8P), 1._R8P)
+            enddo
+         enddo
+      enddo
+   enddo
+   endsubroutine fluid_fractions
 
    subroutine move_phi(self, velocity, s)
    !< Move phi.

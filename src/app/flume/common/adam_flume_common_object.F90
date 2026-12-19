@@ -127,6 +127,16 @@ type, extends(realm_object) :: flume_common_object
                                                          !< only (an inadmissible extrapolated state), since the start.
    logical, allocatable           :: silw_closed(:)      !< Solids whose wall faces E1 corrects: those not cut by a
                                                          !< non-periodic domain face (#178 3.6; found at the first stage).
+   real(R8P),    allocatable      :: ib_frac(:,:,:,:)    !< Fluid fractions of the interior cells (#178 5.1, with the
+                                                         !< conservation monitors) [ni, nj, nk, blocks].
+   logical                        :: ib_frac_exact=.true. !< The fractions are exact (no FOSSIL surface).
+   real(R8P),    allocatable      :: ib_leak(:)          !< L_h: the mass the wall faces let into each solid since the
+                                                         !< start, this rank's share (#178 5.1).
+   real(R8P)                      :: ib_outflow=0._R8P   !< Mass out of the domain faces next to fluid since the start,
+                                                         !< this rank's share (#178 5.1).
+   real(R8P)                      :: ib_mass0(2)=0._R8P  !< Fraction-weighted and staircase fluid mass at the start.
+   integer(I4P)                   :: ib_monitor_unit=0_I4P !< Unit of the monitors' history (rank 0).
+   logical                        :: ib_monitor_started=.false. !< The monitors have their references (#178 5.1).
    real(R8P)                      :: silw_defect_max=0._R8P !< Largest relative wall defect |R| / S of the mass
                                                            !< flux corrected by the conservative wall fluxes (#178 3.6).
    integer(I4P), allocatable      :: silw_report_steps(:) !< Steps at which the fills are written per ghost point
@@ -212,6 +222,9 @@ type, extends(realm_object) :: flume_common_object
       procedure, pass(self) :: make_ib_maps          !< Build the ghost maps of the eikonal sweeps (#156 L2).
       procedure, pass(self) :: report_ib_points      !< Build the sharp closure's point sets and report them (#178 1.3).
       procedure, pass(self) :: silw_fill             !< Fill the ghost points with the sharp closure (#178 3.1).
+      procedure, pass(self) :: ib_domain_faces       !< Block faces on the non-periodic domain faces (#178 5.1).
+      procedure, pass(self) :: ib_monitor_fractions  !< Fluid fractions and the monitors' start (#178 5.1).
+      procedure, pass(self) :: ib_monitor_save       !< The monitors' history row and bound (#178 5.1).
       procedure, pass(self), private :: check_silw   !< Resolve the closure, refuse what silw does not handle (#178).
       procedure, pass(self) :: silw_check_points     !< The default's fallback on incomplete point sets (#178 3.4).
       procedure, pass(self) :: destroy_common        !< Free common data.
@@ -1291,8 +1304,119 @@ contains
       call self%ib%compute_phi(field=self%adam%field, grid=self%adam%grid, verbose=.true.)
       call self%make_ib_maps
       call self%report_ib_points
+      if (self%ib%conservation_history) call self%ib_monitor_fractions
    endif
    endsubroutine compute_phi
+
+   subroutine ib_domain_faces(self, on_min, on_max)
+   !< Flag the faces of the blocks in use that lie on the domain's non-periodic faces, per axis (#178 5.1).
+   class(flume_common_object), intent(in)  :: self          !< The equation.
+   logical, allocatable,       intent(out) :: on_min(:,:)   !< On the low face of axis d [3, blocks].
+   logical, allocatable,       intent(out) :: on_max(:,:)   !< On the high face of axis d [3, blocks].
+   real(R8P)                               :: lo(3), hi(3)  !< Block extent.
+   integer(I4P)                            :: b, d          !< Counters.
+
+   allocate(on_min(3,max(self%blocks_number, 1_I4P)), on_max(3,max(self%blocks_number, 1_I4P)), source=.false.)
+   do b=1, self%blocks_number
+      associate(f=>self%adam%field, g=>self%adam%grid)
+      lo = [f%x_cell(1,b), f%y_cell(1,b), f%z_cell(1,b)] - 0.5_R8P * f%dxyz(:,b)
+      hi = [f%x_cell(self%ni,b), f%y_cell(self%nj,b), f%z_cell(self%nk,b)] + 0.5_R8P * f%dxyz(:,b)
+      do d=1, 3
+         if (g%is_ijk_periodic(d) .or. g%null_xyz(d)) cycle
+         on_min(d,b) = abs(lo(d) - g%domain_emin(d)) <= 0.5_R8P * f%dxyz(d,b)
+         on_max(d,b) = abs(hi(d) - g%domain_emax(d)) <= 0.5_R8P * f%dxyz(d,b)
+      enddo
+      endassociate
+   enddo
+   endsubroutine ib_domain_faces
+
+   subroutine ib_monitor_fractions(self)
+   !< The fluid fractions of the current grid (#178 5.1); a regrid recomputes them and keeps the references (the regrid's
+   !< own mass change then shows in D_h). The monitors start at the first stage of the run (the backend's stage hook
+   !< calls `ib_monitor_save` on the stage's state, the start state, before it adds that stage's fluxes): phi is also
+   !< built during the initial refinement, before the initial condition.
+   class(flume_common_object), intent(inout) :: self    !< The equation.
+   real(R8P)                                 :: measure !< Fluid measure.
+   integer(I4P)                              :: b       !< Counter.
+
+   if (allocated(self%ib_frac)) deallocate(self%ib_frac)
+   allocate(self%ib_frac(self%ni,self%nj,self%nk,max(self%blocks_number, 1_I4P)), source=1._R8P)
+   call self%ib%fluid_fractions(field=self%adam%field, grid=self%adam%grid, blocks_number=self%blocks_number, &
+                                frac=self%ib_frac, exact=self%ib_frac_exact)
+   measure = 0._R8P
+   do b=1, self%blocks_number
+      measure = measure + sum(self%ib_frac(:,:,:,b)) * product(self%adam%field%dxyz(:,b), mask=.not.self%adam%grid%null_xyz)
+   enddo
+   call MPI_ALLREDUCE(MPI_IN_PLACE, measure, 1, MPI_REAL8, MPI_SUM, MPI_COMM_WORLD, mpih%error)
+   if (mpih%myrank == 0) print '(A,ES24.16E3,A)', mpih%myrankstr//'[solids] fluid measure (sum of fractions x volumes): ', &
+                                                  measure, merge(' (exact fractions)     ', ' (FOSSIL surface: sign)', &
+                                                                 self%ib_frac_exact)
+   if (.not.allocated(self%ib_leak)) then
+      allocate(self%ib_leak(self%ib%solids_number), source=0._R8P)
+      self%ib_outflow = 0._R8P
+   endif
+   endsubroutine ib_monitor_fractions
+
+   subroutine ib_monitor_save(self, q)
+   !< The conservation monitors of the immersed solids (issue #178 5.1; #64 section 4.6), one row per call to
+   !< `<output_basename>-ib_conservation.dat` (collective): with M_h the fluid mass weighted by the exact fluid fractions,
+   !< M_c the mass of the cells with phi <= 0 (the staircase the flux difference updates), B the mass out of the domain
+   !< faces next to fluid and L_h(s) the mass the wall faces of solid s let in (the stages' wall fluxes, Butcher-weighted),
+   !< it writes it, t, M_h, D_h / M_h(0) with D_h = M_h - M_h(0) + B, the staircase identity
+   !< (M_c - M_c(0) + B + sum_s L_h(s)) / M_c(0) (round-off when the fluid cells change only through their faces), B and
+   !< every L_h(s). With `[solids] conservation_tol` > 0 a |D_h| / M_h(0) above it warns, or stops the run with
+   !< `conservation_error`. The first call sets M_h(0), M_c(0) and writes the header.
+   class(flume_common_object), intent(inout) :: self !< The equation.
+   real(R8P), intent(in) :: q(1:,1-self%ngc:,1-self%ngc:,1-self%ngc:,1:) !< Host state.
+   real(R8P), allocatable                    :: sums(:) !< M_h, M_c, B, L_h(:).
+   real(R8P)                                 :: vol, dh !< Cell volume, relative defect.
+   integer(I4P)                              :: b, i, j, k, ns !< Counters, all-solids slot.
+   character(32)                             :: fmt !< Row format.
+   logical                                   :: start !< The start row.
+
+   ns = self%ib%solids_number + 1_I4P
+   allocate(sums(3+self%ib%solids_number), source=0._R8P)
+   do b=1, self%blocks_number
+      vol = product(self%adam%field%dxyz(:,b), mask=.not.self%adam%grid%null_xyz)
+      do k=1, self%nk
+         do j=1, self%nj
+            do i=1, self%ni
+               sums(1) = sums(1) + self%ib_frac(i,j,k,b) * q(IQ_R,i,j,k,b) * vol
+               if (self%ib%phi(ns,i,j,k,b) <= 0._R8P) sums(2) = sums(2) + q(IQ_R,i,j,k,b) * vol
+            enddo
+         enddo
+      enddo
+   enddo
+   sums(3) = self%ib_outflow ; sums(4:) = self%ib_leak
+   call MPI_ALLREDUCE(MPI_IN_PLACE, sums, size(sums), MPI_REAL8, MPI_SUM, MPI_COMM_WORLD, mpih%error)
+   start = .not.self%ib_monitor_started ! the start row: called by the first stage of a step, the step before it
+   if (start) then
+      self%ib_monitor_started = .true.
+      self%ib_mass0 = sums(1:2)
+      if (mpih%myrank == 0) then
+         open(newunit=self%ib_monitor_unit, file=trim(self%io%output_basename)//'-ib_conservation.dat', status='replace', &
+              action='write')
+         write(self%ib_monitor_unit, '(A)') '# it t M_h D_h/M_h(0) staircase_identity B L_h(1..solids)'// &
+                                            merge(' (exact fractions)     ', ' (FOSSIL surface: sign)', self%ib_frac_exact)
+      endif
+   endif
+   dh = (sums(1) - self%ib_mass0(1) + sums(3)) / self%ib_mass0(1)
+   if (mpih%myrank == 0) then
+      write(fmt, '(A,I0,A)') '(I10,', 5 + self%ib%solids_number, 'ES24.15E3)'
+      write(self%ib_monitor_unit, fmt) merge(self%time%it - 1_I4P, self%time%it, start), self%time%time, sums(1), dh, &
+         (sums(2) - self%ib_mass0(2) + sums(3) + sum(sums(4:))) / self%ib_mass0(2), sums(3:)
+      flush(self%ib_monitor_unit)
+   endif
+   if (self%ib%conservation_tol > 0._R8P .and. abs(dh) > self%ib%conservation_tol) then
+      if (self%ib%conservation_error) then
+         call mpih%error_stop(msg=': [solids].(conservation_tol): |D_h| / M_h(0) = '//trim(str(abs(dh)))//' at step '// &
+                                  trim(str(self%time%it, .true.))//' (#178 5.1)')
+      elseif (mpih%myrank == 0) then
+         print '(A)', mpih%myrankstr//'warning: [solids] |D_h| / M_h(0) = '//trim(str(abs(dh)))//' above conservation_tol '// &
+                      trim(str(self%ib%conservation_tol))//' at step '//trim(str(self%time%it, .true.))//' (#178 5.1)'
+      endif
+   endif
+   endsubroutine ib_monitor_save
 
    subroutine report_ib_points(self)
    !< Build the point sets of the sharp closure on the current grid and print their totals (issue #178 1.3), when the

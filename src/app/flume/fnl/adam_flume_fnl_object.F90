@@ -39,7 +39,7 @@ use :: adam_fnl_device,          only : bind_device
 use :: adam_mpih_global,          only : mpih
 use :: adam_ib_silw_library,       only : SILW_EXTRAP_HYBRID, SILW_EXTRAP_LINEAR, SILW_EXTRAP_MR_WENO
 ! FLUME modules
-use :: adam_flume_fnl_silw_kernels,    only : silw_fill_dev, silw_scatter_dev
+use :: adam_flume_fnl_silw_kernels,    only : silw_domain_outflow_dev, silw_fill_dev, silw_scatter_dev, silw_wall_mass_dev
 use :: adam_flume_common_library,      only : flume_common_object, regrid_phases_t, flume_seam_sync_object,        &
                                               seam_face_cells,                                                         &
                                               REFLUX_POLICY_TROUBLED, IA_R, IA_U, IA_P, FLUX_CORRECTION_SENSOR_TAU,     &
@@ -471,6 +471,8 @@ type, extends(flume_common_object) :: flume_fnl_object
       procedure, pass(self) :: wall_history_to_host    !< Copy the state to the host for the wall-model history (issue #119).
       procedure, pass(self) :: copy_phi_gpu            !< Copy the immersed solids distance function to the device.
       procedure, pass(self) :: silw_fill_gpu           !< Fill the ghost points with the sharp closure (#178 4.1).
+      procedure, pass(self) :: ib_monitor_stage_gpu    !< Add a stage's fluxes to the monitors (#178 5.1).
+      procedure, pass(self) :: ib_monitor_save_gpu     !< The monitors' row from the device state (#178 5.1).
       procedure, pass(self) :: silw_mask_phi           !< The device array of the solid-cell mask (#178 4.1).
       procedure, pass(self) :: silw_mask_slot          !< The slot of the solid-cell mask, 0 without it (#178 4.1).
       procedure, pass(self) :: refresh_potential       !< Set the gravitational potential and copy it to the device.
@@ -1711,6 +1713,48 @@ contains
                          gp_val_gpu=p%gp_val_gpu, q_gpu=q_gpu)
    endassociate
    endsubroutine silw_fill_gpu
+
+   subroutine ib_monitor_stage_gpu(self, s)
+   !< Add stage s's wall and domain-face mass fluxes to the conservation monitors (#178 5.1), the CPU's
+   !< `ib_monitor_stage` on the device fluxes (the monitors start at the residual's entry).
+   class(flume_fnl_object), intent(inout) :: self                     !< The equation.
+   integer(I4P),            intent(in)    :: s                        !< Runge-Kutta stage.
+   logical, allocatable                   :: on_min(:,:), on_max(:,:) !< Block faces on the domain faces.
+   integer(I4P), allocatable              :: on(:,:)                  !< The same [nb, 6], for the device.
+   integer(I4P), pointer                  :: on_gpu(:,:) => null()    !< Device copy.
+   real(R8P)                              :: outflow, w               !< Outflow, stage weight times dt.
+   integer(I4P)                           :: body, b                  !< Counters.
+
+   w = self%ts%stage_weight(s) * self%time%dt
+   do body=1, self%ib%solids_number
+      call silw_wall_mass_dev(ni=self%ni, nj=self%nj, nk=self%nk, ngc=self%ngc, blocks_number=self%blocks_number,      &
+                              solids=self%ib%solids_number, body=body, is_null=self%adam%grid%null_xyz,                &
+                              dxyz_gpu=self%field_fnl%dxyz_gpu, phi_gpu=self%ib_fnl%phi_gpu, flx_gpu=self%flx_f_gpu, &
+                              fly_gpu=self%fly_f_gpu, flz_gpu=self%flz_f_gpu, outflow=outflow)
+      self%ib_leak(body) = self%ib_leak(body) + w * outflow
+   enddo
+   call self%ib_domain_faces(on_min=on_min, on_max=on_max)
+   allocate(on(size(on_min, dim=2),6), source=0_I4P)
+   do b=1, size(on_min, dim=2)
+      on(b,1:3) = merge(1_I4P, 0_I4P, on_min(:,b)) ; on(b,4:6) = merge(1_I4P, 0_I4P, on_max(:,b))
+   enddo
+   call dev_assign_to_device(dst=on_gpu, src=on)
+   call silw_domain_outflow_dev(ni=self%ni, nj=self%nj, nk=self%nk, ngc=self%ngc, blocks_number=self%blocks_number,    &
+                                ns=self%ib%solids_number+1_I4P, is_null=self%adam%grid%null_xyz,                       &
+                                dxyz_gpu=self%field_fnl%dxyz_gpu, on_gpu=on_gpu, phi_gpu=self%ib_fnl%phi_gpu,          &
+                                flx_gpu=self%flx_f_gpu, fly_gpu=self%fly_f_gpu, flz_gpu=self%flz_f_gpu, outflow=outflow)
+   call dev_free(on_gpu, mydev)
+   self%ib_outflow = self%ib_outflow + w * outflow
+   endsubroutine ib_monitor_stage_gpu
+
+   subroutine ib_monitor_save_gpu(self)
+   !< The monitors' row (#178 5.1) from the committed device state, copied to the host (the state only).
+   class(flume_fnl_object), intent(inout) :: self !< The equation.
+
+   call copy_blocks_transposed(blocks_number=self%blocks_number, ni=self%ni, nj=self%nj, nk=self%nk, ngc=self%ngc, &
+                               nv=self%nv, a=self%q, a_gpu=self%q_gpu, to_device=.false.)
+   call self%ib_monitor_save(q=self%q)
+   endsubroutine ib_monitor_save_gpu
 
    pure function silw_mask_slot(self) result(ns)
    !< The all-solids slot of phi that masks the solid cells out of the time step and the positivity limiter under the
@@ -3650,6 +3694,7 @@ contains
    call self%update_sgs_lambda(realm=realm)
    call self%compute_divb_history(realm=realm)
    call self%compute_turbulence_history(realm=realm)
+   if (self%ib%conservation_history .and. self%ib_monitor_started) call self%ib_monitor_save_gpu ! #178 5.1
    call self%save_simulation_data(realm=realm)
    endsubroutine post_step_forest
 
@@ -4116,6 +4161,8 @@ contains
    logical                                              :: is_char           !< Characteristic reconstruction flag.
    integer(I4P)                                         :: e                 !< Eikonal iterations counter.
 
+   ! the conservation monitors start on the committed state, before any fill (#178 5.1)
+   if (self%ib%conservation_history .and. present(s) .and. .not.self%ib_monitor_started) call self%ib_monitor_save_gpu
    if (.not.self%silw_checked) call self%silw_check_points ! the default's fallback (#178 3.4)
    if (self%ib%solids_number > 0_I4P .and. self%ib%closure == 'silw') then
       ! the sharp closure (issue #178 4.1): the clouds read interior cells only (local, or gathered from their ranks), so
@@ -4385,6 +4432,8 @@ contains
       if (flux_register%nfaces > 0_I4P .and. self%numerics%reflux_policy == REFLUX_POLICY_TROUBLED) &
          call self%flag_troubled_seam_cells(flux_register=flux_register)
    endif
+   ! the conservation monitors of the solids (#178 5.1): the final face fluxes of the stage
+   if (self%ib%conservation_history .and. present(s)) call self%ib_monitor_stage_gpu(s=s)
    if (self%ib%solids_number > 0_I4P .and. self%ib%closure /= 'silw') then ! the sharp closure: no cut spacing (#178 D5)
       call compute_flux_difference_ib_dev(nv=self%physics%nv, ni=ni, nj=nj, nk=nk, ngc=ngc, blocks_number=nb,           &
                                           is_null=is_null, freeze=self%null_freeze(), dxyz_gpu=self%field_fnl%dxyz_gpu, &
@@ -4459,6 +4508,8 @@ contains
    procedure(compute_riemann_face_fluxes_euler_llf_dev), pointer :: face_fluxes !< Kernel of the (model, solver) pair.
    integer(I4P)                                         :: fallbacks(3)      !< Riemann solver fallbacks per direction.
 
+   ! the conservation monitors start on the committed state, before any fill (#178 5.1)
+   if (self%ib%conservation_history .and. present(s) .and. .not.self%ib_monitor_started) call self%ib_monitor_save_gpu
    if (.not.self%silw_checked) call self%silw_check_points ! the default's fallback (#178 3.4)
    if (self%ib%solids_number > 0_I4P .and. self%ib%closure == 'silw') then
       ! the sharp closure (issue #178 4.1): the clouds read interior cells only (local, or gathered from their ranks), so
@@ -4642,6 +4693,8 @@ contains
       if (flux_register%nfaces > 0_I4P .and. self%numerics%reflux_policy == REFLUX_POLICY_TROUBLED) &
          call self%flag_troubled_seam_cells(flux_register=flux_register)
    endif
+   ! the conservation monitors of the solids (#178 5.1): the final face fluxes of the stage
+   if (self%ib%conservation_history .and. present(s)) call self%ib_monitor_stage_gpu(s=s)
    if (self%ib%solids_number > 0_I4P .and. self%ib%closure /= 'silw') then ! the sharp closure: no cut spacing (#178 D5)
       call compute_flux_difference_ib_dev(nv=self%physics%nv, ni=ni, nj=nj, nk=nk, ngc=ngc, blocks_number=nb,           &
                                           is_null=is_null, freeze=self%null_freeze(), dxyz_gpu=self%field_fnl%dxyz_gpu, &

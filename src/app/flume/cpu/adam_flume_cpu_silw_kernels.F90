@@ -27,6 +27,7 @@ implicit none
 private
 public :: silw_wall_budget
 public :: silw_close_wall_fluxes
+public :: silw_domain_outflow
 public :: SILW_BUDGET_VARS
 
 integer(I4P), parameter :: SILW_BUDGET_VARS(2) = [1_I4P, 5_I4P] !< Corrected components: mass, total energy (Euler).
@@ -212,6 +213,57 @@ contains
       endif
    enddo
    endsubroutine silw_close_wall_fluxes
+
+   pure subroutine silw_domain_outflow(ni, nj, nk, ngc, blocks_number, ns, is_null, dxyz, on_min, on_max, phi, flx, fly, &
+                                       flz, outflow)
+   !< The net mass outflow of one rank through the non-periodic domain faces next to fluid cells (issue #178 5.1, the
+   !< budget defect D_h): `on_min(d, b)`, `on_max(d, b)` flag the faces of block b on the domain's low and high face of
+   !< axis d; the fluid cells are those with phi(ns) <= 0 (ns the all-solids slot).
+   integer(I4P), intent(in)  :: ni, nj, nk, ngc                  !< Cells per direction, ghost cells.
+   integer(I4P), intent(in)  :: blocks_number                    !< Blocks.
+   integer(I4P), intent(in)  :: ns                               !< All-solids slot of phi.
+   logical,      intent(in)  :: is_null(3)                       !< Null axes.
+   real(R8P),    intent(in)  :: dxyz(1:,1:)                      !< Spacings of the blocks.
+   logical,      intent(in)  :: on_min(1:,1:), on_max(1:,1:)     !< Block faces on the domain faces [3, blocks].
+   real(R8P),    intent(in)  :: phi(1:,1-ngc:,1-ngc:,1-ngc:,1:)  !< Distance functions.
+   real(R8P),    intent(in)  :: flx(1:,0:,1:,1:,1:)              !< X-face fluxes.
+   real(R8P),    intent(in)  :: fly(1:,1:,0:,1:,1:)              !< Y-face fluxes.
+   real(R8P),    intent(in)  :: flz(1:,1:,1:,0:,1:)              !< Z-face fluxes.
+   real(R8P),    intent(out) :: outflow                          !< Net mass outflow (per unit time).
+   real(R8P)                 :: a                                !< Face area.
+   integer(I4P)              :: b, i, j, k                       !< Counters.
+
+   outflow = 0._R8P
+   do b=1, blocks_number
+      if (.not.is_null(1)) then
+         a = face_area(1_I4P, is_null, dxyz(:,b))
+         do k=1, nk
+            do j=1, nj
+               if (on_min(1,b) .and. phi(ns,1,j,k,b) <= 0._R8P) outflow = outflow - flx(1,0,j,k,b) * a
+               if (on_max(1,b) .and. phi(ns,ni,j,k,b) <= 0._R8P) outflow = outflow + flx(1,ni,j,k,b) * a
+            enddo
+         enddo
+      endif
+      if (.not.is_null(2)) then
+         a = face_area(2_I4P, is_null, dxyz(:,b))
+         do k=1, nk
+            do i=1, ni
+               if (on_min(2,b) .and. phi(ns,i,1,k,b) <= 0._R8P) outflow = outflow - fly(1,i,0,k,b) * a
+               if (on_max(2,b) .and. phi(ns,i,nj,k,b) <= 0._R8P) outflow = outflow + fly(1,i,nj,k,b) * a
+            enddo
+         enddo
+      endif
+      if (.not.is_null(3)) then
+         a = face_area(3_I4P, is_null, dxyz(:,b))
+         do j=1, nj
+            do i=1, ni
+               if (on_min(3,b) .and. phi(ns,i,j,1,b) <= 0._R8P) outflow = outflow - flz(1,i,j,0,b) * a
+               if (on_max(3,b) .and. phi(ns,i,j,nk,b) <= 0._R8P) outflow = outflow + flz(1,i,j,nk,b) * a
+            enddo
+         enddo
+      endif
+   enddo
+   endsubroutine silw_domain_outflow
 
    pure function owned(l, n, sigma) result(yes)
    !< The block owns face l (between cells l and l+1 of 1..n) when its fluid cell is interior: the lower cell l >= 1

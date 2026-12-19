@@ -918,6 +918,33 @@ only: with the dissipative terms it stops at initialization (the viscous walls a
 body a ghost point near a convex edge has two closest facets; it takes one of them (both are closest wall points), and
 only a ghost point between the two faces of a thin solid stops the run ([library](../../developer/library)).
 
+
+### Conservation monitors of the solids
+
+With `[solids] conservation_history = .true.` ([#178](https://github.com/szaghi/adam/issues/178) 5.1; the method in
+[#64](https://github.com/szaghi/adam/issues/64) §4.6) FLUME writes `<output_basename>-ib_conservation.dat`, one row per
+step (the first row is the start: the committed state at the run's first stage, before any fill):
+
+- $M_h = \sum_c \alpha_c \rho_c V_c$, the fluid mass with the exact fluid fractions $\alpha_c$ of the cells
+  (`adam_ib_fractions_library`: exact for analytic circles and rectangles and for FOSSIL curves, the polygon clipped by
+  the cell; slices of exact disc areas by Gauss–Legendre for spheres, about $10^{-10}$ of a cell; a FOSSIL surface has
+  no exact fractions yet and takes 0 or 1 from the sign of $\phi$, flagged in the header);
+- $B$, the mass out of the non-periodic domain faces next to fluid cells, and $L_h(s)$, the mass the wall faces of
+  solid $s$ let into it (the faces between a fluid and a solid cell, the stage fluxes weighted by the stages' Butcher
+  weights times $\Delta t$: what the flux difference applies);
+- the budget defect $D_h = M_h(t) - M_h(0) + B$, written as $D_h/M_h(0)$: zero for an exactly conservative wall;
+- the staircase identity $(M_c - M_c(0) + B + \sum_s L_h(s))/M_c(0)$, $M_c$ the mass of the cells with $\phi \le 0$
+  (those the flux difference updates): round-off under the sharp closure on grids without 2:1 seams (the legacy
+  closure's cut spacing breaks it), the check that $L_h$ is the sum of the face fluxes. On the refined ring of the
+  shock-cylinder it reaches $10^{-2}$ with either closure while the total over every cell matches the domain faces
+  exactly: across the 2:1 seams the fluid cells exchange mass that is not the sum of their face fluxes (open, #178 5.1);
+  the monitors' $D_h$ on refined grids includes it.
+
+`conservation_tol` bounds $|D_h|/M_h(0)$ (a warning, or a stop with `conservation_error`). The monitors change no result
+(every golden is bitwise with them off). $M_h$ reads the solid cells' state too (the cut cells whose centre is in the
+solid), so $D_h$ includes how the closure's ghost values differ from the fluid they stand for, which converges with the
+wall order; #178 5.2 measures it.
+
 ## Multi-realm runs
 
 A forest manifest glues several realms, each with its own input file, through inter-realm seams (mirror coupling of
