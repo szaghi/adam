@@ -94,13 +94,13 @@ number = 2
 {closure}
 [solid_1]
 name       = upper
-bc_type    = 2
+wall       = slip
 definition = curve
 file       = slab-upper.loop
 
 [solid_2]
 name       = lower
-bc_type    = 2
+wall       = slip
 definition = curve
 file       = slab-lower.loop
 
@@ -199,7 +199,7 @@ number = 1
 {closure}
 [solid_1]
 name            = cylinder
-bc_type         = 2
+wall            = slip
 definition      = analytical_circle
 circle_center_x = 0.0
 circle_center_y = 0.0
@@ -556,7 +556,7 @@ def dmr_setup(out: Path, hinv: int, kind: str, closure: str, extrapolation: str,
             lines += [f"{x:.17e} {y:.17e}" for x, y in corners]
             (out / "ramp.loop").write_text("\n".join(lines) + "\n")
             solids = ("" if closure == "legacy" else f"closure = {closure}\nsilw_extrapolation = {extrapolation}\n") + \
-                "\n[solid_1]\nname       = wedge\nbc_type    = 2\ndefinition = curve\nfile       = ramp.loop\n"
+                "\n[solid_1]\nname       = wedge\nwall       = slip\ndefinition = curve\nfile       = ramp.loop\n"
             nsolids, what = 1, f"the 30-degree wedge in its own frame, the upstream wall immersed ({closure})"
     else:
         lx, ly, xc = DMR_LAB
@@ -568,7 +568,7 @@ def dmr_setup(out: Path, hinv: int, kind: str, closure: str, extrapolation: str,
         lines += [f"{x:.17e} {y:.17e}" for x, y in corners]
         (out / "wedge.loop").write_text("\n".join(lines) + "\n")
         solids = ("" if closure == "legacy" else f"closure = {closure}\nsilw_extrapolation = {extrapolation}\n") + \
-            "\n[solid_1]\nname       = wedge\nbc_type    = 2\ndefinition = curve\nfile       = wedge.loop\n"
+            "\n[solid_1]\nname       = wedge\nwall       = slip\ndefinition = curve\nfile       = wedge.loop\n"
         nsolids, what = 1, f"the 30-degree wedge in the laboratory frame ({closure})"
         ic = ("[initial_conditions]\ntype = riemann-problem\namr_iterations = 0\nregions_number = 2\n\n"
               f"[initial_conditions_region_1]\nemin_x = -1.0\nemax_x = {xc!r}\nemin_y = -1.0\nemax_y = {ly + 1.0!r}\n"

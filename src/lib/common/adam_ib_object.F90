@@ -351,10 +351,26 @@ contains
       do i=1, self%solids_number
          sname = INI_SECTION_NAME//'_'//trim(str(i,.true.))
          call ini_get(file_parameters, sname, 'name', self%s_name(i))
-         call ini_get(file_parameters, sname, 'bc_type', self%bc_type(i))
+         ! issue #178 3.1: `wall = slip | no-slip` names the wall; `bc_type` (2, 1) is its former spelling: one of the two
+         call ini_get(file_parameters, sname, 'wall', buffer, default='')
+         call ini_get(file_parameters, sname, 'bc_type', self%bc_type(i), default=0_I4P)
          call ini_get(file_parameters, sname, 'definition', self%definition(i))
          call ini_get(file_parameters, sname, 'inside', inside, default='solid')
          call ini_check()
+         select case(trim(adjustl(buffer)))
+         case('')
+            if (self%bc_type(i) == 0_I4P) &
+               call mpih%error_stop(msg=': ['//sname//'] names no wall: give wall = slip or wall = no-slip')
+         case('slip', 'no-slip')
+            if (self%bc_type(i) /= 0_I4P) &
+               call mpih%error_stop(msg=': ['//sname//'] gives both wall and bc_type: give wall only (bc_type is its '// &
+                                        'former spelling: 2 = slip, 1 = no-slip)')
+            self%bc_type(i) = BCS_VISCOUS
+            if (trim(adjustl(buffer)) == 'slip') self%bc_type(i) = BCS_EULER
+         case default
+            call mpih%error_stop(msg=': unknown ['//sname//'].(wall) "'//trim(adjustl(buffer))// &
+                                     '"; accepted: slip, no-slip')
+         endselect
          ! issue #178 0.3 (C-8): any other value applied no inversion, silently
          if (self%bc_type(i) /= BCS_VISCOUS .and. self%bc_type(i) /= BCS_EULER) &
             call mpih%error_stop(msg=': unknown ['//sname//'].(bc_type) '//trim(str(self%bc_type(i), .true.))// &

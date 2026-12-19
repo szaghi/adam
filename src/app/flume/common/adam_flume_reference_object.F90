@@ -394,7 +394,7 @@ contains
    endif
    if (index(section_name, 'solid_') == 1) then
       select case(option_name)
-      case('name', 'definition', 'bc_type', 'circle_axis', 'rectangle_axis', 'file', 'normal_axis', 'loads')
+      case('name', 'definition', 'bc_type', 'wall', 'circle_axis', 'rectangle_axis', 'file', 'normal_axis', 'loads')
          kind = KIND_NONE
       case('loads_p_ref') ! FOSSIL wall loads (#170 4.3): the gauge's reference pressure
          kind = KIND_SCALED ; dim = DIM_PRESSURE

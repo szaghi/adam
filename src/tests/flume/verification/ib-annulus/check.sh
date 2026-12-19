@@ -9,14 +9,15 @@
 # the observed orders.
 #
 # Legs:
-#   a1      the ladder (default 64/128/256/512 cells per side, 8 x 8 blocks), both walls Euler (bc_type 2): the orders
+#   a1      the ladder (default 64/128/256/512 cells per side, 8 x 8 blocks), both walls Euler (inner `wall = slip`, outer bc_type 2): the orders
 #           are printed; with --order-min P the finest-pair L1 order of the density must reach P (the legacy closure is
 #           expected near 1, #64 section 0; the sharp closure must reach 4.5, #178 3.3)
 #   defect  the negative control: the outer wall planted as a viscous wall (bc_type 1, the whole momentum negated, a
 #           no-slip mirror in an inviscid flow) on the two finest levels; the density L1 error must grow by at least
 #           RATIO_MIN against a1, or the oracle would not see a wrong wall law (runs a1 first when its runs are missing)
-#   r1      the input contract of the walls (#178 0.2, 0.3), on the coarsest level: an unknown `bc_type` (3), an unknown
-#           `inside`, and `n_eikonal` below `ngc` must each stop the run with its message
+#   r1      the input contract of the walls (#178 0.2, 0.3, 3.1), on the coarsest level: an unknown `bc_type` (3), an
+#           unknown `inside`, `n_eikonal` below `ngc`, `wall` and `bc_type` both given, neither given, and an unknown
+#           `wall` must each stop the run with its message
 #
 # Usage: ./check.sh [--np N] [--levels "064 128 ..."] [--order-min P] [--n-eikonal N] [--closure C] [--legs LIST]
 #        LIST: a1 defect r1, or all (default a1 defect r1). --n-eikonal sets [solids] n_eikonal (default: the code's,
@@ -138,6 +139,9 @@ if has_leg r1; then
    refuse bc-type "unknown [solid_2].(bc_type) 3" 3 "s/^//"
    refuse inside "unknown [solid_2].(inside) \"outside\"" 2 "s/^inside          = fluid/inside          = outside/"
    refuse n-eikonal "[solids].(n_eikonal) = 2 is below [grid].(ngc) = 3" 2 "/^number = 2/a n_eikonal = 2"
+   refuse wall-both "[solid_1] gives both wall and bc_type" 2 "/^wall            = slip/a bc_type = 2"
+   refuse wall-none "[solid_1] names no wall" 2 "/^wall            = slip/d"
+   refuse wall-unknown "unknown [solid_1].(wall) \"slippery\"" 2 "s/^wall            = slip/wall = slippery/"
 fi
 
 if [[ $status -eq 0 ]]; then

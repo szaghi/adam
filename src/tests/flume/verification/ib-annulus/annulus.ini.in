@@ -3,7 +3,7 @@
 ; immersed-boundary closure is measured against it (the walls are the only error source besides the interior scheme).
 ; Inner wall r_i = 1 (solid inside), outer wall r_o = 1.384 (`inside = fluid`: the solid is outside the circle), centred
 ; at the origin of the box [-1.5, 1.5]^2; inner-wall state rho_i = 1, p_i = 1/gamma (c_i = 1), M_i = 2.25, so the flow
-; is supersonic everywhere (M about 1.33 at the outer wall). Euler walls (bc_type 2), WENO-5 characteristic, SSP-33,
+; is supersonic everywhere (M about 1.33 at the outer wall). Euler walls (inner `wall = slip`, outer `bc_type = 2`, its former spelling), WENO-5 characteristic, SSP-33,
 ; CFL 0.5 (the integrator of every solid case and of the SILW stability analysis), t = 1 (a third of a revolution at the
 ; inner wall). Quadtree, 8 x 8 blocks of @NI@ x @NI@ cells (@N@ cells per side); check.sh fills the @...@ fields.
 [IO]
@@ -51,7 +51,7 @@ number = 2
 
 [solid_1]
 name            = inner
-bc_type         = 2
+wall            = slip
 definition      = analytical_circle
 circle_center_x = 0.0
 circle_center_y = 0.0

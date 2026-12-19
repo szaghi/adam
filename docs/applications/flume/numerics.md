@@ -822,7 +822,7 @@ The default stays the host path: the device's distances differ from the host's b
 
 The new simplified inverse Lax–Wendroff closure (SILW) of Liu, Li, Cheng, Jiang, Shu, Zhang (2024)
 ([#178](https://github.com/szaghi/adam/issues/178), the method in [#64](https://github.com/szaghi/adam/issues/64)
-§4), opt-in, Euler slip walls (`bc_type = 2`), CPU backend (the FNL port is #178 phase 4). Every solid cell within `ngc`
+§4), opt-in, Euler slip walls (`[solid_N] wall = slip`), CPU backend (the FNL port is #178 phase 4). Every solid cell within `ngc`
 cells, along an axis, of a fluid cell is a ghost point; its value comes from the wall, not from a mirror:
 
 1. **Wall point and clouds** (`adam_ib_points_object`): the foot point $P_a$ on the wall and the normal $n$ into the
@@ -847,6 +847,10 @@ cells, along an axis, of a fluid cell is a ghost point; its value comes from the
    the Lax–Friedrichs flux with its ghost neighbour and reads the ghost's wave speed, which the time step (fluid cells
    only) does not count. On smooth flow it never acts ([Mach 3 cylinder](./verification/euler/ib-slip-cylinder);
    [#178 R-4](https://github.com/szaghi/adam/issues/178#issuecomment-7779797441)).
+4. **Two passes**: every ghost value is computed first, then written into the solid cells, so no fill reads another's
+   result whatever the order of the ghost points (the clouds hold fluid cells only; the device port fills them all at
+   once, where one pass would race, MFC #1901). The flux split then reads the ghost values like any cell: its
+   Lax–Friedrichs speed and $F(\hat U_g)$ are those of the filled state (#64 §4.2, ghost fluxes).
 
 `silw_extrapolation` selects the extrapolation weights:
 - `linear`: the degree-4 interpolant of the samples, fifth order on smooth walls, unstable at a bow shock;

@@ -4008,7 +4008,7 @@ contains
       call mpih%error_stop(msg=': [solids].(closure) = silw supports the inviscid Euler equations only; the viscous '// &
                                'walls are #178 phase 6')
    if (any(self%ib%bc_type /= 2_I4P)) &
-      call mpih%error_stop(msg=': [solids].(closure) = silw supports the Euler slip wall only ([solid_N].(bc_type) = 2); '// &
+      call mpih%error_stop(msg=': [solids].(closure) = silw supports the Euler slip wall only ([solid_N].(wall) = slip); '// &
                                'the no-slip walls are #178 phase 6')
    if (any(trim(self%ts%scheme) == [character(len=20) :: RK_1, RK_2, RK_SSP_11, RK_SSP_22])) &
       call mpih%error_stop(msg=': [solids].(closure) = silw refuses [runge_kutta].(scheme) = '//trim(self%ts%scheme)// &
@@ -4020,7 +4020,10 @@ contains
    !< (the caller publishes them with the ghost exchange): `silw_euler_ghost` on each ghost point's cloud (local cells
    !< and the remote ones gathered from their ranks). A ghost point whose extrapolated wall state is inadmissible gets
    !< its degree-0 state with m.n = 0 (counted in `silw_fallbacks`); a fill where `hybrid` took the nonlinear weights is
-   !< counted in `silw_switches`. Collective (the gather).
+   !< counted in `silw_switches`. Collective (the gather). Two passes (#64 section 5.3): every ghost value is computed
+   !< into `gp_val` first, then scattered into q, so no fill reads another's result whatever the order of the ghost
+   !< points (the clouds hold fluid cells only, so on the CPU the result is the one-pass one bit for bit; the device
+   !< port fills all ghost points at once, where a one-pass scatter would race, MFC #1901).
    !<
    !< With `ADAM_SILW_SWITCH_STEPS` set to a comma-separated list of steps, the first fill of each listed step writes
    !< `silw-switches-<step>-proc<rank>.txt` in the working directory: per ghost point the centre of its cell, whether
@@ -4030,6 +4033,7 @@ contains
    real(R8P),                  intent(inout) :: q(1:,1-self%ngc:,1-self%ngc:,1-self%ngc:,1:) !< State.
    real(R8P), allocatable                    :: buffer(:,:) !< Remote nodes' values.
    real(R8P), allocatable                    :: qn(:,:)     !< One cloud's states.
+   real(R8P), allocatable                    :: gp_val(:,:) !< The ghost values, before their scatter.
    real(R8P)                                 :: qg(5), theta, a !< Ghost state, blend, auxiliary spacing.
    logical                                   :: ok          !< The closure applied.
    logical                                   :: switched    !< The hybrid weights switched to the nonlinear ones.
@@ -4065,6 +4069,7 @@ contains
    endselect
    associate(p=>self%ib_points)
    call p%gather(q=q, buffer=buffer)
+   allocate(gp_val(5,p%ngp))
    do g=1, p%ngp
       if (p%gp_solid(g) < 1) cycle
       m = p%cl_off(g+1) - p%cl_off(g)
@@ -4086,11 +4091,15 @@ contains
                             switched=switched)
       if (.not.ok) self%silw_fallbacks = self%silw_fallbacks + 1_I8P
       if (switched) self%silw_switches = self%silw_switches + 1_I8P
-      q(1:5,p%gp_cell(1,g),p%gp_cell(2,g),p%gp_cell(3,g),p%gp_cell(4,g)) = qg
+      gp_val(:,g) = qg
       if (report) write(u, '(3ES16.8,2I2)') self%adam%field%x_cell(p%gp_cell(1,g),p%gp_cell(4,g)),                  &
                                            self%adam%field%y_cell(p%gp_cell(2,g),p%gp_cell(4,g)),                  &
                                            self%adam%field%z_cell(p%gp_cell(3,g),p%gp_cell(4,g)),                  &
                                            merge(1, 0, switched), merge(1, 0, ok)
+   enddo
+   do g=1, p%ngp ! the second pass: the scatter
+      if (p%gp_solid(g) < 1) cycle
+      q(1:5,p%gp_cell(1,g),p%gp_cell(2,g),p%gp_cell(3,g),p%gp_cell(4,g)) = gp_val(:,g)
    enddo
    endassociate
    if (report) then
