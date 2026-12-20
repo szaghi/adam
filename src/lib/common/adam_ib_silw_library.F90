@@ -78,6 +78,11 @@ contains
    logical,   intent(in)  :: linear !< The linear weights (p = q_4, the degree-4 interpolant), no smoothness test.
    real(R8P)              :: q(0:4,0:4), p(0:4,0:4) !< Coefficients (power, polynomial) of q_r, p_r.
    real(R8P)              :: beta(0:4), dist(4), tau, alpha(0:4), w(0:4), sc, vs(0:4), q0s, acc(0:4), dq(0:4), dsum
+   real(R8P)              :: cr(0:4) !< An interpolant's or a derivative's coefficients: every array argument and result
+                                     !< is a local array (array-valued function results, an argument that is also the
+                                     !< result's target and an array expression as an argument were device heap
+                                     !< temporaries under nvfortran 26.9 for the A30, malloc and free per call: #178
+                                     !< night i178-finish-ncu, Nsight Compute).
    integer(I4P)           :: r, m, l, k !< Counters.
 
    sc = max(abs(q0), maxval(abs(v)))
@@ -96,7 +101,8 @@ contains
    q = 0._R8P
    q(0,0) = q0s
    do r=1, 4
-      q(:,r) = interpolant(vs, r)
+      call interpolant(f=vs, deg=r, c=cr)
+      q(:,r) = cr
    enddo
    ! hierarchy p_r
    p(:,0) = q(:,0)
@@ -114,13 +120,15 @@ contains
    do r=1, 4
       dq = q(:,r)
       do l=1, r
-         dq = derivative(dq)
+         call derivative(c=dq, dc=cr)
+         dq = cr
          beta(r) = beta(r) + integral_square(dq, r - l)
       enddo
    enddo
    beta(0) = MR_C0 * beta(1)
    do l=1, 4
-      dist(l) = sqrt(integral_square(q(:,0) - q(:,l), l))
+      dq = q(:,0) - q(:,l)
+      dist(l) = sqrt(integral_square(dq, l))
    enddo
    tau = 0._R8P
    do l=1, 3
@@ -211,14 +219,14 @@ contains
    flag = s < 1._R8P
    endfunction teno_discontinuity
 
-   pure function interpolant(f, deg) result(c)
+   pure subroutine interpolant(f, deg, c)
    !< Monomial coefficients of the interpolant through (k, f(k)), k = 0..deg (Newton form expanded).
    !$acc routine seq
-   real(R8P),    intent(in) :: f(0:4) !< Values.
-   integer(I4P), intent(in) :: deg    !< Degree.
-   real(R8P)                :: c(0:4) !< Coefficients.
-   real(R8P)                :: dd(0:4), basis(0:4) !< Divided differences, Newton basis.
-   integer(I4P)             :: i, j  !< Counters.
+   real(R8P),    intent(in)  :: f(0:4) !< Values.
+   integer(I4P), intent(in)  :: deg    !< Degree.
+   real(R8P),    intent(out) :: c(0:4) !< Coefficients.
+   real(R8P)                 :: dd(0:4), basis(0:4) !< Divided differences, Newton basis.
+   integer(I4P)              :: i, j   !< Counters.
 
    dd = f
    do j=1, deg
@@ -236,20 +244,20 @@ contains
       enddo
       basis(0) = -real(j, R8P) * basis(0)
    enddo
-   endfunction interpolant
+   endsubroutine interpolant
 
-   pure function derivative(c) result(dc)
+   pure subroutine derivative(c, dc)
    !< Coefficients of the derivative.
    !$acc routine seq
-   real(R8P), intent(in) :: c(0:4)  !< Coefficients.
-   real(R8P)             :: dc(0:4) !< Derivative.
-   integer(I4P)          :: i       !< Counter.
+   real(R8P), intent(in)  :: c(0:4)  !< Coefficients.
+   real(R8P), intent(out) :: dc(0:4) !< Derivative.
+   integer(I4P)           :: i       !< Counter.
 
    dc = 0._R8P
    do i=1, 4
       dc(i-1) = real(i, R8P) * c(i)
    enddo
-   endfunction derivative
+   endsubroutine derivative
 
    pure function integral_square(c, deg) result(s)
    !< Integral of the square of the polynomial over (-1, 1), of degree at most `deg`: its coefficients above `deg` are

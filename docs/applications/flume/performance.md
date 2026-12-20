@@ -424,57 +424,62 @@ here.
 The sharp closure (`[solids] closure = silw`, the default since [#178](https://github.com/szaghi/adam/issues/178) 3.4;
 on the FNL backend since 4.1) against the legacy one (the eikonal sweeps and the inversion), `shock-sphere-stl` and
 `shock-sphere-stl-silw` (32³ cells, a FOSSIL sphere of radius 0.13), 100 steps, 1 rank on one A30, `nsys` kernel
-summaries (medooza job 1374344, the official `iac_nvf` build of the 4.1 tree):
+summaries of the official `iac_nvf` builds (the legacy closure: medooza job 1375689; the sharp closure at 924cf389 and
+after the night 2026-12-20: jobs 1376558 and 1376969):
 
 ![The immersed boundary's share of the device time on an A30](/flume/ib-share.png)
 
 | Closure | device kernel time | IB kernels | share |
 |---|---|---|---|
-| legacy | 0.920 s | 0.027 s (the sweeps 0.026, the inversion 0.002) | 3.0 % |
-| sharp | 3.356 s | 2.969 s (the fill 2.968, the scatter 0.001) | 88.5 % |
+| legacy | 0.877 s | 0.026 s (the sweeps and the inversion) | 2.9 % |
+| sharp, 924cf389 | 3.081 s | 2.697 s (the finish 2.675, the sums 0.021, the scatter 0.001) | 87.5 % |
+| sharp, now | 0.459 s | 0.056 s (the sums 0.023, the finish 0.032, the scatter 0.001) | 12.2 % |
 
-The device fill ran one thread per ghost point that summed its cloud (about a hundred nodes) and finished the ghost
-value. In the night 2026-12-19 ([#178](https://github.com/szaghi/adam/issues/178)) the cloud's sums were spread over
-16 lanes per ghost point, reduced in lane order, and the finish (the ten extrapolations, the eigenvectors, the 5 x 5
-solves, the Hermite fills, the positivity loop) ran in a second kernel, one thread per ghost point; in the night
-2026-12-20 the finish was profiled and split (below). Measured the same way (medooza jobs 1375689, 1375883, 1376558, 1376575, 1376780 and 1376783):
+The sharp closure's run now costs half the legacy one's on the device: its immersed-boundary kernels cost twice the
+sweeps', the rest of its step 0.40 s against 0.85 s (not investigated here). The legacy row counts
+the sweep kernels only, not their restricted ghost exchanges.
+
+How it got there. The device fill first ran one thread per ghost point that summed its cloud (about a hundred nodes)
+and finished the ghost value. In the night 2026-12-19 ([#178](https://github.com/szaghi/adam/issues/178)) the cloud's
+sums were spread over 16 lanes per ghost point, reduced in lane order, and the finish (the ten extrapolations, the
+eigenvectors, the 5 x 5 solves, the Hermite fills, the positivity loop) ran in a second kernel, one thread per ghost
+point. In the night 2026-12-20 the finish was profiled with Nsight Compute and rewritten. Measured the same way
+(medooza jobs 1374344, 1375689, 1375883, 1376558, 1376575, 1376780, 1376783 and 1376969):
 
 | build | device kernel time | the fill's kernels |
 |---|---|---|
 | one kernel (the 4.1 tree) | 3.306 s | 2.921 s |
 | sums in lanes, then the finish | 3.158-3.166 s | finish 2.751-2.758 s, sums 0.021 s |
-| the finish in gangs of 32, its arguments contiguous | 3.084-3.086 s | finish 2.677-2.678 s, sums 0.021 s |
+| the finish in gangs of 32, its arguments contiguous (924cf389) | 3.084-3.086 s | finish 2.677-2.678 s, sums 0.021 s |
 | the linear weights without the smoothness indicators | 1.368-1.386 s | finish 0.956-0.969 s, sums 0.022 s |
-| the finish in four kernels, a component per thread | 1.022-1.033 s | finish 0.61 s (extrapolations 0.294-0.297 and 0.290-0.292 s), sums 0.022 s |
-| the smoothness integrals bounded by the polynomials' degrees | 1.008-1.024 s | finish 0.59-0.60 s (extrapolations 0.287-0.292 and 0.283-0.285 s), sums 0.022 s |
+| the finish in four kernels, a component per thread | 1.022-1.033 s | finish 0.61 s (extrapolations 0.290-0.297 s each), sums 0.022 s |
+| the smoothness integrals bounded by the polynomials' degrees | 1.008-1.024 s | finish 0.59-0.60 s (extrapolations 0.283-0.292 s each), sums 0.022 s |
+| no device heap temporaries in the MR-WENO extrapolation | 0.459-0.461 s | finish 0.032 s (extrapolations 0.003-0.004 s each), sums 0.023 s |
 
-The cloud reduction was never the cost (about 0.14 s of the old kernel). The finish was. Nsight Compute on one of its
-launches (medooza job 1376465, the 924cf389 tree built with `-gpu=lineinfo`) shows why:
+Two profiles found the cost; the first was read wrongly, and the record keeps both:
 
-- the case has about 300 ghost points (the sums' grid: 37 gangs of 128 threads at 16 per point), so the finish ran
-  10 warps on a GPU of 56 multiprocessors: 1.6 % achieved occupancy, one warp per active scheduler, 0.09 instructions
-  per cycle, the multiprocessors idle for 85 % of the kernel's 13.6 ms (under the profiler's clocks);
-- each warp executed about 918 thousand instructions, the finish of a single ghost point: integer and branch
-  instructions and DFMAs (`nofma` leaves FMAs only in the software FP64 division and square root) around 3100
-  divisions and square roots;
-- most of them in the smoothness indicators of the MR-WENO extrapolation (`integral_square`: 14 integrals of 13
-  divisions each per extrapolation, ten extrapolations per ghost point).
+- Profile 1 (job 1376465, the 924cf389 tree built with `-gpu=lineinfo`, one finish launch): about 300 ghost points
+  (the sums' grid: 37 gangs of 128 threads at 16 per point), so the finish ran 10 warps on a GPU of 56
+  multiprocessors (1.6 % achieved occupancy, 0.09 instructions per cycle, the multiprocessors idle for 85 % of the
+  kernel's 13.6 ms under the profiler's clocks), each warp about 918 thousand instructions for one ghost point. The
+  kernel's own instructions showed the MR-WENO smoothness integrals' FP64 divisions (182 per extrapolation, ten
+  extrapolations per ghost point), and the night took them for the cost: the first three rows above remove
+  divisions or spread them over threads (the linear weights skip the indicators they never read; the four kernels
+  run two extrapolations per thread instead of ten; the integrals stop at each polynomial's degree), all bit for bit.
+- Profile 2 (job 1376876, the per-component kernels): one warp was active for the whole kernel (1.18 million cycles,
+  95711 instructions) while the average warp needed 94 thousand cycles, and the kernel's code has no loop: the
+  instructions were in calls out of it, to the device heap. The nonlinear MR-WENO path asked `malloc` for a 40-byte
+  temporary (five doubles) and freed it, at four places per extrapolation: the array results of the interpolant and
+  of the derivative (one assigned to its own argument) and an array expression passed as an argument. The device heap
+  serialises its callers; every warp holding a ghost point with the nonlinear weights (36 of 47) went through it, and
+  the slowest one set the kernel's time. Those temporaries are local arrays now (`interpolant` and `derivative`
+  subroutines, the argument a local array): no call leaves the finish's kernels (`cuobjdump`), the same ghost values
+  bit for bit, the extrapolation kernels about 80 times faster. The nvfortran 26.9 build for the A30 (CUDA 12.9) made the
+  temporaries; the workstation's build (CUDA 13.3, sm_89) did not.
 
-Neither memory (0.3 % of its bandwidth), nor the registers (255, 620 spill instructions) nor the gang size was the
-limit: the serial chain of one thread was. The hybrid extrapolation takes the linear weights at most ghost points, and
-with them it reads neither the indicators nor the weights they make; it now skips them and forms only the two
-coefficients of the interpolants it reads, in the full hierarchy's order (the same ghost values bit for bit,
-`test_ib_silw` on 100000 random stencils, both regression suites unchanged). A ghost point with the nonlinear weights
-(about 74 of the 300 per fill here) ran ten full extrapolations one after the other, and a warp waits for its slowest
-thread: the finish now runs in four kernels (the lanes' sums and the switch; the wall state's extrapolation, a thread
-per component; the characteristic values, a thread per characteristic; the wall state and the Hermite fill), the
-CPU's routines in the CPU's order, so a thread runs two extrapolations instead of ten (the same ghost values bit for
-bit). The smoothness integrals of the nonlinear weights now stop at each polynomial's degree (the terms past it are
-exact zeros: the same sums bit for bit, 56 divisions per extrapolation instead of 182), which the two extrapolation
-kernels barely notice (-2 to -3 %): the divisions no longer set their time. On the CPU the same closure is cheaper than the sweeps (the three solid regression cases, 2 ranks: 53,
-50 and 5 s against 149, 113 and 6 s). The share falls on larger grids (the fill grows with the wall's surface, the rest
-with the volume).
-The legacy row counts the sweep kernels only, not their restricted ghost exchanges.
+On the CPU the same closure is cheaper than the sweeps (the three solid regression cases, 2 ranks: 53, 50 and 5 s
+against 149, 113 and 6 s). The share falls on larger grids (the fill grows with the wall's surface, the rest with the
+volume).
 
 ## Limits
 

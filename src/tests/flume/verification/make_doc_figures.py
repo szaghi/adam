@@ -826,7 +826,9 @@ def fig_ib_conservation_order(out: Path, runs: Path) -> None:
     plt.close(fig)
 
 
-IB_KERNELS = ("silw_fill_dev", "silw_scatter_dev", "pack_cells_dev", "eikonal")  # the closures' kernels (#178 4.2)
+IB_KERNELS = ("silw_fill_dev", "silw_accumulate_dev", "silw_finish_dev", "silw_sum_dev", "silw_wall_extrapolate_dev",
+              "silw_characteristic_dev", "silw_close_dev", "silw_scatter_dev", "pack_cells_dev", "eikonal")  # the closures'
+                                                                                                     # kernels (#178)
 
 
 def _nsys_kernels(work: Path) -> dict[str, float]:
@@ -842,10 +844,14 @@ def _nsys_kernels(work: Path) -> dict[str, float]:
 
 def fig_ib_share(out: Path, runs: Path) -> None:
     """#178 4.2: the immersed boundary's share of the device time on an A30, shock-sphere-stl (legacy: the eikonal
-    sweeps and the inversion) and shock-sphere-stl-silw (the gather's pack, the fill, the scatter), 100 steps, 1 rank
-    (`nsys-<case>` in --runs: the kernel summaries of 06c)."""
-    cases = (("legacy (eikonal sweeps + inversion)", "nsys-shock-sphere-stl"), ("sharp (fill + scatter + pack)", "nsys-shock-sphere-stl-silw"))
-    fig, ax = plt.subplots(figsize=(7.5, 4.4), constrained_layout=True)
+    sweeps and the inversion) and shock-sphere-stl-silw (the gather's pack, the fill, the scatter), 100 steps, 1 rank;
+    the sharp closure before and after the finish's optimisation (#178 night i178-finish-ncu). `nsys-<case>` in --runs:
+    the kernel summaries of medooza jobs 1375689 (legacy), 1376558 (sharp, 924cf389) and 1376969 (sharp, the night's
+    last step)."""
+    cases = (("legacy\n(eikonal sweeps + inversion)", "nsys-shock-sphere-stl"),
+             ("sharp, 924cf389\n(fill + scatter + pack)", "nsys-shock-sphere-stl-silw"),
+             ("sharp, the finish without\ndevice heap temporaries", "nsys-shock-sphere-stl-silw-finish"))
+    fig, ax = plt.subplots(figsize=(8.5, 4.4), constrained_layout=True)
     for x, (label, name) in enumerate(cases):
         k = _nsys_kernels(runs / name)
         total = sum(k.values())
@@ -856,7 +862,7 @@ def fig_ib_share(out: Path, runs: Path) -> None:
     ax.set_xticks(range(len(cases)), [c[0] for c in cases])
     ax.set_ylabel("share of the device kernel time (%)")
     ax.set_ylim(0, 110)
-    ax.set_title("IB share of the device time, A30, shock-sphere-stl 32$^3$, 100 steps, 1 rank (#178 4.2)", fontsize=10)
+    ax.set_title("IB share of the device time, A30, shock-sphere-stl 32$^3$, 100 steps, 1 rank (#178)", fontsize=10)
     fig.savefig(out / "ib-share.png", dpi=DPI)
     plt.close(fig)
 

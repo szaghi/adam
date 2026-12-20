@@ -19,9 +19,10 @@ module adam_flume_fnl_silw_kernels
 !< [SILW_NWORK, ngp]: `silw_sum_dev` (a thread per ghost point: the lanes' sums in lane order, the switch to the nonlinear
 !< weights), `silw_wall_extrapolate_dev` (a thread per component: the wall state's extrapolation),
 !< `silw_characteristic_dev` (a thread per characteristic), `silw_close_dev` (a thread per ghost point: the wall state,
-!< the Hermite fill). One thread per ghost point ran ten MR-WENO extrapolations one after another, each with up to 182
-!< divisions in its smoothness indicators: a sphere's few hundred ghost points kept ten warps of the GPU busy for 9 ms
-!< a fill, 87 % of an A30 step (#178 night i178-finish-ncu, Nsight Compute). Each part is the CPU's routine (but
+!< the Hermite fill). One thread per ghost point ran ten MR-WENO extrapolations one after another: a sphere's few
+!< hundred ghost points kept ten warps of the GPU busy for 9 ms a fill, 87 % of an A30 step (#178 night
+!< i178-finish-ncu, Nsight Compute), most of it in device heap temporaries of the extrapolation's nonlinear path
+!< (`mr_weno_extrapolate`, now free of them), whose serialised malloc and free the slowest warp waited for. Each part is the CPU's routine (but
 !< `silw_characteristic`, whose body the third kernel repeats: called as a routine there, its value came out NaN under
 !< nvfortran 26.9 -gpu=lto), the values pass through memory unchanged: the ghost values are those of one thread per
 !< ghost point bit for bit.
