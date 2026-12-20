@@ -34,6 +34,7 @@ use :: penf,                          only : I4P, R8P
 implicit none
 private
 public :: ns_isothermal_wall
+public :: ns_adiabatic_wall
 public :: ns_ghost_primitive
 public :: HXX, HYY, HZZ, HXY, HXZ, HYZ
 
@@ -129,6 +130,87 @@ contains
       u2(j) = w * hs(j,HXX) + (1._R8P - w) * uilw(j)
    enddo
    endsubroutine ns_isothermal_wall
+
+   pure subroutine ns_adiabatic_wall(gamma, rgas, mu, kappa, h, ue, g, hs, ub, dubdt, u0, u1, u2, ok)
+   !< U*(0), U*(1), U*(2) at an adiabatic no-slip wall (#178 6.2, a derivation: no published inverse Lax-Wendroff
+   !< procedure; #64 section 4.7), the isothermal wall's arguments without the wall temperature:
+   !< - U*(0): the wall's velocity; rho* and T* from the acoustic family u^ + c and the entropy family (both reach the
+   !<   wall from the fluid), l . (U*(0) - U_ext) = 0 frozen at the extrapolated state: rho* = rho_e (1 + (u^_e -
+   !<   u^_b) / c_e), T* = T_e + (gamma - 1) T_e (u^_e - u^_b) / c_e;
+   !< - U*(1): T_x^ = 0 (the boundary condition), the normal momentum equation R T* rho_x^ = -rho* Du^_b/Dt + mu (...),
+   !<   the family u^ + c and the two shears from the extrapolation; blended with the extrapolation as the isothermal
+   !<   wall's (eq. 3.17), T_x^ = 0 kept;
+   !< - U*(2): as the isothermal wall's, but the temperature extrapolated: its energy equation needs DT/Dt at the wall,
+   !<   unknown when T is free (the odd T_x^x^x^ the equation would give is beyond the second-degree polynomial).
+   !$acc routine seq
+   real(R8P), intent(in)  :: gamma             !< Specific heats ratio.
+   real(R8P), intent(in)  :: rgas              !< Gas constant.
+   real(R8P), intent(in)  :: mu                !< Dynamic viscosity.
+   real(R8P), intent(in)  :: kappa             !< Thermal conductivity.
+   real(R8P), intent(in)  :: h                 !< Spacing of the blend.
+   real(R8P), intent(in)  :: ue(5)             !< Extrapolated U^ at the wall.
+   real(R8P), intent(in)  :: g(5,3)            !< Its extrapolated gradient (x^, y^, z^).
+   real(R8P), intent(in)  :: hs(5,6)           !< Its extrapolated second derivatives (HXX .. HYZ).
+   real(R8P), intent(in)  :: ub(3)             !< Wall velocity (x^, y^, z^).
+   real(R8P), intent(in)  :: dubdt(3)          !< Its material derivative.
+   real(R8P), intent(out) :: u0(5), u1(5), u2(5) !< U*(0), U*(1), U*(2).
+   logical,   intent(out) :: ok                !< The wall state is admissible.
+   real(R8P)              :: cv, ce, c, rho, eps, w, ch, du !< c_v, sound speeds, density, diffusion, blend, c h, u jump.
+   real(R8P)              :: el(5,5), m(5,5), r(5), uilw(5) !< Families, system, right-hand side, ILW values.
+   real(R8P)              :: px, py, pz        !< Pressure gradient.
+   real(R8P)              :: epsj(5)           !< Diffusion of each variable.
+   integer(I4P)           :: j                 !< Counter.
+
+   u0 = 0._R8P ; u1 = 0._R8P ; u2 = 0._R8P
+   cv = rgas / (gamma - 1._R8P)
+   ok = ue(1) > 0._R8P .and. ue(5) > 0._R8P .and. mu > 0._R8P .and. kappa > 0._R8P
+   if (.not.ok) return
+   ! U*(0): the wall's velocity; rho and T from the acoustic family u^ + c and the entropy family
+   ce = sqrt(gamma * rgas * ue(5))
+   du = ue(2) - ub(1)
+   u0(1) = ue(1) * (1._R8P + du / ce)
+   u0(2) = ub(1) ; u0(3) = ub(2) ; u0(4) = ub(3)
+   u0(5) = ue(5) * (1._R8P + (gamma - 1._R8P) * du / ce)
+   ok = u0(1) > 0._R8P .and. u0(5) > 0._R8P
+   if (.not.ok) return
+   rho = u0(1)
+   c = sqrt(gamma * rgas * u0(5))
+   call primitive_families(gamma, rgas, ue, ce, el)
+   ! U*(1): T_x = 0; the normal momentum equation, R T* rho_x = -rho* Du_b/Dt + mu (...); the families u^ + c, v^, w^
+   m = 0._R8P ; r = 0._R8P
+   m(1,5) = 1._R8P ! T_x = 0
+   m(2,1) = rgas * u0(5)
+   r(2) = -rho * dubdt(1) + mu * (4._R8P / 3._R8P * hs(2,HXX) + hs(2,HYY) + hs(2,HZZ) + (hs(3,HXY) + hs(4,HXZ)) / 3._R8P)
+   m(3,:) = el(2,:) ; m(4,:) = el(4,:) ; m(5,:) = el(5,:)
+   do j=3, 5
+      r(j) = m(j,1) * g(1,1) + m(j,2) * g(2,1) + m(j,3) * g(3,1) + m(j,4) * g(4,1) + m(j,5) * g(5,1)
+   enddo
+   call solve5(m, r, uilw, ok)
+   if (.not.ok) return
+   eps = max(4._R8P * mu / (3._R8P * rho), mu / rho, kappa / (rho * cv))
+   ch = (c * h)**2
+   w = ch / (ch + 9._R8P * eps**2)
+   u1 = w * uilw + (1._R8P - w) * g(:,1)
+   u1(5) = 0._R8P ! the boundary condition, exactly
+   ! U*(2): the momentum equations (as the isothermal wall's); the density and the temperature extrapolated
+   px = rgas * (u0(5) * u1(1) + rho * u1(5))
+   py = rgas * (u0(5) * g(1,2) + rho * g(5,2))
+   pz = rgas * (u0(5) * g(1,3) + rho * g(5,3))
+   uilw(1) = hs(1,HXX)
+   uilw(2) = 3._R8P * rho / (4._R8P * mu) * (dubdt(1) + px / rho &
+             - mu / rho * (hs(2,HYY) + hs(2,HZZ) + (hs(3,HXY) + hs(4,HXZ)) / 3._R8P))
+   uilw(3) = rho / mu * (dubdt(2) + py / rho &
+             - mu / rho * (4._R8P / 3._R8P * hs(3,HYY) + hs(3,HZZ) + (hs(2,HXY) + hs(4,HYZ)) / 3._R8P))
+   uilw(4) = rho / mu * (dubdt(3) + pz / rho &
+             - mu / rho * (hs(4,HYY) + 4._R8P / 3._R8P * hs(4,HZZ) + (hs(2,HXZ) + hs(3,HYZ)) / 3._R8P))
+   uilw(5) = hs(5,HXX)
+   epsj(1) = 0._R8P ; epsj(2) = 4._R8P * mu / (3._R8P * rho) ; epsj(3) = mu / rho ; epsj(4) = mu / rho
+   epsj(5) = 0._R8P
+   do j=1, 5
+      w = ch / (ch + 9._R8P * epsj(j)**2)
+      u2(j) = w * hs(j,HXX) + (1._R8P - w) * uilw(j)
+   enddo
+   endsubroutine ns_adiabatic_wall
 
    pure subroutine ns_ghost_primitive(u0, u1, u2, d, ug, ok)
    !< The ghost value at the signed distance d along x^ from the wall's foot, U*(0) + d U*(1) + d^2/2 U*(2); `ok` when

@@ -16,9 +16,12 @@ program test_flume_silw_ns
 !<   extrapolated state off the wall's velocity and temperature;
 !< - the blend's limits: with an error in the extrapolated normal gradient along the incoming acoustic family, U*(1)
 !<   ignores it where convection dominates (the inverse Lax-Wendroff value) and follows it where diffusion dominates;
-!< - `ok = .false.` for a non-positive extrapolated density and for a zero viscosity.
+!< - `ok = .false.` for a non-positive extrapolated density and for a zero viscosity;
+!< - the adiabatic wall (`ns_adiabatic_wall`, #178 6.2) on plane Couette flow with the static wall adiabatic (T = T1 +
+!<   mu U^2 / (2 kappa) (1 - y^2 / L^2)): exact U*(0..2) with T_x^ = 0 exactly, third-order ghost values, and rho*, T*
+!<   keeping the acoustic and the entropy families for an off-wall extrapolated state.
 !< Exit status 0 when every check passes.
-use :: adam_flume_silw_ns_library, only : ns_isothermal_wall, ns_ghost_primitive, HXX
+use :: adam_flume_silw_ns_library, only : ns_isothermal_wall, ns_adiabatic_wall, ns_ghost_primitive, HXX
 use :: penf,                       only : I4P, R8P
 
 implicit none
@@ -88,6 +91,39 @@ call check(.not.ok, 'a negative extrapolated density is refused')
 call ns_isothermal_wall(GAMMA, RGAS, 0._R8P, KAPPA, h, ue, g, hs, zero3, zero3, T0, 0._R8P, u0, u1, u2, ok)
 call check(.not.ok, 'a zero viscosity is refused')
 
+! the adiabatic wall (#178 6.2): plane Couette flow with the static wall adiabatic and the moving one at T1,
+! T = T1 + mu U^2 / (2 kappa) (1 - y^2 / L^2)
+call exact_wall_ad(ue, g, hs)
+do k=1, 2
+   h = merge(1.e-1_R8P * L, 1.e-6_R8P * L, k == 1)
+   call ns_adiabatic_wall(GAMMA, RGAS, MU, KAPPA, h, ue, g, hs, zero3, zero3, u0, u1, u2, ok)
+   call check(ok, 'adiabatic: admissible wall state')
+   rel = max(maxval(abs(u0 - ue) / scale5()), maxval(abs(u1 - g(:,1)) / scale5() * L), &
+             maxval(abs(u2 - hs(:,HXX)) / scale5() * L**2))
+   print '(A,ES10.3)', '  adiabatic, exact Couette data, h/L = '//merge('1e-1', '1e-6', k == 1)//': largest relative error ', rel
+   call check(rel <= 1.e-11_R8P .and. u1(5) == 0._R8P, 'adiabatic: U*(0..2) exact, T_x^ = 0 exactly')
+enddo
+h = 1.e-2_R8P * L
+call ns_adiabatic_wall(GAMMA, RGAS, MU, KAPPA, h, ue, g, hs, zero3, zero3, u0, u1, u2, ok)
+do k=1, 3
+   call ns_ghost_primitive(u0, u1, u2, h / 2._R8P**(k-1), ug, ok)
+   call exact_at_ad(-h / 2._R8P**(k-1), ex)
+   err(k) = maxval(abs(ug - ex) / scale5())
+enddo
+order = log(err(2) / err(3)) / log(2._R8P)
+print '(A,3ES10.3,A,F6.2)', '  adiabatic ghost errors at d = h, h/2, h/4: ', err, ', order ', order
+call check(order >= 2.9_R8P, 'adiabatic: third-order ghost values')
+! both families from the extrapolation, for an extrapolated state off the wall's velocity
+w = ue ; w(2) = 3._R8P
+call ns_adiabatic_wall(GAMMA, RGAS, MU, KAPPA, h, w, g, hs, zero3, zero3, u0, u1, u2, ok)
+c = sqrt(GAMMA * RGAS * w(5))
+lp = 0._R8P ; lp(1) = RGAS * w(5) / (w(1) * c) ; lp(2) = 1._R8P ; lp(5) = RGAS / c
+rel = abs(dot_product(lp, u0 - w)) / (abs(dot_product(lp, w)) + 1._R8P)
+lp = 0._R8P ; lp(1) = -(GAMMA - 1._R8P) * w(5) / w(1) ; lp(5) = 1._R8P
+rel = max(rel, abs(dot_product(lp, u0 - w)) / w(5))
+print '(A,ES10.3)', '  adiabatic: l_+ and l_s . (U*(0) - U_ext) ', rel
+call check(ok .and. rel <= 1.e-14_R8P, 'adiabatic: rho* and T* keep the acoustic and entropy families')
+
 if (failed > 0) then
    print '(A,I0,A)', 'test_flume_silw_ns: ', failed, ' check(s) FAILED'
    error stop 1
@@ -130,6 +166,30 @@ contains
    hs(1,HXX) = P0 * (2._R8P * ty**2 / t**3 - tyy / t**2) / RGAS
    hs(5,HXX) = tyy
    endsubroutine exact_wall
+
+   subroutine exact_at_ad(y, q)
+   !< The adiabatic case's exact state in the wall's frame at y: T = T1 + mu U^2 / (2 kappa) (1 - y^2 / L^2).
+   real(R8P), intent(in)  :: y    !< Distance from the static wall.
+   real(R8P), intent(out) :: q(5) !< State.
+
+   q(5) = T1 + MU * U**2 / (2._R8P * KAPPA) * (1._R8P - (y / L)**2)
+   q(1) = P0 / (RGAS * q(5))
+   q(2) = 0._R8P ; q(3) = U * y / L ; q(4) = 0._R8P
+   endsubroutine exact_at_ad
+
+   subroutine exact_wall_ad(q, g, hs)
+   !< The adiabatic case's exact value, gradient and second derivatives at the static wall (T_y = 0 there).
+   real(R8P), intent(out) :: q(5), g(5,3), hs(5,6) !< Value, gradient, second derivatives.
+   real(R8P)              :: t, tyy                !< T and its second y derivative at the wall.
+
+   call exact_at_ad(0._R8P, q)
+   t = q(5)
+   tyy = -MU * U**2 / (KAPPA * L**2)
+   g = 0._R8P ; hs = 0._R8P
+   g(3,1) = -U / L
+   hs(1,HXX) = -P0 * tyy / (RGAS * t**2) ! rho_yy = -p T_yy / (R T^2) where T_y = 0
+   hs(5,HXX) = tyy
+   endsubroutine exact_wall_ad
 
    pure function scale5() result(s)
    !< The scales of the relative errors: rho, U, U, U, T.
