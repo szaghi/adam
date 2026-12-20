@@ -412,10 +412,16 @@ On the FNL backend (#178 4.1) `adam_fnl_ib_points_object` holds the device twin:
 cells, frames and spacings, the CSR clouds, their gather slots and weights), uploaded after every build (with the copy
 of $\phi$), and the gather on device buffers: the device packs the cells a rank sends, the packed values cross the ranks
 through the host with the host lists' counts and order, and land in a device buffer the fill reads by slot. FLUME's fill
-(`adam_flume_fnl_silw_kernels`) runs one thread per ghost point in the CPU's two passes: it accumulates the cloud
-straight from the field and the buffer (`silw_node_accumulate`, the nodes in the cloud's order) and finishes the ghost
-value (`silw_euler_finish`, the rest of `silw_euler_ghost`, which the CPU calls in the same split, bit for bit) into a
-staging array, then a second kernel scatters the values. No per-thread copy of a cloud is made.
+(`adam_flume_fnl_silw_kernels`) runs the CPU's two passes. The first accumulates each cloud straight from the field and
+the buffer (`silw_node_accumulate`), spread over 16 threads per ghost point (each adds every 16th node into its own
+sums; no per-thread copy of a cloud is made), then finishes the ghost value into a staging array in four kernels that
+call the parts of the CPU's `silw_euler_finish` in its order: the lanes' sums and the switch to the nonlinear weights
+(`silw_switch`), a thread per ghost point; the wall state's extrapolation, a thread per component; the characteristic
+values (`silw_characteristic`'s body, repeated in the kernel: called as a routine there, its value came out NaN under
+nvfortran 26.9's `-gpu=lto`), a thread per characteristic; the wall state and the Hermite fill (`silw_wall_close`), a
+thread per ghost point. The second pass scatters the values. The finish's values pass through a work array unchanged,
+so the ghost values are those of one thread per ghost point bit for bit; the cloud sums are the CPU's in another order
+(round-off).
 
 ### `adam_turbulence_object`, `adam_turbulence_library`, `adam_turbulence_kernels`
 

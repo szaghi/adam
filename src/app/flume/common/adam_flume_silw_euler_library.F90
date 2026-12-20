@@ -24,7 +24,11 @@ use :: penf,                 only : I4P, R8P
 implicit none
 private
 public :: euler_wall_state
+public :: silw_characteristic
 public :: silw_euler_finish
+public :: silw_linear
+public :: silw_switch
+public :: silw_wall_close
 public :: silw_euler_ghost
 public :: silw_node_accumulate
 public :: wave_speed
@@ -250,16 +254,41 @@ contains
    real(R8P),    intent(out) :: theta              !< Positivity blend factor.
    logical,      intent(out) :: ok                 !< The closure applied (not the fallback).
    logical,      intent(out) :: switched           !< `mode` hybrid and the indicator fired: the nonlinear weights.
-   real(R8P)                 :: u_ext(5), slope, el(5,5), vs(0:4)
-   real(R8P)                 :: v_ext(5), dv_ext(5), vq0, u0(5), u1(5), ug(5), qb(5), gm1, p_wall
-   real(R8P)                 :: cap                !< Bound of the ghost's wave speed.
+   real(R8P)                 :: u_ext(5), slope, el(5,5), elk(5), v_ext(5), dv_ext(5) !< Wall extrapolations, rows.
    logical                   :: linear             !< The linear weights for this ghost point.
-   real(R8P)                 :: vk(0:4), qak(3)    !< Contiguous copies of a row of s and of ua: the callees' explicit-shape
-                                                   !< dummies took the strided rows through copy-in temporaries (local
-                                                   !< memory in device code).
-   integer(I4P)              :: j, k, it           !< Counters.
+   real(R8P)                 :: vk(0:4)            !< Contiguous copy of a row of s: the callee's explicit-shape dummy took
+                                                   !< the strided row through a copy-in temporary (local memory in device
+                                                   !< code).
+   integer(I4P)              :: k                  !< Counter.
 
-   gm1 = gamma - 1._R8P
+   ! the device fill runs these parts in separate kernels, a component per thread (#178 night i178-finish-ncu)
+   switched = silw_switch(gamma=gamma, s=s, mode=mode)
+   linear = silw_linear(mode=mode, switched=switched)
+   do k=1, 5
+      vk = s(k,:)
+      call mr_weno_extrapolate(v=vk, q0=u_q0(k), value=u_ext(k), slope=slope, linear=linear)
+   enddo
+   call left_eigenvectors(gamma=gamma, u=u_ext, el=el, ok=ok)
+   if (ok) then
+      do k=1, 5
+         elk = el(k,:)
+         call silw_characteristic(elk=elk, s=s, u_q0=u_q0, h=h, linear=linear, v_ext=v_ext(k), dv_ext=dv_ext(k))
+      enddo
+   endif
+   call silw_wall_close(gamma=gamma, n=n, t1=t1, t2=t2, a=a, d=d, m=m, el=el, v_ext=v_ext, dv_ext=dv_ext, u_q0=u_q0, &
+                        ua=ua, dt1=dt1, dt2=dt2, ubar=ubar, s_cap=s_cap, qg=qg, theta=theta, ok=ok)
+   endsubroutine silw_euler_finish
+
+   pure function silw_switch(gamma, s, mode) result(switched)
+   !< `mode` hybrid and the samples of the density or the total energy flagged by the TENO indicator, or steep
+   !< (`steep`): the ghost point takes the nonlinear weights (`silw_euler_finish`).
+   !$acc routine seq
+   real(R8P),    intent(in) :: gamma    !< Specific heats ratio.
+   real(R8P),    intent(in) :: s(5,0:4) !< Samples U^(P_j).
+   integer(I4P), intent(in) :: mode     !< Extrapolation weights: SILW_EXTRAP_{LINEAR,MR_WENO,HYBRID}.
+   logical                  :: switched !< The indicator fired.
+   real(R8P)                :: vk(0:4)  !< Contiguous copy of a row of s.
+
    switched = .false.
    if (mode == SILW_EXTRAP_HYBRID) then
       vk = s(1,:)
@@ -268,23 +297,70 @@ contains
       switched = switched .or. teno_discontinuity(vk)
       switched = switched .or. steep(gamma, s)
    endif
+   endfunction silw_switch
+
+   pure function silw_linear(mode, switched) result(linear)
+   !< The ghost point takes the linear extrapolation weights.
+   !$acc routine seq
+   integer(I4P), intent(in) :: mode     !< Extrapolation weights: SILW_EXTRAP_{LINEAR,MR_WENO,HYBRID}.
+   logical,      intent(in) :: switched !< `silw_switch`.
+   logical                  :: linear   !< The linear weights.
+
    linear = mode == SILW_EXTRAP_LINEAR .or. (mode == SILW_EXTRAP_HYBRID .and. .not.switched)
-   do k=1, 5
-      vk = s(k,:)
-      call mr_weno_extrapolate(v=vk, q0=u_q0(k), value=u_ext(k), slope=slope, linear=linear)
+   endfunction silw_linear
+
+   pure subroutine silw_characteristic(elk, s, u_q0, h, linear, v_ext, dv_ext)
+   !< One characteristic value at the wall and its x^ derivative (x^ = -s, sigma = s / h): the samples projected on the
+   !< left eigenvector `elk` (a row of `left_eigenvectors` at the extrapolated wall state), extrapolated.
+   !$acc routine seq
+   real(R8P), intent(in)  :: elk(5)    !< Left eigenvector.
+   real(R8P), intent(in)  :: s(5,0:4)  !< Samples U^(P_j).
+   real(R8P), intent(in)  :: u_q0(5)   !< Degree-0 value.
+   real(R8P), intent(in)  :: h         !< Spacing of the samples P_j.
+   logical,   intent(in)  :: linear    !< The linear weights.
+   real(R8P), intent(out) :: v_ext     !< Characteristic value at the wall.
+   real(R8P), intent(out) :: dv_ext    !< Its derivative along x^.
+   real(R8P)              :: vs(0:4), vq0, slope !< Projected samples, degree-0 value, slope.
+   integer(I4P)           :: j         !< Counter.
+
+   do j=0, 4
+      vs(j) = dot_product(elk, s(:,j))
    enddo
-   call left_eigenvectors(gamma=gamma, u=u_ext, el=el, ok=ok)
-   if (ok) then
-      do k=1, 5 ! the characteristic values and their x^ derivatives at the wall (x^ = -s, sigma = s / h)
-         do j=0, 4
-            vs(j) = dot_product(el(k,:), s(:,j))
-         enddo
-         vq0 = dot_product(el(k,:), u_q0)
-         call mr_weno_extrapolate(v=vs, q0=vq0, value=v_ext(k), slope=slope, linear=linear)
-         dv_ext(k) = -slope / h
-      enddo
-      call euler_wall_state(gamma=gamma, el=el, v_ext=v_ext, dv_ext=dv_ext, res2=-(dt1 + dt2), u0=u0, u1=u1, ok=ok)
-   endif
+   vq0 = dot_product(elk, u_q0)
+   call mr_weno_extrapolate(v=vs, q0=vq0, value=v_ext, slope=slope, linear=linear)
+   dv_ext = -slope / h
+   endsubroutine silw_characteristic
+
+   pure subroutine silw_wall_close(gamma, n, t1, t2, a, d, m, el, v_ext, dv_ext, u_q0, ua, dt1, dt2, ubar, s_cap, qg, &
+                                   theta, ok)
+   !< The ghost value of `silw_euler_finish` from the characteristic values at the wall: the wall state and its normal
+   !< derivative (`euler_wall_state`), the Hermite fill with its positivity and wave-speed blend, the fallbacks. `ok` on
+   !< entry: the left eigenvectors `el` exist (`left_eigenvectors`), `v_ext`, `dv_ext` are set; on exit: the closure
+   !< applied (not the fallback).
+   !$acc routine seq
+   real(R8P),    intent(in)    :: gamma              !< Specific heats ratio.
+   real(R8P),    intent(in)    :: n(3), t1(3), t2(3) !< Wall frame (n into the solid).
+   real(R8P),    intent(in)    :: a                  !< Auxiliary spacing alpha delta.
+   real(R8P),    intent(in)    :: d                  !< Distance of the ghost point from the wall.
+   integer(I4P), intent(in)    :: m                  !< Cloud nodes.
+   real(R8P),    intent(in)    :: el(5,5)            !< Left eigenvectors at the extrapolated wall state.
+   real(R8P),    intent(in)    :: v_ext(5)           !< Characteristic values at the wall.
+   real(R8P),    intent(in)    :: dv_ext(5)          !< Their derivatives along x^.
+   real(R8P),    intent(in)    :: u_q0(5)            !< Degree-0 value.
+   real(R8P),    intent(in)    :: ua(5,3)            !< Auxiliary values.
+   real(R8P),    intent(in)    :: dt1, dt2           !< Tangential derivatives of m.n m.t / rho.
+   real(R8P),    intent(in)    :: ubar(5)            !< Sum of the cloud's rotated states.
+   real(R8P),    intent(in)    :: s_cap              !< Largest wave speed of the cloud.
+   real(R8P),    intent(out)   :: qg(5)              !< Ghost state (conservative).
+   real(R8P),    intent(out)   :: theta              !< Positivity blend factor.
+   logical,      intent(inout) :: ok                 !< In: the eigenvectors exist; out: the closure applied.
+   real(R8P)                   :: u0(5), u1(5), ug(5), qb(5), gm1, p_wall
+   real(R8P)                   :: cap                !< Bound of the ghost's wave speed.
+   real(R8P)                   :: qak(3)             !< Contiguous copy of a row of ua (see `silw_euler_finish`).
+   integer(I4P)                :: k, it              !< Counters.
+
+   gm1 = gamma - 1._R8P
+   if (ok) call euler_wall_state(gamma=gamma, el=el, v_ext=v_ext, dv_ext=dv_ext, res2=-(dt1 + dt2), u0=u0, u1=u1, ok=ok)
    cap = SPEED_CAP * s_cap
    if (ok) then
       p_wall = gm1 * (u0(5) - 0.5_R8P * (u0(2)**2 + u0(3)**2 + u0(4)**2) / u0(1))
@@ -322,7 +398,7 @@ contains
       endif
    endif
    call rotate_from_wall(u=ug, n=n, t1=t1, t2=t2, q=qg)
-   endsubroutine silw_euler_finish
+   endsubroutine silw_wall_close
 
    pure function steep(gamma, s) result(yes)
    !< The density or the pressure of the five samples s(:, 0:4) (rotated conservative states) spans more than

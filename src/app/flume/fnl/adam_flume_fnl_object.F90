@@ -40,8 +40,9 @@ use :: adam_mpih_global,          only : mpih
 use :: adam_ib_silw_library,       only : SILW_EXTRAP_HYBRID, SILW_EXTRAP_LINEAR, SILW_EXTRAP_MR_WENO
 ! FLUME modules
 use :: adam_ib_object,                 only : BCS_ISOTHERMAL
-use :: adam_flume_fnl_silw_kernels,    only : SILW_LANES, SILW_NSUM, silw_accumulate_dev, silw_domain_outflow_dev,      &
-                                         silw_finish_dev, silw_scatter_dev, silw_wall_mass_dev
+use :: adam_flume_fnl_silw_kernels,    only : SILW_LANES, SILW_NSUM, SILW_NWORK, silw_accumulate_dev,                 &
+                                         silw_characteristic_dev, silw_close_dev, silw_domain_outflow_dev, silw_sum_dev, &
+                                         silw_scatter_dev, silw_wall_extrapolate_dev, silw_wall_mass_dev
 use :: adam_flume_common_library,      only : flume_common_object, regrid_phases_t, flume_seam_sync_object,        &
                                               seam_face_cells,                                                         &
                                               REFLUX_POLICY_TROUBLED, IA_R, IA_U, IA_P, FLUX_CORRECTION_SENSOR_TAU,     &
@@ -386,6 +387,8 @@ type, extends(flume_common_object) :: flume_fnl_object
    type(ib_points_fnl_object) :: ib_points_fnl            !< Device twin of the sharp closure's point sets (#178 4.1).
    real(R8P), pointer :: silw_part_gpu(:,:,:) => null() !< The fill's lane sums [SILW_NSUM, SILW_LANES, ngp] (#178,
                                                         !< the fill's device cost): 6.8 kB per ghost point.
+   real(R8P), pointer :: silw_work_gpu(:,:) => null()   !< The fill's finish, its work [SILW_NWORK, ngp] (#178 night
+                                                        !< i178-finish-ncu).
    type(maps_fnl_object)  :: ib_maps_fnl                  !< Device copy of ib_maps, the eikonal sweeps' ghost maps (#156 L2).
    integer(I4P)           :: ib_maps_fnl_generation=0_I4P !< The ib_maps build the device copy holds (0: none).
    ! device data
@@ -1665,6 +1668,7 @@ contains
    class(flume_fnl_object), intent(inout) :: self   !< The equation.
    real(R8P), allocatable                 :: aux(:) !< Auxiliary spacing per ghost point (the sharp closure).
    real(R8P), allocatable                 :: part(:,:,:) !< Zero lane sums, the device array's first copy.
+   real(R8P), allocatable                 :: work(:,:)   !< Zero work of the finish, the device array's first copy.
    integer(I4P)                           :: g      !< Counter.
 
    if (self%ib%solids_number == 0_I4P) return
@@ -1689,6 +1693,12 @@ contains
       endif
       allocate(part(SILW_NSUM,SILW_LANES,max(p%ngp, 1_I4P)), source=0._R8P)
       call dev_assign_to_device(dst=self%silw_part_gpu, src=part)
+      if (associated(self%silw_work_gpu)) then
+         call dev_free(self%silw_work_gpu, mydev)
+         nullify(self%silw_work_gpu)
+      endif
+      allocate(work(SILW_NWORK,max(p%ngp, 1_I4P)), source=0._R8P)
+      call dev_assign_to_device(dst=self%silw_work_gpu, src=work)
       endassociate
    endif
    endsubroutine copy_phi_gpu
@@ -1714,14 +1724,20 @@ contains
    associate(p=>self%ib_points_fnl)
    call p%gather(q_gpu=q_gpu, ngc=self%ngc)
    if (p%ngp < 1_I4P) return
-   ! the cloud sums spread over SILW_LANES threads per ghost point, then one thread per ghost point finishes it
+   ! the cloud sums spread over SILW_LANES threads per ghost point, then the finish: the lanes added and the switch, a
+   ! thread per ghost point; the extrapolations, a thread per component; the ghost value, a thread per ghost point
    call silw_accumulate_dev(ngp=p%ngp, ngc=self%ngc, gamma=self%physics%gamma, gp_solid_gpu=p%gp_solid_gpu,         &
                             gp_frame_gpu=p%gp_frame_gpu, cl_off_gpu=p%cl_off_gpu, cl_cell_gpu=p%cl_cell_gpu,        &
                             cl_slot_gpu=p%cl_slot_gpu, cl_w_gpu=p%cl_w_gpu, q_gpu=q_gpu, buf_gpu=p%buf_gpu,         &
                             part_gpu=self%silw_part_gpu)
-   call silw_finish_dev(ngp=p%ngp, gamma=self%physics%gamma, mode=mode, gp_solid_gpu=p%gp_solid_gpu,                 &
-                        gp_frame_gpu=p%gp_frame_gpu, gp_geom_gpu=p%gp_geom_gpu, cl_off_gpu=p%cl_off_gpu,             &
-                        part_gpu=self%silw_part_gpu, gp_val_gpu=p%gp_val_gpu, fallbacks=nf, switches=nsw)
+   call silw_sum_dev(ngp=p%ngp, gamma=self%physics%gamma, mode=mode, gp_solid_gpu=p%gp_solid_gpu,                    &
+                     part_gpu=self%silw_part_gpu, work_gpu=self%silw_work_gpu)
+   call silw_wall_extrapolate_dev(ngp=p%ngp, mode=mode, gp_solid_gpu=p%gp_solid_gpu, work_gpu=self%silw_work_gpu)
+   call silw_characteristic_dev(ngp=p%ngp, gamma=self%physics%gamma, mode=mode, gp_solid_gpu=p%gp_solid_gpu,         &
+                                gp_geom_gpu=p%gp_geom_gpu, work_gpu=self%silw_work_gpu)
+   call silw_close_dev(ngp=p%ngp, gamma=self%physics%gamma, gp_solid_gpu=p%gp_solid_gpu, gp_frame_gpu=p%gp_frame_gpu, &
+                       gp_geom_gpu=p%gp_geom_gpu, cl_off_gpu=p%cl_off_gpu, work_gpu=self%silw_work_gpu,              &
+                       gp_val_gpu=p%gp_val_gpu, fallbacks=nf, switches=nsw)
    self%silw_fallbacks = self%silw_fallbacks + nf
    self%silw_switches = self%silw_switches + nsw
    call silw_scatter_dev(ngp=p%ngp, ngc=self%ngc, gp_cell_gpu=p%gp_cell_gpu, gp_solid_gpu=p%gp_solid_gpu, &
@@ -1942,6 +1958,10 @@ contains
    if (associated(self%silw_part_gpu)) then
       call dev_free(self%silw_part_gpu, mydev)
       nullify(self%silw_part_gpu)
+   endif
+   if (associated(self%silw_work_gpu)) then
+      call dev_free(self%silw_work_gpu, mydev)
+      nullify(self%silw_work_gpu)
    endif
    call self%field_fnl%destroy()
    call self%destroy_common

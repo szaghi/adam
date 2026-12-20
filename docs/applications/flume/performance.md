@@ -434,10 +434,10 @@ summaries (medooza job 1374344, the official `iac_nvf` build of the 4.1 tree):
 | sharp | 3.356 s | 2.969 s (the fill 2.968, the scatter 0.001) | 88.5 % |
 
 The device fill ran one thread per ghost point that summed its cloud (about a hundred nodes) and finished the ghost
-value. It now runs as two kernels ([#178](https://github.com/szaghi/adam/issues/178), night 2026-12-19). The cloud's
-sums are spread over 16 lanes per ghost point and reduced in lane order. The finish (the ten extrapolations, the
-eigenvectors, the 5 x 5 solves, the Hermite fills, the positivity loop) runs one thread per ghost point. Measured the
-same way (medooza jobs 1375689, 1375883, 1376558 and 1376575):
+value. In the night 2026-12-19 ([#178](https://github.com/szaghi/adam/issues/178)) the cloud's sums were spread over
+16 lanes per ghost point, reduced in lane order, and the finish (the ten extrapolations, the eigenvectors, the 5 x 5
+solves, the Hermite fills, the positivity loop) ran in a second kernel, one thread per ghost point; in the night
+2026-12-20 the finish was profiled and split (below). Measured the same way (medooza jobs 1375689, 1375883, 1376558, 1376575 and 1376780):
 
 | build | device kernel time | the fill's kernels |
 |---|---|---|
@@ -445,6 +445,7 @@ same way (medooza jobs 1375689, 1375883, 1376558 and 1376575):
 | sums in lanes, then the finish | 3.158-3.166 s | finish 2.751-2.758 s, sums 0.021 s |
 | the finish in gangs of 32, its arguments contiguous | 3.084-3.086 s | finish 2.677-2.678 s, sums 0.021 s |
 | the linear weights without the smoothness indicators | 1.368-1.386 s | finish 0.956-0.969 s, sums 0.022 s |
+| the finish in four kernels, a component per thread | 1.022-1.033 s | finish 0.61 s (extrapolations 0.294-0.297 and 0.290-0.292 s), sums 0.022 s |
 
 The cloud reduction was never the cost (about 0.14 s of the old kernel). The finish was. Nsight Compute on one of its
 launches (medooza job 1376465, the 924cf389 tree built with `-gpu=lineinfo`) shows why:
@@ -463,8 +464,11 @@ limit: the serial chain of one thread was. The hybrid extrapolation takes the li
 with them it reads neither the indicators nor the weights they make; it now skips them and forms only the two
 coefficients of the interpolants it reads, in the full hierarchy's order (the same ghost values bit for bit,
 `test_ib_silw` on 100000 random stencils, both regression suites unchanged). A ghost point with the nonlinear weights
-(about 74 of the 300 per fill here) still runs ten full extrapolations one after the other, and a warp waits for its
-slowest thread. On the CPU the same closure is cheaper than the sweeps (the three solid regression cases, 2 ranks: 53,
+(about 74 of the 300 per fill here) ran ten full extrapolations one after the other, and a warp waits for its slowest
+thread: the finish now runs in four kernels (the lanes' sums and the switch; the wall state's extrapolation, a thread
+per component; the characteristic values, a thread per characteristic; the wall state and the Hermite fill), the
+CPU's routines in the CPU's order, so a thread runs two extrapolations instead of ten (the same ghost values bit for
+bit). On the CPU the same closure is cheaper than the sweeps (the three solid regression cases, 2 ranks: 53,
 50 and 5 s against 149, 113 and 6 s). The share falls on larger grids (the fill grows with the wall's surface, the rest
 with the volume).
 The legacy row counts the sweep kernels only, not their restricted ghost exchanges.
