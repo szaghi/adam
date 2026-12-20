@@ -254,15 +254,24 @@ contains
    real(R8P)                 :: v_ext(5), dv_ext(5), vq0, u0(5), u1(5), ug(5), qb(5), gm1, p_wall
    real(R8P)                 :: cap                !< Bound of the ghost's wave speed.
    logical                   :: linear             !< The linear weights for this ghost point.
+   real(R8P)                 :: vk(0:4), qak(3)    !< Contiguous copies of a row of s and of ua: the callees' explicit-shape
+                                                   !< dummies took the strided rows through copy-in temporaries (local
+                                                   !< memory in device code).
    integer(I4P)              :: j, k, it           !< Counters.
 
    gm1 = gamma - 1._R8P
    switched = .false.
-   if (mode == SILW_EXTRAP_HYBRID) switched = teno_discontinuity(s(1,:)) .or. teno_discontinuity(s(5,:)) .or. &
-                                              steep(gamma, s)
+   if (mode == SILW_EXTRAP_HYBRID) then
+      vk = s(1,:)
+      switched = teno_discontinuity(vk)
+      vk = s(5,:)
+      switched = switched .or. teno_discontinuity(vk)
+      switched = switched .or. steep(gamma, s)
+   endif
    linear = mode == SILW_EXTRAP_LINEAR .or. (mode == SILW_EXTRAP_HYBRID .and. .not.switched)
    do k=1, 5
-      call mr_weno_extrapolate(v=s(k,:), q0=u_q0(k), value=u_ext(k), slope=slope, linear=linear)
+      vk = s(k,:)
+      call mr_weno_extrapolate(v=vk, q0=u_q0(k), value=u_ext(k), slope=slope, linear=linear)
    enddo
    call left_eigenvectors(gamma=gamma, u=u_ext, el=el, ok=ok)
    if (ok) then
@@ -295,7 +304,8 @@ contains
       endif
    else
       do k=1, 5 ! d/ds = -d/dx^
-         ug(k) = hermite_fill(q0=u0(k), q1=-u1(k), qa=ua(k,:), a=a, d=d)
+         qak = ua(k,:)
+         ug(k) = hermite_fill(q0=u0(k), q1=-u1(k), qa=qak, a=a, d=d)
       enddo
       if (ug(1) < 0.1_R8P * u0(1)) theta = min(theta, 0.9_R8P * u0(1) / (u0(1) - ug(1)))
       do it=1, 40

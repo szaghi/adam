@@ -134,7 +134,8 @@ contains
 
    fallbacks = 0_I8P
    switches = 0_I8P
-   !$acc parallel loop independent gang vector reduction(+:fallbacks,switches)                                      &
+   ! vector_length(32): a few thousand ghost points in gangs of 128 left most of the SMs idle (#178, the fill's cost)
+   !$acc parallel loop independent gang vector vector_length(32) reduction(+:fallbacks,switches)                    &
    !$acc& DEVICEVAR(gp_solid_gpu, gp_frame_gpu, gp_geom_gpu, cl_off_gpu, part_gpu, gp_val_gpu)                      &
    !$acc& private(s, u_q0, ua, ubar, dt1, dt2, s_cap, qg, nrm, t1, t2, h, a, d, theta, ok, switched, m)
    !$omp OMPLOOP reduction(+:fallbacks,switches)                                                                    &

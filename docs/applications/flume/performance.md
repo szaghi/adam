@@ -433,13 +433,24 @@ summaries (medooza job 1374344, the official `iac_nvf` build of the 4.1 tree):
 | legacy | 0.920 s | 0.027 s (the sweeps 0.026, the inversion 0.002) | 3.0 % |
 | sharp | 3.356 s | 2.969 s (the fill 2.968, the scatter 0.001) | 88.5 % |
 
-The device fill runs one thread per ghost point, which loops over its cloud (about a hundred nodes) and finishes the
-ghost value (the extrapolations, the eigenvectors, the 5 x 5 solves) in local memory: a few thousand threads, each
-with a long serial body, on a GPU that needs far more parallel work. On the CPU the same closure is cheaper than the
-sweeps (the three solid regression cases, 2 ranks: 53, 50 and 5 s against 149, 113 and 6 s). The share falls on
-larger grids (the fill grows with the wall's surface, the rest with the volume), but this case shows the cost of the
-present kernel; spreading each ghost point's cloud over a vector of threads (the sums are reductions) is the
-evident next step, not done. The legacy row counts the sweep kernels only, not their restricted ghost exchanges.
+The device fill ran one thread per ghost point that summed its cloud (about a hundred nodes) and finished the ghost
+value. It now runs as two kernels ([#178](https://github.com/szaghi/adam/issues/178), night 2026-12-19). The cloud's
+sums are spread over 16 lanes per ghost point and reduced in lane order. The finish (the ten extrapolations, the
+eigenvectors, the 5 x 5 solves, the Hermite fills, the positivity loop) runs one thread per ghost point. Measured the
+same way (medooza jobs 1375689 and 1375883):
+
+| build | device kernel time | the fill's kernels |
+|---|---|---|
+| one kernel (the 4.1 tree) | 3.306 s | 2.921 s |
+| sums in lanes, then the finish | 3.158-3.166 s | finish 2.751-2.758 s, sums 0.021 s |
+| the finish in gangs of 32, its arguments contiguous | 3.084-3.086 s | finish 2.677-2.678 s, sums 0.021 s |
+
+The cloud reduction was never the cost (about 0.14 s of the old kernel). The finish is: a serial body per ghost point,
+about 3000 of them on this case, which spreading over more multiprocessors barely changes (-3 %). Where it spends its
+time needs Nsight Compute's per-line counters (local memory, the dependent FP64 chains), not done. On the CPU the same
+closure is cheaper than the sweeps (the three solid regression cases, 2 ranks: 53, 50 and 5 s against 149, 113 and
+6 s). The share falls on larger grids (the fill grows with the wall's surface, the rest with the volume).
+The legacy row counts the sweep kernels only, not their restricted ghost exchanges.
 
 ## Limits
 
