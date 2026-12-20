@@ -1,5 +1,5 @@
 [modes]
-modes = flume-cpu-gnu flume-cpu-gnu-omp flume-cpu-gnu-debug flume-cpu-gnu-fft flume-cpu-gnu-fft-debug flume-fnl-nvf flume-fnl-nvf-debug flume-fnl-nvf-fft flume-fnl-nvf-fft-debug flume-fnl-omp-amd flume-fnl-omp-amd-debug test-flume-euler-library-gnu test-flume-euler-library-fnl-nvf test-flume-euler-library-fnl-omp-amd test-flume-mhd-library-gnu test-flume-mhd-library-fnl-nvf test-flume-mhd-library-fnl-omp-amd test-flume-silw-euler-gnu test-flume-silw-masks-gnu test-flume-silw-budget-gnu test-flume-mirror-projection-gnu test-flume-positivity-gnu test-flume-sensor-gnu test-flume-weno-weights-gnu test-flume-user-criterion-cpu-gnu test-flume-kolmogorov-marker-gnu
+modes = flume-cpu-gnu flume-cpu-gnu-omp flume-cpu-gnu-debug flume-cpu-gnu-fft flume-cpu-gnu-fft-debug flume-fnl-nvf flume-fnl-nvf-debug flume-fnl-nvf-fft flume-fnl-nvf-fft-debug flume-fnl-omp-amd flume-fnl-omp-amd-debug test-flume-euler-library-gnu test-flume-euler-library-fnl-nvf test-flume-euler-library-fnl-omp-amd test-flume-mhd-library-gnu test-flume-mhd-library-fnl-nvf test-flume-mhd-library-fnl-omp-amd test-flume-silw-euler-gnu test-flume-silw-ns-gnu test-flume-silw-masks-gnu test-flume-silw-budget-gnu test-flume-mirror-projection-gnu test-flume-positivity-gnu test-flume-sensor-gnu test-flume-weno-weights-gnu test-flume-user-criterion-cpu-gnu test-flume-kolmogorov-marker-gnu
 
 # Every application mode has its own mod_dir/obj_dir, ./mod/flume/<toolchain>/ (issue #72): PRISM and FLUME compile the
 # same library sources, and with one directory per compiler an incremental build of one app left the other's modules
@@ -138,6 +138,13 @@ target   = test_flume_mhd_library_fnl.F90
 template = template-gnu-debug
 preproc  = -D_MPI_ -w
 target   = test_flume_silw_euler.F90
+
+# The sharp closure's isothermal no-slip wall (issue #178 6.1, the library): the wall state and its normal derivatives
+# against plane Couette flow (exact, no source), third-order ghost values, the acoustic family, the blend's limits.
+[test-flume-silw-ns-gnu]
+template = template-gnu-debug
+preproc  = -D_MPI_ -w
+target   = test_flume_silw_ns.F90
 
 [test-flume-silw-masks-gnu]
 template = template-gnu-debug
