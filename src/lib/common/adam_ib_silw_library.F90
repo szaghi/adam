@@ -86,6 +86,12 @@ contains
       return
    endif
    vs = v / sc ; q0s = q0 / sc
+   if (linear) then ! p(0) and p'(0) only: the same operations on the two coefficients they read (bit for bit)
+      call linear_extrapolate(vs=vs, q0s=q0s, value=value, slope=slope)
+      value = sc * value
+      slope = sc * slope
+      return
+   endif
    ! interpolants q_r through sigma = 0..r of vs, monomial coefficients
    q = 0._R8P
    q(0,0) = q0s
@@ -125,7 +131,6 @@ contains
       alpha(k) = MR_D(k) * (1._R8P + (tau / (MR_EPS + beta(k)))**4)
    enddo
    w = alpha / sum(alpha)
-   if (linear) w = MR_D ! the published weights are pre-asymptotic on strong smooth gradients (issue #178, 3.1)
    acc = 0._R8P
    do k=0, 4
       acc = acc + w(k) * p(:,k)
@@ -133,6 +138,60 @@ contains
    value = sc * acc(0)
    slope = sc * acc(1)
    endsubroutine mr_weno_extrapolate
+
+   pure subroutine linear_extrapolate(vs, q0s, value, slope)
+   !< `mr_weno_extrapolate` with the linear weights (the published weights are pre-asymptotic on strong smooth gradients,
+   !< issue #178 3.1), on the scaled data: p = sum_r d_r p_r = q_4. The coefficients 0 and 1 of every q_r, p_r and of
+   !< their sum depend on no other coefficient (the Newton basis grows from the lower powers), so only those two are
+   !< formed, by the operations of the full hierarchy in its order: the result is the full hierarchy's bit for bit
+   !< (test_ib_silw checks it), at a fraction of its cost (the device finish of the sharp closure, #178 night
+   !< i178-finish-ncu: 10 calls per ghost point, the smoothness indicators unused).
+   !$acc routine seq
+   real(R8P), intent(in)  :: vs(0:4)   !< Scaled values at sigma = 0..4.
+   real(R8P), intent(in)  :: q0s       !< Scaled degree-0 value.
+   real(R8P), intent(out) :: value     !< p(0) (scaled).
+   real(R8P), intent(out) :: slope     !< dp/dsigma at 0 (scaled).
+   real(R8P)              :: q0c(0:4), q1c(0:4), p0(0:4), p1(0:4) !< Coefficients 0 and 1 of q_r and p_r.
+   real(R8P)              :: dd(0:4), b0, b1, a0, a1, dsum       !< Divided differences, basis, accumulators.
+   integer(I4P)           :: r, i, j, m                         !< Counters.
+
+   q0c(0) = q0s ; q1c(0) = 0._R8P
+   do r=1, 4 ! interpolant(vs, r), its coefficients 0 and 1
+      dd = vs
+      do j=1, r
+         do i=r, j, -1
+            dd(i) = (dd(i) - dd(i-1)) / real(j, R8P)
+         enddo
+      enddo
+      a0 = 0._R8P ; a1 = 0._R8P
+      b0 = 1._R8P ; b1 = 0._R8P
+      do j=0, r
+         a0 = a0 + dd(j) * b0
+         a1 = a1 + dd(j) * b1
+         b1 = b0 - real(j, R8P) * b1
+         b0 = -real(j, R8P) * b0
+      enddo
+      q0c(r) = a0 ; q1c(r) = a1
+   enddo
+   p0(0) = q0c(0) ; p1(0) = q1c(0)
+   dsum = MR_D(0)
+   do r=1, 4
+      dsum = dsum + MR_D(r)
+      a0 = dsum * q0c(r) ; a1 = dsum * q1c(r)
+      do m=0, r-1
+         a0 = a0 - MR_D(m) * p0(m)
+         a1 = a1 - MR_D(m) * p1(m)
+      enddo
+      p0(r) = a0 / MR_D(r) ; p1(r) = a1 / MR_D(r)
+   enddo
+   a0 = 0._R8P ; a1 = 0._R8P
+   do r=0, 4
+      a0 = a0 + MR_D(r) * p0(r)
+      a1 = a1 + MR_D(r) * p1(r)
+   enddo
+   value = a0
+   slope = a1
+   endsubroutine linear_extrapolate
 
    pure function teno_discontinuity(v) result(flag)
    !< The TENO-based discontinuity indicator of Fu (2019b; llm-wiki weno-teno, "TENO-based discontinuity indicator") on

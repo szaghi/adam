@@ -9,6 +9,9 @@ program test_ib_silw
 !<    order >= 3.8 (the paper's order 5 - m = 4 for the first derivative).
 !< 4. A jump in the stencil: the result tends to the degree-0 value q0 (relative deviation <= 1e-3).
 !< 5. Scaling the data by 2^k (k = -20, 20) scales value and slope by 2^k bit for bit (the weights are scale-free).
+!< 6. The linear weights (`linear = .true.`, the two-coefficient path) equal the full hierarchy with the weights MR_D
+!<    (the library's code before the #178 night i178-finish-ncu, kept here as `full_linear`) bit for bit on 100000
+!<    random stencils of mixed sign and scale.
 !< Exit status 0 when every check passes, 1 otherwise.
 use :: adam_ib_silw_library, only : hermite_fill, mr_weno_extrapolate
 use :: penf,                 only : I4P, R8P
@@ -17,6 +20,7 @@ implicit none
 
 integer(I4P) :: failed = 0 !< Failed checks.
 real(R8P)    :: v(0:4), value, slope, value2, slope2, err, e(6), o, worst !< Data, results, errors.
+real(R8P)    :: q0r, rnd(7)                                              !< Degree-0 value, random numbers.
 integer(I4P) :: k, i       !< Counters.
 
 ! 1. Hermite fill on a quartic
@@ -61,6 +65,18 @@ do k=-20, 20, 40
    if (value2 /= value * 2._R8P**k .or. slope2 /= slope * 2._R8P**k) worst = 1._R8P
 enddo
 call check(worst == 0._R8P, 'MR-WENO scales with the data bit for bit (2^-20, 2^20)', worst)
+! 6. the linear path against the full hierarchy
+worst = 0._R8P
+call random_seed(put=[(178 + k, k=1, 64)])
+do i=1, 100000
+   call random_number(rnd)
+   v = (rnd(1:5) - 0.5_R8P) * 10._R8P**(int(rnd(6) * 9._R8P) - 4)
+   q0r = v(int(rnd(7) * 5._R8P))
+   call mr_weno_extrapolate(v=v, q0=q0r, value=value, slope=slope, linear=.true.)
+   call full_linear(v=v, q0=q0r, value=value2, slope=slope2)
+   if (value /= value2 .or. slope /= slope2) worst = worst + 1._R8P
+enddo
+call check(worst == 0._R8P, 'MR-WENO linear path = full hierarchy bit for bit (differing stencils of 100000)', worst)
 
 if (failed == 0) then
    print '(A)', 'test_ib_silw: all checks passed'
@@ -79,6 +95,59 @@ contains
    print '(A,ES10.3,A)', label//': ', val, merge(': PASS', ': FAIL', ok)
    if (.not.ok) failed = failed + 1
    endsubroutine check
+
+   pure subroutine full_linear(v, q0, value, slope)
+   !< `mr_weno_extrapolate` with `linear = .true.` before the two-coefficient path: every coefficient of the hierarchy,
+   !< the weights MR_D (the smoothness indicators, which these weights do not read, left out).
+   real(R8P), intent(in)  :: v(0:4), q0   !< Values, degree-0 value.
+   real(R8P), intent(out) :: value, slope !< p(0), p'(0).
+   real(R8P), parameter   :: d(0:4) = [1._R8P/15._R8P, 2._R8P/15._R8P, 1._R8P/5._R8P, 4._R8P/15._R8P, 1._R8P/3._R8P]
+   real(R8P)              :: q(0:4,0:4), p(0:4,0:4), sc, vs(0:4), acc(0:4), dsum, dd(0:4), basis(0:4), c(0:4)
+   integer(I4P)           :: r, m, k, i, j
+
+   sc = max(abs(q0), maxval(abs(v)))
+   if (.not.(sc > 0._R8P)) then
+      value = 0._R8P ; slope = 0._R8P
+      return
+   endif
+   vs = v / sc
+   q = 0._R8P
+   q(0,0) = q0 / sc
+   do r=1, 4
+      dd = vs
+      do j=1, r
+         do i=r, j, -1
+            dd(i) = (dd(i) - dd(i-1)) / real(j, R8P)
+         enddo
+      enddo
+      c = 0._R8P
+      basis = 0._R8P ; basis(0) = 1._R8P
+      do j=0, r
+         c = c + dd(j) * basis
+         do i=4, 1, -1
+            basis(i) = basis(i-1) - real(j, R8P) * basis(i)
+         enddo
+         basis(0) = -real(j, R8P) * basis(0)
+      enddo
+      q(:,r) = c
+   enddo
+   p(:,0) = q(:,0)
+   dsum = d(0)
+   do r=1, 4
+      dsum = dsum + d(r)
+      acc = dsum * q(:,r)
+      do m=0, r-1
+         acc = acc - d(m) * p(:,m)
+      enddo
+      p(:,r) = acc / d(r)
+   enddo
+   acc = 0._R8P
+   do k=0, 4
+      acc = acc + d(k) * p(:,k)
+   enddo
+   value = sc * acc(0)
+   slope = sc * acc(1)
+   endsubroutine full_linear
 
    pure function quartic(s) result(q)
    !< A quartic.
