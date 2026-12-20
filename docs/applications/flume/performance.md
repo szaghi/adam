@@ -437,7 +437,7 @@ The device fill ran one thread per ghost point that summed its cloud (about a hu
 value. In the night 2026-12-19 ([#178](https://github.com/szaghi/adam/issues/178)) the cloud's sums were spread over
 16 lanes per ghost point, reduced in lane order, and the finish (the ten extrapolations, the eigenvectors, the 5 x 5
 solves, the Hermite fills, the positivity loop) ran in a second kernel, one thread per ghost point; in the night
-2026-12-20 the finish was profiled and split (below). Measured the same way (medooza jobs 1375689, 1375883, 1376558, 1376575 and 1376780):
+2026-12-20 the finish was profiled and split (below). Measured the same way (medooza jobs 1375689, 1375883, 1376558, 1376575, 1376780 and 1376783):
 
 | build | device kernel time | the fill's kernels |
 |---|---|---|
@@ -446,6 +446,7 @@ solves, the Hermite fills, the positivity loop) ran in a second kernel, one thre
 | the finish in gangs of 32, its arguments contiguous | 3.084-3.086 s | finish 2.677-2.678 s, sums 0.021 s |
 | the linear weights without the smoothness indicators | 1.368-1.386 s | finish 0.956-0.969 s, sums 0.022 s |
 | the finish in four kernels, a component per thread | 1.022-1.033 s | finish 0.61 s (extrapolations 0.294-0.297 and 0.290-0.292 s), sums 0.022 s |
+| the smoothness integrals bounded by the polynomials' degrees | 1.008-1.024 s | finish 0.59-0.60 s (extrapolations 0.287-0.292 and 0.283-0.285 s), sums 0.022 s |
 
 The cloud reduction was never the cost (about 0.14 s of the old kernel). The finish was. Nsight Compute on one of its
 launches (medooza job 1376465, the 924cf389 tree built with `-gpu=lineinfo`) shows why:
@@ -468,7 +469,9 @@ coefficients of the interpolants it reads, in the full hierarchy's order (the sa
 thread: the finish now runs in four kernels (the lanes' sums and the switch; the wall state's extrapolation, a thread
 per component; the characteristic values, a thread per characteristic; the wall state and the Hermite fill), the
 CPU's routines in the CPU's order, so a thread runs two extrapolations instead of ten (the same ghost values bit for
-bit). On the CPU the same closure is cheaper than the sweeps (the three solid regression cases, 2 ranks: 53,
+bit). The smoothness integrals of the nonlinear weights now stop at each polynomial's degree (the terms past it are
+exact zeros: the same sums bit for bit, 56 divisions per extrapolation instead of 182), which the two extrapolation
+kernels barely notice (-2 to -3 %): the divisions no longer set their time. On the CPU the same closure is cheaper than the sweeps (the three solid regression cases, 2 ranks: 53,
 50 and 5 s against 149, 113 and 6 s). The share falls on larger grids (the fill grows with the wall's surface, the rest
 with the volume).
 The legacy row counts the sweep kernels only, not their restricted ghost exchanges.

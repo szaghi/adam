@@ -115,12 +115,12 @@ contains
       dq = q(:,r)
       do l=1, r
          dq = derivative(dq)
-         beta(r) = beta(r) + integral_square(dq)
+         beta(r) = beta(r) + integral_square(dq, r - l)
       enddo
    enddo
    beta(0) = MR_C0 * beta(1)
    do l=1, 4
-      dist(l) = sqrt(integral_square(q(:,0) - q(:,l)))
+      dist(l) = sqrt(integral_square(q(:,0) - q(:,l), l))
    enddo
    tau = 0._R8P
    do l=1, 3
@@ -251,16 +251,20 @@ contains
    enddo
    endfunction derivative
 
-   pure function integral_square(c) result(s)
-   !< Integral of the square of the polynomial over (-1, 1).
+   pure function integral_square(c, deg) result(s)
+   !< Integral of the square of the polynomial over (-1, 1), of degree at most `deg`: its coefficients above `deg` are
+   !< exact zeros (an interpolant's or a derivative's), whose terms would add exact zeros to a sum that is never -0, so
+   !< they are left out (the same sum bit for bit, a third of the divisions: the device finish of the sharp closure,
+   !< #178 night i178-finish-ncu).
    !$acc routine seq
-   real(R8P), intent(in) :: c(0:4) !< Coefficients.
-   real(R8P)             :: s      !< Integral.
-   integer(I4P)          :: i, j   !< Counters.
+   real(R8P),    intent(in) :: c(0:4) !< Coefficients.
+   integer(I4P), intent(in) :: deg    !< Degree bound.
+   real(R8P)                :: s      !< Integral.
+   integer(I4P)             :: i, j   !< Counters.
 
    s = 0._R8P
-   do j=0, 4
-      do i=0, 4
+   do j=0, deg
+      do i=0, deg
          if (mod(i + j, 2) == 0) s = s + c(i) * c(j) * 2._R8P / real(i + j + 1, R8P)
       enddo
    enddo

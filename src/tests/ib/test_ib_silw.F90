@@ -10,8 +10,10 @@ program test_ib_silw
 !< 4. A jump in the stencil: the result tends to the degree-0 value q0 (relative deviation <= 1e-3).
 !< 5. Scaling the data by 2^k (k = -20, 20) scales value and slope by 2^k bit for bit (the weights are scale-free).
 !< 6. The linear weights (`linear = .true.`, the two-coefficient path) equal the full hierarchy with the weights MR_D
-!<    (the library's code before the #178 night i178-finish-ncu, kept here as `full_linear`) bit for bit on 100000
+!<    (the library's code before the #178 night i178-finish-ncu, kept here as `old_mr_weno`) bit for bit on 100000
 !<    random stencils of mixed sign and scale.
+!< 7. The nonlinear weights (the smoothness integrals bounded by the polynomials' degrees) equal `old_mr_weno` bit for
+!<    bit on 100000 random stencils, 30 % of them with a jump.
 !< Exit status 0 when every check passes, 1 otherwise.
 use :: adam_ib_silw_library, only : hermite_fill, mr_weno_extrapolate
 use :: penf,                 only : I4P, R8P
@@ -73,10 +75,22 @@ do i=1, 100000
    v = (rnd(1:5) - 0.5_R8P) * 10._R8P**(int(rnd(6) * 9._R8P) - 4)
    q0r = v(int(rnd(7) * 5._R8P))
    call mr_weno_extrapolate(v=v, q0=q0r, value=value, slope=slope, linear=.true.)
-   call full_linear(v=v, q0=q0r, value=value2, slope=slope2)
+   call old_mr_weno(v=v, q0=q0r, value=value2, slope=slope2, linear=.true.)
    if (value /= value2 .or. slope /= slope2) worst = worst + 1._R8P
 enddo
 call check(worst == 0._R8P, 'MR-WENO linear path = full hierarchy bit for bit (differing stencils of 100000)', worst)
+! 7. the nonlinear weights against the former code
+worst = 0._R8P
+do i=1, 100000
+   call random_number(rnd)
+   v = (rnd(1:5) - 0.5_R8P) * 10._R8P**(int(rnd(6) * 9._R8P) - 4)
+   if (rnd(7) < 0.3_R8P) v(3:4) = v(3:4) + 10._R8P * abs(v(0))
+   q0r = v(int(rnd(7) * 5._R8P))
+   call mr_weno_extrapolate(v=v, q0=q0r, value=value, slope=slope, linear=.false.)
+   call old_mr_weno(v=v, q0=q0r, value=value2, slope=slope2, linear=.false.)
+   if (value /= value2 .or. slope /= slope2) worst = worst + 1._R8P
+enddo
+call check(worst == 0._R8P, 'MR-WENO nonlinear weights = former code bit for bit (differing stencils of 100000)', worst)
 
 if (failed == 0) then
    print '(A)', 'test_ib_silw: all checks passed'
@@ -96,58 +110,126 @@ contains
    if (.not.ok) failed = failed + 1
    endsubroutine check
 
-   pure subroutine full_linear(v, q0, value, slope)
-   !< `mr_weno_extrapolate` with `linear = .true.` before the two-coefficient path: every coefficient of the hierarchy,
-   !< the weights MR_D (the smoothness indicators, which these weights do not read, left out).
-   real(R8P), intent(in)  :: v(0:4), q0   !< Values, degree-0 value.
-   real(R8P), intent(out) :: value, slope !< p(0), p'(0).
-   real(R8P), parameter   :: d(0:4) = [1._R8P/15._R8P, 2._R8P/15._R8P, 1._R8P/5._R8P, 4._R8P/15._R8P, 1._R8P/3._R8P]
-   real(R8P)              :: q(0:4,0:4), p(0:4,0:4), sc, vs(0:4), acc(0:4), dsum, dd(0:4), basis(0:4), c(0:4)
-   integer(I4P)           :: r, m, k, i, j
+   pure subroutine old_mr_weno(v, q0, value, slope, linear)
+   !< `mr_weno_extrapolate` as it was at 924cf389 (the full hierarchy and indicators, every coefficient), with its
+   !< helpers: the reference of checks 6 and 7.
+   real(R8P), parameter   :: MR_D(0:4) = [1._R8P/15._R8P, 2._R8P/15._R8P, 1._R8P/5._R8P, 4._R8P/15._R8P, 1._R8P/3._R8P]
+   real(R8P), parameter   :: MR_C0 = 0.1_R8P, MR_EPS = 1.e-4_R8P
+   real(R8P), intent(in)  :: v(0:4) !< Values at sigma = 0..4.
+   real(R8P), intent(in)  :: q0     !< Degree-0 value.
+   real(R8P), intent(out) :: value  !< p(0).
+   real(R8P), intent(out) :: slope  !< dp/dsigma at 0.
+   logical,   intent(in)  :: linear !< The linear weights (p = q_4, the degree-4 interpolant), no smoothness test.
+   real(R8P)              :: q(0:4,0:4), p(0:4,0:4) !< Coefficients (power, polynomial) of q_r, p_r.
+   real(R8P)              :: beta(0:4), dist(4), tau, alpha(0:4), w(0:4), sc, vs(0:4), q0s, acc(0:4), dq(0:4), dsum
+   integer(I4P)           :: r, m, l, k !< Counters.
 
    sc = max(abs(q0), maxval(abs(v)))
    if (.not.(sc > 0._R8P)) then
       value = 0._R8P ; slope = 0._R8P
       return
    endif
-   vs = v / sc
+   vs = v / sc ; q0s = q0 / sc
+   ! interpolants q_r through sigma = 0..r of vs, monomial coefficients
    q = 0._R8P
-   q(0,0) = q0 / sc
+   q(0,0) = q0s
    do r=1, 4
-      dd = vs
-      do j=1, r
-         do i=r, j, -1
-            dd(i) = (dd(i) - dd(i-1)) / real(j, R8P)
-         enddo
-      enddo
-      c = 0._R8P
-      basis = 0._R8P ; basis(0) = 1._R8P
-      do j=0, r
-         c = c + dd(j) * basis
-         do i=4, 1, -1
-            basis(i) = basis(i-1) - real(j, R8P) * basis(i)
-         enddo
-         basis(0) = -real(j, R8P) * basis(0)
-      enddo
-      q(:,r) = c
+      q(:,r) = old_interpolant(vs, r)
    enddo
+   ! hierarchy p_r
    p(:,0) = q(:,0)
-   dsum = d(0)
+   dsum = MR_D(0)
    do r=1, 4
-      dsum = dsum + d(r)
+      dsum = dsum + MR_D(r)
       acc = dsum * q(:,r)
       do m=0, r-1
-         acc = acc - d(m) * p(:,m)
+         acc = acc - MR_D(m) * p(:,m)
       enddo
-      p(:,r) = acc / d(r)
+      p(:,r) = acc / MR_D(r)
    enddo
+   ! smoothness indicators of q_r on (-1, 1)
+   beta = 0._R8P
+   do r=1, 4
+      dq = q(:,r)
+      do l=1, r
+         dq = old_derivative(dq)
+         beta(r) = beta(r) + old_integral_square(dq)
+      enddo
+   enddo
+   beta(0) = MR_C0 * beta(1)
+   do l=1, 4
+      dist(l) = sqrt(old_integral_square(q(:,0) - q(:,l)))
+   enddo
+   tau = 0._R8P
+   do l=1, 3
+      tau = max(tau, abs(beta(l) - beta(4)))
+   enddo
+   tau = tau + maxval(dist)**3
+   do k=0, 4
+      alpha(k) = MR_D(k) * (1._R8P + (tau / (MR_EPS + beta(k)))**4)
+   enddo
+   w = alpha / sum(alpha)
+   if (linear) w = MR_D ! the published weights are pre-asymptotic on strong smooth gradients (issue #178, 3.1)
    acc = 0._R8P
    do k=0, 4
-      acc = acc + d(k) * p(:,k)
+      acc = acc + w(k) * p(:,k)
    enddo
    value = sc * acc(0)
    slope = sc * acc(1)
-   endsubroutine full_linear
+   endsubroutine old_mr_weno
+
+   pure function old_interpolant(f, deg) result(c)
+   !< Former helper.
+   real(R8P),    intent(in) :: f(0:4) !< Values.
+   integer(I4P), intent(in) :: deg    !< Degree.
+   real(R8P)                :: c(0:4) !< Coefficients.
+   real(R8P)                :: dd(0:4), basis(0:4) !< Divided differences, Newton basis.
+   integer(I4P)             :: i, j  !< Counters.
+
+   dd = f
+   do j=1, deg
+      do i=deg, j, -1
+         dd(i) = (dd(i) - dd(i-1)) / real(j, R8P)
+      enddo
+   enddo
+   c = 0._R8P
+   basis = 0._R8P ; basis(0) = 1._R8P
+   do j=0, deg
+      c = c + dd(j) * basis
+      ! basis *= (sigma - j)
+      do i=4, 1, -1
+         basis(i) = basis(i-1) - real(j, R8P) * basis(i)
+      enddo
+      basis(0) = -real(j, R8P) * basis(0)
+   enddo
+   endfunction old_interpolant
+
+   pure function old_derivative(c) result(dc)
+   !< Former helper.
+   real(R8P), intent(in) :: c(0:4)  !< Coefficients.
+   real(R8P)             :: dc(0:4) !< Derivative.
+   integer(I4P)          :: i       !< Counter.
+
+   dc = 0._R8P
+   do i=1, 4
+      dc(i-1) = real(i, R8P) * c(i)
+   enddo
+   endfunction old_derivative
+
+   pure function old_integral_square(c) result(s)
+   !< Former helper.
+   real(R8P), intent(in) :: c(0:4) !< Coefficients.
+   real(R8P)             :: s      !< Integral.
+   integer(I4P)          :: i, j   !< Counters.
+
+   s = 0._R8P
+   do j=0, 4
+      do i=0, 4
+         if (mod(i + j, 2) == 0) s = s + c(i) * c(j) * 2._R8P / real(i + j + 1, R8P)
+      enddo
+   enddo
+   endfunction old_integral_square
+
 
    pure function quartic(s) result(q)
    !< A quartic.
