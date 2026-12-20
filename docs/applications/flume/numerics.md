@@ -918,11 +918,57 @@ integrator and the CFL number (the 1-D eigenvalue analysis of `src/tests/flume/u
 the closure's ghost values and the deeper ones data no fluid stencil reads. The flux difference uses the full cell
 spacing (the cut spacing of the legacy closure would count the wall offset twice), the time step's largest signal
 speed is taken over the fluid cells only, and the positivity limiter neither limits nor counts a solid cell (factor 1:
-a face between a fluid and a solid cell takes the fluid cell's factor). The closure covers the inviscid equations
-only: with the dissipative terms it stops at initialization (the viscous walls are #178 phase 6). On a faceted FOSSIL
+a face between a fluid and a solid cell takes the fluid cell's factor). With the dissipative terms the closure runs only
+at isothermal no-slip walls (below); slip walls stay inviscid and stop a viscous run. On a faceted FOSSIL
 body a ghost point near a convex edge has two closest facets; it takes one of them (both are closest wall points), and
 only a ghost point between the two faces of a thin solid stops the run ([library](../../developer/library)).
 
+
+### Isothermal no-slip walls of the sharp closure
+
+`[solid_N] wall = no-slip-isothermal` with `wall_temperature` ([#178](https://github.com/szaghi/adam/issues/178) 6.1;
+CPU, the device port is 6.5) is the inverse Lax-Wendroff wall of Liu, Jiang, Shu, Zhang and Zhang (2023, section 3,
+their eqs. 3.11-3.18). It is generalised here to three dimensions and to the code's dimensional variables ($p = \rho
+R T$, $c^2 = \gamma R T$; the paper's $1/Re$ and $\gamma/(Pr\,Re)$ are $\mu$ and $\kappa/c_v$). In the frame of the wall
+($\hat x$ along $n$ into the solid, $\hat y = t_1$, $\hat z = t_2$) the primitive state $\hat U = (\rho, \hat u, \hat v,
+\hat w, T)$ of a ghost point at distance $d$ from its foot $P_a$ is the Taylor polynomial $\hat U^{*(0)} + d\,\hat
+U^{*(1)} + \tfrac{d^2}{2}\hat U^{*(2)}$ (third order):
+
+- $\hat U^{*(0)}$: the wall's velocity and temperature. The density comes from the acoustic family that reaches the
+  wall from the fluid, frozen at the extrapolated wall state $\hat U_e$:
+  $\rho^* = \rho_e\,(2T_e - T_b + c_e(\hat u_e - \hat u_b)/R)/T_e$ (eq. 3.16; three dimensions add nothing, the tangential
+  velocities do not enter the family).
+- $\hat U^{*(1)}$: the normal momentum equation at the wall,
+  $R(T_b\rho_{\hat x} + \rho^* T_{\hat x}) = -\rho^* D\hat u_b/Dt + \mu(\tfrac43\hat u_{\hat x\hat x} + \hat u_{\hat y\hat y}
+  + \hat u_{\hat z\hat z} + \tfrac13\hat v_{\hat x\hat y} + \tfrac13\hat w_{\hat x\hat z})$.
+  The four other families ($\hat u + c$, the entropy family, two shears) come from the extrapolation. The result is
+  blended with the extrapolated derivative by $w = c^2h^2/(c^2h^2 + 9\varepsilon^2)$,
+  $\varepsilon = \max(\tfrac{4\mu}{3\rho}, \tfrac{\mu}{\rho}, \tfrac{\kappa}{\rho c_v})$ (eq. 3.17, Lu et al. 2016's blend:
+  the inverse Lax-Wendroff value where convection dominates).
+- $\hat U^{*(2)}$: the density extrapolated, since continuity has no diffusion. The velocities and the temperature come
+  from the momentum and energy equations solved for their second normal derivatives, with the three-dimensional
+  dissipation $\Phi$. Each is blended the other way (eq. 3.18,
+  $\varepsilon_j = (0, \tfrac{4\mu}{3\rho}, \tfrac{\mu}{\rho}, \tfrac{\mu}{\rho}, \tfrac{\kappa}{\rho c_v})$: the inverse
+  Lax-Wendroff value where diffusion dominates).
+
+The extrapolated value, gradient and second derivatives at $P_a$ come from the clouds' degree-4 fit of the primitive
+state. With an isothermal wall the point sets also build seven more functionals per ghost point (a separate weight array,
+so the slip wall's are unchanged): $\partial_n$ and the six second derivatives in $(n, t_1, t_2)$. The blend's $h$ is the
+cell diagonal. One ghost state serves the WENO and the viscous stencils. The tangential derivatives are taken along the
+straight tangent lines, so the wall's curvature enters through them. An inadmissible extrapolated state or ghost value
+takes the wall state (counted in `silw_fallbacks`).
+
+Limits:
+- every wall of the run is isothermal: a slip wall in a viscous run stops it;
+- the viscosity and the conductivity are on, with the constant viscosity law: the closure's equations take $\mu$ and
+  $\kappa$ constant, and the power and Sutherland laws stop the run;
+- the walls are static ($\hat u_b = 0$; moving walls are a later step);
+- the legacy closure has no isothermal wall, so a run where the sharp closure cannot run stops instead of falling back.
+
+The library (`adam_flume_silw_ns_library`) is checked against plane Couette flow, an exact compressible solution: its
+derivatives are reproduced to round-off and the ghost values converge at third order (`test-flume-silw-ns-gnu`). The
+wall in a run is checked on conduction between the IV-0 annulus walls
+([verification](./verification/dissipative/ib-noslip-conduction)).
 
 ### Conservation monitors of the solids
 
@@ -992,8 +1038,12 @@ one residual evaluation of the committed state. The derived output fields are de
   doi:10.1088/0004-637X/713/1/269.
 - Hockney R. W., Eastwood J. W. (1988), *Computer Simulation Using Particles*, Adam Hilger, Bristol.
 - Jiang G.-S., Shu C.-W. (1996), Efficient implementation of weighted ENO schemes, *J. Comput. Phys.* 126, 202–228.
+- Liu S., Jiang Y., Shu C.-W., Zhang M., Zhang S. (2023), A high order moving boundary treatment for
+  convection-diffusion equations, *J. Comput. Phys.* 473, 111752, doi:10.1016/j.jcp.2022.111752.
 - Löhner R. (1987), An adaptive finite element scheme for transient problems in CFD, *Comput. Methods Appl. Mech.
   Engrg.* 61, 323–338.
+- Lu J., Fang J., Tan S., Shu C.-W., Zhang M. (2016), Inverse Lax-Wendroff procedure for numerical boundary conditions
+  of convection-diffusion equations, *J. Comput. Phys.* 317, 276-300, doi:10.1016/j.jcp.2016.04.059.
 - Miyoshi T., Kusano K. (2005), A multi-state HLL approximate Riemann solver for ideal MHD, *J. Comput. Phys.* 208, 315–344.
 - Shu C.-W., Osher S. (1989), Efficient implementation of essentially non-oscillatory shock-capturing schemes II,
   *J. Comput. Phys.* 83, 32–78.

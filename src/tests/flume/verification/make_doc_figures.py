@@ -759,6 +759,52 @@ def fig_ib_monitors(out: Path, runs: Path) -> None:
     plt.close(fig)
 
 
+def fig_ib_noslip_conduction(out: Path, runs: Path) -> None:
+    """#178 6.1: conduction between two isothermal no-slip immersed walls (IV-11a, ib-viscous/check.sh --legs
+    conduction): the relative L1 and largest errors of T against h at the steady state, with a slope-3 line (the wall
+    order floor D7) through the finest point, and the temperature against r at the finest level with the exact profile.
+    Reads `conduction-n<N>` in --runs (the work directories of the leg)."""
+    sys.path.insert(0, str(Path(__file__).resolve().parent / "ib-viscous"))
+    from conduction_oracle import errors, last_blocks  # noqa: PLC0415
+
+    class _A:  # the oracle's defaults
+        ti, to, ri, ro, gamma = 1.2, 1.0, 1.0, 1.384, 1.4
+
+    levels = sorted((int(w.name.rsplit("n", 1)[1]), w) for w in runs.glob("conduction-n*"))
+    hs = np.array([3.0 / n for n, _ in levels])
+    err = np.array([errors(w, _A)[:2] for _, w in levels])
+    fig, axs = plt.subplots(1, 2, figsize=(12, 4.8), constrained_layout=True)
+    axs[0].loglog(hs, err[:, 0], "o-", label="L1(T), relative")
+    axs[0].loglog(hs, err[:, 1], "s--", label="largest, relative")
+    axs[0].loglog(hs, err[-1, 0] * (hs / hs[-1]) ** 3, ":", color="0.5", label="slope 3 (the D7 floor)")
+    for k in range(1, len(hs)):
+        axs[0].annotate(f"{np.log(err[k-1, 0] / err[k, 0]) / np.log(hs[k-1] / hs[k]):.2f}", (hs[k], err[k, 0]), fontsize=8)
+    axs[0].set_xlabel("h")
+    axs[0].set_ylabel("error of T")
+    axs[0].legend()
+    axs[0].set_title("Error at the steady state")
+    rr, tt = [], []
+    for xc, yc, q in last_blocks(levels[-1][1]):
+        x, y = np.meshgrid(xc, yc, indexing="ij")
+        r = np.hypot(x, y)
+        f = (r > _A.ri) & (r < _A.ro)
+        rho = q[0][f]
+        vel = q[1:4, f] / rho
+        rr.append(r[f])
+        tt.append((_A.gamma - 1.0) * (q[4][f] - 0.5 * rho * (vel**2).sum(axis=0)) / rho)
+    rr, tt = np.concatenate(rr), np.concatenate(tt)
+    re = np.linspace(_A.ri, _A.ro, 200)
+    axs[1].plot(rr, tt, ".", ms=2, label=f"FLUME, N = {levels[-1][0]}")
+    axs[1].plot(re, _A.ti + (_A.to - _A.ti) * np.log(re / _A.ri) / np.log(_A.ro / _A.ri), "-", lw=1, label="exact")
+    axs[1].set_xlabel("r")
+    axs[1].set_ylabel("T")
+    axs[1].legend()
+    axs[1].set_title("Temperature between the walls")
+    fig.suptitle("Conduction between two isothermal no-slip immersed walls (#178 6.1)")
+    fig.savefig(out / "ib-noslip-conduction.png", dpi=DPI)
+    plt.close(fig)
+
+
 def fig_ib_conservation_order(out: Path, runs: Path) -> None:
     """#178 5.2: |D_h(T)| / M_h(0) against h, the annulus and the shock-cylinder, with the measured wall order's slope
     (5, the annulus ladder of 3.3) through each finest point."""
@@ -6146,7 +6192,7 @@ def fig_annulus_conservation(out: Path, runs: Path) -> None:
 
 FIGURES = {"sod": fig_sod, "lax": fig_lax, "shu-osher": fig_shu_osher, "vortex": fig_vortex,
            "annulus-vortex": fig_annulus, "ib-slip-cylinder": fig_ib_slip_cylinder, "ib-slip-octree": fig_ib_slip_octree,
-           "ib-slip-channel": fig_ib_slip_channel, "ib-slip-dmr": fig_ib_slip_dmr, "ib-slip-dmr-stem": fig_ib_slip_dmr_stem, "ib-closure-switch": fig_ib_closure_switch, "ib-share": fig_ib_share, "ib-monitors": fig_ib_monitors, "ib-conservation-order": fig_ib_conservation_order, "ib-slip-start": fig_ib_slip_start, "ib-slip-switches": fig_ib_slip_switches,
+           "ib-slip-channel": fig_ib_slip_channel, "ib-slip-dmr": fig_ib_slip_dmr, "ib-slip-dmr-stem": fig_ib_slip_dmr_stem, "ib-closure-switch": fig_ib_closure_switch, "ib-share": fig_ib_share, "ib-monitors": fig_ib_monitors, "ib-conservation-order": fig_ib_conservation_order, "ib-noslip-conduction": fig_ib_noslip_conduction, "ib-slip-start": fig_ib_slip_start, "ib-slip-switches": fig_ib_slip_switches,
            "ib-slip-budget": fig_ib_slip_budget, "annulus-conservation": fig_annulus_conservation,
            "shock-cylinder": fig_cylinder, "step": fig_step, "step-trees": fig_step_trees, "ghosts": fig_ghosts,
            "fossil-bodies": fig_fossil_bodies, "fossil-flow": fig_fossil_flow, "wedge-oblique": fig_wedge_oblique,

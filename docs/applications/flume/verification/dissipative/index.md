@@ -19,6 +19,7 @@ the CPU and on FNL, on 2 ranks.
 | [Viscous waves](./viscous-waves) | P | order 4 and 2 of the viscous flux on a shear wave (along $x$, $y$ and the diagonal), $\mu$ and $k$ together on an acoustic wave, against the exact linear mode |
 | [Compressible Couette flow](./couette) | P | the no-slip walls (isothermal and moving) and the viscous heating, against the exact steady profile |
 | [Becker's viscous shock](./becker-shock) | P | the nonlinear viscous and heat fluxes through a resolved shock, Mach 2 and 3 |
+| [Conduction between isothermal immersed walls](./ib-noslip-conduction) | P | the sharp closure's isothermal no-slip immersed wall (#178 6.1): the steady conduction profile between two curved walls, order 4.4 |
 | [Ohmic decay and the visco-resistive Alfvén wave](./ohmic-alfven) | P | the Ohmic flux (sign, cross terms, coefficient), $\mu$ and $\eta$ together, the viscous fluxes on MHD |
 | [Ohmic heating and the divergence constraint](./ohmic-heating) | C | the Ohmic energy returned to the gas as heat; no divergence added by the curl form (GLM, EGLM) |
 | [Conservation across 2:1 seams and forest seams](./seam-conservation) | C | the dissipative fluxes carried by the reflux and the inter-realm register; forest union equal to the single realm |
@@ -55,6 +56,7 @@ The dissipative terms are milestone M4 ([#65](https://github.com/szaghi/adam/iss
 | [Viscous waves](./viscous-waves) | VV-1, VV-2 |
 | [Compressible Couette flow](./couette) | VV-3 |
 | [Becker's viscous shock](./becker-shock) | VV-4 |
+| [Conduction between isothermal immersed walls](./ib-noslip-conduction) | IV-11a |
 | [Ohmic decay and the visco-resistive Alfvén wave](./ohmic-alfven) | VV-5 |
 | [Ohmic heating and the divergence constraint](./ohmic-heating) | VV-6 |
 | [Conservation across 2:1 seams and forest seams](./seam-conservation) | VV-7 |

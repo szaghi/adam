@@ -280,6 +280,7 @@ export default withMermaid({
                           { text: 'Viscous waves', link: '/applications/flume/verification/dissipative/viscous-waves' },
                           { text: 'Compressible Couette flow', link: '/applications/flume/verification/dissipative/couette' },
                           { text: 'Becker\'s viscous shock', link: '/applications/flume/verification/dissipative/becker-shock' },
+                          { text: 'Conduction between isothermal immersed walls', link: '/applications/flume/verification/dissipative/ib-noslip-conduction' },
                           { text: 'Ohmic decay and the visco-resistive Alfvén wave', link: '/applications/flume/verification/dissipative/ohmic-alfven' },
                           { text: 'Ohmic heating and the divergence constraint', link: '/applications/flume/verification/dissipative/ohmic-heating' },
                           { text: 'Conservation across 2:1 seams and forest seams', link: '/applications/flume/verification/dissipative/seam-conservation' },

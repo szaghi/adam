@@ -28,6 +28,11 @@ use :: adam_tree_node_object,         only : tree_node_object
 use :: adam_grid_object,              only : grid_object
 use :: adam_ib_points_object,         only : ib_points_object
 use :: adam_flume_silw_euler_library, only : silw_euler_ghost
+use :: adam_flume_silw_ns_library,    only : ns_isothermal_wall, ns_ghost_primitive, HXX, HYY, HZZ, HXY, HXZ, HYZ
+use :: adam_ib_object,                only : BCS_ISOTHERMAL
+use :: adam_ib_points_object,         only : FUN_P0, FUN_Q0, FUN_DT1, FUN_DT2, FUNV_DN, FUNV_NN, FUNV_T1T1, &
+                                             FUNV_T2T2, FUNV_NT1, FUNV_NT2, FUNV_T1T2
+use :: adam_flume_dissipation_object, only : VISCOSITY_LAW_CONSTANT
 use :: adam_ib_silw_library, only : SILW_EXTRAP_LINEAR, SILW_EXTRAP_MR_WENO, SILW_EXTRAP_HYBRID
 use :: adam_stepper_object,           only : stepper_stored_fields, RK_1, RK_2, RK_SSP_11, RK_SSP_22
 ! ADAM singleton objects
@@ -1459,7 +1464,8 @@ contains
    call get_environment_variable('ADAM_IB_POINTS_REPORT', v, status=st)
    if (self%ib%closure == 'silw') then ! the closure's lists: strict (the default's tolerant until its first stage)
       call self%ib_points%build(ib=self%ib, field=self%adam%field, grid=self%adam%grid, tree=self%adam%tree, &
-                                alpha=self%ib%silw_alpha, strict=.not.(self%silw_auto .and. .not.self%silw_checked))
+                                alpha=self%ib%silw_alpha, strict=.not.(self%silw_auto .and. .not.self%silw_checked), &
+                                viscous=any(self%ib%bc_type == BCS_ISOTHERMAL))
       if (st == 1) return ! no report asked
    else
       if (st == 1) return ! not set
@@ -4152,14 +4158,29 @@ contains
    character(:), allocatable                 :: reason !< What the sharp closure does not handle here ('' if nothing).
 
    if (self%ib%solids_number < 1_I4P) return
+   ! the isothermal no-slip wall (#178 6.1) exists in the sharp closure only, with every wall isothermal, the dissipative
+   ! terms on and the constant transport laws (the closure's equations take mu and kappa constant)
+   if (any(self%ib%bc_type == BCS_ISOTHERMAL)) then
+      if (self%ib%closure == 'legacy') &
+         call mpih%error_stop(msg=': [solid_N].(wall) = no-slip-isothermal needs the sharp closure ([solids].(closure) '// &
+                                  '= silw or the default; #178 6.1)')
+      if (.not.all(self%ib%bc_type == BCS_ISOTHERMAL)) &
+         call mpih%error_stop(msg=': [solid_N].(wall) = no-slip-isothermal cannot be mixed with other walls (#178 6.1)')
+      if (.not.(self%physics%dissipation%has_viscosity .and. self%physics%dissipation%has_conduction)) &
+         call mpih%error_stop(msg=': [solid_N].(wall) = no-slip-isothermal needs the viscosity and the conductivity '// &
+                                  '([physics]; #178 6.1)')
+      if (self%physics%dissipation%viscosity_law /= VISCOSITY_LAW_CONSTANT) &
+         call mpih%error_stop(msg=': [solid_N].(wall) = no-slip-isothermal takes the constant viscosity law only '// &
+                                  '(the closure has mu and kappa constant; #178 6.1)')
+   endif
    if (self%ib%closure == 'legacy') return
    reason = ''
    if (self%physics%model /= MODEL_EULER) then
       reason = 'it requires [physics].(physical_model) = euler (#178)'
-   elseif (self%physics%dissipation%is_active) then
-      reason = 'it supports the inviscid Euler equations only; the viscous walls are #178 phase 6'
-   elseif (any(self%ib%bc_type /= 2_I4P)) then
-      reason = 'it supports the Euler slip wall only ([solid_N].(wall) = slip); the no-slip walls are #178 phase 6'
+   elseif (self%physics%dissipation%is_active .and. .not.all(self%ib%bc_type == BCS_ISOTHERMAL)) then
+      reason = 'it supports the inviscid Euler equations only, but with isothermal no-slip walls (#178 6.1)'
+   elseif (any(self%ib%bc_type /= 2_I4P .and. self%ib%bc_type /= BCS_ISOTHERMAL)) then
+      reason = 'it supports the Euler slip wall ([solid_N].(wall) = slip) and the isothermal no-slip wall only'
    elseif (any(trim(self%ts%scheme) == [character(len=20) :: RK_1, RK_2, RK_SSP_11, RK_SSP_22])) then
       reason = 'it refuses [runge_kutta].(scheme) = '//trim(self%ts%scheme)// &
                ': the 5th-order upwind interior is unstable with it (#178 2.2); use runge-kutta-ssp-33 or -54'
@@ -4177,6 +4198,9 @@ contains
    elseif (len(reason) > 0) then
       call mpih%error_stop(msg=': [solids].(closure) = silw: '//reason)
    endif
+   if (self%ib%closure == 'legacy' .and. any(self%ib%bc_type == BCS_ISOTHERMAL)) &
+      call mpih%error_stop(msg=': [solid_N].(wall) = no-slip-isothermal: the sharp closure does not run here ('// &
+                               reason//'); the legacy closure has no isothermal wall (#178 6.1)')
    endsubroutine check_silw
 
    subroutine silw_check_points(self)
@@ -4192,6 +4216,10 @@ contains
    bad = int([self%ib_points%n_ambiguous, self%ib_points%n_rank_deficient, self%ib_points%n_level], I8P)
    call MPI_ALLREDUCE(MPI_IN_PLACE, bad, 3, MPI_INTEGER8, MPI_SUM, MPI_COMM_WORLD, mpih%error)
    if (sum(bad) == 0_I8P) return
+   if (any(self%ib%bc_type == BCS_ISOTHERMAL)) &
+      call mpih%error_stop(msg=': [solid_N].(wall) = no-slip-isothermal: the sharp closure cannot fill '// &
+                               trim(str(sum(bad), .true.))//' ghost points, and the legacy closure has no isothermal '// &
+                               'wall (#178 6.1)')
    self%ib%closure = 'legacy'
    if (mpih%myrank == 0) print '(A)', mpih%myrankstr//'note: [solids] closure: legacy (the default: the sharp closure '// &
       'cannot fill '//trim(str(bad(1), .true.))//' ghost points without a unique foot point, '//trim(str(bad(2), .true.))// &
@@ -4273,10 +4301,15 @@ contains
          endif
       enddo
       a = p%alpha * sqrt(sum(self%adam%field%dxyz(:,p%gp_cell(4,g))**2, mask=.not.self%adam%grid%null_xyz))
-      call silw_euler_ghost(gamma=self%physics%gamma, n=p%gp_normal(:,g), t1=p%gp_tangent(:,1,g),          &
-                            t2=p%gp_tangent(:,2,g), h=p%gp_h(g), a=a, d=p%gp_dist(g), m=m, qn=qn(:,1:m),    &
-                            w=p%cl_w(:,p%cl_off(g):p%cl_off(g+1)-1), mode=mode, qg=qg, theta=theta, ok=ok,     &
-                            switched=switched)
+      if (self%ib%bc_type(p%gp_solid(g)) == BCS_ISOTHERMAL) then ! the isothermal no-slip wall (#178 6.1)
+         call ns_point(g=g, m=m, qn=qn(:,1:m), qg=qg, ok=ok)
+         switched = .false.
+      else
+         call silw_euler_ghost(gamma=self%physics%gamma, n=p%gp_normal(:,g), t1=p%gp_tangent(:,1,g),          &
+                               t2=p%gp_tangent(:,2,g), h=p%gp_h(g), a=a, d=p%gp_dist(g), m=m, qn=qn(:,1:m),    &
+                               w=p%cl_w(:,p%cl_off(g):p%cl_off(g+1)-1), mode=mode, qg=qg, theta=theta, ok=ok,     &
+                               switched=switched)
+      endif
       if (.not.mon) then
          if (.not.ok) self%silw_fallbacks = self%silw_fallbacks + 1_I8P
          if (switched) self%silw_switches = self%silw_switches + 1_I8P
@@ -4300,6 +4333,64 @@ contains
       close(u)
       self%silw_report_done = self%time%it
    endif
+   contains
+      subroutine ns_point(g, m, qn, qg, ok)
+      !< The ghost state of ghost point g at an isothermal no-slip wall (#178 6.1, `adam_flume_silw_ns_library`): the
+      !< cloud's primitive states in the wall's frame, (rho, u.n, u.t1, u.t2, T = p / (rho R)), fitted by the point sets'
+      !< functionals (the value at P_a, its gradient and second derivatives in (n, t1, t2)), then the closure's U*(0..2)
+      !< and the Taylor value at the ghost point's distance; the blend's spacing is the block's diagonal. An
+      !< inadmissible extrapolated state, or ghost value, takes the wall state (the degree-0 density, the wall's velocity
+      !< and temperature): `ok = .false.`.
+      integer(I4P), intent(in)  :: g        !< Ghost point.
+      integer(I4P), intent(in)  :: m        !< Cloud size.
+      real(R8P),    intent(in)  :: qn(:,:)  !< Cloud states (conservative) [5, m].
+      real(R8P),    intent(out) :: qg(5)    !< Ghost state (conservative).
+      logical,      intent(out) :: ok       !< The closure applied.
+      real(R8P)                 :: ue(5), gr(5,3), hs(5,6), u0(5), u1(5), u2(5), ug(5) !< Fit, closure, ghost.
+      real(R8P)                 :: un(5), rq0, vel(3), zero3(3), hdiag, rgas, gam !< Node, degree-0 density, helpers.
+      integer(I4P)              :: c, o                     !< Counters.
+      logical                   :: ok0                      !< Admissible wall state.
+
+      associate(pp=>self%ib_points)
+      gam = self%physics%gamma ; rgas = self%physics%R ; zero3 = 0._R8P
+      ue = 0._R8P ; gr = 0._R8P ; hs = 0._R8P ; rq0 = 0._R8P
+      o = pp%cl_off(g) - 1
+      do c=1, m
+         ! the node's primitive state in the wall's frame
+         vel = qn(2:4,c) / qn(1,c)
+         un(1) = qn(1,c)
+         un(2) = dot_product(vel, pp%gp_normal(:,g))
+         un(3) = dot_product(vel, pp%gp_tangent(:,1,g))
+         un(4) = dot_product(vel, pp%gp_tangent(:,2,g))
+         un(5) = (gam - 1._R8P) * (qn(5,c) - 0.5_R8P * qn(1,c) * dot_product(vel, vel)) / (qn(1,c) * rgas)
+         ue = ue + pp%cl_w(FUN_P0,o+c) * un
+         rq0 = rq0 + pp%cl_w(FUN_Q0,o+c) * un(1)
+         gr(:,1) = gr(:,1) + pp%cl_wv(FUNV_DN,o+c) * un
+         gr(:,2) = gr(:,2) + pp%cl_w(FUN_DT1,o+c) * un
+         gr(:,3) = gr(:,3) + pp%cl_w(FUN_DT2,o+c) * un
+         hs(:,HXX) = hs(:,HXX) + pp%cl_wv(FUNV_NN,o+c) * un
+         hs(:,HYY) = hs(:,HYY) + pp%cl_wv(FUNV_T1T1,o+c) * un
+         hs(:,HZZ) = hs(:,HZZ) + pp%cl_wv(FUNV_T2T2,o+c) * un
+         hs(:,HXY) = hs(:,HXY) + pp%cl_wv(FUNV_NT1,o+c) * un
+         hs(:,HXZ) = hs(:,HXZ) + pp%cl_wv(FUNV_NT2,o+c) * un
+         hs(:,HYZ) = hs(:,HYZ) + pp%cl_wv(FUNV_T1T2,o+c) * un
+      enddo
+      hdiag = sqrt(sum(self%adam%field%dxyz(:,pp%gp_cell(4,g))**2, mask=.not.self%adam%grid%null_xyz))
+      call ns_isothermal_wall(gamma=gam, rgas=rgas, mu=self%physics%dissipation%mu, kappa=self%physics%dissipation%k, &
+                              h=hdiag, ue=ue, g=gr, hs=hs, ub=zero3, dubdt=zero3,                                     &
+                              tb=self%ib%wall_temperature(pp%gp_solid(g)), dtbdt=0._R8P, u0=u0, u1=u1, u2=u2, ok=ok0)
+      ok = ok0
+      if (ok0) call ns_ghost_primitive(u0=u0, u1=u1, u2=u2, d=pp%gp_dist(g), ug=ug, ok=ok)
+      if (.not.ok) then ! the wall state: the degree-0 density, the wall's velocity and temperature
+         ug = 0._R8P ; ug(1) = max(rq0, tiny(1._R8P)) ; ug(5) = self%ib%wall_temperature(pp%gp_solid(g))
+      endif
+      ! back to the conservative state
+      vel = ug(2) * pp%gp_normal(:,g) + ug(3) * pp%gp_tangent(:,1,g) + ug(4) * pp%gp_tangent(:,2,g)
+      qg(1) = ug(1)
+      qg(2:4) = ug(1) * vel
+      qg(5) = ug(1) * rgas * ug(5) / (gam - 1._R8P) + 0.5_R8P * ug(1) * dot_product(vel, vel)
+      endassociate
+      endsubroutine ns_point
    endsubroutine silw_fill
 
    subroutine check_dissipation(self)
@@ -4310,8 +4401,12 @@ contains
    class(flume_common_object), intent(in) :: self !< The equation.
 
    if (.not.self%physics%dissipation%is_active) return
-   if (self%ib%solids_number > 0_I4P) &
-      call mpih%error_stop(msg=': the dissipative terms are not supported with immersed solids (inviscid walls)')
+   ! immersed solids: only the isothermal no-slip walls of the sharp closure (#178 6.1, check_silw) see the viscous terms
+   if (self%ib%solids_number > 0_I4P) then
+      if (.not.all(self%ib%bc_type == BCS_ISOTHERMAL)) &
+         call mpih%error_stop(msg=': the dissipative terms are supported with immersed solids only when every wall is '// &
+                                  'no-slip-isothermal (the sharp closure, #178 6.1); the other walls are inviscid')
+   endif
    if (self%numerics%dissipative_order == 4_I4P .and. self%ngc < 3_I4P) &
       call mpih%error_stop(msg=': [numerics].(dissipative_order)=4 needs [grid].(ngc) >= 3, got '//trim(str(self%ngc)))
    if (self%turbulence%is_active) then

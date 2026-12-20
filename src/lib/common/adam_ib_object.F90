@@ -6,7 +6,8 @@ module adam_ib_object
 use :: adam_field_object, only : field_object
 use :: adam_grid_object,  only : grid_object
 use :: adam_ib_fractions_library, only : ball_box_volume, disc_rect_area, polygon_rect_area, rect_rect_area
-use :: adam_ib_geometry_library, only : convex_edge_tie, convex_edge_foot, wall_point_circle, wall_point_rectangle, wall_point_sphere
+use :: adam_ib_geometry_library, only : convex_edge_tie, convex_edge_foot, &
+                                        wall_point_circle, wall_point_rectangle, wall_point_sphere
 use :: adam_ini_library, only : ini_check, ini_count_sections, ini_get
 use :: adam_mpih_global,  only : mpih
 ! third party modules
@@ -22,6 +23,7 @@ private
 public :: ib_object
 public :: BCS_VISCOUS
 public :: BCS_EULER
+public :: BCS_ISOTHERMAL
 public :: IB_ANALYTICAL_SPHERE
 public :: IB_STL
 public :: IB_CURVE
@@ -44,6 +46,7 @@ integer(I4P), parameter :: PLANE_AXES(2,3) = reshape([2_I4P, 3_I4P, 3_I4P, 1_I4P
                                                                                                     !< of a curve's plane.
 integer(I4P), parameter :: BCS_VISCOUS = 1_I4P !< Visous wall.
 integer(I4P), parameter :: BCS_EULER   = 2_I4P !< Inviscid wall.
+integer(I4P), parameter :: BCS_ISOTHERMAL = 3_I4P !< Isothermal no-slip wall, the sharp closure only (#178 6.1).
 
 type :: analytical_sphere_object
    !< Analytical sphere (or circle) solid class.
@@ -82,6 +85,8 @@ type :: ib_object
    integer(I4P)                                   :: solids_number=0 !< Number of solids (only 1 supported now).
    character(99),                     allocatable :: s_name(:)       !< Solid name.
    integer(I4P),                      allocatable :: bc_type(:)      !< Boundary condition type.
+   real(R8P),                         allocatable :: wall_temperature(:) !< `[solid_N] wall_temperature` of an
+                                                                     !< isothermal wall (#178 6.1), 0 elsewhere.
    logical,                           allocatable :: inside_fluid(:) !< `[solid_N] inside = fluid`: the solid is the outside
                                                                      !< of its analytic primitive, phi negated (an outer
                                                                      !< wall, the annulus of issue #178 0.1).
@@ -360,6 +365,7 @@ contains
    if (self%solids_number>=1) then
       allocate(self%s_name(self%solids_number))
       allocate(self%bc_type(self%solids_number))
+      allocate(self%wall_temperature(self%solids_number), source=0._R8P)
       allocate(self%inside_fluid(self%solids_number))
       allocate(self%q(6,self%solids_number))
       allocate(self%definition(self%solids_number))
@@ -379,18 +385,26 @@ contains
          case('')
             if (self%bc_type(i) == 0_I4P) &
                call mpih%error_stop(msg=': ['//sname//'] names no wall: give wall = slip or wall = no-slip')
-         case('slip', 'no-slip')
+         case('slip', 'no-slip', 'no-slip-isothermal')
             if (self%bc_type(i) /= 0_I4P) &
                call mpih%error_stop(msg=': ['//sname//'] gives both wall and bc_type: give wall only (bc_type is its '// &
                                         'former spelling: 2 = slip, 1 = no-slip)')
             self%bc_type(i) = BCS_VISCOUS
             if (trim(adjustl(buffer)) == 'slip') self%bc_type(i) = BCS_EULER
+            ! issue #178 6.1: the isothermal no-slip wall of the sharp closure, at `wall_temperature` (required)
+            if (trim(adjustl(buffer)) == 'no-slip-isothermal') then
+               self%bc_type(i) = BCS_ISOTHERMAL
+               call ini_get(file_parameters, sname, 'wall_temperature', self%wall_temperature(i), default=-1._R8P)
+               if (self%wall_temperature(i) <= 0._R8P) &
+                  call mpih%error_stop(msg=': ['//sname//'].(wall) = no-slip-isothermal needs a positive '// &
+                                           'wall_temperature')
+            endif
          case default
             call mpih%error_stop(msg=': unknown ['//sname//'].(wall) "'//trim(adjustl(buffer))// &
-                                     '"; accepted: slip, no-slip')
+                                     '"; accepted: slip, no-slip, no-slip-isothermal')
          endselect
          ! issue #178 0.3 (C-8): any other value applied no inversion, silently
-         if (self%bc_type(i) /= BCS_VISCOUS .and. self%bc_type(i) /= BCS_EULER) &
+         if (self%bc_type(i) /= BCS_VISCOUS .and. self%bc_type(i) /= BCS_EULER .and. self%bc_type(i) /= BCS_ISOTHERMAL) &
             call mpih%error_stop(msg=': unknown ['//sname//'].(bc_type) '//trim(str(self%bc_type(i), .true.))// &
                                      '; accepted: 1 (viscous: the momentum negated), 2 (Euler: its normal part reflected)')
          select case(trim(adjustl(inside)))

@@ -39,6 +39,7 @@ use :: adam_fnl_device,          only : bind_device
 use :: adam_mpih_global,          only : mpih
 use :: adam_ib_silw_library,       only : SILW_EXTRAP_HYBRID, SILW_EXTRAP_LINEAR, SILW_EXTRAP_MR_WENO
 ! FLUME modules
+use :: adam_ib_object,                 only : BCS_ISOTHERMAL
 use :: adam_flume_fnl_silw_kernels,    only : SILW_LANES, SILW_NSUM, silw_accumulate_dev, silw_domain_outflow_dev,      &
                                          silw_finish_dev, silw_scatter_dev, silw_wall_mass_dev
 use :: adam_flume_common_library,      only : flume_common_object, regrid_phases_t, flume_seam_sync_object,        &
@@ -1977,6 +1978,11 @@ contains
    ! issue #178 4.1: the sharp closure runs on the device; its conservative wall fluxes (3.6, opt-in) on the CPU only
    if (self%ib%solids_number > 0_I4P .and. self%ib%closure == 'silw' .and. self%ib%silw_conservative) &
       call mpih%error_stop(msg=': [solids].(silw_conservative) = .true. runs on the CPU backend only (#178 4.1)')
+   ! issue #178 6.1: the isothermal no-slip wall runs on the CPU backend; its device port is 6.5
+   if (self%ib%solids_number > 0_I4P) then
+      if (any(self%ib%bc_type == BCS_ISOTHERMAL)) &
+         call mpih%error_stop(msg=': [solid_N].(wall) = no-slip-isothermal runs on the CPU backend only (#178 6.5)')
+   endif
    ! issue #178 3.7: the double Mach faces are a CPU test fixture (time-dependent ghosts, the stage time)
    if (any(self%bc%bc_type == BC_DOUBLE_MACH)) &
       call mpih%error_stop(msg=': [bc_y_*].(type) = double-mach runs on the CPU backend only (a verification fixture)')
