@@ -47,6 +47,7 @@ implicit none
 private
 public :: ib_points_object
 public :: NFUN, FUN_P0, FUN_Q0, FUN_DT1, FUN_DT2, FUN_A1
+public :: NFUN_V, FUNV_DN, FUNV_NN, FUNV_T1T1, FUNV_T2T2, FUNV_NT1, FUNV_NT2, FUNV_T1T2
 
 integer(I4P), parameter :: NFUN    = 11_I4P !< Functionals per ghost point.
 integer(I4P), parameter :: FUN_P0  = 1_I4P  !< Q(P_0..P_4): FUN_P0 + j, j = 0..4.
@@ -58,6 +59,16 @@ integer(I4P), parameter :: DEGREE  = 4_I4P  !< Degree of the cloud polynomial.
 real(R8P),    parameter :: CLOUD_RADIUS     = 5._R8P   !< Initial cloud radius, in h.
 real(R8P),    parameter :: CLOUD_RADIUS_MAX = 8._R8P   !< Largest cloud radius, in h.
 real(R8P),    parameter :: SMALL_RADIUS     = 1.1_R8P  !< Radius of the degree-0 cloud, in h.
+! the viscous functionals at P_a (#178 6.1, built with `viscous`): the normal derivative and the second derivatives in the
+! frame (n, t1, t2), n into the solid; Q itself at P_a is FUN_P0, its tangential derivatives FUN_DT1, FUN_DT2
+integer(I4P), parameter :: NFUN_V    = 7_I4P !< Viscous functionals per ghost point.
+integer(I4P), parameter :: FUNV_DN   = 1_I4P !< dQ/dn at P_a.
+integer(I4P), parameter :: FUNV_NN   = 2_I4P !< d2Q/dn2.
+integer(I4P), parameter :: FUNV_T1T1 = 3_I4P !< d2Q/dt1^2.
+integer(I4P), parameter :: FUNV_T2T2 = 4_I4P !< d2Q/dt2^2.
+integer(I4P), parameter :: FUNV_NT1  = 5_I4P !< d2Q/dn dt1.
+integer(I4P), parameter :: FUNV_NT2  = 6_I4P !< d2Q/dn dt2.
+integer(I4P), parameter :: FUNV_T1T2 = 7_I4P !< d2Q/dt1 dt2.
 real(R8P),    parameter :: RANK_TOL         = 1.e-10_R8P !< Relative pivot below which the fit is rank deficient.
 
 type :: ib_points_object
@@ -90,6 +101,8 @@ type :: ib_points_object
    integer(I4P), allocatable :: cl_rank(:)         !< Cloud node rank [ncl].
    real(R8P),    allocatable :: cl_x(:,:)          !< Cloud node centre [3, ncl].
    real(R8P),    allocatable :: cl_w(:,:)          !< Weights of the functionals [NFUN, ncl].
+   logical                   :: viscous=.false.    !< Build the viscous functionals too (#178 6.1, the no-slip walls).
+   real(R8P),    allocatable :: cl_wv(:,:)         !< Weights of the viscous functionals [NFUN_V, ncl] (with `viscous`).
    integer(I4P), allocatable :: cl_slot(:)         !< Slot of a remote node in the gather buffer, 0 for a local one [ncl].
    integer(I4P)              :: nslots=0_I4P       !< Distinct remote nodes this rank receives (gather buffer slots).
    integer(I4P)              :: nsend=0_I4P        !< Cells this rank sends to the others.
@@ -109,6 +122,7 @@ type :: cloud_t
    integer(I4P), allocatable :: rank(:)   !< Node ranks [m].
    real(R8P),    allocatable :: x(:,:)    !< Node centres [3, m].
    real(R8P),    allocatable :: w(:,:)    !< Weights [NFUN, m].
+   real(R8P),    allocatable :: wv(:,:)   !< Viscous weights [NFUN_V, m] (with `viscous`).
 endtype cloud_t
 
 contains
@@ -123,7 +137,7 @@ contains
    endselect
    endsubroutine destroy
 
-   subroutine build(self, ib, field, grid, tree, alpha, strict)
+   subroutine build(self, ib, field, grid, tree, alpha, strict, viscous)
    !< Build the ghost points, their wall points, auxiliary points, clouds and weights on this rank.
    class(ib_points_object), intent(inout) :: self  !< Point sets.
    type(ib_object),         intent(in)    :: ib    !< Immersed solids (phi current).
@@ -132,6 +146,7 @@ contains
    type(tree_object),       intent(inout) :: tree  !< Tree (replicated): ranks and blocks of the cloud nodes.
    real(R8P),               intent(in)    :: alpha !< Auxiliary point parameter.
    logical,                 intent(in), optional :: strict !< Stop on a defect (default), or count it.
+   logical,                 intent(in), optional :: viscous !< Build the viscous functionals too (#178 6.1).
    integer(I4P), allocatable              :: count_cl(:)              !< Cloud size of each ghost point.
    real(R8P),    allocatable              :: x(:,:), dist(:)          !< Ghost point centres, distances.
    integer(I4P), allocatable              :: feature(:)               !< Features.
@@ -141,6 +156,7 @@ contains
 
    call self%destroy
    if (present(strict)) self%strict = strict
+   if (present(viscous)) self%viscous = viscous
    self%layers = grid%ngc
    self%alpha = alpha
    self%dims = count(.not.grid%null_xyz)
@@ -205,12 +221,20 @@ contains
    enddo
    self%ncl = self%cl_off(self%ngp+1) - 1
    allocate(self%cl_cell(4,self%ncl), self%cl_rank(self%ncl), self%cl_x(3,self%ncl), self%cl_w(NFUN,self%ncl))
+   if (self%viscous) allocate(self%cl_wv(NFUN_V,self%ncl))
    do g=1, self%ngp
       associate(o=>self%cl_off(g), m=>count_cl(g))
       self%cl_cell(:,o:o+m-1) = clouds(g)%cell
       self%cl_rank(o:o+m-1) = clouds(g)%rank
       self%cl_x(:,o:o+m-1) = clouds(g)%x
       self%cl_w(:,o:o+m-1) = clouds(g)%w
+      if (self%viscous .and. m > 0) then ! a cloud without weights (not strict) keeps zeros, as cl_w's caller skips it
+         if (allocated(clouds(g)%wv)) then
+            self%cl_wv(:,o:o+m-1) = clouds(g)%wv
+         else
+            self%cl_wv(:,o:o+m-1) = 0._R8P
+         endif
+      endif
       endassociate
    enddo
    call self%build_gather
@@ -500,6 +524,7 @@ contains
    integer(I4P),            intent(out)   :: rank_ok !< 1: full rank.
    integer(I4P), allocatable              :: expo(:,:) !< Monomial exponents [3, nc].
    real(R8P),    allocatable              :: a(:,:), v(:,:), beta(:), l(:,:), y(:) !< Matrix, reflectors, functionals.
+   real(R8P),    allocatable              :: lv(:,:) !< The viscous functionals (#178 6.1).
    real(R8P)                              :: xi(3), rmax, r0, nrm(3), t(3,2) !< Scaled point, pivot, radius, frame.
    integer(I4P)                           :: m, nc, i, j, f, n0 !< Sizes, counters.
 
@@ -525,6 +550,20 @@ contains
    do j=1, 3
       l(:,FUN_A1+j-1) = monomials(expo, compact((self%gp_aux(:,j,g) - self%gp_foot(:,g)) / self%gp_h(g), self%null_xyz))
    enddo
+   ! the viscous functionals (#178 6.1): the normal derivative and the second derivatives in the frame (n, t1, t2)
+   if (self%viscous) then
+      allocate(lv(nc,NFUN_V))
+      lv(:,FUNV_DN) = derivative(expo, compact(nrm, self%null_xyz)) / self%gp_h(g)
+      lv(:,FUNV_NN) = derivative2(expo, compact(nrm, self%null_xyz), compact(nrm, self%null_xyz)) / self%gp_h(g)**2
+      lv(:,FUNV_T1T1) = derivative2(expo, compact(t(:,1), self%null_xyz), compact(t(:,1), self%null_xyz)) / &
+                        self%gp_h(g)**2
+      lv(:,FUNV_T2T2) = derivative2(expo, compact(t(:,2), self%null_xyz), compact(t(:,2), self%null_xyz)) / &
+                        self%gp_h(g)**2
+      lv(:,FUNV_NT1) = derivative2(expo, compact(nrm, self%null_xyz), compact(t(:,1), self%null_xyz)) / self%gp_h(g)**2
+      lv(:,FUNV_NT2) = derivative2(expo, compact(nrm, self%null_xyz), compact(t(:,2), self%null_xyz)) / self%gp_h(g)**2
+      lv(:,FUNV_T1T2) = derivative2(expo, compact(t(:,1), self%null_xyz), compact(t(:,2), self%null_xyz)) / &
+                        self%gp_h(g)**2
+   endif
    ! Householder QR of a
    allocate(v(m,nc), beta(nc))
    call householder(a, v, beta)
@@ -542,6 +581,20 @@ contains
       enddo
       cloud%w(f,:) = y
    enddo
+   if (self%viscous) then
+      if (allocated(cloud%wv)) deallocate(cloud%wv)
+      allocate(cloud%wv(NFUN_V,m))
+      do f=1, NFUN_V
+         y = 0._R8P
+         do i=1, nc ! R^T y = lv (forward substitution)
+            y(i) = (lv(i,f) - dot_product(a(1:i-1,i), y(1:i-1))) / a(i,i)
+         enddo
+         do j=nc, 1, -1 ! apply the reflectors in reverse: Q y
+            y(j:m) = y(j:m) - beta(j) * dot_product(v(j:m,j), y(j:m)) * v(j:m,j)
+         enddo
+         cloud%wv(f,:) = y
+      enddo
+   endif
    ! the degree-0 functional: the mean of the nearest nodes
    r0 = SMALL_RADIUS
    do
@@ -603,6 +656,28 @@ contains
       if (sum(expo(:,n)) == 1) row(n) = t(maxloc(expo(:,n), dim=1))
    enddo
    endfunction derivative
+
+   pure function derivative2(expo, a, b) result(row)
+   !< Second derivative of the monomials along the unit directions a and b at xi = 0 (scaled coordinates): only the
+   !< degree-2 monomials contribute, xi_p xi_q giving a_p b_q + a_q b_p (2 a_p b_p for p = q).
+   integer(I4P), intent(in) :: expo(:,:)              !< Exponents.
+   real(R8P),    intent(in) :: a(3), b(3)             !< Directions.
+   real(R8P)                :: row(size(expo, dim=2)) !< Values.
+   integer(I4P)             :: n, p, q                !< Counters, axes.
+
+   row = 0._R8P
+   do n=1, size(expo, dim=2)
+      if (sum(expo(:,n)) /= 2) cycle
+      if (maxval(expo(:,n)) == 2) then
+         p = maxloc(expo(:,n), dim=1)
+         row(n) = 2._R8P * a(p) * b(p)
+      else
+         p = findloc(expo(:,n), 1, dim=1)
+         q = findloc(expo(:,n), 1, dim=1, back=.true.)
+         row(n) = a(p) * b(q) + a(q) * b(p)
+      endif
+   enddo
+   endfunction derivative2
 
    pure subroutine householder(a, v, beta)
    !< Householder QR in place: on exit the upper triangle of a is R; v(:,j), beta(j) the reflectors, H_j = I - beta v v^T.

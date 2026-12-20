@@ -14,13 +14,16 @@ program test_ib_points
 !<    extrapolation points P_0..P_4 and the auxiliary points, and its tangential derivatives at P_a, to 1e-9 relative
 !<    (the fit's conditioning grows with the cloud's spread in cells; measured margins are printed);
 !< 4. the degree-0 weights sum to 1 (a constant is reproduced exactly up to round-off);
+!< 6. the viscous functionals (#178 6.1, `viscous`): d/dn and the second derivatives in (n, t1, t2) of the quartic at P_a,
+!<    to 1e-8 relative (the second derivatives amplify the fit's round-off by 1/h^2 against the values);
 !< 5. the weights are free of lengths: scaling every length by 2^-20 leaves the value weights bitwise equal.
 !< No MPI run. Exit status 0 when every check passes, 1 otherwise.
 use :: adam_field_object,     only : field_object
 use :: adam_globals,          only : mpih
 use :: adam_grid_object,      only : grid_object
 use :: adam_ib_object,        only : ib_object
-use :: adam_ib_points_object, only : ib_points_object, NFUN, FUN_P0, FUN_Q0, FUN_DT1, FUN_DT2, FUN_A1
+use :: adam_ib_points_object, only : ib_points_object, NFUN, FUN_P0, FUN_Q0, FUN_DT1, FUN_DT2, FUN_A1, NFUN_V, FUNV_DN, &
+                                     FUNV_NN, FUNV_T1T1, FUNV_T2T2, FUNV_NT1, FUNV_NT2, FUNV_T1T2
 use :: adam_tree_object,      only : tree_object
 use :: penf,                  only : I4P, R8P
 
@@ -111,7 +114,7 @@ contains
    allocate(ib%phi(1:3, 1-NGC:64+NGC, 1-NGC:64+NGC, 1-NGC:1+NGC, 1:1))
    ib%phi = -1._R8P
    call ib%compute_phi(field=field, grid=grid)
-   call pts%build(ib=ib, field=field, grid=grid, tree=tree, alpha=1.25_R8P)
+   call pts%build(ib=ib, field=field, grid=grid, tree=tree, alpha=1.25_R8P, viscous=.true.)
    call check_ghosts(pts=pts, ib=ib, grid=grid, label='annulus')
    endsubroutine annulus
 
@@ -132,7 +135,7 @@ contains
    allocate(ib%phi(1:2, 1-NGC:40+NGC, 1-NGC:40+NGC, 1-NGC:40+NGC, 1:1))
    ib%phi = -1._R8P
    call ib%compute_phi(field=field, grid=grid)
-   call pts%build(ib=ib, field=field, grid=grid, tree=tree, alpha=1.25_R8P)
+   call pts%build(ib=ib, field=field, grid=grid, tree=tree, alpha=1.25_R8P, viscous=.true.)
    call check_ghosts(pts=pts, ib=ib, grid=grid, label='sphere')
    endsubroutine sphere
 
@@ -172,10 +175,16 @@ contains
    type(ib_points_object), intent(in) :: pts   !< Point sets.
    character(*),           intent(in) :: label !< Case.
    real(R8P)                          :: worst_v, worst_d, worst_q0, fsum, ex, scale_f, worst_side !< Errors.
-   real(R8P)                          :: p(3), grad(3) !< Point, gradient.
+   real(R8P)                          :: worst_vis !< Error of the viscous functionals (#178 6.1).
+   real(R8P)                          :: p(3), grad(3), hes(3,3), dirs(3,3) !< Point, gradient, Hessian, frame.
+   integer(I4P)                       :: pa(NFUN_V), pb(NFUN_V) !< The frame directions of each viscous functional.
    integer(I4P)                       :: g, f, j, c    !< Counters.
 
-   worst_v = 0._R8P ; worst_d = 0._R8P ; worst_q0 = 0._R8P ; worst_side = -huge(1._R8P)
+   worst_v = 0._R8P ; worst_d = 0._R8P ; worst_q0 = 0._R8P ; worst_side = -huge(1._R8P) ; worst_vis = 0._R8P
+   ! (direction a, direction b) of each viscous functional, 1 = n, 2 = t1, 3 = t2; b = 0 for the first derivative
+   pa(FUNV_DN) = 1 ; pb(FUNV_DN) = 0 ; pa(FUNV_NN) = 1 ; pb(FUNV_NN) = 1 ; pa(FUNV_T1T1) = 2 ; pb(FUNV_T1T1) = 2
+   pa(FUNV_T2T2) = 3 ; pb(FUNV_T2T2) = 3 ; pa(FUNV_NT1) = 1 ; pb(FUNV_NT1) = 2 ; pa(FUNV_NT2) = 1 ; pb(FUNV_NT2) = 3
+   pa(FUNV_T1T2) = 2 ; pb(FUNV_T1T2) = 3
    do g=1, pts%ngp
       associate(o=>pts%cl_off(g), e=>pts%cl_off(g+1)-1)
       scale_f = maxval([(abs(quartic(pts%cl_x(:,c), pts%gp_foot(:,g), pts%gp_h(g))), c=o, e)])
@@ -198,6 +207,22 @@ contains
          worst_d = max(worst_d, abs(fsum - dot_product(grad, pts%gp_tangent(:,f,g))) * pts%gp_h(g) / scale_f)
       enddo
       worst_q0 = max(worst_q0, abs(sum(pts%cl_w(FUN_Q0,o:e)) - 1._R8P))
+      ! the viscous functionals (#178 6.1): d/dn and the second derivatives in (n, t1, t2) of the quartic at P_a; in 2-D
+      ! the ones along t2 (the null axis) are not checked
+      hes = quartic_hessian(pts%gp_h(g))
+      dirs(:,1) = pts%gp_normal(:,g) ; dirs(:,2) = pts%gp_tangent(:,1,g) ; dirs(:,3) = pts%gp_tangent(:,2,g)
+      do f=1, NFUN_V
+         if (pts%dims == 2 .and. (pa(f) == 3 .or. pb(f) == 3)) cycle
+         fsum = sum([(pts%cl_wv(f,c) * quartic(pts%cl_x(:,c), pts%gp_foot(:,g), pts%gp_h(g)), c=o, e)])
+         if (pb(f) == 0) then
+            ex = dot_product(grad, dirs(:,pa(f))) * pts%gp_h(g)
+            fsum = fsum * pts%gp_h(g)
+         else
+            ex = dot_product(dirs(:,pa(f)), matmul(hes, dirs(:,pb(f)))) * pts%gp_h(g)**2
+            fsum = fsum * pts%gp_h(g)**2
+         endif
+         worst_vis = max(worst_vis, abs(fsum - ex) / scale_f)
+      enddo
       endassociate
    enddo
    call check(worst_side < 0._R8P, label//': every cloud node on the fluid side of the tangent plane (largest n.(x-P_a))', &
@@ -205,6 +230,8 @@ contains
    call check(worst_v <= 1.e-9_R8P, label//': quartic reproduced at P_0..P_4 and A_1..A_3 (worst relative error)', worst_v)
    call check(worst_d <= 1.e-9_R8P, label//': tangential derivatives of the quartic at P_a (worst relative error)', worst_d)
    call check(worst_q0 <= 1.e-14_R8P, label//': degree-0 weights sum to 1 (worst error)', worst_q0)
+   call check(worst_vis <= 1.e-8_R8P, label//': the viscous functionals (d/dn, the second derivatives) of the quartic at '// &
+              'P_a (worst relative error)', worst_vis)
    endsubroutine check_all
 
    pure function quartic(x, x0, h) result(f)
@@ -234,4 +261,16 @@ contains
    gr(3) = 0.2_R8P + 0.03_R8P * y(1) + 0.004_R8P * y(2)**3 + 0.0036_R8P * y(3)**3 - 0.001_R8P * y(1) * y(2) * y(3)
    gr = gr / h
    endfunction quartic_gradient
+
+   pure function quartic_hessian(h) result(he)
+   !< Hessian of `quartic` at its origin (physical units): its degree-2 terms.
+   real(R8P), intent(in) :: h        !< Scale.
+   real(R8P)             :: he(3,3)  !< Hessian.
+
+   he = 0._R8P
+   he(1,1) = 0.22_R8P ; he(2,2) = 0.1_R8P
+   he(1,2) = -0.07_R8P ; he(2,1) = -0.07_R8P
+   he(1,3) = 0.03_R8P ; he(3,1) = 0.03_R8P
+   he = he / h**2
+   endfunction quartic_hessian
 endprogram test_ib_points
