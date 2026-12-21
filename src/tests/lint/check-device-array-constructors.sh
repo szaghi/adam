@@ -9,6 +9,11 @@
 # (`base(1) = i ; base(2) = j ; base(3) = k`): the same values, bitwise. Constructors of literals and named constants
 # (`[IA_U, IA_V, IA_W]`, `[1_I4P, 0_I4P]`) are folded and allocate nothing: they pass.
 #
+# nvfortran has heap temporaries of its own, for other statements (issue #184): a whole array assigned from one of its
+# own elements (`alpha = alpha(1)`) and an array expression as an actual argument (`f(q + d)`). The source alone cannot
+# tell which statements it lowers through the heap, so that check reads the device code of the FNL executables:
+# check-device-heap-calls.sh.
+#
 # Device code, for this gate: the procedures that carry `!$acc routine` or `!$omp declare target`, and the loop nests
 # opened by a kernel directive (`!$acc parallel|kernels|serial`, `!$omp OMPLOOP|target`) in any procedure. A
 # constructor fails when its elements contain a lowercase name (a variable, an array element, a function result).

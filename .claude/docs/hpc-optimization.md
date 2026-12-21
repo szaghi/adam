@@ -95,6 +95,21 @@ For any performance-related change, specify:
    - Non-associative reductions in MPI may cause answer changes with different process counts
    - GPU atomics introduce non-determinism - document or eliminate
 
+6. **Device heap temporaries** (issues #157, #184): a `malloc`/`free` pair per thread on the device heap, which
+   serialises its callers. One temporary made the sharp closure's finish 84x slower (#178) and the MI300X seam fill
+   7.8x slower (#157). Each compiler has its own patterns:
+   - nvfortran 26.9 (CUDA 12.9 on the A30, CUDA 13.3 on the workstation, with or without `-gpu=lto`): a whole array
+     from one of its own elements (`alpha = alpha(1)`: keep the value in a scalar) and an array expression as the
+     actual of an array dummy (`f(q + d)`: a fixed-size local array, passed). An automatic local array (`qt(n)`, `n`
+     a dummy) is a heap array too: for a dummy of run-time extent, read the expression component by component in the
+     callee. A non-contiguous section of run-time shape passed to an explicit-shape dummy is copied through the heap
+     too (RUTH's `el(1:nv,1:nv)`); contiguous sections, array function results, `max(array, scalar)` and array
+     constructors allocate nothing.
+   - flang (AMD AFAR, OpenMP offload): an array constructor with variable elements (`base = [i, j, k]`).
+   - Detection: `src/tests/lint/check-device-heap-calls.sh <exe>` reads the device code of an NVIDIA build;
+     `src/tests/lint/check-device-array-constructors.sh` reads the source for flang's pattern. The source alone cannot
+     tell which statements nvfortran lowers through the heap.
+
 ## Performance Anti-Patterns
 
 **Do NOT**:

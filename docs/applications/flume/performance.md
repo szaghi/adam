@@ -469,13 +469,17 @@ Two profiles found the cost; the first was read wrongly, and the record keeps bo
 - Profile 2 (job 1376876, the per-component kernels): one warp was active for the whole kernel (1.18 million cycles,
   95711 instructions) while the average warp needed 94 thousand cycles, and the kernel's code has no loop: the
   instructions were in calls out of it, to the device heap. The nonlinear MR-WENO path asked `malloc` for a 40-byte
-  temporary (five doubles) and freed it, at four places per extrapolation: the array results of the interpolant and
-  of the derivative (one assigned to its own argument) and an array expression passed as an argument. The device heap
-  serialises its callers; every warp holding a ghost point with the nonlinear weights (36 of 47) went through it, and
-  the slowest one set the kernel's time. Those temporaries are local arrays now (`interpolant` and `derivative`
-  subroutines, the argument a local array): no call leaves the finish's kernels (`cuobjdump`), the same ghost values
-  bit for bit, the extrapolation kernels about 80 times faster. The nvfortran 26.9 build for the A30 (CUDA 12.9) made the
-  temporaries; the workstation's build (CUDA 13.3, sm_89) did not.
+  temporary (five doubles) and freed it, at four places per extrapolation, all of them one statement: the array
+  expression `q(:,0) - q(:,l)` passed to `integral_square` in the loop over the candidate polynomials, which the
+  compiler unrolled ([#184](https://github.com/szaghi/adam/issues/184): nvfortran makes an array expression actual a
+  device heap temporary). The device heap serialises its callers; every warp holding a ghost point with the nonlinear
+  weights (36 of 47) went through it, and the slowest one set the kernel's time. The argument is a local array now: no
+  call leaves the finish's kernels (`cuobjdump`), the same ghost values bit for bit, the extrapolation kernels about 80
+  times faster. The same commit (4a84d4b8) also made `interpolant` and `derivative` subroutines, taken that night for
+  two more temporaries; they were not (array-valued function results, `dq = derivative(dq)` included, allocate nothing:
+  #184's reproducer), and the change is harmless, bit for bit. Both builds made the temporaries: the A30's (CUDA 12.9)
+  and the workstation's (CUDA 13.3, sm_89: #184's check on the workstation build of that night lists the same loop
+  eight times); this page said before that the workstation's did not, from one unrepeated reading of a local build.
 
 On the CPU the same closure is cheaper than the sweeps (the three solid regression cases, 2 ranks: 53, 50 and 5 s
 against 149, 113 and 6 s). The share falls on larger grids (the fill grows with the wall's surface, the rest with the
@@ -501,8 +505,8 @@ With characteristic variables, the default of every committed input, the branch 
 unexecuted, and its time is the same (each face kernel's stack 16 bytes smaller, its registers within ±2). The build
 of the change alone measured 22.23-22.24 ms per launch on the same GPU in the same rounds, with the same face kernel
 as the build that also holds the next fix, instruction for instruction (`cuobjdump -sass`, job 1377255): 1.4 % that
-belongs to where that build's device link placed the code, not to the code. The conservative variant was 72 times slower than the characteristic one on the GPU; it is now 5 %
-faster, as its missing projection predicts. Results bit for bit: every regression case, and 11 flux-splitting cases
+belongs to where that build's device link placed the code, not to the code. The conservative variant was 72 times
+slower than the characteristic one on the GPU; it is now 5 % faster, as its missing projection predicts. Results bit for bit: every regression case, and 11 flux-splitting cases
 run with conservative variables, CPU and A30, against 4a84d4b8.
 
 ## Limits
