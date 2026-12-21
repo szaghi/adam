@@ -3706,17 +3706,17 @@ contains
    e0 = reflux_internal_energy(nv, q, mag_w, psi_w, w)
    if (e0 <= 0._R8P) return
    if (q(IQ_R) + d(IQ_R) >= POSITIVITY_LIMITER_KAPPA * q(IQ_R)) then
-      if (reflux_internal_energy(nv, q + d, mag_w, psi_w, w) >= POSITIVITY_LIMITER_KAPPA * e0) return
+      if (reflux_internal_energy_at(nv, q, d, 1._R8P, mag_w, psi_w, w) >= POSITIVITY_LIMITER_KAPPA * e0) return
    endif
    hi = 1._R8P
    if (d(IQ_R) < 0._R8P) hi = min(1._R8P, (1._R8P - POSITIVITY_LIMITER_KAPPA) * q(IQ_R) / (-d(IQ_R)))
    lo = 0._R8P
-   if (reflux_internal_energy(nv, q + hi * d, mag_w, psi_w, w) >= POSITIVITY_LIMITER_KAPPA * e0) then
+   if (reflux_internal_energy_at(nv, q, d, hi, mag_w, psi_w, w) >= POSITIVITY_LIMITER_KAPPA * e0) then
       lo = hi
    else
       do it=1, 50
          theta = 0.5_R8P * (lo + hi)
-         if (reflux_internal_energy(nv, q + theta * d, mag_w, psi_w, w) >= POSITIVITY_LIMITER_KAPPA * e0) then
+         if (reflux_internal_energy_at(nv, q, d, theta, mag_w, psi_w, w) >= POSITIVITY_LIMITER_KAPPA * e0) then
             lo = theta
          else
             hi = theta
@@ -3746,6 +3746,37 @@ contains
    if (mag_w > 0._R8P) e = e - 0.5_R8P * mag_w * (q(IQ_BX)**2 + q(IQ_BY)**2 + q(IQ_BZ)**2)
    if (psi_w > 0._R8P) e = e - 0.5_R8P * psi_w * q(IQ_PSI)**2
    endfunction reflux_internal_energy
+
+   pure function reflux_internal_energy_at(nv, q, d, t, mag_w, psi_w, w) result(e)
+   !< `reflux_internal_energy` of the corrected state `q + t d`, whose components are read one by one: passed as an
+   !< array expression (`q + t * d`), the corrected state is a device heap temporary (malloc/free per call), and a local
+   !< copy of extent `nv` would be an automatic array, a heap array too (issue #184). The same operations, component by
+   !< component.
+   integer(I4P), intent(in) :: nv            !< Variables number.
+   real(R8P),    intent(in) :: q(nv)         !< Conservative variables before the correction.
+   real(R8P),    intent(in) :: d(nv)         !< Full correction.
+   real(R8P),    intent(in) :: t             !< Fraction of the correction.
+   real(R8P),    intent(in) :: mag_w         !< Weight of the magnetic energy.
+   real(R8P),    intent(in) :: psi_w         !< Weight of psi^2/2.
+   real(R8P),    intent(in) :: w             !< Barotropic gas: the kinetic chord's specific energy (0 otherwise).
+   real(R8P)                :: e             !< Internal energy.
+   real(R8P)                :: r, m1, m2, m3 !< Density and momentum of the corrected state.
+   !$acc routine seq
+   !$omp declare target
+
+   r  = q(IQ_R)    + t * d(IQ_R)
+   m1 = q(IQ_RU)   + t * d(IQ_RU)
+   m2 = q(IQ_RU+1) + t * d(IQ_RU+1)
+   m3 = q(IQ_RU+2) + t * d(IQ_RU+2)
+   if (w > 0._R8P) then
+      e = r * w - 0.5_R8P * (m1**2 + m2**2 + m3**2) / r
+      return
+   endif
+   e = (q(IQ_RE) + t * d(IQ_RE)) - 0.5_R8P * (m1**2 + m2**2 + m3**2) / r
+   if (mag_w > 0._R8P) e = e - 0.5_R8P * mag_w * ((q(IQ_BX) + t * d(IQ_BX))**2 + (q(IQ_BY) + t * d(IQ_BY))**2 + &
+                                                  (q(IQ_BZ) + t * d(IQ_BZ))**2)
+   if (psi_w > 0._R8P) e = e - 0.5_R8P * psi_w * (q(IQ_PSI) + t * d(IQ_PSI))**2
+   endfunction reflux_internal_energy_at
 
    ! private methods
    subroutine check_slices(self)
