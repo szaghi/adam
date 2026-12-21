@@ -92,6 +92,30 @@ on the MI300X). Two rules come from that port ([#157](https://github.com/szaghi/
 - **No call to an internal procedure (a `contains` of a program or procedure) from a target region**: flang does not
   lower it (`'fir.call' op using value defined outside the region`). Device routines live in modules.
 
+### Device heap temporaries of nvfortran
+
+nvfortran 26.9 also allocates on the device heap, for other statements than flang's
+([#184](https://github.com/szaghi/adam/issues/184)): on the A30 build (CUDA 12.9, cc80) and on the workstation's
+(CUDA 13.3, sm_89), with device link-time optimisation or without, two patterns of conforming code become a
+`malloc`/`free` pair per thread, serialised by the device heap:
+
+- **A whole array assigned from one of its own elements**, `alpha = alpha(1)`. Keep the value in a scalar
+  (`a1 = max(a1, ...)`, then `alpha = a1`).
+- **An array expression as the actual argument of an array dummy**, `f(q + d)`, `sq(a(:,0) - a(:,l))`. Compute it
+  into a fixed-size local array and pass that. An automatic local array (`qt(n)`, `n` a dummy) is itself a heap
+  array; for a dummy of run-time extent, read the expression component by component in the callee.
+
+A non-contiguous section passed to an explicit-shape dummy is copied in and out, and through the heap when its shape
+is not fixed at compile time (an `nv x nv` block of a larger array, a strided `dev(:,i,:)`: RUTH's device verification);
+pass contiguous data. Contiguous sections, array-valued function results, `max(array, scalar)` and array constructors
+allocate nothing with nvfortran (the reproducer of #184). In the sharp closure's MR-WENO extrapolation one such argument made
+the finish 84 times slower ([#178](https://github.com/szaghi/adam/issues/178)). Which statements the compiler lowers
+through the heap cannot be read from the source, so the check reads the device code:
+`src/tests/lint/check-device-heap-calls.sh <executable>` extracts every device ELF (`cuobjdump -xelf all`),
+disassembles it (`nvdisasm`) and fails on any call to `malloc` or `free` (or through a register), listing the device
+function and the source line (the `-gpu=lto` builds carry the line table; an `.INC` line is reported under the parent
+`.F90` name with the `.INC`'s own number).
+
 ### IB solid masking
 
 Kernels that modify field variables skip the cells inside a solid (`phi_gpu(b,i,j,k,all_solids) < 0`), tested in the
