@@ -491,23 +491,55 @@ The flux-splitting face routines of every FLUME physics set the Lax-Friedrichs s
 (`reconstruction_variables = conservative`) with `alpha = alpha(1)`, a whole array assigned from one of its own
 elements, which nvfortran 26.9 compiles into a device heap temporary: a `malloc` and a `free` per face, on a heap that
 serialises its callers ([#184](https://github.com/szaghi/adam/issues/184), the rule in
-[the FNL notes](/developer/fnl#device-heap-temporaries-of-nvfortran)). The speed is now kept in a scalar. One A30
-(`iac_nvf`, one rank, Nsight Systems, `profile-couette3d` medium, 20 steps, 300 launches of the face kernel; jobs
-1377252, 1377253):
+[the FNL notes](/developer/fnl#device-heap-temporaries-of-nvfortran)). The speed is now kept in a scalar (F2), and the
+reflux positivity limiter reads its corrected state component by component (F3, with FOSSIL's fix of its 2-D cut
+cells in the same build). Three builds compared: 4a84d4b8 (before), after F2, after F3.
 
-| Variables | 4a84d4b8 | the speed in a scalar | |
+**The Couette channel** (`profile-couette3d` medium, 20 steps, 300 launches of the face kernel; one A30, `iac_nvf`, one
+rank, Nsight Systems; the three builds on the same GPU in 3 rounds of alternating order, the values below by round;
+job 1377253):
+
+| | 4a84d4b8 | after F2 | after F3 |
 |---|---|---|---|
-| conservative: face kernel | 475.8-476.1 s (1.59 s per launch) | 6.23-6.24 s (20.8 ms per launch) | 76x faster |
-| conservative: device time of the run | 482.9-483.2 s | 13.41-13.42 s | 36x |
-| characteristic: face kernel, ms per launch (3 rounds, one GPU) | 21.87-21.94 | 21.87-21.90 | the same |
+| conservative: face kernel, ms per launch | 1592.8, 1590.4, 1591.2 | 20.85, 20.83, 20.82 | 20.37, 20.42, 20.36 |
+| conservative: device time of the run, s | 484.9, 484.2, 484.4 | 13.50, 13.51, 13.48 | 13.36, 13.41, 13.35 |
+| characteristic: face kernel, ms per launch | 21.94, 21.87, 21.92 | 22.23, 22.24, 22.23 | 21.87, 21.90, 21.89 |
+| characteristic: device time of the run, s | 13.90, 13.85, 13.91 | 13.98, 14.00, 14.00 | 13.87, 13.90, 13.91 |
 
-With characteristic variables, the default of every committed input, the branch never ran: the call sat in the kernel
-unexecuted, and its time is the same (each face kernel's stack 16 bytes smaller, its registers within ±2). The build
-of the change alone measured 22.23-22.24 ms per launch on the same GPU in the same rounds, with the same face kernel
-as the build that also holds the next fix, instruction for instruction (`cuobjdump -sass`, job 1377255): 1.4 % that
-belongs to where that build's device link placed the code, not to the code. The conservative variant was 72 times
-slower than the characteristic one on the GPU; it is now 5 % faster, as its missing projection predicts. Results bit for bit: every regression case, and 11 flux-splitting cases
-run with conservative variables, CPU and A30, against 4a84d4b8.
+With conservative variables the face kernel is 76 times faster after F2 (78 after F3) and the run's device time 36
+times shorter; another job on the same node, not alternated, measured the same (face kernel 475.8 and 476.1 s against
+6.24 and 6.23 s, job 1377252). Before the fix the conservative variant ran 73 times slower than the characteristic one;
+it is now 5-7 % faster, as its missing projection predicts. With characteristic variables, the default of every
+committed input, the branch never ran: the call sat in the kernel unexecuted. After F3 the kernel's time is that of
+4a84d4b8. After F2 alone it is 1.5 % longer (the means of the rounds), with the same face kernel as after F3,
+instruction for instruction: that 1.5 % belongs to where that build's device link placed the code, not to the change.
+
+**The sharp-wall sphere** (`shock-sphere-stl-silw`, 100 steps, characteristic variables, 900 launches of the face
+kernel; two runs per build, 4a84d4b8 and after F2 in one job, after F3 in another job on another node; jobs 1377245,
+1377247):
+
+| | 4a84d4b8 | after F2 | after F3 |
+|---|---|---|---|
+| face kernel, s | 0.137, 0.140 | 0.142, 0.138 | 0.141, 0.138 |
+| sharp-closure kernels, s | 0.055, 0.056 | 0.057, 0.055 | 0.056, 0.055 |
+| device time of the run, s | 0.451, 0.460 | 0.465, 0.455 | 0.461, 0.453 |
+
+**The code** (the FLUME FNL executable built from each tree):
+
+| | 4a84d4b8 | after F2 | after F3 |
+|---|---|---|---|
+| device heap call sites (`check-device-heap-calls.sh`; jobs 1377244, 1377245, 1377247) | 159 | 29 | 0 |
+| Euler face kernel `compute_face_fluxes_s3_dev`: instructions, calls (`cuobjdump -sass`, job 1377255) | 3128, 38 | 3040, 34 | 3040, 34 |
+
+The 29 left after F2 are FOSSIL's 24 and the reflux limiter's 5; the count after F3 is that of a build with FOSSIL's
+fix in its dependencies. After F2 the stack of each of the 65 face kernels is 16 bytes smaller (44 kernels) or 32 (21);
+their registers move from 10 fewer to 8 more, 37 unchanged (`cuobjdump -res-usage`, job 1377253). The results
+are the same bit for bit in every build: every regression case, and 11 flux-splitting cases run with conservative
+variables, CPU and A30.
+
+**Not measured:** the reflux positivity limiter (F3; neither timed case runs the positivity limiter), FOSSIL's 2-D cut
+cells, conservative variables in any case but the Euler Couette channel (MHD, isothermal and barotropic gases), the CPU
+(the fixes are checked there only for identical results), several GPUs, the H100.
 
 ## Limits
 
