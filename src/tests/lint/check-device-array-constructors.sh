@@ -12,7 +12,7 @@
 # nvfortran has heap temporaries of its own, for other statements (issue #184): a whole array assigned from one of its
 # own elements (`alpha = alpha(1)`) and an array expression as an actual argument (`f(q + d)`). The source alone cannot
 # tell which statements it lowers through the heap, so that check reads the device code of the FNL executables:
-# check-device-heap-calls.sh.
+# check-device-heap-calls.sh, run by `run.sh fnl`.
 #
 # Device code, for this gate: the procedures that carry `!$acc routine` or `!$omp declare target`, and the loop nests
 # opened by a kernel directive (`!$acc parallel|kernels|serial`, `!$omp OMPLOOP|target`) in any procedure. A

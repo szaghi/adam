@@ -114,7 +114,8 @@ through the heap cannot be read from the source, so the check reads the device c
 `src/tests/lint/check-device-heap-calls.sh <executable>` extracts every device ELF (`cuobjdump -xelf all`),
 disassembles it (`nvdisasm`) and fails on any call to `malloc` or `free` (or through a register), listing the device
 function and the source line (the `-gpu=lto` builds carry the line table; an `.INC` line is reported under the parent
-`.F90` name with the `.INC`'s own number).
+`.F90` name with the `.INC`'s own number). The FLUME and PRISM regression suites run it on their FNL executables after the build
+(`run.sh fnl`).
 
 ### IB solid masking
 

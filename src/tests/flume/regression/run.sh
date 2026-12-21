@@ -273,6 +273,12 @@ for exe in "$EXE" "$EXE_FFT"; do
    fi
 done
 
+# Device heap-call gate (issue #184): the FNL executables this sweep runs call no malloc/free in their device code
+# (nvfortran's heap temporaries of `alpha = alpha(1)` and of array expression actuals). Once, in the parent.
+if [[ "$BACKEND" == "fnl" && -z "${REGRESSION_CHILD:-}" ]]; then
+   "$REPO_ROOT/src/tests/lint/check-device-heap-calls.sh" "$EXE_ABS" "$EXE_FFT_ABS"
+fi
+
 # REGRESSION_JOBS > 1 (issue #80 P5): the selected cases run concurrently, each a child of this script restricted to it
 # (src/tests/regression-dispatch.sh: one GPU group per worker on fnl).
 if [[ "${REGRESSION_JOBS:-1}" -gt 1 && -z "${REGRESSION_CHILD:-}" ]]; then

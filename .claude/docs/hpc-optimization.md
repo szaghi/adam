@@ -106,9 +106,9 @@ For any performance-related change, specify:
      too (RUTH's `el(1:nv,1:nv)`); contiguous sections, array function results, `max(array, scalar)` and array
      constructors allocate nothing.
    - flang (AMD AFAR, OpenMP offload): an array constructor with variable elements (`base = [i, j, k]`).
-   - Detection: `src/tests/lint/check-device-heap-calls.sh <exe>` reads the device code of an NVIDIA build;
-     `src/tests/lint/check-device-array-constructors.sh` reads the source for flang's pattern. The source alone cannot
-     tell which statements nvfortran lowers through the heap.
+   - Detection: `src/tests/lint/check-device-heap-calls.sh <exe>` reads the device code of an NVIDIA build (run by
+     `run.sh fnl` of FLUME and PRISM); `src/tests/lint/check-device-array-constructors.sh` reads the source for flang's
+     pattern. The source alone cannot tell which statements nvfortran lowers through the heap.
 
 ## Performance Anti-Patterns
 

@@ -21,7 +21,11 @@ Both suites share one harness pattern, `run.sh {cpu|fnl} [--no-build] [--varset 
    `digest.py`. The venv lives under `exe/`, not `src/`, because `fobis` and the API-doc generator scan `src/`.
 3. It builds the backend (skipped with `--no-build`).
 4. It discovers the cases: every immediate subdirectory with an `input.ini`.
-5. It runs each case under `mpirun -np 2` in `<case>/work-<backend>/` and compares the outputs with `<case>/golden/<backend>/`.
+5. On `fnl`, after the build, it runs the device heap-call check on the executables it is about to run
+   (`src/tests/lint/check-device-heap-calls.sh`, [#184](https://github.com/szaghi/adam/issues/184)): a `malloc` or
+   `free` in their device code stops the suite with the list of device functions and source lines
+   ([the rule](/developer/fnl#device-heap-temporaries-of-nvfortran)).
+6. It runs each case under `mpirun -np 2` in `<case>/work-<backend>/` and compares the outputs with `<case>/golden/<backend>/`.
 
 | Control | Effect |
 |---|---|
