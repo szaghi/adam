@@ -37,7 +37,7 @@ import matplotlib.pyplot as plt  # noqa: E402
 import numpy as np  # noqa: E402
 from matplotlib import font_manager  # noqa: E402
 from matplotlib.collections import LineCollection  # noqa: E402
-from matplotlib.patches import Polygon  # noqa: E402
+from matplotlib.patches import FancyBboxPatch, Polygon  # noqa: E402
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 import album3d_geometry as geo  # noqa: E402
@@ -242,8 +242,13 @@ def split(case, z, out, h):
     ax.set_ylim(-c["ylim"], c["ylim"])
     ax.set_aspect("equal")
     ax.axis("off")
-    # the Mach colour bar inside the field, top left: white, the visualised range's ends
-    cax = ax.inset_axes([0.06, 0.84, 0.28, 0.04])
+    # the Mach colour bar inside the field, top left: white over a dark translucent pill so bright regions and grid lines
+    # never wash out the label or ticks
+    pill = FancyBboxPatch((0.015, 0.775), 0.37, 0.20, boxstyle="round,pad=0.01,rounding_size=0.015",
+                          transform=ax.transAxes, facecolor=(0.0, 0.0, 0.0, 0.66), edgecolor=(1.0, 1.0, 1.0, 0.28),
+                          linewidth=0.7, zorder=8)
+    ax.add_patch(pill)
+    cax = ax.inset_axes([0.075, 0.865, 0.25, 0.036], zorder=10)
     cb = fig.colorbar(im, cax=cax, orientation="horizontal")
     ink = "white"
     lo, hi = im.get_clim()
@@ -351,9 +356,9 @@ def annotated(case, z, out, h):
                     xytext=(-0.5, 1.45), **kw)
         ax.annotate("the compression waves coalesce into\nthe bow wave, away from the body", xy=(3.5, 1.53),
                     xytext=(0.4, 3.1), **kw)
-        ax.annotate("expansion where the nose\nblends into the cylinder", xy=(3.7, 0.9), xytext=(3.0, 4.15), **kw)
-        ax.annotate("expansion at the base edge", xy=(4.55, 0.56), xytext=(4.95, 3.9), **kw)
-        ax.annotate("recompression shock\nat the wake's neck", xy=(6.6, 0.64), xytext=(8.45, 1.75), ha="right", **kw)
+        ax.annotate("expansion where the nose\nblends into the cylinder", xy=(3.85, 0.95), xytext=(5.25, 2.25), **kw)
+        ax.annotate("expansion at the base edge", xy=(4.60, 0.57), xytext=(5.00, 1.18), **kw)
+        ax.annotate("recompression shock\nat the wake's neck", xy=(6.65, 0.64), xytext=(8.42, 1.55), ha="right", **kw)
     elif case == "fig257":  # placed on step 7500 (t = 4.72): the shock on Taylor-Maccoll's line to r ~ 2.6, behind it
         # beyond (x +0.08 at r 3.0); div u D/U +32 at the base edge (1.26, 0.51), the recompression -11.9 / -13.0 / -11.0 at
         # (2.40, 0.32) / (3.14, 0.68) / (3.51, 0.85), leaving the sting where the flow reattaches; the same within 0.05 on
