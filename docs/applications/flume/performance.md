@@ -481,6 +481,30 @@ On the CPU the same closure is cheaper than the sweeps (the three solid regressi
 against 149, 113 and 6 s). The share falls on larger grids (the fill grows with the wall's surface, the rest with the
 volume).
 
+## Device heap temporaries in the face kernels
+
+The flux-splitting face routines of every FLUME physics set the Lax-Friedrichs speeds of the conservative variant
+(`reconstruction_variables = conservative`) with `alpha = alpha(1)`, a whole array assigned from one of its own
+elements, which nvfortran 26.9 compiles into a device heap temporary: a `malloc` and a `free` per face, on a heap that
+serialises its callers ([#184](https://github.com/szaghi/adam/issues/184), the rule in
+[the FNL notes](/developer/fnl#device-heap-temporaries-of-nvfortran)). The speed is now kept in a scalar. One A30
+(`iac_nvf`, one rank, Nsight Systems, `profile-couette3d` medium, 20 steps, 300 launches of the face kernel; jobs
+1377252, 1377253):
+
+| Variables | 4a84d4b8 | the speed in a scalar | |
+|---|---|---|---|
+| conservative: face kernel | 475.8-476.1 s (1.59 s per launch) | 6.23-6.24 s (20.8 ms per launch) | 76x faster |
+| conservative: device time of the run | 482.9-483.2 s | 13.41-13.42 s | 36x |
+| characteristic: face kernel, ms per launch (3 rounds, one GPU) | 21.87-21.94 | 21.87-21.90 | the same |
+
+With characteristic variables, the default of every committed input, the branch never ran: the call sat in the kernel
+unexecuted, and its time is the same (each face kernel's stack 16 bytes smaller, its registers within ±2). The build
+of the change alone measured 22.23-22.24 ms per launch on the same GPU in the same rounds, with the same face kernel
+as the build that also holds the next fix, instruction for instruction (`cuobjdump -sass`, job 1377255): 1.4 % that
+belongs to where that build's device link placed the code, not to the code. The conservative variant was 72 times slower than the characteristic one on the GPU; it is now 5 %
+faster, as its missing projection predicts. Results bit for bit: every regression case, and 11 flux-splitting cases
+run with conservative variables, CPU and A30, against 4a84d4b8.
+
 ## Limits
 
 - Two machines: the full matrix on medooza (A30, Xeon Gold 6338), the uniform sphere only on ESA SpaceHPC (H100, no

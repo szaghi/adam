@@ -145,6 +145,7 @@
    real(R8P)                 :: roe(NV_AUX_K)                          !< Roe average of cells 0 and 1.
    real(R8P)                 :: lambda(NV_K)                     !< Eigenvalues of one cell.
    real(R8P)                 :: alpha(NV_K)                      !< Lax-Friedrichs speeds.
+   real(R8P)                 :: a1                               !< Largest Lax-Friedrichs speed of the stencil.
    real(R8P)                 :: f(NV_K)                          !< Physical flux of one cell.
    real(R8P)                 :: w, g, fp                             !< Projected state, projected flux, split flux.
    real(R8P)                 :: a                                    !< Absolute projection of one cell (descaler).
@@ -173,11 +174,11 @@
          el(k,k) = 1._R8P
          er(k,k) = 1._R8P
       enddo
-      alpha = 0._R8P
+      a1 = 0._R8P ! the maximum in a scalar: `alpha = alpha(1)` is a device heap temporary (issue #184)
       do m=1-S, S
-         alpha(1) = max(alpha(1), abs(qas(IA_U+d-1,m)) + qas(IA_A,m))
+         a1 = max(a1, abs(qas(IA_U+d-1,m)) + qas(IA_A,m))
       enddo
-      alpha = alpha(1)
+      alpha = a1
    endif
    amax = maxval(alpha)
    ! the descaler sums the stencil's cells in mirror pairs (ip, 1-ip), ip = 1 ... S, as SETH's descalers do: a face

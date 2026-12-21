@@ -122,6 +122,7 @@
    real(R8P)                 :: avg(NV_AUX_MHD)                  !< Face average of cells 0 and 1.
    real(R8P)                 :: lambda(NV_MHD)                   !< Eigenvalues of one cell.
    real(R8P)                 :: alpha(NV_MHD)                    !< Lax-Friedrichs speeds.
+   real(R8P)                 :: a1                               !< Largest Lax-Friedrichs speed of the stencil.
    real(R8P)                 :: f(NV_MHD)                        !< Physical flux of one cell.
    real(R8P)                 :: w, g, fp                         !< Projected state, projected flux, split flux.
    real(R8P)                 :: a                                !< Absolute projection of one cell (descaler).
@@ -152,11 +153,11 @@
          el(k,k) = 1._R8P
          er(k,k) = 1._R8P
       enddo
-      alpha = 0._R8P
+      a1 = 0._R8P ! the maximum in a scalar: `alpha = alpha(1)` is a device heap temporary (issue #184)
       do m=1-S, S
-         alpha(1) = max(alpha(1), abs(qas(IA_U+d-1,m)) + mhd_fast_speed(d=d, qa=qas(:,m)))
+         a1 = max(a1, abs(qas(IA_U+d-1,m)) + mhd_fast_speed(d=d, qa=qas(:,m)))
       enddo
-      alpha = alpha(1)
+      alpha = a1
       alpha(IQ_BX+d-1) = 0._R8P
    endif
    amax = 0._R8P
@@ -257,6 +258,7 @@
    real(R8P)                 :: avg(NV_AUX_MHD)                      !< Face average of cells 0 and 1.
    real(R8P)                 :: lambda(NV_MHD_GLM)                   !< Eigenvalues of one cell.
    real(R8P)                 :: alpha(NV_MHD_GLM)                    !< Lax-Friedrichs speeds.
+   real(R8P)                 :: a1                                   !< Largest Lax-Friedrichs speed of the stencil.
    real(R8P)                 :: f(NV_MHD_GLM)                        !< Physical flux of one cell.
    real(R8P)                 :: w, g, fp                             !< Projected state, projected flux, split flux.
    real(R8P)                 :: a                                    !< Absolute projection of one cell (descaler).
@@ -288,11 +290,11 @@
          el(k,k) = 1._R8P
          er(k,k) = 1._R8P
       enddo
-      alpha = ch
+      a1 = ch ! the maximum in a scalar: `alpha = alpha(1)` is a device heap temporary (issue #184)
       do m=1-S, S
-         alpha(1) = max(alpha(1), abs(qas(IA_U+d-1,m)) + mhd_fast_speed(d=d, qa=qas(:,m)))
+         a1 = max(a1, abs(qas(IA_U+d-1,m)) + mhd_fast_speed(d=d, qa=qas(:,m)))
       enddo
-      alpha = alpha(1)
+      alpha = a1
    endif
    amax = 0._R8P
    do m=1-S, S
