@@ -21,6 +21,8 @@ FoXy       = https://github.com/szaghi/FoXy
 MORTIF     = https://github.com/szaghi/MORTIF
 MOTIOn     = https://github.com/szaghi/MOTIOn
 HDFor      = https://github.com/szaghi/HDFor :: src=src/lib
+# deflate of HDFor, at the tag HDFor pins (fobis fetch is not transitive): only the modules HDFor uses are compiled
+zip-fortran = https://github.com/jacobwilliams/zip-fortran :: tag=0.8.1 :: use=sources
 PENF       = https://github.com/szaghi/PENF
 RUTH       = https://github.com/szaghi/RUTH
 SELAH      = https://github.com/szaghi/SELAH
@@ -109,6 +111,14 @@ exclude_dirs = references/
                GIDEON/src/bench/
                GIDEON/src/tests/
                GIDEON/src/third_party/
+               HDFor/docs/
+               HDFor/scripts/
+               HDFor/src/bench/
+               HDFor/src/bench_mpi/
+               HDFor/src/tests/
+               HDFor/src/tests_mpi/
+               HDFor/src/third_party/
+               HDFor/src/tools/
                HERALD/docs/
                HERALD/notes/
                HERALD/src/tests/
@@ -138,6 +148,10 @@ exclude_dirs = references/
                VecFor/src/third_party/
                VTKFortran/src/tests/
                VTKFortran/src/third_party/
+               zip-fortran/app/
+               zip-fortran/docs/
+               zip-fortran/example/
+               zip-fortran/test/
 
 
 [include]
