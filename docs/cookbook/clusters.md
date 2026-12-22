@@ -107,3 +107,35 @@ These settings come from one cluster (Thera, Open MPI built with UCX and ROCm): 
 multi-rank run is much slower than the kernels explain, check the transport first.
 
 **Reference.** [GPU5](/cookbook/gpu#gpu5-run-on-a-development-box-with-wsl2-not-on-a-cluster).
+
+## C4. MPI-IO on NFS: the slice locks and the shared checkpoint file
+
+**Problem.** A run writes files that several ranks share (the slices, and the checkpoints with `[IO] shared_file`) on an
+NFS file system, where Open MPI's OMPIO locks the file around each write.
+
+**What happens.** On medooza's NFSv4 a slice write hung until the locks were switched off with
+`OMPI_MCA_fs_ufs_lock_algorithm=1` ([album fig. 257](/applications/flume/album/fig-257)); the slices are safe without
+them, since every rank writes its own records. A checkpoint file shared by all the ranks
+([IO6](/cookbook/io#one-file-or-many)) is not: NFS clients write back whole pages of their cache, so a page holding the
+bytes of ranks on two nodes goes back with a stale copy of the other node's, and the file is damaged. MOTIOn measured it
+on the same NFS (4 nodes of 64 ranks, its [performance guide](https://szaghi.github.io/MOTIOn/guide/performance#one-file-on-nfs)):
+without the lock and not aligned, damaged 7 runs of 7; without the lock and aligned to the page, right 28 of 28, but 14
+to 200 times slower than a file per rank; with the lock (the default), not finished in an hour. On Lustre (ESA SpaceHPC)
+a shared file written from several nodes was right without the lock.
+
+**Do.** On NFS, keep the default layout (a file per rank) for runs on several nodes. Where one file is required, switch
+the lock off and align the datasets to the page:
+
+```ini
+[IO]
+shared_file           = .true.
+shared_file_align     = 4096   ; the NFS page; on Lustre the stripe size, e.g. 1048576
+shared_file_threshold = 1
+```
+
+A run that asks for a shared file on several nodes with `OMPI_MCA_fs_ufs_lock_algorithm=1` and no
+`shared_file_align` stops at initialization. `shared_file_threshold` is the smallest dataset aligned (bytes; MOTIOn's
+default 1) and `shared_file_gather` the bytes up to which a rank's consecutive writes are held and written as one; the
+three are off by default.
+
+**Reference.** [IO6](/cookbook/io#one-file-or-many); `refuse_unsafe_shared_file` in `src/lib/common/adam_io_object.F90`.

@@ -3,13 +3,14 @@ module adam_io_object
 !< ADAM, IO class definition.
 
 ! ADAM singleton objects
-use :: adam_ini_library, only : ini_check, ini_get, ini_load, ini_stop
+use :: adam_ini_library, only : ini_check, ini_error, ini_get, ini_load, ini_stop
 use :: adam_mpih_global, only : mpih
 use :: adam_grid_object, only : grid_object
 use :: finer
 ! third party modules
 use :: finer
 use :: motion
+use :: mpi
 use :: penf
 use :: stringifor
 
@@ -41,6 +42,9 @@ type :: io_object
    logical :: save_residual_fields  =.false. !< Flag to activate residual fields saving.
    ! checkpoint layout (issue #185)
    logical :: shared_file = .false. !< One HDF5 checkpoint file written by all the ranks, not one per rank.
+   integer(I4P) :: shared_file_align     = 0_I4P !< Bytes: the datasets of a shared file start at a multiple (0: off).
+   integer(I4P) :: shared_file_threshold = 0_I4P !< Bytes of the smallest dataset aligned (0: MOTIOn's default, 1).
+   integer(I4P) :: shared_file_gather    = 0_I4P !< Bytes: a rank's consecutive writes held and written as one (0: off).
    contains
       ! public methods
       procedure, pass(self) :: description          !< Return pretty-printed object description.
@@ -100,6 +104,9 @@ contains
    desc = desc//mpih%myrankstr//'  restart (it) save:   '//trim(str(self%restart_save))      //NL
    desc = desc//mpih%myrankstr//'  residuals (it) save: '//trim(str(self%residuals_save))      //NL
    desc = desc//mpih%myrankstr//'  shared file:         '//trim(merge('.true. ', '.false.', self%shared_file))
+   if (self%shared_file) desc = desc//NL// &
+      mpih%myrankstr//'  shared file align, threshold, gather [bytes]: '//trim(str(self%shared_file_align, .true.))// &
+      ', '//trim(str(self%shared_file_threshold, .true.))//', '//trim(str(self%shared_file_gather, .true.))
    endfunction description
 
    subroutine initialize(self, filename, verbose)
@@ -147,6 +154,13 @@ contains
       if (self%shared_file) call ini_stop(msg='[IO].(shared_file) = .true. needs a build with the macro MOTION_SHARED_FILE '// &
                                               '(HDFor''s MPI part): this mode is built without it')
 #endif
+      ! the file system's options of a shared file (issue #185, D4), bytes, 0 = off: passed to MOTIOn's open_file as given
+      call ini_get(file_parameters, ISN, 'shared_file_align',     self%shared_file_align,     default=0_I4P)
+      call ini_get(file_parameters, ISN, 'shared_file_threshold', self%shared_file_threshold, default=0_I4P)
+      call ini_get(file_parameters, ISN, 'shared_file_gather',    self%shared_file_gather,    default=0_I4P)
+      if (self%shared_file_align < 0_I4P .or. self%shared_file_threshold < 0_I4P .or. self%shared_file_gather < 0_I4P) &
+         call ini_error(msg='[IO].(shared_file_align), (shared_file_threshold), (shared_file_gather) are bytes, >= 0')
+      if (self%shared_file) call refuse_unsafe_shared_file
       ! the [IO] options only PRISM consumes (save_memory_status, save_curl_fields, save_divergence_fields, seam_divB_*)
       ! are read by PRISM (prism_io_object, issue #80 P5)
       ! the keys no parser reads (issue #80 P5): an error that stops the run (default) or warnings; the
@@ -163,6 +177,28 @@ contains
       call ini_check()
    endassociate
    call ini_check() ! report every option of this parser that failed to load (#80 P2)
+   contains
+      subroutine refuse_unsafe_shared_file
+      !< Stop a shared file that Open MPI would damage: written from several nodes with OMPIO's file lock off
+      !< (OMPI_MCA_fs_ufs_lock_algorithm = 1, the recipe of the NFS slices, docs/cookbook/clusters.md) and its datasets not
+      !< aligned. On NFS the unaligned writes of two nodes to one page overwrite each other (MOTIOn's performance guide,
+      !< "One file on NFS"); aligned to the page (shared_file_align = 4096) they do not. Every rank calls it (a reduction).
+      character(16) :: lock_value  !< OMPI_MCA_fs_ufs_lock_algorithm.
+      integer       :: lock_length !< Its length.
+      integer       :: lock_status !< Its query status.
+      integer(I4P)  :: counts(2)   !< Nodes of the run (ranks first on their node), ranks with the lock off.
+      integer       :: ierr        !< MPI error.
+
+      call get_environment_variable('OMPI_MCA_fs_ufs_lock_algorithm', lock_value, lock_length, lock_status)
+      counts(1) = merge(1_I4P, 0_I4P, mpih%node_myrank == 0_I4P)
+      counts(2) = merge(1_I4P, 0_I4P, lock_status == 0 .and. trim(adjustl(lock_value)) == '1')
+      ! one decision for all the ranks, also if a launcher gave the variable to some of them only
+      call MPI_ALLREDUCE(MPI_IN_PLACE, counts, 2, MPI_INTEGER, MPI_SUM, MPI_COMM_WORLD, ierr)
+      if (counts(1) > 1_I4P .and. counts(2) > 0_I4P .and. self%shared_file_align == 0_I4P) &
+         call ini_error(msg='[IO].(shared_file) = .true. on '//trim(str(counts(1), .true.))//' nodes with Open MPI''s file '// &
+                            'lock off (OMPI_MCA_fs_ufs_lock_algorithm = 1) and no [IO].(shared_file_align): the file would '// &
+                            'be damaged on NFS; set shared_file_align (4096 on NFS, the stripe on Lustre) or drop the variable')
+      endsubroutine refuse_unsafe_shared_file
    endsubroutine load_from_file
 
    ! auxiliary fields IO

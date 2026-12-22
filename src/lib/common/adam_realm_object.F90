@@ -1098,6 +1098,9 @@ contains
    character(:), allocatable                    :: directory_    !< Directory name of output files, local var.
    character(:), allocatable                    :: filename_hdf5 !< HDF5 file name.
    character(:), allocatable                    :: filename_xdmf !< XDMF file name.
+   integer(I4P), allocatable                    :: align         !< [IO] shared_file_align, unallocated (absent) if 0.
+   integer(I4P), allocatable                    :: threshold     !< [IO] shared_file_threshold, unallocated (absent) if 0.
+   integer(I4P), allocatable                    :: gather        !< [IO] shared_file_gather, unallocated (absent) if 0.
 
    directory_        = ''      ; if (present(directory       )) directory_        = trim(adjustl(directory))
    filename_xdmf = directory_//trim(adjustl(basename))//'.xdmf'
@@ -1106,8 +1109,13 @@ contains
          call mpih%error_stop(msg='realm_object%open_file_xh5f: a shared checkpoint file needs the blocks dimensions and '// &
                                   'the fields of every block (nijk, fields)')
       filename_hdf5 = directory_//trim(adjustl(basename))//'.h5'
+      ! the file system's options (#185 D4): an unallocated allocatable is an absent optional argument (F2008), so MOTIOn
+      ! gets only those set, with its defaults for the others
+      if (self%io%shared_file_align     > 0_I4P) align     = self%io%shared_file_align
+      if (self%io%shared_file_threshold > 0_I4P) threshold = self%io%shared_file_threshold
+      if (self%io%shared_file_gather    > 0_I4P) gather    = self%io%shared_file_gather
       call xh5f%open_file(filename_hdf5=filename_hdf5, filename_xdmf=filename_xdmf, act=FILE_PARAMETERS%FILE_ACTION_OVERWRITE, &
-                          shared=.true.)
+                          shared=.true., align=align, threshold=threshold, gather=gather)
       call declare_xh5f(self=self, xh5f=xh5f, nijk=nijk, fields=fields, ngc_saved=ngc_saved, length_scale=length_scale)
    else
       filename_hdf5 = directory_//trim(adjustl(basename))//'-proc'//trim(strz(mpih%myrank,6))//'.h5'

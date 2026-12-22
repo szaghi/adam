@@ -248,7 +248,9 @@ layouts; the PIC particle snapshots stay per rank.
   save is collective: a rank without blocks takes part too. An error on one rank (a full disk) is an error of all when
   the file is closed, and the file is not finished.
 - **Network file systems.** On NFS a shared file is slower than one per rank, and on several nodes it needs Open MPI's
-  file lock or aligned datasets: MOTIOn's measures are in its [performance guide](https://szaghi.github.io/MOTIOn/guide/performance#one-file-on-nfs).
+  file lock or aligned datasets (`shared_file_align = 4096`; the run stops on the unsafe combination,
+  [C4](/cookbook/clusters#c4-mpi-io-on-nfs-the-slice-locks-and-the-shared-checkpoint-file)): MOTIOn's measures are in its
+  [performance guide](https://szaghi.github.io/MOTIOn/guide/performance#one-file-on-nfs).
 - **Scripts.** The regression harness (`run.sh`, `digest.py`, `regression_ab.py`) reads both layouts through
   `src/tests/common/checkpoints.py`; the other scripts under `src/tests` and `scripts` read the per-rank files (the
   committed inputs keep the default).
