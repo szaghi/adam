@@ -252,7 +252,9 @@ def xdmf_blocks(path):
 def snippets(R):
     """name -> (runs it reads, function returning the text)."""
     def sod_log():
-        log = [l for l in R["sod"].log() if l.startswith("[mpi-00000]")]
+        # the wall time of a save (issue #185) differs run to run: the snippet shows its place, not its value
+        log = [re.sub(r"(saved HDF5 files in )\S+( s)$", r"\g<1>…\2", l)
+               for l in R["sod"].log() if l.startswith("[mpi-00000]")]
         first = next(i for i, l in enumerate(log) if re.fullmatch(r"\[mpi-00000\]t:\s+1", l))
         last = max(i for i, l in enumerate(log) if re.fullmatch(r"\[mpi-00000\]t:\s+\d+", l))
         return ["…"] + log[first:first + 5] + ["…"] + log[last:]
@@ -309,7 +311,7 @@ def snippets(R):
 
     return {
         "flume-sod-log.txt": (["sod"], sod_log),
-        "flume-sod-end.txt": (["sod"], lambda: sod_log()[-2:]),
+        "flume-sod-end.txt": (["sod"], lambda: sod_log()[-3:]),
         "flume-sod-files.txt": (["sod"], sod_files),
         "flume-sod-history.txt": (["sod"], sod_history),
         "flume-sod-oracle.txt": (["sod"], lambda: [oracle(R["sod"], "--l1-max", "3.31e-3")]),
