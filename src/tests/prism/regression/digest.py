@@ -36,7 +36,12 @@ when no INI is supplied.
 Output rows are keyed on a STEP-INDEX derived from each checkpoint's
 filename (`<basename>-<step>-proc<rank>.h5` ⇒ step=<step>) rather than the
 basename, so multi-realm checkpoints at the same iteration index aggregate
-into a single row.
+into a single row. A checkpoint written by all the ranks into one file
+(`[IO] shared_file`, issue #185), `<basename>-<step>.h5`, holds the same
+datasets with the same names and is digested the same way, its datasets
+reduced rank by rank (the rank is in each dataset's name) in the order of the
+per-rank files, so both layouts give the same digest bit for bit
+(`src/tests/common/checkpoints.py`).
 
 Usage:
     digest.py write             <out.txt>      <checkpoint.h5> [<checkpoint.h5> ...] [--ngc N | --case-dir DIR]
@@ -60,15 +65,18 @@ from pathlib import Path
 import h5py
 import numpy as np
 
+sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "common"))
+from checkpoints import CHECKPOINT_RE  # noqa: E402
+
 # Dataset name layout: block_<NNN>-proc<NNN>-<variable>. The variable suffix is
 # everything after the second '-'. Reductions are aggregated over all blocks
 # and ranks sharing a variable suffix.
 _NAME_SEP = "-"
 
-# Filename layout: <basename>-<step>-proc<rank>.h5, where <step> is a
-# zero-padded iteration index emitted by PRISM IO. The step index is the
-# digest's aggregation key across multi-realm output files.
-_FILENAME_RE = re.compile(r"^(?P<basename>.+)-(?P<step>\d+)-proc(?P<rank>\d+)\.h5$")
+# Filename layout: <basename>-<step>-proc<rank>.h5, or <basename>-<step>.h5 for a file of all the ranks, where <step> is
+# a zero-padded iteration index emitted by the field save. The step index is the digest's aggregation key across
+# multi-realm output files.
+_FILENAME_RE = CHECKPOINT_RE
 
 # Variable-name prefixes excluded from the digest entirely.
 #
@@ -186,8 +194,18 @@ def _interior(data: np.ndarray, ngc: int) -> np.ndarray:
     return data[ngc:-ngc, ngc:-ngc, ngc:-ngc]
 
 
-def _reduce_file(path: Path, ngc: int) -> dict[str, np.ndarray]:
-    """Accumulate per-variable reductions over every block dataset in one file.
+def _owner_of(dataset_name: str) -> str:
+    """Return the rank token (`proc<rank>`) of a ``block_*-proc*-<var>`` dataset name, '' for any other name."""
+    parts = dataset_name.split(_NAME_SEP, 2)
+    return parts[1] if len(parts) == 3 else ""
+
+
+def _reduce_file(path: Path, ngc: int) -> list[dict[str, np.ndarray]]:
+    """Accumulate per-variable reductions over every block dataset in one file, one accumulator per owning rank.
+
+    A per-rank file has one owner, so one accumulator. A file of all the ranks (`[IO] shared_file`, issue #185) has one
+    per rank, in rank order, each over its blocks in the order the file lists them: `cmd_write` then adds them up in
+    the order it adds up per-rank files, so both layouts give the same digest bit for bit.
 
     Each variable maps to a float64 array [count, min, max, sum, sum_sq].
     Ghost cells are stripped when `ngc > 0` so the reduction covers only
@@ -195,7 +213,7 @@ def _reduce_file(path: Path, ngc: int) -> dict[str, np.ndarray]:
     a multi-realm case would shift sums and break bit-comparability against
     a single-realm reference.
     """
-    acc: dict[str, np.ndarray] = {}
+    groups: dict[str, dict[str, np.ndarray]] = {}
     with h5py.File(path, "r") as h5:
         for name, obj in h5.items():
             if not isinstance(obj, h5py.Dataset):
@@ -203,6 +221,7 @@ def _reduce_file(path: Path, ngc: int) -> dict[str, np.ndarray]:
             var = _variable_of(name)
             if var is None:
                 continue
+            acc = groups.setdefault(_owner_of(name), {})
             raw = np.asarray(obj[()], dtype=np.float64)
             interior = _interior(raw, ngc)
             data = interior.ravel()
@@ -232,11 +251,11 @@ def _reduce_file(path: Path, ngc: int) -> dict[str, np.ndarray]:
                 )
             else:
                 acc[var] = stats
-    return acc
+    return [groups[owner] for owner in sorted(groups)]
 
 
 def _step_index_of(filename: str) -> str | None:
-    """Extract the zero-padded step index from `<basename>-<step>-proc<rank>.h5`."""
+    """Extract the zero-padded step index from `<basename>-<step>-proc<rank>.h5` or `<basename>-<step>.h5`."""
     m = _FILENAME_RE.match(filename)
     if m is None:
         return None
@@ -295,8 +314,7 @@ def cmd_write(out_path: str, h5_paths: list[str], ngc: int) -> int:
             print(f">> skipping non-checkpoint file: {p.name}", file=sys.stderr)
             skipped += 1
             continue
-        file_acc = _reduce_file(p, ngc=ngc)
-        for var, stats in file_acc.items():
+        for var, stats in ((v, s) for owner_acc in _reduce_file(p, ngc=ngc) for v, s in owner_acc.items()):
             key = (step, var)
             if key in step_acc:
                 prev = step_acc[key]

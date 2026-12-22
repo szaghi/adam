@@ -7,9 +7,13 @@ cannot tell an identical result from one that moved at round-off. A refactoring 
 (A) and by the new one (B) gives the same bits. This script compares the outputs of the two run directories:
 - every history log `*.dat` both runs wrote (residuals, conservation, div(B), turbulence): byte for byte; on a
   difference, the first row that differs and the largest absolute and relative deviation of its numbers;
-- every checkpoint `<basename>-<step>-proc<rank>.h5` both runs wrote: every dataset, bit for bit (NaN equal to NaN);
-  on a difference, the dataset and the largest deviations.
-A file only one run wrote is a difference. Exit 0 when everything is identical, 1 otherwise, 2 on a usage error.
+- every checkpoint both runs wrote: every dataset, bit for bit (NaN equal to NaN); on a difference, the dataset and the
+  largest deviations. A checkpoint is `<basename>-<step>-proc<rank>.h5` (one file per rank) or `<basename>-<step>.h5`
+  (one file for all the ranks, `[IO] shared_file`, issue #185; `src/tests/common/checkpoints.py`). Two runs of the same
+  layout are compared file by file, the header `/xh5f` included; a per-rank run against a shared one is compared save by
+  save: the datasets of all the per-rank files against those of the shared file, by name, and the block table of the
+  headers (`/xh5f/blocks`, row by row by block name), not the rest of the header (the rank of the file differs by design).
+A save only one run wrote is a difference. Exit 0 when everything is identical, 1 otherwise, 2 on a usage error.
 
 With `--ngc N` a block dataset (rank 3, ghosts included) that differs only in its N ghost layers is not a difference:
 it is reported as a note. Two runs of the same FNL executable store different values in some ghost cells of a null
@@ -23,11 +27,11 @@ Usage:
 
 from __future__ import annotations
 
-import re
 import sys
 from pathlib import Path
 
-CHECKPOINT = re.compile(r"-[0-9]+-proc[0-9]+\.h5$")
+sys.path.insert(0, str(Path(__file__).resolve().parent / "common"))
+from checkpoints import checkpoints, layout  # noqa: E402
 
 
 def numbers(line: str) -> list[float]:
@@ -121,6 +125,84 @@ def compare_h5(a: Path, b: Path, ngc: int | None = None) -> tuple[bool, int]:
     return same, ghost_only
 
 
+def datasets_of(files: list[Path]) -> dict[str, Path]:
+    """Return the datasets of the files of one save, outside the header, by name: the file that holds each."""
+    import h5py
+
+    out: dict[str, Path] = {}
+    for f in files:
+        names: list[str] = []
+        with h5py.File(f, "r") as h5:  # visititems stops at a callback that returns a value: append returns None
+            h5.visititems(lambda n, o: names.append(n) if isinstance(o, h5py.Dataset) and not n.startswith("xh5f/") else None)
+        for n in names:
+            if n in out:
+                raise ValueError(f"{n} is in both {out[n].name} and {f.name}")
+            out[n] = f
+    return out
+
+
+def block_table(files: list[Path]) -> dict[str, tuple] | None:
+    """Return the header's block table of the files of one save, row by row by block name (None without a header)."""
+    import h5py
+    import numpy as np
+
+    rows: dict[str, tuple] = {}
+    for f in files:
+        with h5py.File(f, "r") as h5:
+            if "xh5f/blocks/name" not in h5:
+                return None
+            g = h5["xh5f/blocks"]
+            keys = sorted(k for k in g if k != "name")
+            for i, n in enumerate(g["name"][()]):
+                name = (n.decode() if isinstance(n, bytes) else str(n)).strip()
+                rows[name] = tuple(np.asarray(g[k][()][i]).tobytes() for k in keys)
+    return rows
+
+
+def compare_layouts(label: str, fa: list[Path], fb: list[Path], ngc: int | None = None) -> tuple[bool, int]:
+    """Compare one save written per rank by one run and shared by the other: every dataset by name, bit for bit, and the
+    block table of the headers. Return (identical, datasets differing in the ghosts only)."""
+    import h5py
+    import numpy as np
+
+    da, db = datasets_of(fa), datasets_of(fb)
+    if sorted(da) != sorted(db):
+        print(f"DIFF {label}: the datasets differ ({len(da)} vs {len(db)}; {len(set(da) ^ set(db))} on one side only)")
+        return False, 0
+    same, ghost_only, ndiff = True, 0, 0
+    worst = (0.0, 0.0, "")
+    for name in sorted(da):
+        with h5py.File(da[name], "r") as ha, h5py.File(db[name], "r") as hb:
+            xa, xb = ha[name][()], hb[name][()]
+        if np.shape(xa) != np.shape(xb):
+            print(f"DIFF {label}:{name}: shapes {np.shape(xa)} vs {np.shape(xb)}")
+            same = False
+            continue
+        if np.array_equal(xa, xb, equal_nan=np.asarray(xa).dtype.kind in "fc"):
+            continue
+        if ngc and np.ndim(xa) == 3 and min(np.shape(xa)) > 2 * ngc:
+            core = (slice(ngc, -ngc),) * 3
+            if np.array_equal(np.asarray(xa)[core], np.asarray(xb)[core], equal_nan=True):
+                ghost_only += 1
+                continue
+        ndiff += 1
+        same = False
+        if np.asarray(xa).dtype.kind in "fc":
+            m = float(np.nanmax(np.abs(np.asarray(xa, dtype=float) - np.asarray(xb, dtype=float))))
+            if m > worst[0]:
+                worst = (m, m / (float(np.nanmax(np.abs(np.asarray(xa, dtype=float)))) or 1.0), name)
+    if ndiff:
+        print(f"DIFF {label}: {ndiff} of {len(da)} datasets differ; largest abs {worst[0]:.3e} "
+              f"(rel to the dataset max {worst[1]:.3e}) in {worst[2]}")
+    ta, tb = block_table(fa), block_table(fb)
+    if (ta is None) != (tb is None) or (ta is not None and ta != tb):
+        print(f"DIFF {label}: the header's block tables differ")
+        same = False
+    if ghost_only:
+        print(f"NOTE {label}: {ghost_only} datasets differ in their ghost cells only (--ngc {ngc})")
+    return same, ghost_only
+
+
 def main(argv: list[str]) -> int:
     """Compare the two run directories; print a one-line verdict."""
     ngc = None
@@ -134,27 +216,42 @@ def main(argv: list[str]) -> int:
     if not (ra.is_dir() and rb.is_dir()):
         print(f"regression_ab: {ra} and {rb} must be run directories", file=sys.stderr)
         return 2
-    files_a = {p.name for p in ra.iterdir() if p.suffix == ".dat" or CHECKPOINT.search(p.name)}
-    files_b = {p.name for p in rb.iterdir() if p.suffix == ".dat" or CHECKPOINT.search(p.name)}
+    logs_a = {p.name for p in ra.iterdir() if p.suffix == ".dat"}
+    logs_b = {p.name for p in rb.iterdir() if p.suffix == ".dat"}
+    saves_a, saves_b = checkpoints(ra), checkpoints(rb)
     ok = True
-    for name in sorted(files_a ^ files_b):
-        print(f"DIFF {name}: written by {'A' if name in files_a else 'B'} only")
+    for name in sorted(logs_a ^ logs_b):
+        print(f"DIFF {name}: written by {'A' if name in logs_a else 'B'} only")
         ok = False
-    common = sorted(files_a & files_b)
-    if not common:
+    for base, step in sorted(set(saves_a) ^ set(saves_b)):
+        print(f"DIFF {base}-{step}: saved by {'A' if (base, step) in saves_a else 'B'} only")
+        ok = False
+    logs = sorted(logs_a & logs_b)
+    saves = sorted(set(saves_a) & set(saves_b))
+    if not logs and not saves:
         print("regression_ab: no history log and no checkpoint to compare")
         return 1
     ghosts = 0
-    for name in common:
-        if name.endswith(".dat"):
-            same = compare_log(ra / name, rb / name)
+    for name in logs:
+        ok = compare_log(ra / name, rb / name) and ok
+    nfiles = 0
+    mixed = 0
+    for key in saves:
+        fa, fb = saves_a[key], saves_b[key]
+        if [p.name for p in fa] == [p.name for p in fb]:
+            for a, b in zip(fa, fb):
+                same, g = compare_h5(a, b, ngc)
+                ghosts += g
+                nfiles += 1
+                ok = ok and same
         else:
-            same, g = compare_h5(ra / name, rb / name, ngc)
+            same, g = compare_layouts(f"{key[0]}-{key[1]} ({layout(fa)} vs {layout(fb)})", fa, fb, ngc)
             ghosts += g
-        ok = ok and same
-    nlog = sum(1 for n in common if n.endswith(".dat"))
+            mixed += 1
+            ok = ok and same
     note = f" (ghost cells differ in {ghosts} datasets)" if ghosts else ""
-    print(f"{'BITWISE' if ok else 'DIFFERENT'}: {nlog} history logs, {len(common) - nlog} checkpoints compared{note}")
+    across = f", {mixed} saves across the two layouts" if mixed else ""
+    print(f"{'BITWISE' if ok else 'DIFFERENT'}: {len(logs)} history logs, {nfiles} checkpoints compared{across}{note}")
     return 0 if ok else 1
 
 

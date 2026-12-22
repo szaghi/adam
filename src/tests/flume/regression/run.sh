@@ -19,6 +19,7 @@
 #   ./run.sh fnl --varset local_nvf    # build flume-fnl-nvf and flume-fnl-nvf-fft, run, diff (see run-fnl-local.sh)
 #   ./run.sh cpu --no-build            # skip the build step (use existing exe/)
 #   REGRESSION_CASES="rj2a-x brio-wu" ./run.sh cpu --no-build   # only the named cases
+#   REGRESSION_SHARED_FILE=1 ./run.sh cpu --no-build             # one checkpoint file for all the ranks (#185)
 #
 # Exits 0 on full pass, non-zero on any case failure. A case fails when its outputs differ from the goldens or when its
 # run exits non-zero (a crash or the hard timeout; REGRESSION_ALLOW_MPIRUN_FAILURE=1 downgrades that to a warning).
@@ -340,6 +341,11 @@ for case_dir in "$REGRESSION_DIR"/*/; do
    rm -rf "$workdir"
    mkdir -p "$workdir"
    cp "$case_dir"/*.ini "$workdir/"
+   # REGRESSION_SHARED_FILE=1: every checkpoint is one HDF5 file for all the ranks ([IO] shared_file, issue #185), set in
+   # the run directory's copies of the inputs; the goldens are those of the per-rank files (digest.py reads both alike)
+   if [[ "${REGRESSION_SHARED_FILE:-0}" == "1" ]]; then
+      sed -i -E 's/^[[:space:]]*\[IO\][[:space:]]*$/[IO]\nshared_file = .true./' "$workdir"/*.ini
+   fi
    # a FOSSIL solid's geometry (issue #170): an STL surface or a FOSSIL curve (.loop) next to the input
    for g in "$case_dir"/*.stl "$case_dir"/*.loop; do if [[ -f "$g" ]]; then cp "$g" "$workdir/"; fi; done
 
@@ -418,19 +424,20 @@ for case_dir in "$REGRESSION_DIR"/*/; do
    # ----- Compare outputs against golden -----
    case_failed=0
 
-   # Digest only <output_basename>-<step>-proc<rank>.h5: the filter is structural, so a restart dump never enters. The
-   # checkpoints of every realm at the same step aggregate into one digest row (digest.py keys rows on the step).
+   # Digest only <output_basename>-<step>-proc<rank>.h5, or <output_basename>-<step>.h5 with [IO] shared_file (#185,
+   # src/tests/common/checkpoints.py): the filter is structural, so a restart dump never enters. The checkpoints of every
+   # realm at the same step aggregate into one digest row (digest.py keys rows on the step).
    shopt -s nullglob
    produced_h5=()
    for ob in "${output_basenames[@]}"; do
       for h5 in "$workdir/$ob"-*.h5; do
-         [[ "$(basename "$h5")" =~ -[0-9]+-proc[0-9]+\.h5$ ]] || continue
+         [[ "$(basename "$h5")" =~ -[0-9]+(-proc[0-9]+)?\.h5$ ]] || continue
          produced_h5+=("$h5")
       done
    done
    shopt -u nullglob
    if [[ ${#produced_h5[@]} -eq 0 ]]; then
-      echo "FAIL [$case_name/$BACKEND] no '<output_basename>-<step>-proc<rank>.h5' checkpoints for: ${output_basenames[*]}"
+      echo "FAIL [$case_name/$BACKEND] no '<output_basename>-<step>[-proc<rank>].h5' checkpoints for: ${output_basenames[*]}"
       case_failed=1
    elif ! "$VENV_PY" "$DIGEST_PY" write "$workdir/digest.txt" "${produced_h5[@]}" --case-dir "$case_dir"; then
       echo "FAIL [$case_name/$BACKEND] digest computation failed"

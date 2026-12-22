@@ -66,6 +66,13 @@ compared tolerance-aware:
 | `*-residuals.dat` | per-iteration residuals | header verbatim, integer columns exact, float columns within the same tolerances |
 | `*-conservation_history.dat` (FLUME) | per-iteration volume integrals of the conservative variables (and $W$, $E + W$ under self-gravity) | as the residuals |
 
+The digest reads a save in either layout: one HDF5 file per rank, `<basename>-<step>-procNNNNNN.h5`, or one for all the
+ranks, `<basename>-<step>.h5` (`[IO] shared_file`, [#185](https://github.com/szaghi/adam/issues/185); the file names are
+listed by `src/tests/common/checkpoints.py`). A shared file's datasets are reduced rank by rank, in the order of the
+per-rank files, so the two layouts of one run give the same digest bit for bit, and the goldens serve both.
+`REGRESSION_SHARED_FILE=1 run.sh <backend>` runs every case with `shared_file = .true.` added to the `[IO]` sections of
+the run directory's copies of its inputs (the committed inputs keep the default).
+
 `rtol = 1e-6` absorbs FMA, libm and MPI-reduction-order differences between compilers and machines (about 9
 significant digits are still checked); `atol = 1e-3` is the floor for antisymmetric fields whose `sum` is pure
 cancellation noise. The `div_*` diagnostics are excluded from the digest (constraint residues at round-off). Per-block
@@ -110,6 +117,9 @@ that moved at round-off. A refactoring that must not change the arithmetic (ADAM
 `src/tests/regression-ab.sh`: one case, run by executable A (the build before the change) and by executable B (after),
 one run at a time, every history log compared byte for byte and every checkpoint dataset bit for bit
 (`src/tests/regression_ab.py`). On a difference it prints the first divergent row and the largest deviation.
+`regression_ab.py RUN_A RUN_B` also compares two run directories of the same case written in the two checkpoint layouts
+(one file per rank against one for all the ranks, [#185](https://github.com/szaghi/adam/issues/185)): save by save, every
+dataset by name, bit for bit, and the block table of the headers.
 `--scheme` overrides `[runge_kutta] scheme` in the run directory's copies of the inputs, so the integrators no
 committed case runs are checked without committing an input:
 

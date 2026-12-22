@@ -20,6 +20,7 @@
 #   ./run.sh amd-omp --varset "thera_amd gfx942" # AMD OpenMP-offload GPU build
 #   ./run.sh cpu --no-build                      # skip the build step (use existing exe/)
 #   REGRESSION_CASES="rmf rmf-amr" ./run.sh cpu --no-build   # only the named cases (a name that is no case: exit 2)
+#   REGRESSION_SHARED_FILE=1 ./run.sh cpu --no-build         # one checkpoint file for all the ranks (#185)
 #
 # Exits 0 on full pass, non-zero on any case failure. A case fails when its outputs differ from the goldens or when its
 # run exits non-zero (a crash or the hard timeout; REGRESSION_ALLOW_MPIRUN_FAILURE=1 downgrades that to a warning).
@@ -336,6 +337,11 @@ for case_dir in "$REGRESSION_DIR"/*/; do
    # INIs the manifest references). The PRISM driver auto-detects whether
    # input.ini is a manifest or a single-realm config.
    cp "$case_dir"/*.ini "$workdir/"
+   # REGRESSION_SHARED_FILE=1: every checkpoint is one HDF5 file for all the ranks ([IO] shared_file, issue #185), set in
+   # the run directory's copies of the inputs; the goldens are those of the per-rank files (digest.py reads both alike)
+   if [[ "${REGRESSION_SHARED_FILE:-0}" == "1" ]]; then
+      sed -i -E 's/^[[:space:]]*\[IO\][[:space:]]*$/[IO]\nshared_file = .true./' "$workdir"/*.ini
+   fi
 
    echo
    echo "============================================================"
@@ -433,7 +439,8 @@ for case_dir in "$REGRESSION_DIR"/*/; do
    # initial setup this is what gets copied into golden/. Only the
    # output_basename checkpoints are digested; the restart dump is excluded.
    # For multi-realm cases we glob across every realm's output_basename.
-   # Match ONLY `<output_basename>-<step>-proc<rank>.h5`. A bare prefix glob
+   # Match ONLY `<output_basename>-<step>-proc<rank>.h5`, or `<output_basename>-<step>.h5` with [IO] shared_file (#185,
+   # src/tests/common/checkpoints.py). A bare prefix glob
    # also catches the restart dump whenever restart_basename extends
    # output_basename (as rmf-fwl's once did), and that file carries no step
    # index for digest.py to key on. Filter on the full checkpoint shape so the
@@ -442,7 +449,7 @@ for case_dir in "$REGRESSION_DIR"/*/; do
    produced_h5=()
    for ob in "${output_basenames[@]}"; do
       for h5 in "$workdir/$ob"-*.h5; do
-         [[ "$(basename "$h5")" =~ -[0-9]+-proc[0-9]+\.h5$ ]] || continue
+         [[ "$(basename "$h5")" =~ -[0-9]+(-proc[0-9]+)?\.h5$ ]] || continue
          produced_h5+=("$h5")
       done
    done

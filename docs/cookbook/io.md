@@ -249,8 +249,9 @@ layouts; the PIC particle snapshots stay per rank.
   the file is closed, and the file is not finished.
 - **Network file systems.** On NFS a shared file is slower than one per rank, and on several nodes it needs Open MPI's
   file lock or aligned datasets: MOTIOn's measures are in its [performance guide](https://szaghi.github.io/MOTIOn/guide/performance#one-file-on-nfs).
-- **Scripts.** The scripts under `src/tests` and `scripts` read the per-rank files (the committed inputs keep the
-  default).
+- **Scripts.** The regression harness (`run.sh`, `digest.py`, `regression_ab.py`) reads both layouts through
+  `src/tests/common/checkpoints.py`; the other scripts under `src/tests` and `scripts` read the per-rank files (the
+  committed inputs keep the default).
 
 **Reference.** `open_file_xh5f`, `declare_xh5f` in `src/lib/common/adam_realm_object.F90`; MOTIOn's
 [one file or many](https://szaghi.github.io/MOTIOn/guide/usage#one-file-or-many).

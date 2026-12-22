@@ -318,7 +318,11 @@ compilers (the first CI run disagreed with the dev-box golden by ~24% on
 dedicated metric (e.g. ‖div‖ below a threshold), not a golden-value diff.
 
 The raw HDF5 in `work-<backend>/` is the source the digest is computed from;
-it is scratch and never committed.
+it is scratch and never committed. It is one file per rank,
+`<basename>-<step>-procNNNNNN.h5`, or with `[IO] shared_file = .true.` one file
+for all the ranks, `<basename>-<step>.h5` (issue #185); `digest.py` gives both
+the same digest, bit for bit, and `REGRESSION_SHARED_FILE=1 ./run.sh <backend>`
+runs every case in the shared layout against the same goldens.
 
 ## Adding a new case
 
