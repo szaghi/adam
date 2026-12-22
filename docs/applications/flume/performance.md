@@ -674,6 +674,58 @@ are constants inside the inlined library code. Euler WENO-5 flux splitting 2712 
 HLLC 3176 → 1920 B, MHD EGLM 7704 → 3360 B. Open: the width-10 instances (`euler-de` with 2 passive scalars) reach the
 512-VGPR ceiling under this threshold (the HLLC one with 805 spills), measured separately.
 
+## A checkpoint: one file or one per rank
+
+A field save writes one HDF5 file per rank by default, or with `[IO] shared_file = .true.` one file for all the ranks
+([IO6](/cookbook/io#one-file-or-many), [#185](https://github.com/szaghi/adam/issues/185)). What each costs, on medooza's
+NFSv4 file system (`/ifs`) and on ESA SpaceHPC's Lustre, CPU backend (gfortran 16.2.0, Open MPI 5.0.11), 64 ranks per
+node on 1 and 4 nodes, 3 repetitions, layouts alternating. Two cases of about 0.6 GB a save, each run for 3 steps with
+a save at every one (4 saves): the sphere (`make_sphere.py --base-level 3`, 512 blocks of 24³, 7.1 M cells) and the
+Couette profile case (`profile-couette3d/input-medium.ini`, 512 blocks of 32³, 16.8 M cells). The time of a save is the
+one FLUME prints after it, from the barrier before the first file is opened to the one after the last is closed.
+Layouts: a file per rank; one file with the default MPI-IO settings (on NFS, Open MPI's file lock); one file aligned
+(`shared_file_align` 4096 on NFS with the lock off, `OMPI_MCA_fs_ufs_lock_algorithm=1`; 1 MiB, the stripe, on Lustre;
+`shared_file_threshold` 1 on both). A run was capped at 30 min (15 min for the default lock on 4 NFS nodes).
+
+![The cost of a checkpoint in each layout, medooza NFS and SpaceHPC Lustre](/flume/checkpoint-layouts.png)
+
+| File system | Case | Nodes x ranks | A file per rank | One file, default | One file, aligned |
+|---|---|---|---|---|---|
+| Lustre | sphere | 1 x 64 | 0.104 s (0.099–0.48) | 1.06 s (0.90–1.58) | 1.23 s (0.87–1.42) |
+| Lustre | sphere | 4 x 64 | 0.177 s (0.092–0.23) | 2.90 s (2.52–3.25) | 3.42 s (2.80–4.10) |
+| Lustre | couette | 1 x 64 | 0.123 s (0.106–0.141) | 1.30 s (1.13–1.82) | 1.56 s (1.31–2.08) |
+| Lustre | couette | 4 x 64 | 0.092 s (0.083–0.30) | 3.25 s (2.82–3.55) | 4.06 s (3.19–4.37) |
+| NFS | sphere | 1 x 64 | 0.563 s (0.50–0.63) | 185 s (126–215); 2 of 3 runs capped | 2.75 s (2.42–259) |
+| NFS | sphere | 4 x 64 | 0.573 s (0.52–0.65) | no save in 15 min (1 run) | 85 s (2.7–254) of the 8 saves done; 3 of 3 runs capped |
+| NFS | couette | 1 x 64 | 0.723 s (0.63–0.91) | 188 s (156–250); 1 of 3 runs capped | 4.67 s (4.31–190) |
+| NFS | couette | 4 x 64 | 0.759 s (0.63–0.82) | no save in 15 min (1 run) | 4.7 s (3.9–44.5) of the 4 saves done; 2 of 2 runs capped |
+
+Seconds per save, the median over every save of every repetition, with the range. Files and bytes of every run, and the
+statistics: `src/tests/flume/speedup/results/2026-12-22-i185-checkpoint/` (the table and the figure by
+`checkpoint_plot.py`, the runs by `checkpoint_layouts.sh`; medooza jobs 1377352 and 1377390, SpaceHPC PBS jobs 201243
+and 201275).
+
+- **A file per rank is the fastest everywhere**: 0.09–0.18 s a save on Lustre, 0.56–0.76 s on NFS, the same on 1 and 4
+  nodes.
+- **On Lustre one file costs 10 to 35 times as much** (1.1–1.6 s on one node, 2.9–4.1 s on four; aligned 12 to 44
+  times) and needs no setting:
+  written without any lock from 2 nodes it reads back bit for bit (`sod-x`, PBS job 201285). Aligning to the stripe
+  with threshold 1 gains no time and pads every dataset to 1 MiB: 4.3 GB a save for the sphere's 0.55 GB, 11.8 GB for
+  the Couette case's 0.6 GB (each block field is under 1 MiB).
+- **On NFS one file is impractical.** With the default lock a save takes about three minutes on one node (260 to 330
+  times a file per rank) and none finished in 15 minutes on four. With the lock off and aligned to the page it takes 2.4–4.9 s
+  on one node, but waits of 120–260 s came in 4 saves of 24, and on four nodes no run finished in 30 minutes.
+  These are MOTIOn's measures again ([performance guide](https://szaghi.github.io/MOTIOn/guide/performance#one-file-on-nfs)),
+  now with ADAM's checkpoints. The aligned files read back bit for bit (A/B of the first repetition on one node, and
+  of FLUME `sod-x` and `rotor` on 2 nodes, job 1377351).
+- Caveats: medooza's `/ifs` is shared with other users, and this night's regression jobs wrote to it during the runs;
+  the 4-node default-lock cells are one run each.
+
+**Where each layout pays.** Keep the default, a file per rank, for checkpoints on both file systems. Choose one file
+when a single file is worth 10 to 35 times the save on Lustre (archiving, moving, reading the whole field with one
+handle), there without alignment; on NFS only on one node, with the lock off and aligned, and only if waits of minutes
+are acceptable.
+
 ## Limits
 
 - Two machines: the full matrix on medooza (A30, Xeon Gold 6338), the uniform sphere only on ESA SpaceHPC (H100, no

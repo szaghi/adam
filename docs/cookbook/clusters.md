@@ -129,13 +129,14 @@ the lock off and align the datasets to the page:
 ```ini
 [IO]
 shared_file           = .true.
-shared_file_align     = 4096   ; the NFS page; on Lustre the stripe size, e.g. 1048576
+shared_file_align     = 4096   ; the NFS page (on Lustre leave it out: no lock is needed, and 1 MiB pads every field)
 shared_file_threshold = 1
 ```
 
 A run that asks for a shared file on several nodes with `OMPI_MCA_fs_ufs_lock_algorithm=1` and no
 `shared_file_align` stops at initialization. `shared_file_threshold` is the smallest dataset aligned (bytes; MOTIOn's
 default 1) and `shared_file_gather` the bytes up to which a rank's consecutive writes are held and written as one; the
-three are off by default.
+three are off by default. What each layout costs on medooza's NFS and on SpaceHPC's Lustre:
+[FLUME's performance page](/applications/flume/performance#a-checkpoint-one-file-or-one-per-rank).
 
 **Reference.** [IO6](/cookbook/io#one-file-or-many); `refuse_unsafe_shared_file` in `src/lib/common/adam_io_object.F90`.

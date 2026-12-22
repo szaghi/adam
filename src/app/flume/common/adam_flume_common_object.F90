@@ -2530,6 +2530,7 @@ contains
    real(R8P)                                        :: factor_sensor(NV_SENSOR) !< Output factors of the sensor fields, 1: no dimension.
    real(R8P)                                        :: rmu(2)           !< Inverse range of density and pressure over the realm.
    type(string), allocatable                        :: fields(:)        !< Names of the fields of every block, as saved.
+   character(24)                                    :: seconds          !< Wall time of the save.
    integer(I4P)                                     :: b, v             !< Counters.
 
    call mpih%barrier(tictoc=.true.)
@@ -2589,6 +2590,10 @@ contains
    enddo
    call self%close_file_xh5f(xh5f=xh5f)
    call mpih%barrier(tictoc=.true.)
+   ! the wall time of the save, from the barrier before the first file is opened to the one after the last is closed: the
+   ! cost of a checkpoint in either layout, one file per rank or one for all ([IO] shared_file, issue #185, 3.2)
+   write(seconds, '(F0.4)') mpih%tictoc_timing()
+   call mpih%print_message('saved HDF5 files in '//trim(seconds)//' s', root_only=.true.)
    contains
       subroutine prepare_sensors
       !< Reduce the ranges of the density and of the pressure over the realm, and name the sensor fields (issue #165).

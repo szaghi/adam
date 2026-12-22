@@ -239,6 +239,14 @@ file per save, as it writes one XDMF index.
 rank, and a restart still needs the number of ranks that wrote them; the slices are one MPI-IO file each in both
 layouts; the PIC particle snapshots stay per rank.
 
+**When.** Measured on FLUME checkpoints of about 0.6 GB, 64 ranks per node
+([performance](/applications/flume/performance#a-checkpoint-one-file-or-one-per-rank)): a file per rank is the fastest
+on every file system, 0.09–0.18 s a save on Lustre and 0.56–0.76 s on NFS, on 1 and on 4 nodes. One file costs 10 to 35
+times that on Lustre (1.1–1.6 s on one node, 2.9–4.1 s on four), with no setting needed; on NFS it takes about three
+minutes a save with the default lock on one node and does not finish on four, and with the lock off and aligned
+2.4–4.9 s on one node with waits of minutes, none finished on four. Keep the default for checkpoints; take one file on
+Lustre when a single file is worth that cost, and on NFS only on one node.
+
 **Caveats.**
 
 - **The build.** The file is written by HDFor's MPI part, which the NVIDIA and GNU modes compile (the macro

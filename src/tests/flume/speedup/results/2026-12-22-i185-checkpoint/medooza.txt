@@ -1,0 +1,41 @@
+# case layout nodes rep rc save_seconds bytes files (job 1377352, gnode11 gnode12 gnode13 gnode20 )
+sphere pr 1 1 0 .5625,.6322,.5385,.5635 2216921088 256
+sphere aligned 1 1 0 28.7234,2.7001,2.4205,2.5792 2251485696 4
+sphere lock 1 1 124 154.9852 553750968 2
+A/B sphere n1 pr vs lock: OSError: Unable to synchronously open file (file signature not found)
+A/B sphere n1 pr vs aligned: BITWISE: 2 history logs, 0 checkpoints compared, 4 saves across the two layouts
+sphere pr 1 2 0 .5999,.6016,.5733,.5823 2216921088 256
+sphere aligned 1 2 0 2.6605,2.5995,259.0361,120.7044 2251485696 4
+sphere lock 1 2 124 215.2605,184.0906,125.6085 1661252904 4
+sphere pr 1 3 0 .5003,.5613,.5278,.5438 2216921088 256
+sphere aligned 1 3 0 2.9344,2.5747,156.3521,2.7984 2251485696 4
+sphere lock 1 3 0 183.7215,184.9839,187.8923,215.1105 2215003872 4
+sphere pr 4 1 0 .5603,.6026,.5498,.5768 2226176000 1024
+sphere aligned 4 1 124 136.6730,59.5286,111.2595 1688614272 4
+sphere lock 4 1 124 none 552988720 1
+A/B sphere n4 pr vs lock: OSError: Unable to synchronously open file (file signature not found)
+A/B sphere n4 pr vs aligned: OSError: Unable to synchronously open file (file signature not found)
+sphere pr 4 2 0 .6244,.6465,.6091,.5900 2226176000 1024
+sphere aligned 4 2 124 14.1454,2.6650 1125742848 3
+sphere pr 4 3 0 .5698,.5273,.5220,.5383 2226176000 1024
+sphere aligned 4 3 124 121.0594,13.4064,254.0650 1688614272 4
+couette pr 1 1 0 .7001,.7453,.8165,.9140 2410035136 256
+couette aligned 1 1 0 4.3136,5.0419,4.9861,4.8357 2499359232 4
+couette lock 1 1 124 187.0030,184.8247 1203353968 3
+A/B couette n1 pr vs lock: OSError: Unable to synchronously open file (file signature not found)
+A/B couette n1 pr vs aligned: BITWISE: 1 history logs, 0 checkpoints compared, 4 saves across the two layouts
+couette pr 1 2 0 .6428,.7561,.7572,.7557 2410035136 256
+couette aligned 1 2 0 4.3776,4.5058,4.4213,4.4822 2499359232 4
+couette lock 1 2 0 217.7290,249.5489,217.5663,188.5641 2406707936 4
+couette pr 1 3 0 .6339,.6822,.6967,.7009 2410035136 256
+couette aligned 1 3 0 4.7336,4.9073,4.6029,189.7408 2499359232 4
+couette lock 1 3 0 217.8639,184.0485,158.1007,155.7779 2406707936 4
+couette pr 4 1 0 .6330,.7141,.7596,.8076 2416634880 1024
+couette aligned 4 1 124 3.8650,3.9630,44.4748 1874519424 4
+couette lock 4 1 124 none 599774256 1
+A/B couette n4 pr vs lock: OSError: Unable to synchronously open file (file signature not found)
+A/B couette n4 pr vs aligned: OSError: Unable to synchronously open file (file signature not found)
+couette pr 4 2 0 .6320,.7074,.7590,.8171 2416634880 1024
+# case layout nodes rep rc save_seconds bytes files (job 1377390, gnode07 gnode11 gnode14 gnode15 )
+couette pr 4 3 0 .7981,.8121,.7369,.7727 2416634880 1024
+couette aligned 4 2 124 5.3460 624839808 2
