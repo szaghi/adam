@@ -66,6 +66,8 @@ private
 public :: realm_object
 public :: realm_pointer
 
+integer(I4P), parameter :: BLOCK_NAME_LEN_XH5F = 26_I4P !< Length of a block name in the XH5F files, block_<9>-proc<6>.
+
 type :: realm_object
    !< Realm system class definition, common data to all backends and applications.
    !<
@@ -190,6 +192,7 @@ type :: realm_object
       ! IO methods
       procedure, nopass     :: close_block_xh5f !< Close XH5F file block.
       procedure, nopass     :: close_file_xh5f  !< Close XH5F file.
+      procedure, pass(self) :: block_name_xh5f  !< Name of a block in the XH5F files.
       procedure, pass(self) :: open_block_xh5f  !< Open block file XH5F.
       procedure, pass(self) :: open_file_xh5f   !< Open file XH5F.
       procedure, pass(self) :: save_q_xh5f      !< Save in XH5F (XDMF/HDF5) format.
@@ -1032,15 +1035,8 @@ contains
    t_    = 0_I4P   ; if (present(t   )) t_    = t
    time_ = 0._R8P  ; if (present(time)) time_ = time
    ngc_  = self%ngc ; if (present(ngc_saved)) ngc_ = ngc_saved
-   emin = [self%adam%field%emin(1,b)-ngc_*self%adam%field%dxyz(1,b), &
-           self%adam%field%emin(2,b)-ngc_*self%adam%field%dxyz(2,b), &
-           self%adam%field%emin(3,b)-ngc_*self%adam%field%dxyz(3,b)]
-   dxyz = self%adam%field%dxyz(:,b)
-   if (present(length_scale)) then
-      emin = emin * length_scale
-      dxyz = dxyz * length_scale
-   endif
-   bn = 'block_'//trim(strz(b,9))//'-proc'//trim(strz(mpih%myrank,6))
+   call block_geometry_xh5f(self=self, b=b, ngc_saved=ngc_, emin=emin, dxyz=dxyz, length_scale=length_scale)
+   bn = self%block_name_xh5f(b)
    call xh5f%open_block(block_type = XH5F_PARAMETERS%XH5F_BLOCK_CARTESIAN_UNIFORM, &
                         block_name = bn,                                           &
                         nijk       = nijk,                                         &
@@ -1056,22 +1052,44 @@ contains
                               hdf5_field_name = bn//'-time_iteration')
    endsubroutine open_block_xh5f
 
-   subroutine open_file_xh5f(self, basename, xh5f, directory, t)
+   subroutine open_file_xh5f(self, basename, xh5f, directory, t, nijk, fields, ngc_saved, length_scale)
    !< Open XH5F file, with the header of MOTIOn's XH5F v1 layout (the group `/xh5f`: blocks, ghost layers, levels, fields, time):
    !< a reader needs neither the INI file nor the XDMF file. An application adds its units and constants with `set_metadata`.
+   !<
+   !< With `[IO] shared_file` (issue #185) the HDF5 file is `<basename>.h5`, one for all the ranks (MOTIOn's `shared=.true.`),
+   !< not `<basename>-proc<rank>.h5`: every rank calls this, also one without blocks, and declares its blocks and the fields
+   !< that every block will hold before any is opened: `nijk` (the dimensions of a saved block, as `open_block_xh5f` gets
+   !< them), `fields` (the names of the R8P cell fields saved in each block, in the order of every rank; the grid field
+   !< `time_iteration` of `open_block_xh5f` is declared here) and `ngc_saved`, `length_scale` as `open_block_xh5f` gets
+   !< them. The datasets are those of the per-rank files, with the same names. Without the key they are not needed, and
+   !< nothing is declared: the per-rank files are those of a build without the shared layout.
    class(realm_object),    intent(inout)        :: self          !< The equation.
    character(*),           intent(in)           :: basename      !< Base name of output files.
    type(xh5f_file_object), intent(out)          :: xh5f          !< XH5F file handler.
    character(*),           intent(in), optional :: directory     !< Directory name of output files.
    integer(I4P),           intent(in), optional :: t             !< Time iteration.
+   integer(I8P),           intent(in), optional :: nijk(3)       !< Dimensions of a saved block (shared file).
+   type(string),           intent(in), optional :: fields(:)     !< Names of the cell fields of every block (shared file).
+   integer(I4P),           intent(in), optional :: ngc_saved     !< Ghost layers written (default ngc; shared file).
+   real(R8P),              intent(in), optional :: length_scale  !< Scale of the written origin and spacing (shared file).
    character(:), allocatable                    :: directory_    !< Directory name of output files, local var.
    character(:), allocatable                    :: filename_hdf5 !< HDF5 file name.
    character(:), allocatable                    :: filename_xdmf !< XDMF file name.
 
    directory_        = ''      ; if (present(directory       )) directory_        = trim(adjustl(directory))
-   filename_hdf5 = directory_//trim(adjustl(basename))//'-proc'//trim(strz(mpih%myrank,6))//'.h5'
    filename_xdmf = directory_//trim(adjustl(basename))//'.xdmf'
-   call xh5f%open_file(filename_hdf5=filename_hdf5, filename_xdmf=filename_xdmf, act=FILE_PARAMETERS%FILE_ACTION_OVERWRITE)
+   if (self%io%shared_file) then
+      if (.not.(present(nijk) .and. present(fields))) &
+         call mpih%error_stop(msg='realm_object%open_file_xh5f: a shared checkpoint file needs the blocks dimensions and '// &
+                                  'the fields of every block (nijk, fields)')
+      filename_hdf5 = directory_//trim(adjustl(basename))//'.h5'
+      call xh5f%open_file(filename_hdf5=filename_hdf5, filename_xdmf=filename_xdmf, act=FILE_PARAMETERS%FILE_ACTION_OVERWRITE, &
+                          shared=.true.)
+      call declare_xh5f(self=self, xh5f=xh5f, nijk=nijk, fields=fields, ngc_saved=ngc_saved, length_scale=length_scale)
+   else
+      filename_hdf5 = directory_//trim(adjustl(basename))//'-proc'//trim(strz(mpih%myrank,6))//'.h5'
+      call xh5f%open_file(filename_hdf5=filename_hdf5, filename_xdmf=filename_xdmf, act=FILE_PARAMETERS%FILE_ACTION_OVERWRITE)
+   endif
    call xh5f%open_grid(grid_name='adam',                                 grid_type=XDMF_PARAMETERS%XDMF_GRID_TYPE_COLLECTION_ASYNC)
    call xh5f%open_grid(grid_name='mpi_'//trim(strz(mpih%myrank,6)), grid_type=XDMF_PARAMETERS%XDMF_GRID_TYPE_COLLECTION)
    call xh5f%set_metadata(null_axes=self%adam%grid%null_xyz)
@@ -1094,7 +1112,6 @@ contains
    integer(I4P),        intent(in), optional :: t                 !< Time iteration.
    real(R8P),           intent(in), optional :: time              !< Time.
    type(string), allocatable                 :: q_name_(:)        !< Q-vector variables names [nv].
-   character(:), allocatable                 :: directory_        !< Directory name of output files, local var.
    logical                                   :: with_ghost_       !< Flag to save ghost cells, local var.
    logical                                   :: with_cell_morton_ !< Flag to save Morton code also in cells, local var.
    integer(I4P)                              :: t_                !< Time iteration, local var.
@@ -1102,15 +1119,12 @@ contains
    integer(I4P)                              :: ngc               !< Ghost cells saved.
    integer(I4P)                              :: ijk(2,3)          !< Blocks extents.
    integer(I8P)                              :: nijk(3)           !< Blocks dimensions.
-   real(R8P)                                 :: emin(3)           !< Minimum abscissa of current block.
-   character(:), allocatable                 :: filename_hdf5     !< HDF5 file name.
-   character(:), allocatable                 :: filename_xdmf     !< XDMF file name.
    character(:), allocatable                 :: bn                !< Block name.
    type(xh5f_file_object)                    :: xh5f              !< XH5F file handler.
-   integer(I4P)                              :: i, b, v           !< Counter.
+   integer(I4P)                              :: b, v              !< Counter.
 
+   allocate(q_name_(size(q, dim=1)))
    if (present(q_name)) then
-      allocate(q_name_(size(q, dim=1)))
       do v=1, size(q, dim=1)
          q_name_(v) = trim(adjustl(q_name(v)))
       enddo
@@ -1119,7 +1133,6 @@ contains
          q_name_(v) = 'q-'//trim(strz(v,2))
       enddo
    endif
-   directory_        = ''      ; if (present(directory       )) directory_        = trim(adjustl(directory))
    with_ghost_       = .false. ; if (present(with_ghost      )) with_ghost_       = with_ghost
    with_cell_morton_ = .false. ; if (present(with_cell_morton)) with_cell_morton_ = with_cell_morton
    t_                = 0_I4P   ; if (present(t               )) t_                = t
@@ -1137,38 +1150,84 @@ contains
            ijk(2,2)-ijk(1,2)+1, &
            ijk(2,3)-ijk(1,3)+1]
    endassociate
-   filename_hdf5 = directory_//trim(adjustl(basename))//'-proc'//trim(strz(mpih%myrank,6))//'.h5'
-   filename_xdmf = directory_//trim(adjustl(basename))//'.xdmf'
-   call xh5f%open_file(filename_hdf5=filename_hdf5, filename_xdmf=filename_xdmf, act=FILE_PARAMETERS%FILE_ACTION_OVERWRITE)
-   call xh5f%open_grid(grid_name='adam',                                 grid_type=XDMF_PARAMETERS%XDMF_GRID_TYPE_COLLECTION_ASYNC)
-   call xh5f%open_grid(grid_name='mpi_'//trim(strz(mpih%myrank,6)), grid_type=XDMF_PARAMETERS%XDMF_GRID_TYPE_COLLECTION)
-   call xh5f%set_metadata(null_axes=self%adam%grid%null_xyz)
-   if (present(t)) call xh5f%set_metadata(time_iteration=int(t, I8P))
+   call self%open_file_xh5f(basename=basename, xh5f=xh5f, directory=directory, t=t, nijk=nijk, fields=q_name_, ngc_saved=ngc)
    do b=1, self%adam%field%blocks_number
-      emin = [self%adam%field%emin(1,b)-ngc*self%adam%field%dxyz(1,b), &
-              self%adam%field%emin(2,b)-ngc*self%adam%field%dxyz(2,b), &
-              self%adam%field%emin(3,b)-ngc*self%adam%field%dxyz(3,b)]
-      bn = 'block_'//trim(strz(b,9))//'-proc'//trim(strz(mpih%myrank,6))
-      call xh5f%open_block(block_type = XH5F_PARAMETERS%XH5F_BLOCK_CARTESIAN_UNIFORM, &
-                           block_name = bn,                                           &
-                           nijk       = nijk,                                         &
-                           emin       = emin,                                         &
-                           dxyz       = self%adam%field%dxyz(:,b),                              &
-                           time       = time_,                                        &
-                           ghosts     = spread(spread(ngc, 1, 2), 2, 3),              &
-                           level      = self%adam%tree%level(code=self%adam%field%code(b)))
-      call xh5f%save_block_field(xdmf_field_name = 'time_iteration',                                &
-                                 field           = t_,                                              &
-                                 field_center    = XDMF_PARAMETERS%XDMF_ATTR_CENTER_GRID,           &
-                                 field_format    = XDMF_PARAMETERS%XDMF_DATAITEM_NUMBER_FORMAT_HDF, &
-                                 hdf5_field_name = bn//'-time_iteration')
+      bn = self%block_name_xh5f(b)
+      call self%open_block_xh5f(xh5f=xh5f, b=b, nijk=nijk, t=t_, time=time_, ngc_saved=ngc)
       call self%io%save_field(xh5f=xh5f, grid=self%adam%grid, block_name=bn, ijk=ijk, nijk=nijk, q=q(:,:,:,:,b), q_name=q_name_)
       call xh5f%close_block
    enddo
-   call xh5f%close_grid
-   call xh5f%close_grid(grid_type=XDMF_PARAMETERS%XDMF_GRID_TYPE_COLLECTION_ASYNC)
-   call xh5f%close_file
+   call self%close_file_xh5f(xh5f=xh5f)
    endsubroutine save_q_xh5f
+
+   function block_name_xh5f(self, b) result(bn)
+   !< Return the name of the block `b` of this rank in the XH5F files, `block_<b>-proc<rank>`: the same in a file of its own
+   !< and in one shared by all the ranks, where the name is the only record of the rank (issue #185, D3).
+   class(realm_object), intent(in) :: self !< The equation.
+   integer(I4P),        intent(in) :: b    !< Block index.
+   character(:), allocatable       :: bn   !< Block name.
+
+   bn = 'block_'//trim(strz(b,9))//'-proc'//trim(strz(mpih%myrank,6))
+   endfunction block_name_xh5f
+
+   subroutine block_geometry_xh5f(self, b, ngc_saved, emin, dxyz, length_scale)
+   !< Return the written origin and spacing of the block `b`: the corner of its first stored cell, `ngc_saved` cells below its
+   !< first interior cell, both multiplied by `length_scale`. One computation for `open_block_xh5f` and the declaration of a
+   !< shared file, which must agree.
+   class(realm_object), intent(in)           :: self         !< The equation.
+   integer(I4P),        intent(in)           :: b            !< Block index.
+   integer(I4P),        intent(in)           :: ngc_saved    !< Ghost layers written.
+   real(R8P),           intent(out)          :: emin(3)      !< Origin of the written block.
+   real(R8P),           intent(out)          :: dxyz(3)      !< Spacing of the written block.
+   real(R8P),           intent(in), optional :: length_scale !< Scale of the written origin and spacing.
+
+   emin = [self%adam%field%emin(1,b)-ngc_saved*self%adam%field%dxyz(1,b), &
+           self%adam%field%emin(2,b)-ngc_saved*self%adam%field%dxyz(2,b), &
+           self%adam%field%emin(3,b)-ngc_saved*self%adam%field%dxyz(3,b)]
+   dxyz = self%adam%field%dxyz(:,b)
+   if (present(length_scale)) then
+      emin = emin * length_scale
+      dxyz = dxyz * length_scale
+   endif
+   endsubroutine block_geometry_xh5f
+
+   subroutine declare_xh5f(self, xh5f, nijk, fields, ngc_saved, length_scale)
+   !< Declare, in a file shared by all the ranks, the blocks of this rank and the datasets of every block: the grid field
+   !< `time_iteration` (I4P) and the R8P cell fields `fields`. Every rank calls it, with the same fields in the same order.
+   class(realm_object),    intent(in)           :: self         !< The equation.
+   type(xh5f_file_object), intent(inout)        :: xh5f         !< XH5F file handler.
+   integer(I8P),           intent(in)           :: nijk(3)      !< Dimensions of a saved block.
+   type(string),           intent(in)           :: fields(:)    !< Names of the cell fields of every block.
+   integer(I4P),           intent(in), optional :: ngc_saved    !< Ghost layers written (default ngc).
+   real(R8P),              intent(in), optional :: length_scale !< Scale of the written origin and spacing.
+   character(BLOCK_NAME_LEN_XH5F), allocatable  :: names(:)     !< Names of the blocks of this rank.
+   character(32),                  allocatable  :: types(:)     !< Their types (MOTIOn reads them trimmed).
+   integer(I8P), allocatable                    :: cells(:,:)   !< Their dimensions [3,nb].
+   real(R8P),    allocatable                    :: emin(:,:)    !< Their origins [3,nb].
+   real(R8P),    allocatable                    :: dxyz(:,:)    !< Their spacings [3,nb].
+   integer(I4P), allocatable                    :: level(:)     !< Their refinement levels [nb].
+   integer(I4P), allocatable                    :: ghosts(:,:,:) !< Their ghost layers written [2,3,nb].
+   integer(I4P)                                 :: ngc_         !< Ghost layers written, local var.
+   integer(I4P)                                 :: nb           !< Blocks of this rank.
+   integer(I4P)                                 :: b, v         !< Counters.
+
+   ngc_ = self%ngc ; if (present(ngc_saved)) ngc_ = ngc_saved
+   nb = self%adam%field%blocks_number
+   allocate(names(nb), types(nb), cells(3,nb), emin(3,nb), dxyz(3,nb), level(nb), ghosts(2,3,nb))
+   do b=1, nb
+      names(b) = self%block_name_xh5f(b)
+      types(b) = XH5F_PARAMETERS%XH5F_BLOCK_CARTESIAN_UNIFORM
+      cells(:,b) = nijk
+      call block_geometry_xh5f(self=self, b=b, ngc_saved=ngc_, emin=emin(:,b), dxyz=dxyz(:,b), length_scale=length_scale)
+      level(b) = self%adam%tree%level(code=self%adam%field%code(b))
+      ghosts(:,:,b) = ngc_
+   enddo
+   call xh5f%declare_blocks(block_name=names, block_type=types, nijk=cells, emin=emin, dxyz=dxyz, level=level, ghosts=ghosts)
+   call xh5f%declare_field(field_name='time_iteration', field_kind='I4P', field_center=XDMF_PARAMETERS%XDMF_ATTR_CENTER_GRID)
+   do v=1, size(fields, dim=1)
+      call xh5f%declare_field(field_name=fields(v)%chars(), field_kind='R8P')
+   enddo
+   endsubroutine declare_xh5f
 
    ! FDV operators numerical methods
    subroutine compute_block_total_variation_fd(self, hs, dxyz, ivar, q, tot_var_field, total_variation)

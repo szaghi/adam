@@ -146,9 +146,6 @@ contains
 #ifndef MOTION_SHARED_FILE
       if (self%shared_file) call ini_stop(msg='[IO].(shared_file) = .true. needs a build with the macro MOTION_SHARED_FILE '// &
                                               '(HDFor''s MPI part): this mode is built without it')
-#else
-      if (self%shared_file) call ini_stop(msg='[IO].(shared_file) = .true.: the shared checkpoint writers are not in this '// &
-                                              'build yet (issue #185, 2.2)')
 #endif
       ! the [IO] options only PRISM consumes (save_memory_status, save_curl_fields, save_divergence_fields, seam_divB_*)
       ! are read by PRISM (prism_io_object, issue #80 P5)

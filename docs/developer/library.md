@@ -487,6 +487,20 @@ files (residuals, energy, divergence, charge conservation) and the XH5F field wr
 by `<basename>.xdmf` (`realm_object%open_file_xh5f`, `save_q_xh5f`). `open_file_xh5f` gives the file its header, the group
 `/xh5f` ([cookbook](/cookbook/io)); an application adds units and constants with MOTIOn's `set_metadata` before closing it.
 
+With `[IO] shared_file = .true.` ([#185](https://github.com/szaghi/adam/issues/185)) the HDF5 file is one for all the
+ranks, `<basename>.h5` (MOTIOn's `shared=.true.`, HDFor's MPI part). Every rank must know the datasets of the others
+before the first is written, so `open_file_xh5f` then needs the dimensions of a saved block (`nijk`) and the names of the
+`R8P` cell fields every block will hold (`fields`), with the `ngc_saved` and `length_scale` that `open_block_xh5f` will
+get: it declares the blocks of its rank (`declare_blocks`: names, origins, spacings, levels, ghost layers) and the
+datasets of every block (`declare_field`: `time_iteration`, then each field). The block names stay
+`block_<b>-proc<rank>` (`block_name_xh5f`; the only record of the owner in a shared file), and the origin and spacing
+come from one routine (`block_geometry_xh5f`) for the declaration and `open_block_xh5f`, which must agree. Every rank
+calls `open_file_xh5f` and `close_file_xh5f`, also one without blocks; a field saved but not declared is an error of every
+rank when the file is closed, and one declared but not saved stays in the file as zeros, so the list must be exactly the
+saved set. Without the key nothing is declared and the per-rank files
+are byte for byte those of a build without the shared layout. `save_q_xh5f` (RIPPLE) does all of it; FLUME and PRISM
+pass their field lists in their `save_xh5f`.
+
 ### `adam_slices_object`
 
 Planar slices of the 3-D field at given bounds and resolution (`emin`, `emax`, `nijk`), every `n_save` steps, section
