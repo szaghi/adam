@@ -6,7 +6,9 @@ name: Docs
 # - docs/reference/build-modes.md regenerated from `fobis build --lmodes`, so the published list cannot drift from the
 #   fobos files (issue #60, P3);
 # - formal run here (ADAM's docs/package.json has no predocs:build hook);
-# - Node's heap raised: the site (API reference + MathJax pages) peaks at about 4.3 GB, past Node's default (~4 GB).
+# - Node's heap raised: the site (API reference + MathJax pages) peaked at about 4.3 GB, past Node's default (~4 GB);
+#   by 2026-12-22 it ran out of the 8 GB heap (Docs runs 50891912465, 51003648734: exit 134, "JavaScript heap out of
+#   memory" near 7 GB), and the local build peaks at 8.7 GB resident: 12 GB of the runner's 16 GB.
 on:
   workflow_run:
     workflows: [CI]
@@ -31,4 +33,4 @@ jobs:
         python3 scripts/make_build_modes_page.py &&
         formal generate --mirror-sources --diagrams --project docs/ford.md --output docs/api &&
         cd docs && npm ci --no-audit --no-fund &&
-        NODE_OPTIONS=--max-old-space-size=8192 npm run docs:build
+        NODE_OPTIONS=--max-old-space-size=12288 npm run docs:build
