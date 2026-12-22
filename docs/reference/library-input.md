@@ -106,11 +106,13 @@ they are unread keys). `divergence_history_save`, `save_gradient_fields` and `sa
 | `restart_save` | int | yes | — | `<= 0` disables | both | Restart save cadence in steps. |
 | `residuals_save` | int | yes | — | `<= 0` disables | both | Residual L2-norm history cadence (`<output_basename>-residuals.dat`). |
 | `save_residual_fields` | logical | no | `.false.` | logical | both | Also write the residuals `dq_*` into the field files. |
+| `shared_file` | logical | no | `.false.` | logical; `.true.` stops a build without the macro `MOTION_SHARED_FILE` (the AMD modes) | both | `.true.`: every checkpoint is one HDF5 file written by all the ranks, `<basename>.h5`, in place of one per rank ([one file or many](/cookbook/io#one-file-or-many), [#185](https://github.com/szaghi/adam/issues/185)). Restart is unchanged. |
 | `unused_keys` | string | no | `error` | `warn`, `error`; other values are fatal. The environment variable `ADAM_UNUSED_KEYS` overrides it. | both | What the keys no parser read do ([parsing rules](#parsing-rules)): warnings, or an error that stops the run ([#80](https://github.com/szaghi/adam/issues/80) P5). |
 
 **Output files.** The library writes the fields as one `<output_basename>-<it:9 digits>-procNNNNNN.h5` per rank plus one
-`.xdmf` (XH5F, ghost cells included), the restart files as `<restart_basename>.time`, `.tnd` and
-`-procNNNNNN.fbd`, and the slices as raw MPI-IO `.mat` files. There is no output-format key.
+`.xdmf` (XH5F, ghost cells included), or with `shared_file = .true.` one `<output_basename>-<it:9 digits>.h5` for all the
+ranks, with the same datasets; the restart files as `<restart_basename>.time`, `.tnd` and `-procNNNNNN.fbd` (per rank in
+both layouts), and the slices as raw MPI-IO `.mat` files.
 
 ---
 

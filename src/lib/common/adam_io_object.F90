@@ -39,6 +39,8 @@ type :: io_object
    integer(I4P) :: charge_conservation_history_unit = 0_I4P
    ! auxiliary fields saving
    logical :: save_residual_fields  =.false. !< Flag to activate residual fields saving.
+   ! checkpoint layout (issue #185)
+   logical :: shared_file = .false. !< One HDF5 checkpoint file written by all the ranks, not one per rank.
    contains
       ! public methods
       procedure, pass(self) :: description          !< Return pretty-printed object description.
@@ -96,7 +98,8 @@ contains
    desc = desc//mpih%myrankstr//'  restart:             '//trim(str(self%restart))           //NL
    desc = desc//mpih%myrankstr//'  restart basename:    '//self%restart_basename             //NL
    desc = desc//mpih%myrankstr//'  restart (it) save:   '//trim(str(self%restart_save))      //NL
-   desc = desc//mpih%myrankstr//'  residuals (it) save: '//trim(str(self%residuals_save))
+   desc = desc//mpih%myrankstr//'  residuals (it) save: '//trim(str(self%residuals_save))      //NL
+   desc = desc//mpih%myrankstr//'  shared file:         '//trim(merge('.true. ', '.false.', self%shared_file))
    endfunction description
 
    subroutine initialize(self, filename, verbose)
@@ -137,6 +140,16 @@ contains
       call ini_get(file_parameters, ISN, 'restart_save', self%restart_save)
       call ini_get(file_parameters, ISN, 'residuals_save', self%residuals_save)
       call ini_get(file_parameters, ISN, 'save_residual_fields', self%save_residual_fields, default=.false.)
+      ! one HDF5 checkpoint file for all the ranks (issue #185): MOTIOn's shared file, which needs HDFor's MPI part, compiled
+      ! only with the macro MOTION_SHARED_FILE (the fobos variable $MOTION_SHARED, not set by the AMD modes)
+      call ini_get(file_parameters, ISN, 'shared_file', self%shared_file, default=.false.)
+#ifndef MOTION_SHARED_FILE
+      if (self%shared_file) call ini_stop(msg='[IO].(shared_file) = .true. needs a build with the macro MOTION_SHARED_FILE '// &
+                                              '(HDFor''s MPI part): this mode is built without it')
+#else
+      if (self%shared_file) call ini_stop(msg='[IO].(shared_file) = .true.: the shared checkpoint writers are not in this '// &
+                                              'build yet (issue #185, 2.2)')
+#endif
       ! the [IO] options only PRISM consumes (save_memory_status, save_curl_fields, save_divergence_fields, seam_divB_*)
       ! are read by PRISM (prism_io_object, issue #80 P5)
       ! the keys no parser reads (issue #80 P5): an error that stops the run (default) or warnings; the

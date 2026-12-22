@@ -509,7 +509,7 @@ contains
       case('output_basename', 'it_save', 'restart', 'restart_basename', 'restart_save', 'residuals_save',         &
            'divergence_history_save', 'save_memory_status', 'save_residual_fields', 'save_curl_fields',             &
            'save_divergence_fields', 'save_gradient_fields', 'save_laplacian_fields', 'seam_divB_error',            &
-           'save_auxiliary_fields')
+           'save_auxiliary_fields', 'shared_file')
          kind = KIND_NONE
       case('seam_divB_tol')
          kind = KIND_SCALED ; dim = DIM_FIELD_PER_LENGTH

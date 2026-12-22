@@ -48,6 +48,9 @@ The library keys are in the [library reference](/reference/library-input#io). PR
 
 A cadence `<= 0` disables that output, end of run included ([#97](https://github.com/szaghi/adam/issues/97)).
 
+The library key `shared_file = .true.` writes each field file, and the XH5F restart snapshot, as one HDF5 file for all
+the ranks ([one file or many](/cookbook/io#one-file-or-many)); the PIC particle snapshots stay per rank.
+
 ---
 
 ## [numerics]

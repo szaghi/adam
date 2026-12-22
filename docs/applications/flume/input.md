@@ -52,13 +52,14 @@ twice (FLUME common, then the realm), and both loads are identical.
 | `save_auxiliary_fields` | logical | yes | — | logical | yes | Also write the auxiliary fields (`rho,u,v,w,p,T,H,a`, plus `s` with dual energy, `s1..s4` with passive scalars, `Bx,By,Bz` for MHD). For MHD it also writes the derived fields `pt, beta, bmag, divb`. |
 
 Of the library keys FLUME uses `output_basename`, `it_save`, `restart`, `restart_basename`, `restart_save`,
-`residuals_save` and `save_residual_fields`. The field save writes the first step (`it = 0`, not on restart) and the
+`residuals_save`, `save_residual_fields` and `shared_file`. The field save writes the first step (`it = 0`, not on restart) and the
 last step whenever `it_save > 0`; the last step is also a restart save. The other `[IO]` keys are read and unused by
 FLUME (its div(B) history cadence is `[diagnostics]`, its div(B) monitor `[mhd] divb_tol`).
 
-### Output formats (no format key exists)
+### Output files
 
-FLUME has no output-format selector. It always writes these files:
+FLUME writes these files; `shared_file = .true.` writes each field file as one `<output_basename>-<it:9 digits>.h5`
+for all the ranks, and the XH5F restart snapshot as `<restart_basename>.h5` ([one file or many](/cookbook/io#one-file-or-many)):
 
 | Output | File name | Controlled by |
 |--------|-----------|---------------|
