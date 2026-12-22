@@ -2529,6 +2529,7 @@ contains
    type(string)                                     :: sensor_name_(NV_SENSOR) !< Sensor fields names.
    real(R8P)                                        :: factor_sensor(NV_SENSOR) !< Output factors of the sensor fields, 1: no dimension.
    real(R8P)                                        :: rmu(2)           !< Inverse range of density and pressure over the realm.
+   type(string), allocatable                        :: fields(:)        !< Names of the fields of every block, as saved.
    integer(I4P)                                     :: b, v             !< Counters.
 
    call mpih%barrier(tictoc=.true.)
@@ -2558,10 +2559,17 @@ contains
    factor_dq  = self%output_factors(self%dq_name)
    factor_aux = self%output_factors(self%q_aux_name)
    if (self%numerics%hybrid_sensor_diagnostics) call prepare_sensors
-   call self%open_file_xh5f(basename=trim(output_basename_), xh5f=xh5f, t=self%time%it)
+   ! the fields of every block, in the order save_block writes them: a file shared by all the ranks declares them first (#185)
+   fields = self%q_name(1:size(self%q, dim=1))
+   if (self%io%save_residual_fields) fields = [fields, self%dq_name(1:size(self%dq, dim=1))]
+   if (self%save_auxiliary_fields) fields = [fields, self%q_aux_name(1:size(self%q_aux, dim=1))]
+   if (with_derived) fields = [fields, derived_name]
+   if (self%numerics%hybrid_sensor_diagnostics) fields = [fields, sensor_name_]
+   call self%open_file_xh5f(basename=trim(output_basename_), xh5f=xh5f, t=self%time%it, nijk=nijk, fields=fields, &
+                            ngc_saved=ngc, length_scale=self%units%length_output())
    call set_gas_metadata
    do b=1, self%adam%field%blocks_number
-      bn = 'block_'//trim(strz(b, 9))//'-proc'//trim(strz(mpih%myrank, 6))
+      bn = self%block_name_xh5f(b)
       call self%open_block_xh5f(xh5f=xh5f, b=b, nijk=nijk, t=self%time%it, time=self%time%time*self%units%time_output(), &
                                 length_scale=self%units%length_output(), ngc_saved=ngc)
       call save_block(q=self%q(:,:,:,:,b), q_name=self%q_name, factor=factor_q)

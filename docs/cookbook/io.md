@@ -27,7 +27,7 @@ save_auxiliary_fields  = .false.
 
 | Files | Content | Written |
 |---|---|---|
-| `<output_basename>-<it:9>.xdmf` + `<output_basename>-<it:9>-procNNNNNN.h5` | The fields of every block, **ghost cells included**, one HDF5 file per rank and one XDMF index per save | step 0, every `it_save` steps and the last step (`it_save > 0`; a restarted FLUME run skips its first) |
+| `<output_basename>-<it:9>.xdmf` + `<output_basename>-<it:9>-procNNNNNN.h5` | The fields of every block, **ghost cells included**, one HDF5 file per rank (or one for all, IO6) and one XDMF index per save | step 0, every `it_save` steps and the last step (`it_save > 0`; a restarted FLUME run skips its first) |
 | `<restart_basename>.time`, `.tnd`, `-procNNNNNN.fbd` | Restart: the time, the tree nodes, the blocks of each rank | every `restart_save` steps (FLUME: also the last step) |
 | `<restart_basename>.xdmf` + `<restart_basename>-procNNNNNN.h5` | A snapshot of the restart state, interior cells only, viewable as a field file (origin at the first interior cell, [#109](https://github.com/szaghi/adam/issues/109)) | with every restart |
 | FLUME: units and sinks restart files; PRISM: PIC restart files | The app's extra restart state | with every restart |
@@ -215,3 +215,42 @@ only PENF.
 
 **Reference.** [`[slices]`, `[slice_N]`](/reference/library-input#slices-and-slice-n); the slice oracle
 `src/tests/prism/regression/slices/check.sh`.
+
+## IO6. One file or many {#one-file-or-many}
+
+**Problem.** Write each checkpoint as one HDF5 file for all the ranks, not one per rank: fewer files to move, archive or
+open ([#185](https://github.com/szaghi/adam/issues/185)).
+
+**Input.**
+
+```ini
+[IO]
+shared_file = .true.
+```
+
+**What you get.** Every field save writes `<output_basename>-<it:9>.h5` in place of the `-procNNNNNN.h5` files, and the
+restart snapshot `<restart_basename>.h5`; the XDMF index is the same file, naming the one HDF5 file. The datasets are those
+of the per-rank files, with the same names and the same values bit for bit (`block_<b:9>-proc<rank:6>-<name>`: the rank
+that owned a block stays in its name, the only record of it), so the readers of IO3 read both. The header `/xh5f` lists
+the blocks of every rank, with `rank = -1` and `ranks` the number of ranks. In a multi-realm run each realm writes one
+file per save, as it writes one XDMF index.
+
+**What does not change.** The restart files (`.time`, `.tnd`, `-procNNNNNN.fbd`, and FLUME's and PRISM's own) stay per
+rank, and a restart still needs the number of ranks that wrote them; the slices are one MPI-IO file each in both
+layouts; the PIC particle snapshots stay per rank.
+
+**Caveats.**
+
+- **The build.** The file is written by HDFor's MPI part, which the NVIDIA and GNU modes compile (the macro
+  `MOTION_SHARED_FILE`, [install](/start/install#install-external-dependencies)); an AMD (amdflang) build stops a run
+  with `shared_file = .true.` at initialization.
+- **All the ranks write one file.** The blocks and fields are declared by every rank before the first is written, so a
+  save is collective: a rank without blocks takes part too. An error on one rank (a full disk) is an error of all when
+  the file is closed, and the file is not finished.
+- **Network file systems.** On NFS a shared file is slower than one per rank, and on several nodes it needs Open MPI's
+  file lock or aligned datasets: MOTIOn's measures are in its [performance guide](https://szaghi.github.io/MOTIOn/guide/performance#one-file-on-nfs).
+- **Scripts.** The scripts under `src/tests` and `scripts` read the per-rank files (the committed inputs keep the
+  default).
+
+**Reference.** `open_file_xh5f`, `declare_xh5f` in `src/lib/common/adam_realm_object.F90`; MOTIOn's
+[one file or many](https://szaghi.github.io/MOTIOn/guide/usage#one-file-or-many).
