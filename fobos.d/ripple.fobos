@@ -7,28 +7,28 @@ modes = ripple-cpu-gnu ripple-cpu-gnu-debug ripple-fnl-nvf ripple-fnl-nvf-debug 
 template = template-gnu
 mod_dir  = ./mod/ripple/gnu/
 obj_dir  = ./obj/ripple/gnu/
-preproc  = -D_MPI_ -w
+preproc  = -D_MPI_ $MOTION_SHARED -w
 target   = adam_ripple_cpu.F90
 
 [ripple-cpu-gnu-debug]
 template = template-gnu-debug
 mod_dir  = ./mod/ripple/gnu/debug/
 obj_dir  = ./obj/ripple/gnu/debug/
-preproc  = -D_MPI_ -w
+preproc  = -D_MPI_ $MOTION_SHARED -w
 target   = adam_ripple_cpu.F90
 
 [ripple-fnl-nvf]
 template = template-nvf
 mod_dir  = ./mod/ripple/nvf/
 obj_dir  = ./obj/ripple/nvf/
-preproc  = -D_FNL -D_MPI_ -DDEV_OAC -DHERALD_OAC -DCOMPILER_NVF -w
+preproc  = -D_FNL -D_MPI_ $MOTION_SHARED -DDEV_OAC -DHERALD_OAC -DCOMPILER_NVF -w
 target   = adam_ripple_fnl.F90
 
 [ripple-fnl-nvf-debug]
 template = template-nvf-debug
 mod_dir  = ./mod/ripple/nvf/debug/
 obj_dir  = ./obj/ripple/nvf/debug/
-preproc  = -D_FNL -D_MPI_ -DDEV_OAC -DHERALD_OAC -DCOMPILER_NVF -w
+preproc  = -D_FNL -D_MPI_ $MOTION_SHARED -DDEV_OAC -DHERALD_OAC -DCOMPILER_NVF -w
 target   = adam_ripple_fnl.F90
 
 # The RIPPLE CPU driver plus a registered refinement criterion (issue #110, P4.5), the worked example of the
@@ -37,5 +37,5 @@ target   = adam_ripple_fnl.F90
 template = template-gnu
 mod_dir  = ./mod/ripple/gnu/
 obj_dir  = ./obj/ripple/gnu/
-preproc  = -D_MPI_ -w
+preproc  = -D_MPI_ $MOTION_SHARED -w
 target   = test_ripple_crest_criterion.F90

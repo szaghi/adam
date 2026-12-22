@@ -7,14 +7,14 @@ modes = test-selah-stepper-smoke-gnu                   test-selah-stepper-smoke-
 # -DDEV_OAC -DCOMPILER_NVF: the field and SELAH's registers in device memory, the residual a device loop).
 [test-selah-stepper-smoke-gnu]
 template = template-gnu
-preproc  = -D_MPI_ -w
+preproc  = -D_MPI_ $MOTION_SHARED -w
 target   = test_selah_stepper_smoke.F90
 
 [test-selah-stepper-smoke-fnl-nvf]
 template = template-nvf
 mod_dir  = ./mod/nvf/selah-smoke/
 obj_dir  = ./obj/nvf/selah-smoke/
-preproc  = -D_FNL -D_MPI_ -DDEV_OAC -DHERALD_OAC -DCOMPILER_NVF -w
+preproc  = -D_FNL -D_MPI_ $MOTION_SHARED -DDEV_OAC -DHERALD_OAC -DCOMPILER_NVF -w
 target   = test_selah_stepper_smoke.F90
 output   = test_selah_stepper_smoke_fnl
 
@@ -23,10 +23,10 @@ output   = test_selah_stepper_smoke_fnl
 # The xfail program stops on an unknown scheme (exit 1); with a known scheme as argument it exits 0. No MPI run.
 [test-stepper-object-gnu]
 template = template-gnu
-preproc  = -D_MPI_ -w
+preproc  = -D_MPI_ $MOTION_SHARED -w
 target   = test_stepper_object.F90
 
 [test-stepper-object-xfail-gnu]
 template = template-gnu
-preproc  = -D_MPI_ -w
+preproc  = -D_MPI_ $MOTION_SHARED -w
 target   = test_stepper_object_xfail.F90

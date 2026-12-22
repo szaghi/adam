@@ -25,37 +25,37 @@ modes = test-amr-geo-box-gnu                          test-amr-geo-box-gnu-debug
 
 [test-amr-geo-box-gnu]
 template = template-gnu
-preproc  = -D_MPI_ -w
+preproc  = -D_MPI_ $MOTION_SHARED -w
 target   = test_amr_geo_box.F90
 
 [test-amr-geo-box-gnu-debug]
 template = template-gnu-debug
-preproc  = -D_MPI_ -w
+preproc  = -D_MPI_ $MOTION_SHARED -w
 target   = test_amr_geo_box.F90
 
 [test-amr-reflux-restrict-gnu]
 template = template-gnu
-preproc  = -D_MPI_ -w
+preproc  = -D_MPI_ $MOTION_SHARED -w
 target   = test_amr_reflux_restrict.F90
 
 [test-amr-reflux-restrict-gnu-debug]
 template = template-gnu-debug
-preproc  = -D_MPI_ -w
+preproc  = -D_MPI_ $MOTION_SHARED -w
 target   = test_amr_reflux_restrict.F90
 
 [test-seam-interpolation-gnu]
 template = template-gnu
-preproc  = -D_MPI_ -w
+preproc  = -D_MPI_ $MOTION_SHARED -w
 target   = test_seam_interpolation.F90
 
 [test-seam-interpolation-gnu-debug]
 template = template-gnu-debug
-preproc  = -D_MPI_ -w
+preproc  = -D_MPI_ $MOTION_SHARED -w
 target   = test_seam_interpolation.F90
 
 [test-seam-interpolation-fnl-nvf]
 template = template-nvf
-preproc  = -D_FNL -D_MPI_ -DDEV_OAC -DHERALD_OAC -DCOMPILER_NVF -w
+preproc  = -D_FNL -D_MPI_ $MOTION_SHARED -DDEV_OAC -DHERALD_OAC -DCOMPILER_NVF -w
 target   = test_seam_interpolation_fnl.F90
 
 [test-seam-interpolation-fnl-omp-amd]
@@ -65,77 +65,77 @@ target   = test_seam_interpolation_fnl.F90
 
 [test-periodic-ghost-gnu]
 template = template-gnu
-preproc  = -D_MPI_ -w
+preproc  = -D_MPI_ $MOTION_SHARED -w
 target   = test_periodic_ghost.F90
 
 [test-periodic-ghost-gnu-debug]
 template = template-gnu-debug
-preproc  = -D_MPI_ -w
+preproc  = -D_MPI_ $MOTION_SHARED -w
 target   = test_periodic_ghost.F90
 
 [test-tree-closest-block-gnu]
 template = template-gnu
-preproc  = -D_MPI_ -w
+preproc  = -D_MPI_ $MOTION_SHARED -w
 target   = test_tree_closest_block.F90
 
 [test-tree-closest-block-gnu-debug]
 template = template-gnu-debug
-preproc  = -D_MPI_ -w
+preproc  = -D_MPI_ $MOTION_SHARED -w
 target   = test_tree_closest_block.F90
 
 [test-quadtree-seam-ghost-gnu]
 template = template-gnu
-preproc  = -D_MPI_ -w
+preproc  = -D_MPI_ $MOTION_SHARED -w
 target   = test_quadtree_seam_ghost.F90
 
 [test-quadtree-seam-ghost-gnu-debug]
 template = template-gnu-debug
-preproc  = -D_MPI_ -w
+preproc  = -D_MPI_ $MOTION_SHARED -w
 target   = test_quadtree_seam_ghost.F90
 
 [test-amr-regrid-roundtrip-gnu]
 template = template-gnu
-preproc  = -D_MPI_ -w
+preproc  = -D_MPI_ $MOTION_SHARED -w
 target   = test_amr_regrid_roundtrip.F90
 
 [test-amr-regrid-roundtrip-gnu-debug]
 template = template-gnu-debug
-preproc  = -D_MPI_ -w
+preproc  = -D_MPI_ $MOTION_SHARED -w
 target   = test_amr_regrid_roundtrip.F90
 
 [test-tree-balance-gnu]
 template = template-gnu
-preproc  = -D_MPI_ -w
+preproc  = -D_MPI_ $MOTION_SHARED -w
 target   = test_tree_balance.F90
 
 [test-tree-balance-gnu-debug]
 template = template-gnu-debug
-preproc  = -D_MPI_ -w
+preproc  = -D_MPI_ $MOTION_SHARED -w
 target   = test_tree_balance.F90
 
 [test-tree-restart-maps-gnu]
 template = template-gnu
-preproc  = -D_MPI_ -w
+preproc  = -D_MPI_ $MOTION_SHARED -w
 target   = test_tree_restart_maps.F90
 
 [test-tree-restart-maps-gnu-debug]
 template = template-gnu-debug
-preproc  = -D_MPI_ -w
+preproc  = -D_MPI_ $MOTION_SHARED -w
 target   = test_tree_restart_maps.F90
 
 [test-reflux-cell-check-gnu]
 template = template-gnu
-preproc  = -D_MPI_ -w
+preproc  = -D_MPI_ $MOTION_SHARED -w
 target   = test_reflux_cell_check.F90
 
 [test-reflux-cell-check-gnu-debug]
 template = template-gnu-debug
-preproc  = -D_MPI_ -w
+preproc  = -D_MPI_ $MOTION_SHARED -w
 target   = test_reflux_cell_check.F90
 
 [test-quadtree-seam-ghost-fnl-nvf]
 template = template-nvf
-preproc  = -D_FNL -D_MPI_ -DDEV_OAC -DHERALD_OAC -DCOMPILER_NVF -w
+preproc  = -D_FNL -D_MPI_ $MOTION_SHARED -DDEV_OAC -DHERALD_OAC -DCOMPILER_NVF -w
 target   = test_quadtree_seam_ghost.F90
 output   = test_quadtree_seam_ghost_fnl
 
@@ -143,7 +143,7 @@ output   = test_quadtree_seam_ghost_fnl
 # the AMR ghost-fill benchmark (src/tests/perf/ghost-fill/amr/README.md): ADAM's local fill on a 2:1 grid against
 # descriptor kernels; one GPU, np 1
 template = template-nvf
-preproc  = -D_FNL -D_MPI_ -DDEV_OAC -DHERALD_OAC -DCOMPILER_NVF -w
+preproc  = -D_FNL -D_MPI_ $MOTION_SHARED -DDEV_OAC -DHERALD_OAC -DCOMPILER_NVF -w
 target   = test_amr_ghost_bench.F90
 output   = test_amr_ghost_bench_fnl
 
@@ -156,47 +156,47 @@ output   = test_amr_ghost_bench_fnl
 
 [test-prism-reflux-apply-gnu]
 template = template-gnu
-preproc  = -D_MPI_ -w
+preproc  = -D_MPI_ $MOTION_SHARED -w
 target   = test_prism_reflux_apply.F90
 
 [test-prism-reflux-apply-gnu-debug]
 template = template-gnu-debug
-preproc  = -D_MPI_ -w
+preproc  = -D_MPI_ $MOTION_SHARED -w
 target   = test_prism_reflux_apply.F90
 
 # coverage builds (rule build-tests-cov): every object, the library included, instrumented, in exe/obj/gnu-cov; the
 # FDV operator tests were the coverage set until #159 moved the operators to GIDEON (their tests are GIDEON's)
 [test-amr-geo-box-gnu-cov]
 template = template-gnu-cov
-preproc  = -D_MPI_ -w
+preproc  = -D_MPI_ $MOTION_SHARED -w
 target   = test_amr_geo_box.F90
 
 [test-amr-reflux-restrict-gnu-cov]
 template = template-gnu-cov
-preproc  = -D_MPI_ -w
+preproc  = -D_MPI_ $MOTION_SHARED -w
 target   = test_amr_reflux_restrict.F90
 
 [test-seam-interpolation-gnu-cov]
 template = template-gnu-cov
-preproc  = -D_MPI_ -w
+preproc  = -D_MPI_ $MOTION_SHARED -w
 target   = test_seam_interpolation.F90
 
 [test-tree-closest-block-gnu-cov]
 template = template-gnu-cov
-preproc  = -D_MPI_ -w
+preproc  = -D_MPI_ $MOTION_SHARED -w
 target   = test_tree_closest_block.F90
 
 [test-tree-balance-gnu-cov]
 template = template-gnu-cov
-preproc  = -D_MPI_ -w
+preproc  = -D_MPI_ $MOTION_SHARED -w
 target   = test_tree_balance.F90
 
 [test-amr-regrid-roundtrip-gnu-cov]
 template = template-gnu-cov
-preproc  = -D_MPI_ -w
+preproc  = -D_MPI_ $MOTION_SHARED -w
 target   = test_amr_regrid_roundtrip.F90
 
 [test-quadtree-seam-ghost-gnu-cov]
 template = template-gnu-cov
-preproc  = -D_MPI_ -w
+preproc  = -D_MPI_ $MOTION_SHARED -w
 target   = test_quadtree_seam_ghost.F90

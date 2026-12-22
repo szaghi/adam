@@ -149,6 +149,13 @@ ADAM needs an MPI library and, for the modes that link `-lfftw3`, FFTW 3 ([Prere
 library is needed: the HDF5 files are read and written by [HDFor](https://github.com/szaghi/HDFor), in Fortran, which
 `fobis fetch` downloads with the other source libraries and which is compiled with ADAM.
 
+The MPI library must provide the module `mpi_f08`, compiled by the same compiler: the MPI modes of the NVIDIA and GNU
+toolchains compile HDFor's MPI part (`src/mpi`, the module `hdfor_mpi`), which writes the
+[checkpoint file shared by all the ranks](../cookbook/io.md) (`[IO] shared_file`), and it uses `mpi_f08`. Open MPI
+built with gfortran and the HPC-X Open MPI of the NVIDIA HPC SDK have it. The modes set the macro `MOTION_SHARED_FILE`
+through the fobos variable `$MOTION_SHARED`; the AMD (amdflang) modes do not set it yet, and a build without it stops a run
+that asks for `shared_file` at initialization.
+
 ### Varsets: one per machine and toolchain
 
 What depends on the machine is in fobos variables, defined per `[varset:*]` in the repository `fobos`. They are not shell

@@ -9,7 +9,7 @@ modes = test-elliptic-adapter-gnu                       test-elliptic-adapter-gn
 template = template-gnu
 mod_dir  = ./mod/gnu-fft/
 obj_dir  = ./obj/gnu-fft/
-preproc  = -D_MPI_ -D_FFTW -w
+preproc  = -D_MPI_ $MOTION_SHARED -D_FFTW -w
 ext_libs = dl fftw3
 target   = test_elliptic_adapter.F90
 
@@ -17,7 +17,7 @@ target   = test_elliptic_adapter.F90
 template = template-gnu-debug
 mod_dir  = ./mod/gnu-fft/debug/
 obj_dir  = ./obj/gnu-fft/debug/
-preproc  = -D_MPI_ -D_FFTW -w
+preproc  = -D_MPI_ $MOTION_SHARED -D_FFTW -w
 ext_libs = dl fftw3
 target   = test_elliptic_adapter.F90
 
@@ -25,7 +25,7 @@ target   = test_elliptic_adapter.F90
 template = template-nvf
 mod_dir  = ./mod/nvf-fft/
 obj_dir  = ./obj/nvf-fft/
-preproc  = -D_FNL -D_MPI_ -DDEV_OAC -DHERALD_OAC -DCOMPILER_NVF -D_CUFFT -w
+preproc  = -D_FNL -D_MPI_ $MOTION_SHARED -DDEV_OAC -DHERALD_OAC -DCOMPILER_NVF -D_CUFFT -w
 lflags   = -acc -gpu=$NVF_CC$NVF_LTO -fast -Minfo=all -cudalib=cufft $NVF_SPLIT
 target   = test_elliptic_adapter.F90
 output   = test_elliptic_adapter_fnl
@@ -34,6 +34,6 @@ output   = test_elliptic_adapter_fnl
 template = template-gnu
 mod_dir  = ./mod/gnu-fft/
 obj_dir  = ./obj/gnu-fft/
-preproc  = -D_MPI_ -D_FFTW -w
+preproc  = -D_MPI_ $MOTION_SHARED -D_FFTW -w
 ext_libs = dl fftw3
 target   = test_elliptic_adapter_xfail.F90

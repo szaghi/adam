@@ -20,7 +20,7 @@ HERALD     = https://github.com/szaghi/HERALD
 FoXy       = https://github.com/szaghi/FoXy
 MORTIF     = https://github.com/szaghi/MORTIF
 MOTIOn     = https://github.com/szaghi/MOTIOn
-HDFor      = https://github.com/szaghi/HDFor :: src=src/lib
+HDFor      = https://github.com/szaghi/HDFor :: src=src/lib,src/mpi
 # deflate of HDFor, at the tag HDFor pins (fobis fetch is not transitive): only the modules HDFor uses are compiled
 zip-fortran = https://github.com/jacobwilliams/zip-fortran :: tag=0.8.1 :: use=sources
 PENF       = https://github.com/szaghi/PENF
@@ -70,8 +70,9 @@ mpi          = True
 # them intrinsic project-wide so the dependency scanner skips the `use` lines
 # regardless of the active compiler.  Matching is case-insensitive, so this
 # also covers the `use CUDAFOR` spelling in adam_{field,ib}_nvf_kernels.F90. `cufft` and `openacc` (nvfortran
-# intrinsic modules too) serve the FNL FFT Poisson solver (issue #81).
-intrinsic_modules = cudafor cudadeviceprop cufft openacc
+# intrinsic modules too) serve the FNL FFT Poisson solver (issue #81). `mpi_f08` is the MPI wrapper's module that HDFor's
+# src/mpi uses (the shared checkpoint file, issue #185): ADAM's sources `use mpi`, which the scanner already knows.
+intrinsic_modules = cudafor cudadeviceprop cufft openacc mpi_f08
 ext_libs     = dl
 # The fetched dependencies' docs/ hold documentation snippets (1968 of the tree's 4243 Fortran files), never used by a
 # target: before FoBiS 3.19 every non-module one was compiled serially (FoBiS#218), and every one is still parsed.
@@ -180,6 +181,11 @@ paths =  fobos.d/templates.fobos
 # of the [varset:gfx*] sections below, e.g.
 #   fobis build --mode nasto-fnl-omp-amd --varset "local_amd gfx1100"
 $GPU_ARCH = gfx942
+# One HDF5 checkpoint file written by all the ranks ([IO] shared_file, issue #185): MOTIOn writes it through HDFor's
+# src/mpi (module hdfor_mpi, which uses the mpi_f08 of the MPI wrapper), compiled only with this macro. Every MPI mode of
+# the NVIDIA and GNU toolchains sets it; the AMD modes do not until amdflang's mpi_f08 is checked on an AMD node (#185
+# D5), and a build without it refuses shared_file at initialization.
+$MOTION_SHARED = -DMOTION_SHARED_FILE
 # Device link-time optimisation of the optimized NVF OpenACC modes (`-gpu=$NVF_CC$NVF_LTO`): `,lto` inlines the device
 # routines across modules at the device link (profile-couette3d README, "Results": the FLUME FNL loop on an A30 -35%
 # uniform, -27% refined walls). Off by default; a varset turns it on once its nvfortran is known to accept it (26.9:

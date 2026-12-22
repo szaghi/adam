@@ -6,28 +6,28 @@ template = template-gnu
 target   = adam_common_library.F90
 output   = libadamcommon_gnu.a
 mklib    = static
-preproc  = -D_MPI_
+preproc  = -D_MPI_ $MOTION_SHARED
 
 [adam-com-gnu-debug]
 template = template-gnu-debug
 target   = adam_common_library.F90
 output   = libadamcommon_gnu.a
 mklib    = static
-preproc  = -D_MPI_
+preproc  = -D_MPI_ $MOTION_SHARED
 
 [adam-com-nvf]
 template = template-nvf
 target   = adam_common_library.F90
 output   = libadamcommon_nvf.a
 mklib    = static
-preproc  = -D_MPI_
+preproc  = -D_MPI_ $MOTION_SHARED
 
 [adam-com-nvf-debug]
 template = template-nvf-debug
 target   = adam_common_library.F90
 output   = libadamcommon_nvf.a
 mklib    = static
-preproc  = -D_MPI_
+preproc  = -D_MPI_ $MOTION_SHARED
 
 [adam-com-omp-amd]
 template = template-omp-amd

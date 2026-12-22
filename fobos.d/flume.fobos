@@ -8,7 +8,7 @@ modes = flume-cpu-gnu flume-cpu-gnu-omp flume-cpu-gnu-debug flume-cpu-gnu-fft fl
 template = template-gnu
 mod_dir  = ./mod/flume/gnu/
 obj_dir  = ./obj/flume/gnu/
-preproc  = -D_MPI_ -w
+preproc  = -D_MPI_ $MOTION_SHARED -w
 target   = adam_flume_cpu.F90
 
 [test-flume-user-criterion-cpu-gnu]
@@ -16,7 +16,7 @@ target   = adam_flume_cpu.F90
 template = template-gnu
 mod_dir  = ./mod/flume/gnu/
 obj_dir  = ./obj/flume/gnu/
-preproc  = -D_MPI_ -w
+preproc  = -D_MPI_ $MOTION_SHARED -w
 target   = test_flume_user_criterion.F90
 output   = test_flume_user_criterion
 
@@ -25,7 +25,7 @@ template = template-gnu
 mod_dir  = ./mod/flume/gnu-omp/
 obj_dir  = ./obj/flume/gnu-omp/
 openmp   = True
-preproc  = -D_MPI_ -w
+preproc  = -D_MPI_ $MOTION_SHARED -w
 target   = adam_flume_cpu.F90
 output   = adam_flume_cpu_omp
 
@@ -33,7 +33,7 @@ output   = adam_flume_cpu_omp
 template = template-gnu-debug
 mod_dir  = ./mod/flume/gnu/debug/
 obj_dir  = ./obj/flume/gnu/debug/
-preproc  = -D_MPI_ -w
+preproc  = -D_MPI_ $MOTION_SHARED -w
 target   = adam_flume_cpu.F90
 
 # self-gravity (issue #81): the FFT Poisson solver, FFTW on the CPU (-D_FFTW), cuFFT on FNL (-D_CUFFT); own mod/obj
@@ -42,7 +42,7 @@ target   = adam_flume_cpu.F90
 template = template-gnu
 mod_dir  = ./mod/flume/gnu-fft/
 obj_dir  = ./obj/flume/gnu-fft/
-preproc  = -D_MPI_ -D_FFTW -w
+preproc  = -D_MPI_ $MOTION_SHARED -D_FFTW -w
 ext_libs = dl fftw3
 target   = adam_flume_cpu.F90
 output   = adam_flume_cpu_fft
@@ -51,7 +51,7 @@ output   = adam_flume_cpu_fft
 template = template-gnu-debug
 mod_dir  = ./mod/flume/gnu-fft/debug/
 obj_dir  = ./obj/flume/gnu-fft/debug/
-preproc  = -D_MPI_ -D_FFTW -w
+preproc  = -D_MPI_ $MOTION_SHARED -D_FFTW -w
 ext_libs = dl fftw3
 target   = adam_flume_cpu.F90
 output   = adam_flume_cpu_fft
@@ -60,7 +60,7 @@ output   = adam_flume_cpu_fft
 template = template-nvf
 mod_dir  = ./mod/flume/nvf-fft/
 obj_dir  = ./obj/flume/nvf-fft/
-preproc  = -D_FNL -D_MPI_ -DDEV_OAC -DHERALD_OAC -DCOMPILER_NVF -D_CUFFT -w
+preproc  = -D_FNL -D_MPI_ $MOTION_SHARED -DDEV_OAC -DHERALD_OAC -DCOMPILER_NVF -D_CUFFT -w
 lflags   = -acc -gpu=$NVF_CC$NVF_LTO -fast -Minfo=all -cudalib=cufft $NVF_SPLIT
 target   = adam_flume_fnl.F90
 output   = adam_flume_fnl_fft
@@ -69,7 +69,7 @@ output   = adam_flume_fnl_fft
 template = template-nvf-debug
 mod_dir  = ./mod/flume/nvf-fft/debug/
 obj_dir  = ./obj/flume/nvf-fft/debug/
-preproc  = -D_FNL -D_MPI_ -DDEV_OAC -DHERALD_OAC -DCOMPILER_NVF -D_CUFFT -w
+preproc  = -D_FNL -D_MPI_ $MOTION_SHARED -DDEV_OAC -DHERALD_OAC -DCOMPILER_NVF -D_CUFFT -w
 lflags   = -acc -gpu=$NVF_CC -Minfo=all -C -gopt -Mbounds -traceback -Mchkptr -Mchkstk -Ktrap=fp -g -O0 -cudalib=cufft
 target   = adam_flume_fnl.F90
 output   = adam_flume_fnl_fft
@@ -78,14 +78,14 @@ output   = adam_flume_fnl_fft
 template = template-nvf
 mod_dir  = ./mod/flume/nvf/
 obj_dir  = ./obj/flume/nvf/
-preproc  = -D_FNL -D_MPI_ -DDEV_OAC -DHERALD_OAC -DCOMPILER_NVF -w
+preproc  = -D_FNL -D_MPI_ $MOTION_SHARED -DDEV_OAC -DHERALD_OAC -DCOMPILER_NVF -w
 target   = adam_flume_fnl.F90
 
 [flume-fnl-nvf-debug]
 template = template-nvf-debug
 mod_dir  = ./mod/flume/nvf/debug/
 obj_dir  = ./obj/flume/nvf/debug/
-preproc  = -D_FNL -D_MPI_ -DDEV_OAC -DHERALD_OAC -DCOMPILER_NVF -w
+preproc  = -D_FNL -D_MPI_ $MOTION_SHARED -DDEV_OAC -DHERALD_OAC -DCOMPILER_NVF -w
 target   = adam_flume_fnl.F90
 
 [flume-fnl-omp-amd]
@@ -136,19 +136,19 @@ target   = test_flume_mhd_library_fnl.F90
 # against the exact smooth extension, single-block annulus at 64, 128, 256: order >= 3.5, no fallback, no blend.
 [test-flume-silw-euler-gnu]
 template = template-gnu-debug
-preproc  = -D_MPI_ -w
+preproc  = -D_MPI_ $MOTION_SHARED -w
 target   = test_flume_silw_euler.F90
 
 # The sharp closure's isothermal no-slip wall (issue #178 6.1, the library): the wall state and its normal derivatives
 # against plane Couette flow (exact, no source), third-order ghost values, the acoustic family, the blend's limits.
 [test-flume-silw-ns-gnu]
 template = template-gnu-debug
-preproc  = -D_MPI_ -w
+preproc  = -D_MPI_ $MOTION_SHARED -w
 target   = test_flume_silw_ns.F90
 
 [test-flume-silw-masks-gnu]
 template = template-gnu-debug
-preproc  = -D_MPI_ -w
+preproc  = -D_MPI_ $MOTION_SHARED -w
 target   = test_flume_silw_masks.F90
 
 [test-flume-silw-budget-gnu]
@@ -179,6 +179,6 @@ target   = test_flume_weno_weights.F90
 [test-flume-kolmogorov-marker-gnu]
 ; issue #133 phase 2: the r = h/eta estimator of the AMR marker mode 7 on closed forms, and its hysteresis rule
 template = template-gnu
-preproc  = -D_MPI_ -w
+preproc  = -D_MPI_ $MOTION_SHARED -w
 target   = test_flume_kolmogorov_marker.F90
 
