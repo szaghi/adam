@@ -2560,11 +2560,11 @@ contains
    factor_aux = self%output_factors(self%q_aux_name)
    if (self%numerics%hybrid_sensor_diagnostics) call prepare_sensors
    ! the fields of every block, in the order save_block writes them: a file shared by all the ranks declares them first (#185)
-   fields = self%q_name(1:size(self%q, dim=1))
-   if (self%io%save_residual_fields) fields = [fields, self%dq_name(1:size(self%dq, dim=1))]
-   if (self%save_auxiliary_fields) fields = [fields, self%q_aux_name(1:size(self%q_aux, dim=1))]
-   if (with_derived) fields = [fields, derived_name]
-   if (self%numerics%hybrid_sensor_diagnostics) fields = [fields, sensor_name_]
+   call self%append_names_xh5f(fields, self%q_name(1:size(self%q, dim=1)))
+   if (self%io%save_residual_fields) call self%append_names_xh5f(fields, self%dq_name(1:size(self%dq, dim=1)))
+   if (self%save_auxiliary_fields) call self%append_names_xh5f(fields, self%q_aux_name(1:size(self%q_aux, dim=1)))
+   if (with_derived) call self%append_names_xh5f(fields, derived_name)
+   if (self%numerics%hybrid_sensor_diagnostics) call self%append_names_xh5f(fields, sensor_name_)
    call self%open_file_xh5f(basename=trim(output_basename_), xh5f=xh5f, t=self%time%it, nijk=nijk, fields=fields, &
                             ngc_saved=ngc, length_scale=self%units%length_output())
    call set_gas_metadata

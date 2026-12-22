@@ -190,6 +190,7 @@ type :: realm_object
       procedure, pass(self) :: after_topology_build_forest       !< Backend hook invoked once after the forest builds the seam maps.
       procedure, pass(self) :: apply_reflux_to_stage_forest      !< Apply Berger-Colella reflux to self's stage buffer.
       ! IO methods
+      procedure, nopass     :: append_names_xh5f !< Append names to a list of field names.
       procedure, nopass     :: close_block_xh5f !< Close XH5F file block.
       procedure, nopass     :: close_file_xh5f  !< Close XH5F file.
       procedure, pass(self) :: block_name_xh5f  !< Name of a block in the XH5F files.
@@ -995,6 +996,28 @@ contains
    endsubroutine apply_reflux_to_stage_forest
 
    ! IO methods
+   subroutine append_names_xh5f(list, more)
+   !< Append names to a list of field names (the fields of a shared checkpoint, `open_file_xh5f`), element by element.
+   !<
+   !< Not `list = [list, more]`: nvfortran 26.9 scrambles the elements `list` had before (StringiFor's string, a type with
+   !< an allocatable component: Dx Dy Dz Bx became Dx Dy Dy Dx, at -O0 too; gfortran 16.2 is right), so a shared PRISM
+   !< file declared Dz twice and stopped (issue #185, night 2026-12-21, medooza job 1377353).
+   type(string), allocatable, intent(inout) :: list(:) !< The list, unallocated for an empty one.
+   type(string),              intent(in)    :: more(:) !< The names to append.
+   type(string), allocatable                :: grown(:) !< The longer list.
+   integer(I4P)                             :: n, i    !< Old size, counter.
+
+   n = 0_I4P ; if (allocated(list)) n = size(list, kind=I4P)
+   allocate(grown(n + size(more, kind=I4P)))
+   do i=1_I4P, n
+      grown(i) = list(i)
+   enddo
+   do i=1_I4P, size(more, kind=I4P)
+      grown(n + i) = more(i)
+   enddo
+   call move_alloc(grown, list)
+   endsubroutine append_names_xh5f
+
    subroutine close_block_xh5f(xh5f)
    !< Close XH5F file block.
    type(xh5f_file_object), intent(inout) :: xh5f !< XH5F file handler.

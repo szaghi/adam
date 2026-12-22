@@ -1717,19 +1717,21 @@ contains
       call self%add_external_coil_field(q=q_output) ! the split DC coils field
    endif
    ! the fields of every block, in the order of the block loop below: a file shared by all the ranks declares them first (#185)
+   ! (append_names_xh5f, not fields = [fields, ...]: nvfortran 26.9 scrambles that assignment's old elements)
    if (self%save_em_only) then
-      fields = self%q_name(1:6)
+      call self%append_names_xh5f(fields, self%q_name(1:6))
    else
-      fields = self%q_name(1:size(self%q, dim=1))
+      call self%append_names_xh5f(fields, self%q_name(1:size(self%q, dim=1)))
    endif
    if (self%coil%total_coils_number>0 .and. .not.self%save_em_only) then
       do c=1, self%coil%total_coils_number
-         fields = [fields, self%coil%j_vec_name(1:size(self%coil%j_vec, dim=1),c)]
+         call self%append_names_xh5f(fields, self%coil%j_vec_name(1:size(self%coil%j_vec, dim=1),c))
       enddo
    endif
-   if (self%io%save_residual_fields) fields = [fields, self%dq_name(1:size(self%dq, dim=1))]
-   if (self%io_prism%save_curl_fields) fields = [fields, self%curl_name(1:size(self%curl, dim=1))]
-   if (self%io_prism%save_divergence_fields) fields = [fields, self%div_name(1:size(self%divergence, dim=1))]
+   if (self%io%save_residual_fields) call self%append_names_xh5f(fields, self%dq_name(1:size(self%dq, dim=1)))
+   if (self%io_prism%save_curl_fields) call self%append_names_xh5f(fields, self%curl_name(1:size(self%curl, dim=1)))
+   if (self%io_prism%save_divergence_fields) &
+      call self%append_names_xh5f(fields, self%div_name(1:size(self%divergence, dim=1)))
    call self%open_file_xh5f(basename=trim(output_basename_), xh5f=xh5f, t=self%time%it, nijk=nijk, fields=fields, ngc_saved=ngc)
    do b=1, self%adam%field%blocks_number
       bn = self%block_name_xh5f(b)
