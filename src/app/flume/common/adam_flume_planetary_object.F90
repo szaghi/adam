@@ -66,6 +66,7 @@ type :: flume_planetary_object
    real(R8P)                 :: deep_jet_velocity=0._R8P  !< Peak eastward speed of 1.5-layer deep jet.
    real(R8P)                 :: deep_jet_lat_deg=78._R8P  !< Deep-jet center `|phi_pg|` [deg] (or radius on `f-plane`).
    real(R8P)                 :: deep_jet_fwhm_deg=4._R8P  !< Deep-jet FWHM [deg] (or width on `f-plane`).
+   real(R8P)                 :: delta_omega_deep=0._R8P   !< Solid-body deep rotation offset `omega_deep - omega_frame`.
    real(R8P)                 :: cm(PLANETARY_NCOEF)=0._R8P   !< Chebyshev coefficients of `m_map(r)`.
    real(R8P)                 :: cdm(PLANETARY_NCOEF)=0._R8P  !< Chebyshev coefficients of `(1/r) dm_map/dr`.
    real(R8P)                 :: cs(PLANETARY_NCOEF)=0._R8P   !< Chebyshev coefficients of `sin|phi_pg|(r)`.
@@ -110,10 +111,12 @@ contains
    real(R8P),                     intent(in), optional :: rho_ref          !< `[eos].(reference_density)`.
    real(R8P),                     intent(in), optional :: eos_exponents(:) !< `[eos].(exponents)`.
    character(999)                                      :: buff             !< String buffer.
-   real(R8P)                                           :: period, f_in     !< Rotation period, direct `f_coriolis`.
+   real(R8P), parameter                                :: UNSET = -0.5_R8P * huge(1._R8P) !< Optional-option sentinel.
+   real(R8P)                                           :: om_in, period, f_in, g_in !< Optional numeric reads.
+   real(R8P)                                           :: deep_om, deep_per!< Deep-interior rotation rate / period.
    real(R8P)                                           :: g_eos            !< Exact `2 c0^2 / rho_ref` of `Gamma = 2` EOS.
    logical                                             :: has_om, has_per, has_f, has_g, is_rsw_eos !< Option flags.
-   integer(I4P)                                        :: error            !< FiNeR error status.
+   logical                                             :: has_dom, has_dper !< Deep-interior rotation flags.
 
    self%is_active     = .false.
    self%is_conformal  = .false.
@@ -124,6 +127,7 @@ contains
    self%m_map_max     = 1._R8P
    self%f_max         = 0._R8P
    self%g_reduced     = 0._R8P
+   self%delta_omega_deep = 0._R8P
    self%cm            = 0._R8P ; self%cm(1) = 1._R8P
    self%cdm           = 0._R8P
    self%cs            = 0._R8P ; self%cs(1) = 1._R8P
@@ -137,15 +141,20 @@ contains
    self%coriolis_integrator = CORIOLIS_EXPLICIT
    self%equilibrium         = EQUILIBRIUM_NONE
 
-   ! Read character keys before optional numeric probes (nvfortran 26.x FiNeR class(*) precaution, see gravity_object)
-   call file_parameters%get(section_name=INI_SECTION_NAME, option_name='metric', val=buff, error=error)
-   if (error <= 0) self%metric = trim(adjustl(buff))
-   call file_parameters%get(section_name=INI_SECTION_NAME, option_name='hemisphere', val=buff, error=error)
-   if (error <= 0) self%hemisphere = trim(adjustl(buff))
-   call file_parameters%get(section_name=INI_SECTION_NAME, option_name='coriolis_integrator', val=buff, error=error)
-   if (error <= 0) self%coriolis_integrator = trim(adjustl(buff))
-   call file_parameters%get(section_name=INI_SECTION_NAME, option_name='equilibrium', val=buff, error=error)
-   if (error <= 0) self%equilibrium = trim(adjustl(buff))
+   ! Read all keys strictly through `ini_get` (avoids nvfortran 26.x FiNeR class(*) stale-buffer state)
+   buff = ''
+   call ini_get(file_parameters, INI_SECTION_NAME, 'metric', buff, default=METRIC_CONFORMAL)
+   self%metric = trim(adjustl(buff))
+   buff = ''
+   call ini_get(file_parameters, INI_SECTION_NAME, 'hemisphere', buff, default=HEMISPHERE_NORTH)
+   self%hemisphere = trim(adjustl(buff))
+   buff = ''
+   call ini_get(file_parameters, INI_SECTION_NAME, 'coriolis_integrator', buff, default=CORIOLIS_EXPLICIT)
+   self%coriolis_integrator = trim(adjustl(buff))
+   buff = ''
+   call ini_get(file_parameters, INI_SECTION_NAME, 'equilibrium', buff, default=EQUILIBRIUM_NONE)
+   self%equilibrium = trim(adjustl(buff))
+   call ini_check()
 
    select case(self%metric)
    case(METRIC_CONFORMAL)
@@ -187,17 +196,20 @@ contains
                                self%equilibrium//'"; expected '//EQUILIBRIUM_NONE//' or '//EQUILIBRIUM_LAKE)
    endselect
 
-   call ini_get(file_parameters, INI_SECTION_NAME, 'x0', self%x0, default=0._R8P)
-   call ini_get(file_parameters, INI_SECTION_NAME, 'y0', self%y0, default=0._R8P)
+   call ini_get(file_parameters, INI_SECTION_NAME, 'x0',              self%x0, default=0._R8P)
+   call ini_get(file_parameters, INI_SECTION_NAME, 'y0',              self%y0, default=0._R8P)
+   call ini_get(file_parameters, INI_SECTION_NAME, 'omega_frame',     om_in,   default=UNSET)
+   call ini_get(file_parameters, INI_SECTION_NAME, 'rotation_period', period,  default=UNSET)
+   call ini_get(file_parameters, INI_SECTION_NAME, 'f_coriolis',      f_in,    default=UNSET)
    call ini_check()
-
-   call file_parameters%get(section_name=INI_SECTION_NAME, option_name='omega_frame', val=self%omega_frame, error=error)
-   has_om = error <= 0
-   if (.not.has_om) self%omega_frame = 0._R8P
-   call file_parameters%get(section_name=INI_SECTION_NAME, option_name='rotation_period', val=period, error=error)
-   has_per = error <= 0
-   call file_parameters%get(section_name=INI_SECTION_NAME, option_name='f_coriolis', val=f_in, error=error)
-   has_f = error <= 0
+   has_om  = om_in  > 0.5_R8P * UNSET
+   has_per = period > 0.5_R8P * UNSET
+   has_f   = f_in   > 0.5_R8P * UNSET
+   if (has_om) then
+      self%omega_frame = om_in
+   else
+      self%omega_frame = 0._R8P
+   endif
 
    if (has_om .and. has_per) &
       call mpih%error_stop(msg=': ['//INI_SECTION_NAME//'] takes either omega_frame or rotation_period, not both')
@@ -256,9 +268,11 @@ contains
          endif
       endif
    endif
-   call file_parameters%get(section_name=INI_SECTION_NAME, option_name='reduced_gravity', val=self%g_reduced, error=error)
-   has_g = error <= 0
+   call ini_get(file_parameters, INI_SECTION_NAME, 'reduced_gravity', g_in, default=UNSET)
+   call ini_check()
+   has_g = g_in > 0.5_R8P * UNSET
    if (has_g) then
+      self%g_reduced = g_in
       if (.not.(self%g_reduced > 0._R8P)) &
          call mpih%error_stop(msg=': ['//INI_SECTION_NAME//'].(reduced_gravity) must be positive')
       if (is_rsw_eos) then
@@ -272,13 +286,28 @@ contains
       self%g_reduced = g_eos
    endif
 
-   call ini_get(file_parameters, INI_SECTION_NAME, 'topo_amplitude',    self%topo_amplitude,    default=0._R8P)
-   call ini_get(file_parameters, INI_SECTION_NAME, 'topo_radius',       self%topo_radius,       default=0._R8P)
-   call ini_get(file_parameters, INI_SECTION_NAME, 'topo_width',        self%topo_width,        default=1._R8P)
-   call ini_get(file_parameters, INI_SECTION_NAME, 'deep_jet_velocity', self%deep_jet_velocity, default=0._R8P)
-   call ini_get(file_parameters, INI_SECTION_NAME, 'deep_jet_lat_deg',  self%deep_jet_lat_deg,  default=78._R8P)
-   call ini_get(file_parameters, INI_SECTION_NAME, 'deep_jet_fwhm_deg', self%deep_jet_fwhm_deg, default=4._R8P)
+   call ini_get(file_parameters, INI_SECTION_NAME, 'topo_amplitude',       self%topo_amplitude,    default=0._R8P)
+   call ini_get(file_parameters, INI_SECTION_NAME, 'topo_radius',          self%topo_radius,       default=0._R8P)
+   call ini_get(file_parameters, INI_SECTION_NAME, 'topo_width',           self%topo_width,        default=1._R8P)
+   call ini_get(file_parameters, INI_SECTION_NAME, 'deep_jet_velocity',    self%deep_jet_velocity, default=0._R8P)
+   call ini_get(file_parameters, INI_SECTION_NAME, 'deep_jet_lat_deg',     self%deep_jet_lat_deg,  default=78._R8P)
+   call ini_get(file_parameters, INI_SECTION_NAME, 'deep_jet_fwhm_deg',    self%deep_jet_fwhm_deg, default=4._R8P)
+   call ini_get(file_parameters, INI_SECTION_NAME, 'deep_omega',           deep_om,                default=UNSET)
+   call ini_get(file_parameters, INI_SECTION_NAME, 'deep_rotation_period', deep_per,               default=UNSET)
    call ini_check()
+   has_dom  = deep_om  > 0.5_R8P * UNSET
+   has_dper = deep_per > 0.5_R8P * UNSET
+   if (has_dom .and. has_dper) &
+      call mpih%error_stop(msg=': ['//INI_SECTION_NAME//'] takes either deep_omega or deep_rotation_period, not both')
+   if (has_dper) then
+      if (.not.(deep_per > 0._R8P)) &
+         call mpih%error_stop(msg=': ['//INI_SECTION_NAME//'].(deep_rotation_period) must be positive')
+      self%delta_omega_deep = (2._R8P * PI / deep_per) - self%omega_frame
+   elseif (has_dom) then
+      if (deep_om < 0._R8P) &
+         call mpih%error_stop(msg=': ['//INI_SECTION_NAME//'].(deep_omega) must be non-negative')
+      self%delta_omega_deep = deep_om - self%omega_frame
+   endif
 
    if (self%topo_radius < 0._R8P) &
       call mpih%error_stop(msg=': ['//INI_SECTION_NAME//'].(topo_radius) must be >= 0')
@@ -287,7 +316,7 @@ contains
    if (self%deep_jet_velocity /= 0._R8P .and. .not.(self%deep_jet_fwhm_deg > 0._R8P)) &
       call mpih%error_stop(msg=': ['//INI_SECTION_NAME//'].(deep_jet_fwhm_deg) must be positive when deep_jet_velocity /= 0')
 
-   self%has_deep_cheb = self%deep_jet_velocity /= 0._R8P
+   self%has_deep_cheb = (self%deep_jet_velocity /= 0._R8P) .or. (abs(self%delta_omega_deep) > 0._R8P)
    self%has_basal     = (self%topo_amplitude /= 0._R8P) .or. self%has_deep_cheb
    if ((self%has_basal .or. self%is_balanced) .and. .not.(self%g_reduced > 0._R8P)) &
       call mpih%error_stop(msg=': ['//INI_SECTION_NAME//'] basal topography / lake-at-rest needs reduced_gravity > 0 '// &
@@ -301,7 +330,7 @@ contains
                                     two_omega_sgn=self%two_omega_sgn, is_conformal=self%is_conformal,           &
                                     g_reduced=self%g_reduced, u_deep=self%deep_jet_velocity,                    &
                                     lat_deg=self%deep_jet_lat_deg, fwhm_deg=self%deep_jet_fwhm_deg,             &
-                                    chb=self%chb, cdhb=self%cdhb)
+                                    delta_omega_deep=self%delta_omega_deep, chb=self%chb, cdhb=self%cdhb)
    endif
    endsubroutine load_from_file
 endmodule adam_flume_planetary_object

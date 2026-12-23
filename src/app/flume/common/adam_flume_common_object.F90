@@ -1741,7 +1741,8 @@ contains
    ! away (the Boss-Bodenheimer cloud, 23 c0)
    self%adam%maps%seam_density_var = IQ_R
    call self%time%initialize(file_parameters=file_parameters)
-   call self%ic%initialize(file_parameters=file_parameters, physics=self%physics)
+   call self%ic%initialize(file_parameters=file_parameters, physics=self%physics, &
+                           length_ref=self%units%length, velocity_ref=self%units%velocity)
    call self%diagnostics%initialize(file_parameters=file_parameters)
    call ini_get(file_parameters, 'IO', 'save_auxiliary_fields', self%save_auxiliary_fields)
    call ini_check()

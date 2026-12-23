@@ -247,13 +247,13 @@ replaces `cp`, `cv` by `gamma` and the code temperature becomes $p/\rho$:
 | `[gravity]` `G` | $u_0^2 / (\rho_0 L_0^2)$ |
 | `[gravity]` `froude`, `G_star`; `[initial_conditions]` `polytropic_gamma` | — (dimensionless) |
 | `[planetary]` `a`, `b`, `x0`, `y0`, `topo_radius`, `topo_width` | $L_0$ |
-| `[planetary]` `topo_amplitude`; `[initial_conditions]` `lake_pulse_amplitude`; `[eos]` `reference_density`, `densities` | $\rho_0$ |
+| `[planetary]` `topo_amplitude`; `[initial_conditions]` `lake_pulse_amplitude`, `jet_h0`; `[eos]` `reference_density`, `densities` | $\rho_0$ |
 | `[planetary]` `reduced_gravity` | $u_0^2 / \rho_0$ |
-| `[planetary]` `deep_jet_velocity`; `[eos]` `sound_speed` | $u_0$ |
-| `[planetary]` `omega_frame`, `f_coriolis` | $u_0 / L_0$ |
-| `[planetary]` `rotation_period` | $L_0 / u_0$ |
-| `[planetary]` `metric`, `hemisphere`, `coriolis_integrator`, `equilibrium`, `min_latitude_deg`, `reference_latitude_deg`, `deep_jet_lat_deg`, `deep_jet_fwhm_deg`; `[eos]` `type`, `exponents` | — (dimensionless) |
-| `[initial_conditions]` `lake_pulse_x`, `lake_pulse_y`, `lake_pulse_width` | $L_0$ |
+| `[planetary]` `deep_jet_velocity`; `[initial_conditions]` `jet_u0`, `npv_u0`, `pert_amp`; `[eos]` `sound_speed` | $u_0$ |
+| `[planetary]` `omega_frame`, `f_coriolis`, `deep_omega` | $u_0 / L_0$ |
+| `[planetary]` `rotation_period`, `deep_rotation_period`; `[initial_conditions]` `jet_wind_period` | $L_0 / u_0$ |
+| `[planetary]` `metric`, `hemisphere`, `coriolis_integrator`, `equilibrium`, `min_latitude_deg`, `reference_latitude_deg`, `deep_jet_lat_deg`, `deep_jet_fwhm_deg`; `[initial_conditions]` `jet_preset`, `jet_lat_deg`, `jet_fwhm_deg`, `jet_href_lat_deg`, `include_polar_vortex`, `npv_fwhm_deg`, `npv_alpha`, `npv_beta`, `pert_m`, `pert_lat_deg`, `pert_width_deg`, `init_pv_tracer`; `[eos]` `type`, `exponents` | — (dimensionless) |
+| `[initial_conditions]` `lake_pulse_x`, `lake_pulse_y`, `lake_pulse_width`, `jet_href_ell`, `jet_fwhm_m`, `npv_decay_m`, `npv_core_m`, `pert_width_m` | $L_0$ |
 | `[cooling]` `temperatures` (each value) | $u_0^2 / R$ |
 | `[cooling]` `lambdas` (each value) | $L_0^5 u_0^3 \rho_0$ |
 | `[cooling]` `particle_mass` | $\rho_0 L_0^3$ |
@@ -341,7 +341,7 @@ With `type = isothermal` or `barotropic`:
 - the regions of `[initial_conditions]` and the `inflow` faces need no `p` (it is ignored);
 - the accepted initial conditions are `uniform`, `riemann-problem`, `rotated-riemann`, `sine-wave` (`wave_mode =
   acoustic`, `shear` or `jeans`), `linear`, `polynomial`, `shu-osher`, `boss-bodenheimer` and (for `barotropic`
-  `exponents = 2` with `[planetary]`) `lake-at-rest`, with `isothermal` also
+  `exponents = 2` with `[planetary]`) `lake-at-rest` and `polar-jet`, with `isothermal` also
   `singular-isothermal-sphere` and `bonnor-ebert`; the others are fatal;
 - `[gravity]` acts on the momentum only, so the `ngc >= S + 1` requirement of gravity does not apply;
 - `[numerics] positivity_limiter = cell` is the density-only limiter ([numerics](./numerics#isothermal-and-barotropic-equations-of-state));
@@ -434,6 +434,8 @@ nothing changes.
 | `topo_radius`, `topo_width` | real | no (`0`, `1`) | `topo_radius >= 0`; `topo_width > 0` when `topo_amplitude /= 0` (fatal otherwise) | Ring radius ($0$: pole-centred bump) and Gaussian width ($L_0$). |
 | `deep_jet_velocity` | real | no (0) | any (`0` disables deep-jet geopotential) | Peak eastward speed of 1.5-layer deep zonal jet $v_{\theta,\mathrm{deep}}$ ($u_0$). |
 | `deep_jet_lat_deg`, `deep_jet_fwhm_deg` | real | no (`78`, `4`) | `deep_jet_fwhm_deg > 0` when `deep_jet_velocity /= 0` (fatal otherwise) | Deep-jet centre $|\varphi_{\mathrm{pg}}|$ (degrees, or radius on `f-plane`) and FWHM (degrees, or width on `f-plane`). |
+| `deep_omega` | real | no | `>= 0`; giving both `deep_omega` and `deep_rotation_period` → fatal | Angular velocity $\Omega_{\mathrm{deep}}$ of the deep abyssal layer; contributes $v_{\theta,\mathrm{deep}} = \pm(\Omega_{\mathrm{deep}} - \Omega_{\mathrm{frame}})s(r)$ to the 1.5-layer basal geopotential $h_B(r)$ (`u_0 / L_0`). |
+| `deep_rotation_period` | real | no | `> 0`; alternative to `deep_omega` | Rotation period $2\pi/\Omega_{\mathrm{deep}}$ of the deep abyssal layer (`L_0 / u_0`). |
 
 Constraints:
 
@@ -641,6 +643,7 @@ selected type uses is required** (fatal "failed to load" otherwise).
 | `bonnor-ebert` | **euler**, `[eos] type = isothermal` | 1 (its velocity) | Needs `[gravity] self_gravity`. `be_density` (`> 0`, required), `be_x0`, `be_y0`, `be_z0` (default 0), `be_overdensity` (`> 0`, default 1) ([initial conditions](./initial-conditions#bonnor-ebert-the-isothermal-lane–emden-sphere-self-gravity)). |
 | `boss-bodenheimer` | **euler**, `[eos]` isothermal or barotropic | 1 (the ambient medium) | Needs `[gravity] self_gravity`. `bb_radius`, `bb_density` (`> 0`, required), `bb_omega` (required), `bb_amplitude` (default 0.1), `bb_x0`, `bb_y0`, `bb_z0` (default 0) ([initial conditions](./initial-conditions#boss-bodenheimer-the-rotating-cloud-with-an-m-2-perturbation-self-gravity)). |
 | `lake-at-rest` | **euler**, `[eos]` barotropic (`exponents = 2`), `[planetary]` | 1 (free-surface level $\eta_0$ in `r`, velocity) | Optional Gaussian surface pulse: `lake_pulse_amplitude` (default 0), `lake_pulse_x`, `lake_pulse_y` (default 0), `lake_pulse_width` (`> 0` when amplitude $\neq 0$, default 1) ([initial conditions](./initial-conditions#lake-at-rest-shallow-water-rest-equilibrium-over-basal-topography)). |
+| `polar-jet` | **euler**, `[eos]` barotropic (`exponents = 2`), `[planetary]` | 0 | `jet_h0` (`> 0`, required), `jet_preset` (`north_hexagon_78N`, `south_subpolar_74S`, `south_decagon_60S`, `rostami2017_north` or `custom`, default `custom`), optional overrides (`jet_u0`, `jet_lat_deg`, `jet_fwhm_m` or `jet_fwhm_deg`, `jet_href_ell`, `jet_href_lat_deg`, `include_polar_vortex`, `npv_u0`, `npv_alpha`, `npv_beta`, `npv_decay_m` or `npv_fwhm_deg`, `npv_core_m`, `jet_wind_period`), optional solenoidal mode-$m$ seed (`pert_m >= 0`, `pert_amp`, `pert_lat_deg`, `pert_width_m` or `pert_width_deg`), and `init_pv_tracer` (default `.true.`, sets `rs1 = f_cor + zeta` when `passive_scalars >= 1`) ([initial conditions](./initial-conditions#polar-jet-1-5-layer-cyclogeostrophic-polar-jet-and-vortex)). |
 
 Five more types are accepted and documented, with their keys, in [initial conditions](./initial-conditions): `sine-wave`, `couette`, `becker-shock`, `polytrope` and `singular-isothermal-sphere`. A model mismatch (for example `glm-pulse` with `euler`) is fatal. The complete formulas are in the module header.
 With [`[eos] type = isothermal` or `barotropic`](#eos-optional-equation-of-state) only `uniform`, `riemann-problem`,

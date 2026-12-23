@@ -1,6 +1,6 @@
 # Initial conditions
 
-The initial state is set by the `[initial_conditions]` section: `type` selects one of the 30 initial conditions
+The initial state is set by the `[initial_conditions]` section: `type` selects one of the 31 initial conditions
 below, and the primitive states of the regions are given in `[initial_conditions_region_N]` sections. The value of
 every key is checked: an unknown `type`, a missing key or an inconsistent value stops the run with a message naming the
 accepted values.
@@ -26,6 +26,7 @@ accepted values.
 | `channel`, `boundary-layer` (`euler` only) | ✓ | ✗ | ✗ | 0 |
 | `taylor-green`, `isotropic-turbulence` (`euler` or `euler-de`) | ✓ | ✗ | ✗ | 0 |
 | `lake-at-rest` (`euler`, `[eos] barotropic` $\Gamma=2$, `[planetary]` required) | ✓ | ✗ | ✗ | 1 (the surface level $\eta_0$) |
+| `polar-jet` (`euler`, `[eos] barotropic` $\Gamma=2$, `[planetary]` required) | ✓ | ✗ | ✗ | 0 |
 
 "MHD" in the error messages means `[physics] physical_model = mhd-ideal`. `glm` versus `none` is chosen separately by
 `[mhd] divergence_control`.
@@ -63,7 +64,7 @@ the `update_ghost` call that follows.
 
 | key | type | meaning |
 |---|---|---|
-| `type` | string (CRLF files parse: FiNeR drops the carriage return) | one of the 29 names below. Any other value stops the run. |
+| `type` | string (CRLF files parse: FiNeR drops the carriage return) | one of the 31 names below. Any other value stops the run. |
 | `amr_iterations` | integer, **required** | the number of init-time AMR passes (set the IC, refine, repeat). The value is clamped to $\ge 0$. The loop is at `cpu/adam_flume_cpu_object.F90` and `fnl/adam_flume_fnl_object.F90`. When the value is $>0$, every refined non-null axis must have an even block cell count of at least `2 ngc`, otherwise `error_stop`. |
 
 **Region sections** are named `[initial_conditions_region_N]`, with $N = 1..$`regions_number`. They hold the primitive keys `r, u, v, w, p`, plus `bx, by, bz` for either MHD
@@ -75,7 +76,7 @@ read depends on the type:
 | `uniform`, `isentropic-vortex`, `supersonic-vortex`, `glm-pulse`, `divb-peak`, `mhd-linear-wave`, `mhd-cpaw`, `mhd-vortex`, `mhd-rotor`, `field-loop`, `linear` | 1 | none |
 | `shu-osher`, `rotated-riemann` | 2 | none (any extent keys present are ignored) |
 | `riemann-problem` | `regions_number` (from the INI) | `emin_x, emin_y, emin_z, emax_x, emax_y, emax_z` (required) |
-| `orszag-tang`, `channel`, `boundary-layer`, `taylor-green`, `isotropic-turbulence` | 0 | none |
+| `orszag-tang`, `channel`, `boundary-layer`, `taylor-green`, `isotropic-turbulence`, `polar-jet` | 0 | none |
 
 ---
 
@@ -1106,3 +1107,95 @@ axisymmetric basal topography + deep-jet geopotential configured in `[planetary]
 when $A \neq 0$) add an optional Gaussian surface-height perturbation. Non-positive thickness $H \le 0$ anywhere in the
 domain stops the run at initialisation. Pair with `[planetary] equilibrium = lake-at-rest` to hold the unperturbed state
 ($A = 0, \mathbf{u}_1 = \mathbf{0}$) to machine precision across uniform and 2:1 AMR conformal grids.
+
+## `polar-jet`: 1.5-layer cyclogeostrophic polar jet and vortex
+
+Axisymmetric 1.5-layer nonlinear gradient-wind / cyclogeostrophic equilibrium of a high-latitude eastward jet and
+optional central polar cyclone on an oblate polar stereographic chart or polar $f$-plane
+([#186](https://github.com/szaghi/adam/issues/186); `euler` with `[eos] type = barotropic`, `exponents = 2`, and an
+active `[planetary]` section; `regions_number = 0`).
+
+At initialisation FLUME builds a 4,097-node Simpson-integrated meridional table (`POLAR_JET_NQ = 4097`) on
+$r \in [0, r_{\max}]$ solving the exact oblate 1.5-layer radial momentum balance
+
+$$g'\,m_{\mathrm{map}}(r)\,\frac{\mathrm{d}H}{\mathrm{d}r}
+  = f_{\mathrm{cor}}(r)\,\big(v_\theta(r) - v_{\theta,\mathrm{deep}}(r)\big)
+  + \frac{\sin|\varphi_{\mathrm{pg}}(r)|}{s(r)}\,\big(v_\theta(r)^2 - v_{\theta,\mathrm{deep}}(r)^2\big)$$
+
+(or $g'\,\mathrm{d}H/\mathrm{d}r = f_0(v_\theta - v_{\theta,\mathrm{deep}}) + (v_\theta^2 - v_{\theta,\mathrm{deep}}^2)/r$
+when `[planetary] metric = f-plane`), anchored to $H(r_{\mathrm{ref}}) = H_0$ (`jet_h0`), and evaluates $(H, v_\theta)$
+at each cell centre by cubic Hermite interpolation. Outcropping or near-outcropping ($\min H \le 0.02\,H_0$) stops the
+run at initialisation.
+
+**Weather-layer zonal wind and presets.** Along meridional arc length $\ell(r) = \int_0^r \mathrm{d}r'/m_{\mathrm{map}}(r')$
+from the pole, the eastward wind in its reference rotation period $T_{\mathrm{wind}}$ (`jet_wind_period`, defaulting to
+Saturn's System III / hexagon period $38\,363.01\ \mathrm{s}$ for the three Saturn presets) is the Gaussian jet plus
+Rostami-type central polar cyclone,
+
+$$U_{\mathrm{ref}}(\ell) = U_0\,\exp\!\left(-\frac{(\ell - \ell_{\mathrm{jet}})^2}{2\sigma_{\mathrm{jet}}^2}\right)
+  + U_{\mathrm{pv}}\,\frac{(\ell / L_{\mathrm{pv}})^\alpha\,\exp\!\big(-(\ell / L_{\mathrm{pv}})^\beta\big)}
+  {r_p^\alpha\,\exp(-r_p^\beta)},
+\qquad
+\sigma_{\mathrm{jet}} = \frac{\mathrm{FWHM}}{2\sqrt{2\ln 2}},
+\qquad
+r_p = \left(\frac{\alpha}{\beta}\right)^{1/\beta},$$
+
+translated into the active rotating frame $\Omega_{\mathrm{frame}}$ of `[planetary]` via
+$U(\ell) = U_{\mathrm{ref}}(\ell) + (\Omega_{\mathrm{wind}} - \Omega_{\mathrm{frame}})\,s(\ell)$ and converted to the
+signed chart azimuthal velocity $v_\theta = \pm U$ (`+` north, `-` south). For $\alpha < 1$ (`north_hexagon_78N`,
+`south_subpolar_74S`, `rostami2017_north`), inside $\ell < \ell_{\mathrm{core}}$ (`npv_core_m`, default $600\ \mathrm{km}$,
+$> 89.3^\circ$ latitude) the cyclone core is matched $C^2$-smoothly (`U, U', U''`) by the odd quintic
+$U_{\mathrm{core}}(\xi) = \xi(a_1 + \xi^2 a_3 + \xi^4 a_5)$ ($\xi = \ell / \ell_{\mathrm{core}}$), eliminating the
+$\ell^{\alpha - 1}$ polar vorticity singularity while leaving $\ell \ge \ell_{\mathrm{core}}$ untouched.
+
+| `jet_preset` | Required `[planetary]` | $U_0$ ($\mathrm{m\,s^{-1}}$) | $|\varphi_{\mathrm{jet}}|$ (deg) | $\mathrm{FWHM}$ (km) | $U_{\mathrm{pv}}$ ($\mathrm{m\,s^{-1}}$) | $(\alpha, \beta)$ | $L_{\mathrm{pv}}$ (km) |
+|---|---|---:|---:|---:|---:|---:|---:|
+| `north_hexagon_78N` | `conformal`, `north` | $104.0$ | $78.33$ | $2\,275$ | $141.5$ | $(0.45, 1.25)$ | $2\,900$ |
+| `south_subpolar_74S` | `conformal`, `south` | $88.0$ | $73.85$ | $2\,700$ | $157.5$ | $(0.50, 1.25)$ | $3\,500$ |
+| `south_decagon_60S` | `conformal`, `south` | $116.0$ | $60.50$ | $3\,100$ | $0.0$ | $(0.50, 1.25)$ | $3\,500$ |
+| `rostami2017_north` | `f-plane` | $0.08\,c_{\mathrm{gw}}$ | $r_0 = 3.37\,L_d$ | $\sigma = L_d/\sqrt{6}$ | $0.15\,c_{\mathrm{gw}}$ | $(0.42, 1.30)$ | $1.0\,L_d$ |
+| `custom` | either | `jet_u0` | `jet_lat_deg` | `jet_fwhm_m` / `jet_fwhm_deg` | `npv_u0` | `npv_alpha`, `npv_beta` | `npv_decay_m` / `npv_fwhm_deg` |
+
+Every preset default can be overridden individually by supplying the corresponding key (`jet_u0`, `jet_lat_deg`,
+`jet_fwhm_m` or `jet_fwhm_deg`, `include_polar_vortex`, `npv_u0`, `npv_alpha`, `npv_beta`, `npv_decay_m` or
+`npv_fwhm_deg`, `npv_core_m`, `jet_wind_period`, `jet_href_ell`, `jet_href_lat_deg`). When `[planetary]` specifies
+`deep_rotation_period` (or `deep_omega`), the deep-layer differential solid-body wind
+$v_{\theta,\mathrm{deep}} = \pm(\Omega_{\mathrm{deep}} - \Omega_{\mathrm{frame}})\,s(r)$ enters both the basal
+geopotential $h_B(r)$ and the initial balance ODE above, rendering $H(\ell)$ and the shallow-water potential vorticity
+$Q(\ell)$ invariant to the choice of rotating coordinate frame.
+
+**Non-divergent azimuthal mode-$m$ seed and PV tracer.** Setting `pert_m` $m \ge 1$ and `pert_amp` $A_\psi \neq 0$ adds
+an exact solenoidal streamfunction perturbation localised around `pert_lat_deg` (default `jet_lat_deg`) with radial
+width `pert_width_m` or `pert_width_deg` (default $0.6\,\mathrm{FWHM}$),
+
+$$\psi'(r, \theta) = \Psi_0\,\frac{r^2}{r^2 + (0.15\,w_p)^2}\,\exp\!\left(-\frac{(r - r_p)^2}{w_p^2}\right)\cos(m\theta),
+\qquad
+\delta\mathbf{u} = m_{\mathrm{map}}\left(-\frac{\partial\psi'}{\partial y},\;+\frac{\partial\psi'}{\partial x}\right),$$
+
+keeping $H$ balanced so the perturbation excites barotropic/Rossby normal modes without launching an initial acoustic /
+gravity-wave burst. When `[physics] passive_scalars >= 1` and `init_pv_tracer = .true.` (the default), slot `rs1` is
+initialised to the conservative potential-vorticity density $H Q = f_{\mathrm{cor}} + \zeta$, so specific scalar `s1` is
+the shallow-water potential vorticity $Q = (f_{\mathrm{cor}} + \zeta)/H$.
+
+![Oblate 1.5-layer cyclogeostrophic polar-jet balance and 10-rotation holding](/flume/polar-jet-ic-balance.png)
+
+```ini
+[planetary]
+metric               = conformal
+hemisphere           = north
+coriolis_integrator  = explicit
+a                    = 6.0268e7
+b                    = 5.4364e7
+rotation_period      = 38363.01
+deep_rotation_period = 38018.0
+min_latitude_deg     = 35.0
+
+[initial_conditions]
+type           = polar-jet
+amr_iterations = 0
+jet_preset     = north_hexagon_78N
+jet_h0         = 3.0e4
+pert_m         = 6
+pert_amp       = 2.0
+init_pv_tracer = .true.
+```

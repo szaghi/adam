@@ -499,9 +499,9 @@ contains
          kind = KIND_SCALED ; dim = DIM_REDUCED_GRAV
       case('deep_jet_velocity')
          kind = KIND_SCALED ; dim = DIM_VELOCITY
-      case('omega_frame', 'f_coriolis')
+      case('omega_frame', 'f_coriolis', 'deep_omega')
          kind = KIND_SCALED ; dim = DIM_INV_TIME
-      case('rotation_period')
+      case('rotation_period', 'deep_rotation_period')
          kind = KIND_SCALED ; dim = DIM_TIME
       endselect
    case('sinks')
@@ -602,14 +602,17 @@ contains
       case('amr_iterations', 'type', 's', 'pulse_axis', 'wave', 'wave_angle', 'polarisation', 'axis', 'regions_number', &
            'normal_x', 'normal_y', 'wave_mode', 'mach', 'polytropic_gamma', &
            'star_pressure_factor', 'ch_mach', 'ch_pert', &
-           'jet_preset', 'jet_lat_deg', 'jet_fwhm_deg', 'npv_fwhm_deg', 'pert_m', 'pert_lat_deg', 'pert_width_deg', &
-           'init_pv_tracer')
+           'jet_preset', 'jet_lat_deg', 'jet_fwhm_deg', 'jet_href_lat_deg', 'include_polar_vortex', &
+           'npv_fwhm_deg', 'npv_alpha', 'npv_beta', 'pert_m', 'pert_lat_deg', 'pert_width_deg', 'init_pv_tracer')
          kind = KIND_NONE
       case('x0', 'y0', 'radius', 'r0', 'r1', 'pulse_center', 'pulse_width', 'peak_x0', 'peak_y0', 'peak_radius', &
            'wavelength', 'loop_radius', 'interface_1', 'interface_2', 'period', 'interface_2_width', 'interface', &
            'wall_y0', 'height', 'shock_x0', 'star_radius', 'star_x0', 'star_y0', 'star_z0', 'ch_h', 'ch_lx', 'ch_lz', &
-           'wave_envelope_width', 'wave_envelope_center', 'lake_pulse_x', 'lake_pulse_y', 'lake_pulse_width')
+           'wave_envelope_width', 'wave_envelope_center', 'lake_pulse_x', 'lake_pulse_y', 'lake_pulse_width', &
+           'jet_href_ell', 'jet_fwhm_m', 'npv_decay_m', 'npv_core_m', 'pert_width_m')
          kind = KIND_SCALED ; dim = DIM_LENGTH
+      case('jet_wind_period')
+         kind = KIND_SCALED ; dim = DIM_TIME
       case('strength', 'kappa', 'v0', 'wall_velocity', 'ch_ub', 'jet_u0', 'npv_u0', 'pert_amp')
          kind = KIND_SCALED ; dim = DIM_VELOCITY
       case('wall_temperature')
