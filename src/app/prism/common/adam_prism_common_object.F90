@@ -1239,15 +1239,15 @@ contains
    integer(I4P)                 :: iu, ios, j
    real(R8P)                    :: force_E(3)
    real(R8P)                    :: force_vxB(3)
-   real(R8P)                    :: sample(15), sample_all(15) !< q_pic(1:8,1), pic_fields(:,1), owner count.
+   real(R8P)                    :: sample(16), sample_all(16) !< q_pic(1:8,1), pic_fields(:,1), owner count, absorbed.
 
    sample = 0._R8P
-   if (particle_number > 0_I4P) sample = [q_pic(1:8,1), pic_fields(1:6,1), 1._R8P]
-   call MPI_ALLREDUCE(sample, sample_all, 15, MPI_REAL8, MPI_SUM, MPI_COMM_WORLD, mpih%error)
-   ! zero owners after the particle was absorbed by a face (absorbed > 0): no more samples
-   if (nint(sample_all(15)) == 0 .and. present(absorbed)) then
-      if (absorbed > 0_I4P) return
-   endif
+   if (particle_number > 0_I4P) sample(1:15) = [q_pic(1:8,1), pic_fields(1:6,1), 1._R8P]
+   ! the absorbed count is rank-local (the rank that removed the particle): summed over the ranks with the sample
+   if (present(absorbed)) sample(16) = real(absorbed, R8P)
+   call MPI_ALLREDUCE(sample, sample_all, 16, MPI_REAL8, MPI_SUM, MPI_COMM_WORLD, mpih%error)
+   ! zero owners after the particle was absorbed by a face on any rank: no more samples
+   if (nint(sample_all(15)) == 0 .and. nint(sample_all(16)) > 0) return
    if (nint(sample_all(15)) /= 1) call mpih%error_stop(msg=': single particle owned by '// &
                                                            trim(str(nint(sample_all(15)),.true.))//' ranks')
    if (mpih%myrank /= 0_I4P) return
