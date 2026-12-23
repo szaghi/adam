@@ -343,12 +343,16 @@ The switch `sync_dual_energy` runs once per step, after the reflux and any regri
 
 ### Passive scalars
 
-Each scalar $\rho s_k$ ([model](./models#passive-scalars)) rides the machinery of the dual-energy entropy: a
-characteristic field of eigenvalue $u_n$, its specific value averaged like the velocity, refluxed and prolonged like the
-other variables. The capacity is fixed: the kernels are compiled for four slots, the first $N$ used and the others zero,
-so a scalar run pays the projection of the wider state. A scalar may vanish (a face state needs it non-negative, the
-entropy positive). WENO keeps it bounded only to its own accuracy: across a Sod contact a mass fraction moving from 1 to
-0 over- and undershoots by $5\cdot10^{-4}$.
+Each scalar $\rho s_k$ ([model](./models#passive-scalars)) rides the machinery of the dual-energy entropy on the
+ideal-gas models: a characteristic field of eigenvalue $u_n$, its specific value averaged like the velocity, refluxed and
+prolonged like the other variables. On the isothermal and barotropic Euler models (`MODEL_EULER_ISO`, `MODEL_EULER_BARO`,
+[#186](https://github.com/szaghi/adam/issues/186)), the 5-variable hydrodynamic face kernels run unchanged on slots
+`1..5` while a companion pass evaluates conservative mass-flux-upwind mirror-symmetric WENO reconstructions
+(`inert_scalar_flux_1d`, SETH's `seth_weno{1,3,5,7,9}_js`) on slots `6..9` ($F_{\rho s_k} = F_\rho\,s_{k,\mathrm{up}}$)
+before conformal metric scaling and 2:1 AMR seam accumulation, keeping the hydrodynamic fields bit-for-bit identical to
+`passive_scalars = 0`. The capacity is fixed: four slots, the first $N$ used and the others zero. A scalar may vanish (a
+face state needs it non-negative, the entropy positive). WENO keeps it bounded only to its own accuracy: across a Sod
+contact a mass fraction moving from 1 to 0 over- and undershoots by $5\cdot10^{-4}$.
 
 ### Isothermal and barotropic equations of state
 
@@ -548,6 +552,16 @@ direction freezes the momentum normal to it, so a shear layer or a Couette flow 
 restriction of the coarse ghosts and the reflux of point-value fluxes each cap the order at 2 ([#68](https://github.com/szaghi/adam/issues/68)); without
 the reflux the dissipative flux at the face is first order
 ([VV-8](./verification/dissipative/seam-accuracy)).
+
+**Biharmonic hyperviscosity** (`[physics] hyperviscosity` $= \nu_4$, [#186](https://github.com/szaghi/adam/issues/186)).
+Evaluated directly on the auxiliary velocity components $(u, v, w)$ in a dedicated cell kernel (`add_hyperviscosity`,
+`add_hyperviscosity_dev`) with mirror-symmetric parenthesised sums of the 5-point fourth-derivative stencil
+$\big[(u_{i+2} + u_{i-2}) - 4(u_{i+1} + u_{i-1}) + 6u_i\big]/\Delta x^4$ along each active axis and the 9-point mixed
+stencil $2\big[(u_{++} + u_{--} + u_{+-} + u_{-+}) - 2(u_{+0} + u_{-0} + u_{0+} + u_{0-}) + 4u_{00}\big]/(\Delta x^2\Delta y^2)$
+across each active axis pair (`[grid] ngc >= 2`, fatal otherwise). Its Fourier symbol
+$-\nu_4 m_{\mathrm{map}}^4 \big[\sum_d (2\sin(k_d\Delta x_d/2)/\Delta x_d)^2\big]^2$ is non-positive at every wavevector
+and reaches $-16\,\nu_4 m_{\mathrm{map}}^4 (\sum_d \Delta x_d^{-2})^2$ at the Nyquist corner, which sets the explicit
+time-step rate added to `compute_local_dt_forest`.
 
 ## Turbulence
 

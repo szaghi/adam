@@ -55,7 +55,7 @@ contains
    integer(I4P), intent(in)  :: blocks_number                     !< Actual blocks number.
    real(R8P),    intent(in)  :: dxyz_gpu(1:,1:)                   !< Blocks space steps [nb, 3].
    real(R8P),    intent(in)  :: q_gpu(1:,1-ngc:,1-ngc:,1-ngc:,1:) !< Conservative variables.
-   real(R8P),    intent(out) :: integrals(NV_K)                   !< Volume integrals.
+   real(R8P),    intent(out) :: integrals(:)                     !< Volume integrals [1:nv], first NV_K written here.
    real(R8P)                 :: volume                            !< Cell volume.
    real(R8P)                 :: s1, s2, s3, s4, s5                !< Reduction accumulators.
    integer(I4P)              :: b, i, j, k                        !< Counters.
@@ -81,7 +81,7 @@ contains
    enddo
    enddo
    enddo
-   integrals = [s1, s2, s3, s4, s5]
+   integrals(1:NV_K) = [s1, s2, s3, s4, s5]
    endsubroutine compute_conservation_dev
 
    subroutine compute_lambda_max_dev(ni, nj, nk, ngc, blocks_number, gamma, R, dxyz_gpu, is_null, q_gpu, lambda_max)

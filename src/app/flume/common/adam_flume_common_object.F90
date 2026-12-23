@@ -62,6 +62,7 @@ use :: adam_flume_parameters,         only : EOS_IDEAL, has_entropy, is_hydrodyn
                                              IQ_BX, IQ_BY, IQ_BZ, IQ_R, IQ_RE, IQ_RU, IQ_RV, IQ_RW, IQ_S, MODEL_EULER,   &
                                              MODEL_EULER_DE, &
                                              MODEL_EULER_PS, MODEL_EULER_DE_PS, MODEL_EULER_ISO, MODEL_EULER_BARO, NS_MAX, &
+                                             NV_AUX, NV_EULER, &
                                              MODEL_MHD, MODEL_MHD_EGLM, MODEL_MHD_GLM,            &
                                              MODEL_MHD_ISO, MODEL_MHD_GLM_ISO, MODEL_MHD_BARO, MODEL_MHD_GLM_BARO, S_MAX, &
                                              IQ_PSI, POSITIVITY_LIMITER_CELL, POSITIVITY_LIMITER_KAPPA,               &
@@ -234,6 +235,8 @@ type, extends(realm_object) :: flume_common_object
       procedure, pass(self) :: silw_check_points     !< The default's fallback on incomplete point sets (#178 3.4).
       procedure, pass(self) :: destroy_common        !< Free common data.
       procedure, pass(self) :: glm_lambda            !< Return the GLM bound of the local dt, c_h max sum_d 1/dx_d.
+      procedure, pass(self) :: hyperviscosity_lambda !< Return the explicit biharmonic hyperviscosity dt bound (#186).
+      procedure, pass(self) :: is_equilibrium_balanced !< True when [gravity] or [planetary] equilibrium is active.
       procedure, pass(self) :: initialize            !< Initialize the common data.
       procedure, pass(self) :: log_dt_limit          !< Log which limit, hyperbolic or diffusive, sets dt.
       procedure, pass(self) :: log_gravity_regime    !< Log the velocity gravity adds in a step (issue #73).
@@ -1590,7 +1593,7 @@ contains
                    min(3_I4P * self%physics%nv, ceiling(self%physics%nv * face_cells / stored_cells, I4P))
    if (self%numerics%positivity_limiter == POSITIVITY_LIMITER_CELL) fields_number = fields_number + self%physics%nv
    fields_number = fields_number + 1_I4P
-   if (self%physics%gravity%is_balanced) fields_number = fields_number + self%physics%nv
+   if (self%is_equilibrium_balanced()) fields_number = fields_number + self%physics%nv
    if (self%physics%gravity%has_potential) fields_number = fields_number + 1_I4P
    ! the eddy viscosity (issue #119, T1), also for the wall model's own below h alone (read here: the boundary conditions are loaded later)
    has_ev = .false.
@@ -1647,6 +1650,34 @@ contains
    enddo
    lambda = self%physics%mhd%glm_ch * lambda
    endfunction glm_lambda
+
+   pure function is_equilibrium_balanced(self) result(yes)
+   !< Return true when well-balanced equilibrium residual subtraction is active (`[gravity]` or `[planetary]`).
+   class(flume_common_object), intent(in) :: self !< The equation.
+   logical                                :: yes  !< Well-balanced mode active.
+
+   yes = self%physics%gravity%is_balanced .or. self%physics%planetary%is_balanced
+   endfunction is_equilibrium_balanced
+
+   function hyperviscosity_lambda(self) result(lambda)
+   !< Return the explicit biharmonic stability bound `16 nu_4 m_map_max^4 max_b (sum_{d active} 1 / dx_d^2)^2` (#186, 1.2).
+   class(flume_common_object), intent(in) :: self   !< The equation.
+   real(R8P)                              :: lambda !< Hyperviscosity spectral radius bound.
+   real(R8P)                              :: w(3), k2_b, m4
+   integer(I4P)                           :: b
+
+   lambda = 0._R8P
+   if (.not.self%physics%dissipation%has_hyperviscosity) return
+   w = merge(0._R8P, 1._R8P, self%adam%grid%null_xyz)
+   do b=1, self%blocks_number
+      k2_b   = sum(w / (self%adam%field%dxyz(:,b)**2))
+      lambda = max(lambda, k2_b * k2_b)
+   enddo
+   m4 = 1._R8P
+   if (self%physics%planetary%is_active .and. self%physics%planetary%is_conformal) &
+      m4 = self%physics%planetary%m_map_max**4
+   lambda = 16._R8P * self%physics%dissipation%nu4 * m4 * lambda
+   endfunction hyperviscosity_lambda
 
    subroutine initialize(self, filename, memory_avail, nv, fields_number, verbose, L0)
    !< Initialize the common data (issue #35, section 6.1, step 3).
@@ -3906,24 +3937,30 @@ contains
             enddo
          enddo
       enddo
-   case(MODEL_EULER_ISO) ! issue #100: the EOS parameter is c0^2
+   case(MODEL_EULER_ISO) ! issue #100 & #186: the EOS parameter is c0^2, plus optional passive scalars
       do b=1, self%blocks_number
          do k=1-self%ngc, self%nk+self%ngc
             do j=1-self%ngc, self%nj+self%ngc
                do i=1-self%ngc, self%ni+self%ngc
-                  call conservative_to_auxiliary_iso(gamma=self%physics%eos_arg, R=self%physics%R, q=self%q(:,i,j,k,b), &
-                                                     qa=self%q_aux(:,i,j,k,b))
+                  call conservative_to_auxiliary_iso(gamma=self%physics%eos_arg, R=self%physics%R,     &
+                                                     q=self%q(1:NV_EULER,i,j,k,b), qa=self%q_aux(1:NV_AUX,i,j,k,b))
+                  if (self%physics%passive_scalars > 0_I4P) &
+                     self%q_aux(IA_S:IA_S+NS_MAX-1,i,j,k,b) = &
+                        self%q(NV_EULER+1:NV_EULER+NS_MAX,i,j,k,b) / self%q(IQ_R,i,j,k,b)
                enddo
             enddo
          enddo
       enddo
-   case(MODEL_EULER_BARO) ! issue #100, P3: the EOS parameter is the barotropic table id
+   case(MODEL_EULER_BARO) ! issue #100, P3 & #186: the EOS parameter is the barotropic table id, plus optional passive scalars
       do b=1, self%blocks_number
          do k=1-self%ngc, self%nk+self%ngc
             do j=1-self%ngc, self%nj+self%ngc
                do i=1-self%ngc, self%ni+self%ngc
-                  call conservative_to_auxiliary_baro(gamma=self%physics%eos_arg, R=self%physics%R, &
-                                                      q=self%q(:,i,j,k,b), qa=self%q_aux(:,i,j,k,b))
+                  call conservative_to_auxiliary_baro(gamma=self%physics%eos_arg, R=self%physics%R,    &
+                                                      q=self%q(1:NV_EULER,i,j,k,b), qa=self%q_aux(1:NV_AUX,i,j,k,b))
+                  if (self%physics%passive_scalars > 0_I4P) &
+                     self%q_aux(IA_S:IA_S+NS_MAX-1,i,j,k,b) = &
+                        self%q(NV_EULER+1:NV_EULER+NS_MAX,i,j,k,b) / self%q(IQ_R,i,j,k,b)
                enddo
             enddo
          enddo
@@ -4045,6 +4082,9 @@ contains
    if (self%numerics%scheme_space == SCHEME_SPACE_WENO_RIEMANN .and. self%ngc < 2_I4P) &
       call mpih%error_stop(msg=': [grid].(ngc)='//trim(str(self%ngc))//' is smaller than 2, the stencil of the '// &
                                'weno-riemann face flux correction')
+   if (self%physics%dissipation%has_hyperviscosity .and. self%ngc < 2_I4P) &
+      call mpih%error_stop(msg=': [grid].(ngc)='//trim(str(self%ngc))//' is smaller than 2, the stencil of '// &
+                               '[physics].(hyperviscosity) (issue #186)')
    ! issue #73, M7-G2a: the fourth-order gravity energy source reads the face beyond each block end, one cell further
    ! (a barotropic gas has no energy source: issue #100, P4)
    if (self%physics%gravity%is_active .and. .not.has_inert_energy(self%physics%model)) then
@@ -4084,10 +4124,10 @@ contains
                                '(a mass leak, issue #119)')
    ! issue #65, D-M4-5: the first-order backbone with a central dissipative flux is not admissible without the modified
    ! bound of Zhang (2017, J. Comput. Phys. 328) and a further time step condition, neither of which is implemented
-   if (self%physics%dissipation%is_active) &
+   if (self%physics%dissipation%is_active .or. self%physics%dissipation%has_hyperviscosity) &
       call mpih%error_stop(msg=': [numerics].(positivity_limiter)=cell is refused with dissipative terms ([physics] '// &
-                               'viscosity, conductivity, resistivity or their numbers): the limiter does not bound a '// &
-                               'diffusive flux (issue #65, D-M4-5)')
+                               'viscosity, conductivity, resistivity, hyperviscosity or their numbers): the limiter '// &
+                               'does not bound a diffusive or biharmonic term (issue #65, D-M4-5)')
    endsubroutine check_positivity_limiter
 
    subroutine check_barotropic(self)
@@ -4147,6 +4187,16 @@ contains
       call mpih%error_stop(msg=': [planetary].(metric) = conformal is refused with immersed solids (issue #186)')
    if (self%physics%planetary%is_conformal .and. self%numerics%reflux_check) &
       call mpih%error_stop(msg=': [numerics].(reflux_check) is refused with [planetary].(metric) = conformal (issue #186)')
+   if (self%physics%planetary%is_balanced) then
+      if (self%physics%gravity%is_balanced) &
+         call mpih%error_stop(msg=': [planetary].(equilibrium) and [gravity].(equilibrium) cannot both be active')
+      if (self%numerics%reflux_policy == REFLUX_POLICY_TROUBLED) &
+         call mpih%error_stop(msg=': [planetary].(equilibrium) = lake-at-rest is refused with '// &
+                                  '[numerics].(reflux_policy) = troubled (issue #186)')
+      if (self%ic%ic_type /= 'lake-at-rest') &
+         call mpih%error_stop(msg=': [planetary].(equilibrium) = lake-at-rest requires '// &
+                                  '[initial_conditions].(type) = lake-at-rest (issue #186)')
+   endif
    endsubroutine check_planetary
 
    subroutine log_gravity_regime(self)
@@ -4704,6 +4754,13 @@ contains
    case(MODEL_EULER_DE) ! the advected entropy rho s and its specific value s = p / rho^gamma (issue #91)
       self%q_name(IQ_S) = 'rs'
       self%q_aux_name(IA_S) = 's'
+   case(MODEL_EULER_ISO, MODEL_EULER_BARO) ! issue #186, 1.2: optional passive scalars on barotropic/isothermal Euler
+      if (self%physics%passive_scalars > 0_I4P) then
+         do v=1, NS_MAX
+            self%q_name(self%physics%nv-NS_MAX+v) = 'rs'//trim(str(v, .true.))
+            self%q_aux_name(self%physics%nv_aux-NS_MAX+v) = 's'//trim(str(v, .true.))
+         enddo
+      endif
    case(MODEL_EULER_PS, MODEL_EULER_DE_PS) ! the passive scalars rho s_k and their specific values s_k (issue #92)
       if (self%physics%model == MODEL_EULER_DE_PS) then
          self%q_name(IQ_S) = 'rs'

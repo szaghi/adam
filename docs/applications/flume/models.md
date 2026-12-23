@@ -20,11 +20,11 @@ kernels compiled for that width; no kernel branches on the model.
 | Ideal MHD with mixed GLM cleaning | `mhd-ideal` | `glm` | $(\rho, \rho u, \rho v, \rho w, E, B_x, B_y, B_z, \psi)$ | 9 |
 | Ideal MHD with EGLM cleaning ($E$ includes $\psi^2/2$) | `mhd-ideal` | `eglm` | as GLM | 9 |
 | Ideal MHD without divergence control | `mhd-ideal` | `none` | the first 8 of the above | 8 |
-| [Isothermal or barotropic](#isothermal-and-barotropic-gases) Euler | `euler` + `[eos] type` | — | as Euler, energy slot inert | 5 |
+| [Isothermal or barotropic](#isothermal-and-barotropic-gases) Euler | `euler` + `[eos] type` | — | as Euler (+ 4 slots $\rho s_k$ if `passive_scalars` > 0), energy slot inert | 5, 9 |
 | [Isothermal or barotropic](#isothermal-and-barotropic-mhd) ideal MHD | `mhd-ideal` + `[eos] type` | `glm`, `none` | as MHD, energy slot inert | 9, 8 |
 
 The gas is calorically perfect (`[eos] type = ideal`, the default) unless `[eos] type` is `isothermal` or `barotropic`,
-which apply to `euler` and `mhd-ideal` without passive scalars only. All models are inviscid by default. Viscosity, heat
+which apply to `euler` (with or without passive scalars) and `mhd-ideal` (without passive scalars). All models are inviscid by default. Viscosity, heat
 conduction and Ohmic resistivity ([#65](https://github.com/szaghi/adam/issues/65)) are each given as a coefficient or as
 its dimensionless number ([input](./input#dissipative-terms)). With a viscosity or a conductivity each model is its
 compressible Navier–Stokes form, and `mhd-ideal` with a resistivity is resistive MHD (Ohm's law
@@ -241,6 +241,20 @@ with $G_d^E = \sum_i B_i\,G_d^{B_i}$, so the field's energy loss is exactly the 
 internal energy receives. The field flux is the **curl form**, $\epsilon_{idk}\,\eta J_k$, not $-\eta\,\partial_d B_i$:
 the two differ by $\eta\nabla(\nabla\cdot\mathbf B)$, which is not zero under GLM, and the curl form keeps the resistive
 term out of the divergence constraint. The decay rate $\eta k^2$ is measured by [VV-5](./verification/dissipative/).
+
+**Biharmonic momentum hyperviscosity.** `[physics] hyperviscosity` $= \nu_4 \ge 0$ ([#186](https://github.com/szaghi/adam/issues/186),
+hydrodynamic models only, isothermal and barotropic RSW included) adds scale-selective fourth-order momentum damping
+
+$$\partial_t(\rho\mathbf{u}) \mathrel{+}= -\nu_4\,\rho\,m_{\mathrm{map}}^4\,\Delta^2\mathbf{u},
+\qquad \Delta^2 = \Big(\sum_{d\text{ active}}\frac{\partial^2}{\partial x_d^2}\Big)^2,$$
+
+leaving the energy slot untouched (so barotropic and shallow-water runs keep `rE = 0`) and zeroing frozen components along
+null axes. Including the mixed cross derivatives $2\,\partial_{x_d}^2\partial_{x_e}^2$ makes the operator rotationally
+isotropic in 2-D and 3-D: a shear wave of wavevector $\mathbf{k}$ decays at rate $\nu_4 |\mathbf{k}|^4$ regardless of
+orientation, dissipating grid-scale enstrophy cascade noise while leaving coherent planetary jets and polygonal vortices
+nearly inviscid.
+
+![Barotropic RSW biharmonic hyperviscosity decay](/flume/baro-hypervisc-decay.png)
 
 Discretisation: [numerics](./numerics#dissipative-fluxes-navier–stokes).
 
@@ -571,6 +585,30 @@ inside each Runge–Kutta stage, avoiding operator-splitting error against stead
 exact orthogonal $2\times 2$ Cayley rotation $(\mathbf{I} - \tfrac{\Delta t}{4}\mathbf{F})^{-1}(\mathbf{I} + \tfrac{\Delta t}{4}\mathbf{F})$
 in cancellation-free incremental form, preserving $|\mathbf{u}_h|^2$ to machine precision for arbitrary $\Delta t$.
 
+**1.5-layer rotating shallow-water (RSW) correspondence, basal topography and well-balanced rest.** A single-segment
+`[eos] type = barotropic` with `exponents = 2` closes pressure as $P(\rho) = K\rho^2$ with
+$K = c_0^2 / \rho_{\mathrm{ref}}$ (`sound_speed` $= c_0$, `reference_density` $= \rho_{\mathrm{ref}}$). Identifying the
+conserved density $\rho$ with the active weather-layer thickness $H$ and $g' = 2K = 2c_0^2/\rho_{\mathrm{ref}}$ with the
+reduced gravity (`reduced_gravity`, derived automatically when omitted) gives the exact barotropic rotating shallow-water
+pressure $P(H) = \tfrac{1}{2}g' H^2$ and gravity-wave speed $c_{\mathrm{gw}} = \sqrt{\mathrm{d}P/\mathrm{d}H} = \sqrt{g' H}$
+($\sqrt{2}\,c_0$ at $H = \rho_{\mathrm{ref}}$). Adding an axisymmetric basal elevation or 1.5-layer deep-interior
+geopotential $h_B(r)$ in `[planetary]` contributes the horizontal momentum source
+
+$$\mathbf{S}_{\mathrm{basal}} = -g' H\,m_{\mathrm{map}}\nabla h_B ,$$
+
+built from an optional Gaussian bump or ring (`topo_amplitude`, `topo_radius`, `topo_width`) plus an optional deep zonal
+jet $v_{\theta,\mathrm{deep}}(r)$ (`deep_jet_velocity`, `deep_jet_lat_deg`, `deep_jet_fwhm_deg`) integrated on 4 097
+meridional nodes from exact deep cyclogeostrophic balance
+
+$$g' m_{\mathrm{map}}\frac{\mathrm{d}h_B}{\mathrm{d}r}
+= f_{\mathrm{cor}}\,v_{\theta,\mathrm{deep}} + \frac{\sin|\varphi_{\mathrm{pg}}|}{s}\,v_{\theta,\mathrm{deep}}^2$$
+
+and expanded in degree-64 Chebyshev polynomials with exact Chebyshev derivative coefficients for $r^{-1}\mathrm{d}h_B/\mathrm{d}r$.
+With `[planetary] equilibrium = lake-at-rest` and `[initial_conditions] type = lake-at-rest` ($H_{\mathrm{eq}} = \eta_0 - h_B$,
+$\mathbf{u} = \mathbf{0}$), FLUME evaluates and subtracts the discrete residual of the resting equilibrium (including its
+2:1 AMR reflux correction) once per grid, holding $|\mathbf{u}|/c_{\mathrm{gw}}$ at machine precision across uniform and
+2:1 AMR conformal grids.
+
 ## Units and scaling
 
 The equations above carry no dimensionless number. Take three references, a density $\rho_0$, a length $L_0$ and a
@@ -625,9 +663,9 @@ with $c_d = a$ (Euler) or the fast speed along $d$ (MHD), null directions exclud
 `[planetary] metric = conformal` the horizontal physical spacing is $\Delta x_d / m_{\mathrm{map}}$, so the hyperbolic
 rate scales by $\max m_{\mathrm{map}}$ on the chart, and `coriolis_integrator = explicit` adds $\max |f_{\mathrm{cor}}|$.
 With GLM the cleaning
-waves add the bound $\Delta t \le \mathrm{CFL} / (c_h \max \sum_d 1/\Delta x_d)$. With dissipative terms each cell
-sum gains the diffusive part $2\nu\sum_d 1/\Delta x_d^2$
-([numerics](./numerics#dissipative-fluxes-navier–stokes)).
+waves add the bound $\Delta t \le \mathrm{CFL} / (c_h \max \sum_d 1/\Delta x_d)$. With dissipative terms each cell sum gains the diffusive part $2\nu\sum_d 1/\Delta x_d^2$
+([numerics](./numerics#dissipative-fluxes-navier–stokes)), and `[physics] hyperviscosity` $= \nu_4$ adds the explicit
+fourth-order bound $16\,\nu_4\,m_{\mathrm{map},\max}^4 \max_b\big(\sum_{d\text{ active}} 1/\Delta x_{d,b}^2\big)^2$.
 
 ## Derived output fields
 

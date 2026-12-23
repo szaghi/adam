@@ -53,6 +53,7 @@ type :: flume_dissipation_object
    real(R8P)                 :: mu=0._R8P                    !< Dynamic viscosity (at the reference temperature).
    real(R8P)                 :: k=0._R8P                     !< Thermal conductivity (with Prandtl: at mu).
    real(R8P)                 :: eta=0._R8P                   !< Magnetic diffusivity (Ohmic resistivity).
+   real(R8P)                 :: nu4=0._R8P                   !< Biharmonic momentum hyperviscosity (issue #186, 1.2).
    real(R8P)                 :: prandtl=0._R8P               !< Prandtl number, 0 when k is given directly.
    character(:), allocatable :: viscosity_law                !< Viscosity law: constant, power-law or sutherland.
    real(R8P)                 :: viscosity_exponent=0._R8P    !< Power-law exponent omega.
@@ -61,7 +62,8 @@ type :: flume_dissipation_object
    logical                   :: has_viscosity=.false.        !< mu > 0.
    logical                   :: has_conduction=.false.       !< k > 0.
    logical                   :: has_resistivity=.false.      !< eta > 0.
-   logical                   :: is_active=.false.            !< Any term on.
+   logical                   :: has_hyperviscosity=.false.   !< nu4 > 0 (separate from Navier-Stokes `is_active`).
+   logical                   :: is_active=.false.            !< Any Navier-Stokes / resistive term on.
    contains
       ! public methods
       procedure, pass(self) :: description    !< Return pretty-printed object description.
@@ -91,6 +93,8 @@ contains
       desc = desc//mpih%myrankstr//'  conductivity k:  '//trim(str(self%k))//NL
    endif
    desc = desc//mpih%myrankstr//'  resistivity eta: '//trim(str(self%eta))
+   if (self%has_hyperviscosity) &
+      desc = desc//NL//mpih%myrankstr//'  hypervisc nu4:   '//trim(str(self%nu4))
    endfunction description
 
    pure subroutine laws(self, tref, suth, omega_mu, omega_k)
@@ -186,10 +190,22 @@ contains
                                '"; expected one of '//VISCOSITY_LAW_CONSTANT//', '//VISCOSITY_LAW_POWER//', '// &
                                VISCOSITY_LAW_SUTHERLAND)
    endselect
-   self%has_viscosity   = self%mu > 0._R8P
-   self%has_conduction  = self%k > 0._R8P
-   self%has_resistivity = self%eta > 0._R8P
-   self%is_active       = self%has_viscosity .or. self%has_conduction .or. self%has_resistivity
+   ! Biharmonic momentum hyperviscosity (issue #186, 1.2): hydrodynamic models only, allowed on barotropic/isothermal
+   self%nu4 = 0._R8P
+   if (has('hyperviscosity')) then
+      call required(key='hyperviscosity', val=self%nu4)
+      if (self%nu4 < 0._R8P) &
+         call mpih%error_stop(msg=': ['//INI_SECTION_NAME//'].(hyperviscosity) must not be negative, got '// &
+                                  trim(str(self%nu4)))
+      if (self%nu4 > 0._R8P .and. .not.is_hydrodynamic(model)) &
+         call mpih%error_stop(msg=': ['//INI_SECTION_NAME//'].(hyperviscosity) is defined for hydrodynamic models '// &
+                                  'only (issue #186)')
+   endif
+   self%has_viscosity      = self%mu > 0._R8P
+   self%has_conduction     = self%k > 0._R8P
+   self%has_resistivity    = self%eta > 0._R8P
+   self%has_hyperviscosity = self%nu4 > 0._R8P
+   self%is_active          = self%has_viscosity .or. self%has_conduction .or. self%has_resistivity
    contains
       subroutine pair(coefficient, numbers, val, number)
       !< Load a term given as `coefficient` (>= 0) or as one of `numbers` (> 0, the coefficient is its reciprocal):

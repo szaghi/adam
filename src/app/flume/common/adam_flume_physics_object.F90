@@ -172,12 +172,12 @@ contains
 
    print '(A)', mpih%myrankstr//'flume_physics_object%initialize start'
    call self%load_from_file(file_parameters=file_parameters)
-   ! issue #100: a barotropic gas (isothermal included) is an Euler (P1-P4) or ideal MHD (P5) model, without passive
-   ! scalars; refused before any model loader reads its section
-   if (self%eos /= EOS_IDEAL .and. ((self%physical_model /= PHYSICAL_MODEL_EULER .and.                             &
-                                     self%physical_model /= PHYSICAL_MODEL_MHD_IDEAL) .or. self%passive_scalars > 0_I4P)) &
+   ! issue #100 & #186 (1.2): a barotropic gas (isothermal included) is an Euler or ideal MHD model; passive_scalars
+   ! is permitted on physical_model = euler (mhd-ideal with passive_scalars is already refused in load_from_file)
+   if (self%eos /= EOS_IDEAL .and. self%physical_model /= PHYSICAL_MODEL_EULER .and. &
+       self%physical_model /= PHYSICAL_MODEL_MHD_IDEAL) &
       call mpih%error_stop(msg=': [eos].(type)='//self%eos//' needs [physics].(physical_model)='// &
-                               PHYSICAL_MODEL_EULER//' or '//PHYSICAL_MODEL_MHD_IDEAL//' without passive_scalars (issue #100)')
+                               PHYSICAL_MODEL_EULER//' or '//PHYSICAL_MODEL_MHD_IDEAL//' (issue #100)')
    select case(self%physical_model)
    case(PHYSICAL_MODEL_EULER)
       self%model  = MODEL_EULER
@@ -246,7 +246,13 @@ contains
    call self%dissipation%load_from_file(file_parameters=file_parameters, model=self%model, cp=self%cp, &
                                         kelvin=self%temperature_unit_kelvin)
    call self%gravity%load_from_file(file_parameters=file_parameters)
-   call self%planetary%load_from_file(file_parameters=file_parameters)
+   if (allocated(self%eos_exponents)) then
+      call self%planetary%load_from_file(file_parameters=file_parameters, eos=self%eos, sound_speed=self%sound_speed, &
+                                         rho_ref=self%rho_ref, eos_exponents=self%eos_exponents)
+   else
+      call self%planetary%load_from_file(file_parameters=file_parameters, eos=self%eos, sound_speed=self%sound_speed, &
+                                         rho_ref=self%rho_ref)
+   endif
    call self%cooling%load_from_file(file_parameters=file_parameters, model=self%model, gamma=self%gamma, R=self%R)
    ! issue #100: the dissipative energy sources are not defined for a barotropic gas; gravity is (P4), on the momentum
    ! only, and so are the sinks (their c_s^2 and thermal energy come from the equation of state)
@@ -462,9 +468,9 @@ contains
       call primitive_to_conservative(gamma=gamma, r=prim(1), u=prim(2), v=prim(3), w=prim(4), p=prim(5), q=q(1:NV_EULER))
       q(IQ_S) = prim(5) * prim(1)**(1._R8P - gamma)
       q(IQ_S+1:) = 0._R8P
-   case(MODEL_EULER_ISO, MODEL_EULER_BARO) ! issue #100: the pressure is not a state variable, prim(5) is ignored,
-                                           ! the inert slot 0 (the routine reads no EOS)
-      call iso_primitive_to_conservative(gamma=gamma, r=prim(1), u=prim(2), v=prim(3), w=prim(4), p=prim(5), q=q)
+   case(MODEL_EULER_ISO, MODEL_EULER_BARO) ! issue #100 & #186 (1.2): prim(5) ignored, inert slot 0, optional passive scalars 0
+      call iso_primitive_to_conservative(gamma=gamma, r=prim(1), u=prim(2), v=prim(3), w=prim(4), p=prim(5), q=q(1:NV_EULER))
+      if (size(q) > NV_EULER) q(NV_EULER+1:) = 0._R8P
    case(MODEL_MHD)
       call mhd_primitive_to_conservative(gamma=gamma, r=prim(1), u=prim(2), v=prim(3), w=prim(4), p=prim(5), &
                                          bx=prim(6), by=prim(7), bz=prim(8), q=q)

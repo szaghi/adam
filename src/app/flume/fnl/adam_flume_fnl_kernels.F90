@@ -21,8 +21,10 @@ use :: adam_flume_common_library, only : reflux_positivity_theta,               
                                          BC_WALL_ISOTHERMAL, BC_WALL_NOSLIP, realm_edge_donor, realm_edge_face,           &
                                          wall_noslip_ghost, BC_HYDROSTATIC, hydrostatic_ghost, nonreflecting_ghost
 use :: adam_flume_cooling_library, only : cooled_internal_energy, cooling_function
-use :: adam_flume_parameters,     only : COOLING_NODES_MAX, IQ_R, IQ_RE, IQ_RU, IQ_RV, IQ_RW, IQ_S
-use :: adam_flume_planetary_library, only : PLANETARY_NCOEF, planetary_cayley_pair, planetary_metric_point
+use :: adam_flume_parameters,     only : COOLING_NODES_MAX, IA_S, IA_U, IA_V, IA_W, IQ_R, IQ_RE, IQ_RU, IQ_RV, IQ_RW, &
+                                         IQ_S, NS_MAX, NV_EULER, S_MAX
+use :: adam_flume_planetary_library, only : inert_scalar_flux_1d, PLANETARY_DEEP_NCOEF, PLANETARY_NCOEF, &
+                                            planetary_cayley_pair, planetary_metric_point, planetary_topo_point
 ! third party modules
 use :: penf,                      only : I4P, I8P, R8P
 
@@ -57,8 +59,15 @@ public :: unpack_potential_dev
 public :: scale_conformal_scalar_fluxes_dev
 public :: compute_conformal_flux_difference_dev
 public :: add_planetary_coriolis_dev
+public :: add_planetary_basal_source_dev
+public :: add_hyperviscosity_dev
 public :: apply_planetary_cayley_dev
 public :: compute_conservation_conformal_dev
+public :: compute_conservation_inert_scalars_dev
+public :: compute_inert_scalars_aux_dev
+public :: compute_inert_scalar_fluxes_dev
+public :: count_nonfinite_inert_scalars_dev
+public :: sanitize_inert_scalar_ghosts_dev
 
 contains
    ! public procedures
@@ -1448,4 +1457,319 @@ contains
    if (nv >= 9_I4P)  integrals(9)  = s9
    if (nv >= 10_I4P) integrals(10) = s10
    endsubroutine compute_conservation_conformal_dev
+
+   subroutine add_planetary_basal_source_dev(ni, nj, nk, ngc, blocks_number, x0, y0, inv_rmax2, is_conformal, &
+                                             g_reduced, topo_amp, topo_rad, topo_wid, has_deep_cheb, cm, cdm, &
+                                             cs, chb, cdhb, x_cell_gpu, y_cell_gpu, q_gpu, dq_gpu)
+   !< Add 1.5-layer basal topography / deep-wind geopotential source `-g' rho m_map grad h_B` on the device (#186, 1.2).
+   integer(I4P), intent(in)    :: ni, nj, nk, ngc                     !< Grid dimensions.
+   integer(I4P), intent(in)    :: blocks_number                       !< Active blocks number.
+   real(R8P),    intent(in)    :: x0, y0, inv_rmax2, g_reduced        !< Pole center, `1/r_max^2`, reduced gravity.
+   real(R8P),    intent(in)    :: topo_amp, topo_rad, topo_wid        !< Analytic Gaussian bump/ring parameters.
+   logical,      intent(in)    :: is_conformal, has_deep_cheb         !< Metric and deep-jet table flags.
+   real(R8P),    intent(in)    :: cm(PLANETARY_NCOEF), cdm(PLANETARY_NCOEF), cs(PLANETARY_NCOEF)
+   real(R8P),    intent(in)    :: chb(PLANETARY_DEEP_NCOEF), cdhb(PLANETARY_DEEP_NCOEF)
+   real(R8P),    intent(in)    :: x_cell_gpu(1:,1-ngc:), y_cell_gpu(1:,1-ngc:)
+   real(R8P),    intent(in)    :: q_gpu(1:,1-ngc:,1-ngc:,1-ngc:,1:)
+   real(R8P),    intent(inout) :: dq_gpu(1:,1-ngc:,1-ngc:,1-ngc:,1:)
+   real(R8P)                   :: xc, yc, mc, mxc, myc, fc, hb, hbx, hby, fac
+   integer(I4P)                :: b, i, j, k
+
+   !$acc parallel loop independent gang vector collapse(4) DEVICEVAR(x_cell_gpu,y_cell_gpu,q_gpu,dq_gpu) &
+   !$acc& copyin(cm,cdm,cs,chb,cdhb) &
+   !$acc& firstprivate(ni,nj,nk,blocks_number,x0,y0,inv_rmax2,is_conformal,g_reduced,topo_amp,topo_rad,topo_wid,has_deep_cheb) &
+   !$acc& private(xc,yc,mc,mxc,myc,fc,hb,hbx,hby,fac)
+   !$omp OMPLOOP collapse(4) DEVICEPTR(x_cell_gpu,y_cell_gpu,q_gpu,dq_gpu) &
+   !$omp& map(to:cm,cdm,cs,chb,cdhb) &
+   !$omp& firstprivate(ni,nj,nk,blocks_number,x0,y0,inv_rmax2,is_conformal,g_reduced,topo_amp,topo_rad,topo_wid,has_deep_cheb) &
+   !$omp& private(xc,yc,mc,mxc,myc,fc,hb,hbx,hby,fac)
+   do k=1, nk
+   do j=1, nj
+   do i=1, ni
+   do b=1, blocks_number
+      xc = x_cell_gpu(b,i)
+      yc = y_cell_gpu(b,j)
+      call planetary_metric_point(x=xc, y=yc, x0=x0, y0=y0, inv_rmax2=inv_rmax2, two_omega_sgn=0._R8P, &
+                                  is_conformal=is_conformal, cm=cm, cdm=cdm, cs=cs, m_map=mc, mx=mxc, my=myc, f_cor=fc)
+      call planetary_topo_point(x=xc, y=yc, x0=x0, y0=y0, inv_rmax2=inv_rmax2, topo_amp=topo_amp, topo_rad=topo_rad, &
+                                topo_wid=topo_wid, has_deep_cheb=has_deep_cheb, chb=chb, cdhb=cdhb, hb=hb, hbx=hbx, hby=hby)
+      fac = -g_reduced * mc * q_gpu(b,i,j,k,IQ_R)
+      dq_gpu(b,i,j,k,IQ_RU) = dq_gpu(b,i,j,k,IQ_RU) + fac * hbx
+      dq_gpu(b,i,j,k,IQ_RV) = dq_gpu(b,i,j,k,IQ_RV) + fac * hby
+   enddo
+   enddo
+   enddo
+   enddo
+   endsubroutine add_planetary_basal_source_dev
+
+   subroutine add_hyperviscosity_dev(ni, nj, nk, ngc, blocks_number, nu4, is_null, freeze, is_conformal, x0, y0, &
+                                     inv_rmax2, cm, cdm, cs, dxyz_gpu, x_cell_gpu, y_cell_gpu, q_gpu, q_aux_gpu, dq_gpu)
+   !< Add isotropic mirror-symmetric biharmonic momentum hyperviscosity `-nu_4 rho m_map^4 Delta^2 u` on device (#186, 1.2).
+   integer(I4P), intent(in)    :: ni, nj, nk, ngc, blocks_number
+   real(R8P),    intent(in)    :: nu4, x0, y0, inv_rmax2
+   logical,      intent(in)    :: is_null(3), is_conformal
+   integer(I4P), intent(in)    :: freeze(3)
+   real(R8P),    intent(in)    :: cm(PLANETARY_NCOEF), cdm(PLANETARY_NCOEF), cs(PLANETARY_NCOEF)
+   real(R8P),    intent(in)    :: dxyz_gpu(1:,1:), x_cell_gpu(1:,1-ngc:), y_cell_gpu(1:,1-ngc:)
+   real(R8P),    intent(in)    :: q_gpu(1:,1-ngc:,1-ngc:,1-ngc:,1:)
+   real(R8P),    intent(in)    :: q_aux_gpu(1:,1-ngc:,1-ngc:,1-ngc:,1:)
+   real(R8P),    intent(inout) :: dq_gpu(1:,1-ngc:,1-ngc:,1-ngc:,1:)
+   logical                     :: ax, ay, az
+   integer(I4P)                :: fx, fy, fz, b, i, j, k, c, ia, iq, f_c
+   real(R8P)                   :: idx2, idy2, idz2, idx4, idy4, idz4, xc, yc, mc, mxc, myc, fc, m4, coef, u0, bih
+
+   ax = .not.is_null(1) ; fx = freeze(1)
+   ay = .not.is_null(2) ; fy = freeze(2)
+   az = .not.is_null(3) ; fz = freeze(3)
+   !$acc parallel loop independent gang vector collapse(4) &
+   !$acc& DEVICEVAR(dxyz_gpu,x_cell_gpu,y_cell_gpu,q_gpu,q_aux_gpu,dq_gpu) &
+   !$acc& copyin(cm,cdm,cs) &
+   !$acc& firstprivate(ni,nj,nk,blocks_number,nu4,ax,ay,az,fx,fy,fz,is_conformal,x0,y0,inv_rmax2) &
+   !$acc& private(c,ia,iq,f_c,idx2,idy2,idz2,idx4,idy4,idz4,xc,yc,mc,mxc,myc,fc,m4,coef,u0,bih)
+   !$omp OMPLOOP collapse(4) DEVICEPTR(dxyz_gpu,x_cell_gpu,y_cell_gpu,q_gpu,q_aux_gpu,dq_gpu) &
+   !$omp& map(to:cm,cdm,cs) &
+   !$omp& firstprivate(ni,nj,nk,blocks_number,nu4,ax,ay,az,fx,fy,fz,is_conformal,x0,y0,inv_rmax2) &
+   !$omp& private(c,ia,iq,f_c,idx2,idy2,idz2,idx4,idy4,idz4,xc,yc,mc,mxc,myc,fc,m4,coef,u0,bih)
+   do k=1, nk
+   do j=1, nj
+   do i=1, ni
+   do b=1, blocks_number
+      idx2 = 1._R8P / (dxyz_gpu(b,1) * dxyz_gpu(b,1)) ; idx4 = idx2 * idx2
+      idy2 = 1._R8P / (dxyz_gpu(b,2) * dxyz_gpu(b,2)) ; idy4 = idy2 * idy2
+      idz2 = 1._R8P / (dxyz_gpu(b,3) * dxyz_gpu(b,3)) ; idz4 = idz2 * idz2
+      m4 = 1._R8P
+      if (is_conformal) then
+         xc = x_cell_gpu(b,i)
+         yc = y_cell_gpu(b,j)
+         call planetary_metric_point(x=xc, y=yc, x0=x0, y0=y0, inv_rmax2=inv_rmax2, two_omega_sgn=0._R8P, &
+                                     is_conformal=.true., cm=cm, cdm=cdm, cs=cs, m_map=mc, mx=mxc, my=myc, f_cor=fc)
+         m4 = (mc * mc) * (mc * mc)
+      endif
+      coef = -nu4 * m4 * q_gpu(b,i,j,k,IQ_R)
+      !$acc loop seq
+      do c=1, 3
+         f_c = merge(fx, merge(fy, fz, c == 2_I4P), c == 1_I4P)
+         if (f_c <= 0_I4P) then
+            ia  = IA_U  + c - 1_I4P
+            iq  = IQ_RU + c - 1_I4P
+            u0  = q_aux_gpu(b,i,j,k,ia)
+            bih = 0._R8P
+            if (ax) bih = bih + (((q_aux_gpu(b,i+2,j,k,ia) + q_aux_gpu(b,i-2,j,k,ia)) - &
+                                 4._R8P * (q_aux_gpu(b,i+1,j,k,ia) + q_aux_gpu(b,i-1,j,k,ia))) + 6._R8P * u0) * idx4
+            if (ay) bih = bih + (((q_aux_gpu(b,i,j+2,k,ia) + q_aux_gpu(b,i,j-2,k,ia)) - &
+                                 4._R8P * (q_aux_gpu(b,i,j+1,k,ia) + q_aux_gpu(b,i,j-1,k,ia))) + 6._R8P * u0) * idy4
+            if (az) bih = bih + (((q_aux_gpu(b,i,j,k+2,ia) + q_aux_gpu(b,i,j,k-2,ia)) - &
+                                 4._R8P * (q_aux_gpu(b,i,j,k+1,ia) + q_aux_gpu(b,i,j,k-1,ia))) + 6._R8P * u0) * idz4
+            if (ax .and. ay) bih = bih + 2._R8P * ((((q_aux_gpu(b,i+1,j+1,k,ia) + q_aux_gpu(b,i-1,j-1,k,ia)) +   &
+                                                     (q_aux_gpu(b,i+1,j-1,k,ia) + q_aux_gpu(b,i-1,j+1,k,ia))) -  &
+                                                    2._R8P * ((q_aux_gpu(b,i+1,j,k,ia) + q_aux_gpu(b,i-1,j,k,ia)) + &
+                                                              (q_aux_gpu(b,i,j+1,k,ia) + q_aux_gpu(b,i,j-1,k,ia)))) + &
+                                                   4._R8P * u0) * (idx2 * idy2)
+            if (ax .and. az) bih = bih + 2._R8P * ((((q_aux_gpu(b,i+1,j,k+1,ia) + q_aux_gpu(b,i-1,j,k-1,ia)) +   &
+                                                     (q_aux_gpu(b,i+1,j,k-1,ia) + q_aux_gpu(b,i-1,j,k+1,ia))) -  &
+                                                    2._R8P * ((q_aux_gpu(b,i+1,j,k,ia) + q_aux_gpu(b,i-1,j,k,ia)) + &
+                                                              (q_aux_gpu(b,i,j,k+1,ia) + q_aux_gpu(b,i,j,k-1,ia)))) + &
+                                                   4._R8P * u0) * (idx2 * idz2)
+            if (ay .and. az) bih = bih + 2._R8P * ((((q_aux_gpu(b,i,j+1,k+1,ia) + q_aux_gpu(b,i,j-1,k-1,ia)) +   &
+                                                     (q_aux_gpu(b,i,j+1,k-1,ia) + q_aux_gpu(b,i,j-1,k+1,ia))) -  &
+                                                    2._R8P * ((q_aux_gpu(b,i,j+1,k,ia) + q_aux_gpu(b,i,j-1,k,ia)) + &
+                                                              (q_aux_gpu(b,i,j,k+1,ia) + q_aux_gpu(b,i,j,k-1,ia)))) + &
+                                                   4._R8P * u0) * (idy2 * idz2)
+            dq_gpu(b,i,j,k,iq) = dq_gpu(b,i,j,k,iq) + coef * bih
+         endif
+      enddo
+   enddo
+   enddo
+   enddo
+   enddo
+   endsubroutine add_hyperviscosity_dev
+
+   subroutine compute_inert_scalars_aux_dev(ni, nj, nk, ngc, blocks_number, q_gpu, q_aux_gpu)
+   !< Populate specific passive scalars `q_aux_gpu(..., IA_S..IA_S+3)` on barotropic/isothermal Euler (#186, 1.2).
+   integer(I4P), intent(in)    :: ni, nj, nk, ngc, blocks_number
+   real(R8P),    intent(in)    :: q_gpu(1:,1-ngc:,1-ngc:,1-ngc:,1:)
+   real(R8P),    intent(inout) :: q_aux_gpu(1:,1-ngc:,1-ngc:,1-ngc:,1:)
+   real(R8P)                   :: inv_r
+   integer(I4P)                :: b, i, j, k, s
+
+   !$acc parallel loop independent gang vector collapse(4) DEVICEVAR(q_gpu,q_aux_gpu) &
+   !$acc& firstprivate(ni,nj,nk,ngc,blocks_number) private(inv_r,s)
+   !$omp OMPLOOP collapse(4) DEVICEPTR(q_gpu,q_aux_gpu) &
+   !$omp& firstprivate(ni,nj,nk,ngc,blocks_number) private(inv_r,s)
+   do k=1-ngc, nk+ngc
+   do j=1-ngc, nj+ngc
+   do i=1-ngc, ni+ngc
+   do b=1, blocks_number
+      inv_r = 1._R8P / q_gpu(b,i,j,k,IQ_R)
+      !$acc loop seq
+      do s=1, NS_MAX
+         q_aux_gpu(b,i,j,k,IA_S+s-1) = q_gpu(b,i,j,k,NV_EULER+s) * inv_r
+      enddo
+   enddo
+   enddo
+   enddo
+   enddo
+   endsubroutine compute_inert_scalars_aux_dev
+
+   pure subroutine inert_scalar_flux_point_dev(di, dj, dk, ngc, b, i, j, k, nscalars, S, eps, sigma, q_aux_gpu, fl_gpu)
+   !< Device per-face passive-scalar WENO flux routine (no target-region private arrays, issue #175 & #186).
+   integer(I4P), intent(in)    :: di, dj, dk, ngc, b, i, j, k, nscalars, S
+   real(R8P),    intent(in)    :: eps, sigma
+   real(R8P),    intent(in)    :: q_aux_gpu(1:,1-ngc:,1-ngc:,1-ngc:,1:)
+   real(R8P),    intent(inout) :: fl_gpu(1:,1-di:,1-dj:,1-dk:,1:)
+   real(R8P)                   :: s_sten(1-S_MAX:S_MAX), mf
+   integer(I4P)                :: m, ns
+   !$acc routine seq
+   !$omp declare target
+
+   mf = fl_gpu(b,i,j,k,IQ_R)
+   do m=1-S_MAX, S_MAX
+      s_sten(m) = 0._R8P
+   enddo
+   do ns=1, nscalars
+      do m=1-S, S
+         s_sten(m) = q_aux_gpu(b,i+m*di,j+m*dj,k+m*dk,IA_S+ns-1)
+      enddo
+      fl_gpu(b,i,j,k,NV_EULER+ns) = inert_scalar_flux_1d(S=S, eps=eps, sigma=sigma, s_sten=s_sten, mass_flux=mf)
+   enddo
+   do ns=nscalars+1, NS_MAX
+      fl_gpu(b,i,j,k,NV_EULER+ns) = 0._R8P
+   enddo
+   endsubroutine inert_scalar_flux_point_dev
+
+   subroutine compute_inert_scalar_fluxes_dev(di, dj, dk, ni, nj, nk, ngc, blocks_number, nscalars, S, eps, sigma, &
+                                              q_aux_gpu, fl_gpu)
+   !< Compute conservative mass-flux-upwind WENO face fluxes for passive scalars `NV_EULER+1..NV_EULER+NS_MAX` (#186, 1.2).
+   integer(I4P), intent(in)    :: di, dj, dk, ni, nj, nk, ngc, blocks_number, nscalars, S
+   real(R8P),    intent(in)    :: eps, sigma
+   real(R8P),    intent(in)    :: q_aux_gpu(1:,1-ngc:,1-ngc:,1-ngc:,1:)
+   real(R8P),    intent(inout) :: fl_gpu(1:,1-di:,1-dj:,1-dk:,1:)
+   integer(I4P)                :: b, i, j, k
+
+   !$acc parallel loop independent gang vector collapse(4) DEVICEVAR(q_aux_gpu,fl_gpu) &
+   !$acc& firstprivate(di,dj,dk,ni,nj,nk,ngc,blocks_number,nscalars,S,eps,sigma)
+   !$omp OMPLOOP collapse(4) DEVICEPTR(q_aux_gpu,fl_gpu) &
+   !$omp& firstprivate(di,dj,dk,ni,nj,nk,ngc,blocks_number,nscalars,S,eps,sigma)
+   do k=1-dk, nk
+   do j=1-dj, nj
+   do i=1-di, ni
+   do b=1, blocks_number
+      call inert_scalar_flux_point_dev(di=di, dj=dj, dk=dk, ngc=ngc, b=b, i=i, j=j, k=k, nscalars=nscalars, S=S, &
+                                       eps=eps, sigma=sigma, q_aux_gpu=q_aux_gpu, fl_gpu=fl_gpu)
+   enddo
+   enddo
+   enddo
+   enddo
+   endsubroutine compute_inert_scalar_fluxes_dev
+
+   subroutine compute_conservation_inert_scalars_dev(ni, nj, nk, ngc, blocks_number, dxyz_gpu, q_gpu, integrals)
+   !< Compute Euclidean volume integrals of passive scalar slots `NV_EULER+1..NV_EULER+NS_MAX` on non-conformal grids (#186).
+   integer(I4P), intent(in)    :: ni, nj, nk, ngc, blocks_number
+   real(R8P),    intent(in)    :: dxyz_gpu(1:,1:)
+   real(R8P),    intent(in)    :: q_gpu(1:,1-ngc:,1-ngc:,1-ngc:,1:)
+   real(R8P),    intent(inout) :: integrals(:)
+   real(R8P)                   :: volume, s6, s7, s8, s9
+   integer(I4P)                :: b, i, j, k
+
+   s6 = 0._R8P ; s7 = 0._R8P ; s8 = 0._R8P ; s9 = 0._R8P
+   !$acc parallel loop independent gang vector collapse(4) DEVICEVAR(dxyz_gpu,q_gpu) &
+   !$acc& firstprivate(ni,nj,nk,blocks_number) private(volume) reduction(+:s6,s7,s8,s9)
+   !$omp OMPLOOP collapse(4) DEVICEPTR(dxyz_gpu,q_gpu) &
+   !$omp& firstprivate(ni,nj,nk,blocks_number) private(volume) reduction(+:s6,s7,s8,s9)
+   do k=1, nk
+   do j=1, nj
+   do i=1, ni
+   do b=1, blocks_number
+      volume = dxyz_gpu(b,1) * dxyz_gpu(b,2) * dxyz_gpu(b,3)
+      s6 = s6 + q_gpu(b,i,j,k,NV_EULER+1) * volume
+      s7 = s7 + q_gpu(b,i,j,k,NV_EULER+2) * volume
+      s8 = s8 + q_gpu(b,i,j,k,NV_EULER+3) * volume
+      s9 = s9 + q_gpu(b,i,j,k,NV_EULER+4) * volume
+   enddo
+   enddo
+   enddo
+   enddo
+   integrals(NV_EULER+1:NV_EULER+NS_MAX) = [s6, s7, s8, s9]
+   endsubroutine compute_conservation_inert_scalars_dev
+
+   subroutine count_nonfinite_inert_scalars_dev(ni, nj, nk, ngc, blocks_number, q_gpu, n)
+   !< Add non-finite count over passive scalar slots `NV_EULER+1..NV_EULER+NS_MAX` on device (#186, 1.2).
+   integer(I4P), intent(in)    :: ni, nj, nk, ngc, blocks_number
+   real(R8P),    intent(in)    :: q_gpu(1:,1-ngc:,1-ngc:,1-ngc:,1:)
+   integer(I8P), intent(inout) :: n
+   integer(I8P), parameter     :: EXPONENT_MASK = 2047_I8P
+   integer(I8P)                :: n_s
+   integer(I4P)                :: b, i, j, k, v
+
+   n_s = 0_I8P
+   !$acc parallel loop independent gang vector collapse(4) DEVICEVAR(q_gpu) &
+   !$acc& firstprivate(ni,nj,nk,blocks_number) private(v) reduction(+:n_s)
+   !$omp OMPLOOP collapse(4) DEVICEPTR(q_gpu) &
+   !$omp& firstprivate(ni,nj,nk,blocks_number) private(v) reduction(+:n_s)
+   do k=1, nk
+   do j=1, nj
+   do i=1, ni
+   do b=1, blocks_number
+      !$acc loop seq
+      do v=NV_EULER+1, NV_EULER+NS_MAX
+         if (iand(ishft(transfer(q_gpu(b,i,j,k,v), 0_I8P), -52), EXPONENT_MASK) == EXPONENT_MASK) n_s = n_s + 1_I8P
+      enddo
+   enddo
+   enddo
+   enddo
+   enddo
+   n = n + n_s
+   endsubroutine count_nonfinite_inert_scalars_dev
+
+   subroutine sanitize_inert_scalar_ghosts_dev(ni, nj, nk, ngc, blocks_number, is_null, q_gpu)
+   !< Copy passive scalar slots `NV_EULER+1..NV_EULER+NS_MAX` from the interior anchor whenever a face ghost is
+   !< inadmissible (`q_gpu(..., IQ_R) <= 0` or non-finite), matching `blend_inadmissible_ghosts_dev` (#186, 1.2).
+   integer(I4P), intent(in)    :: ni, nj, nk, ngc, blocks_number
+   logical,      intent(in)    :: is_null(3)
+   real(R8P),    intent(inout) :: q_gpu(1:,1-ngc:,1-ngc:,1-ngc:,1:)
+   integer(I8P), parameter     :: EXPONENT_MASK = 2047_I8P
+   integer(I4P)                :: lo(3), hi(3), ia(3), il, iu, jl, ju, kl, ku, ai, aj, ak, ii, jj, kk
+   integer(I4P)                :: b, i, j, k, d, s, g, v
+   logical                     :: bad
+
+   do d=1, 3
+      if (is_null(d)) cycle
+      do s=0, 1
+         do g=1, ngc
+            lo = 1_I4P ; hi = [ni, nj, nk] ; ia = 0_I4P
+            ia(d) = merge(1_I4P, hi(d), s == 0)
+            lo(d) = merge(1_I4P - g, hi(d) + g, s == 0)
+            hi(d) = lo(d)
+            il = lo(1) ; iu = hi(1) ; jl = lo(2) ; ju = hi(2) ; kl = lo(3) ; ku = hi(3)
+            ai = ia(1) ; aj = ia(2) ; ak = ia(3)
+            !$acc parallel loop independent gang vector collapse(4) DEVICEVAR(q_gpu) &
+            !$acc& firstprivate(d,ai,aj,ak,blocks_number) private(ii,jj,kk,v,bad)
+            !$omp OMPLOOP collapse(4) DEVICEPTR(q_gpu) &
+            !$omp& firstprivate(d,ai,aj,ak,blocks_number) private(ii,jj,kk,v,bad)
+            do k=kl, ku
+            do j=jl, ju
+            do i=il, iu
+            do b=1, blocks_number
+               ii  = merge(ai, i, d == 1)
+               jj  = merge(aj, j, d == 2)
+               kk  = merge(ak, k, d == 3)
+               bad = .not.(q_gpu(b,i,j,k,IQ_R) > 0._R8P)
+               !$acc loop seq
+               do v=1, NV_EULER+NS_MAX
+                  if (iand(ishft(transfer(q_gpu(b,i,j,k,v), 0_I8P), -52), EXPONENT_MASK) == EXPONENT_MASK) bad = .true.
+               enddo
+               if (bad) then
+                  !$acc loop seq
+                  do v=NV_EULER+1, NV_EULER+NS_MAX
+                     q_gpu(b,i,j,k,v) = q_gpu(b,ii,jj,kk,v)
+                  enddo
+               endif
+            enddo
+            enddo
+            enddo
+            enddo
+         enddo
+      enddo
+   enddo
+   endsubroutine sanitize_inert_scalar_ghosts_dev
 endmodule adam_flume_fnl_kernels

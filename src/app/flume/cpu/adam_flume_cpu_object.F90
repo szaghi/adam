@@ -22,8 +22,11 @@ use :: adam_seam_exchange,        only : seam_fill_all, seam_ghosts_to_state, pa
 ! ADAM singleton objects
 use :: adam_mpih_global,          only : host_memory_avail, mpih
 ! FLUME modules
-use :: adam_flume_parameters,          only : IQ_BX, IQ_BY, IQ_BZ, IQ_PSI, IQ_R, IQ_RE, IQ_RU, IQ_RV, IQ_RW, IQ_S
-use :: adam_flume_planetary_library,   only : PLANETARY_NCOEF, planetary_cayley_pair, planetary_metric_point
+use :: adam_flume_parameters,          only : IA_S, IA_V, IA_W, IQ_BX, IQ_BY, IQ_BZ, IQ_PSI, IQ_R, IQ_RE, IQ_RU, &
+                                              IQ_RV, IQ_RW, IQ_S, NS_MAX, NV_EULER, S_MAX
+use :: adam_flume_planetary_library,   only : inert_scalar_flux_1d, PLANETARY_DEEP_NCOEF, PLANETARY_NCOEF, &
+                                              planetary_cayley_pair, &
+                                              planetary_metric_point, planetary_topo_point
 use :: adam_flume_common_library,      only : flume_common_object, regrid_phases_t, flume_seam_sync_object,        &
                                               ib_cut_spacing,                                                          &
                                               seam_face_cells, seam_fine_to_coarse, seam_skin_cell, seam_skin_index,   &
@@ -699,7 +702,7 @@ contains
             stat=alloc_stat, errmsg=alloc_msg)
    if (alloc_stat /= 0_I4P) call mpih%error_stop(msg=': failed to allocate gcor: '//trim(alloc_msg))
    self%gcor = 0._R8P
-   if (self%physics%gravity%is_balanced) then
+   if (self%is_equilibrium_balanced()) then
       allocate(self%dq_e(1:nv,1-self%ngc:ni+self%ngc,1-self%ngc:nj+self%ngc,1-self%ngc:nk+self%ngc,1:nb), &
                stat=alloc_stat, errmsg=alloc_msg)
       if (alloc_stat /= 0_I4P) call mpih%error_stop(msg=': failed to allocate dq_e: '//trim(alloc_msg))
@@ -763,9 +766,15 @@ contains
    case(MODEL_EULER_ISO)
       call count_nonfinite_euler_iso(ni=self%ni, nj=self%nj, nk=self%nk, ngc=self%ngc, blocks_number=self%blocks_number, &
                                      q=self%q, n=n)
+      if (self%physics%passive_scalars > 0_I4P) &
+         call count_nonfinite_inert_scalars(ni=self%ni, nj=self%nj, nk=self%nk, ngc=self%ngc, &
+                                            blocks_number=self%blocks_number, q=self%q, n=n)
    case(MODEL_EULER_BARO) ! issue #100, P3
       call count_nonfinite_euler_baro(ni=self%ni, nj=self%nj, nk=self%nk, ngc=self%ngc, blocks_number=self%blocks_number, &
                                      q=self%q, n=n)
+      if (self%physics%passive_scalars > 0_I4P) &
+         call count_nonfinite_inert_scalars(ni=self%ni, nj=self%nj, nk=self%nk, ngc=self%ngc, &
+                                            blocks_number=self%blocks_number, q=self%q, n=n)
    case(MODEL_EULER_PS)
       call count_nonfinite_euler_ps(ni=self%ni, nj=self%nj, nk=self%nk, ngc=self%ngc, blocks_number=self%blocks_number, &
                                  q=self%q, n=n)
@@ -1373,9 +1382,15 @@ contains
    case(MODEL_EULER_ISO)
       call compute_q_aux_euler_iso(ni=self%ni, nj=self%nj, nk=self%nk, ngc=self%ngc, blocks_number=self%blocks_number, &
                                    gamma=self%physics%eos_arg, R=self%physics%R, q=q, q_aux=self%q_aux)
+      if (self%physics%passive_scalars > 0_I4P) &
+         call compute_inert_scalars_aux(ni=self%ni, nj=self%nj, nk=self%nk, ngc=self%ngc, &
+                                        blocks_number=self%blocks_number, q=q, q_aux=self%q_aux)
    case(MODEL_EULER_BARO) ! issue #100, P3
       call compute_q_aux_euler_baro(ni=self%ni, nj=self%nj, nk=self%nk, ngc=self%ngc, blocks_number=self%blocks_number, &
                                    gamma=self%physics%eos_arg, R=self%physics%R, q=q, q_aux=self%q_aux)
+      if (self%physics%passive_scalars > 0_I4P) &
+         call compute_inert_scalars_aux(ni=self%ni, nj=self%nj, nk=self%nk, ngc=self%ngc, &
+                                        blocks_number=self%blocks_number, q=q, q_aux=self%q_aux)
    case(MODEL_EULER_PS)
       call compute_q_aux_euler_ps(ni=self%ni, nj=self%nj, nk=self%nk, ngc=self%ngc, blocks_number=self%blocks_number, &
                                gamma=self%physics%gamma, R=self%physics%R, q=q, q_aux=self%q_aux)
@@ -1435,9 +1450,9 @@ contains
    if (realms_number_ > 1_I4P .and. self%numerics%positivity_limiter == POSITIVITY_LIMITER_CELL) &
       call mpih%error_stop(msg=': [numerics].(positivity_limiter)=cell is not supported on multi-realm runs (the '// &
                                'inter-realm seam faces carry no limiting factor)')
-   if (realms_number_ > 1_I4P .and. self%physics%gravity%is_balanced) &
-      call mpih%error_stop(msg=': [gravity].(equilibrium) = atmosphere is not supported on multi-realm runs (the '// &
-                               'equilibrium residual would need the equilibrium of the peer realms at the seams)')
+   if (realms_number_ > 1_I4P .and. self%is_equilibrium_balanced()) &
+      call mpih%error_stop(msg=': well-balanced equilibrium ([gravity] or [planetary]) is not supported on '// &
+                               'multi-realm runs (the equilibrium residual would need peer realms at the seams)')
    if (realms_number_ > 1_I4P .and. self%physics%planetary%is_active) &
       call mpih%error_stop(msg=': [planetary] is not supported on multi-realm runs (issue #186)')
    if (realms_number_ > 1_I4P .and. self%physics%gravity%self_gravity) &
@@ -1817,6 +1832,7 @@ contains
          w = 1._R8P / real(ratios(1) * ratios(2), R8P)
          nc = seam_face_cells(fec=fec, ni=ni, nj=nj, nk=nk)
          allocate(qL(nv,nc), qR(nv,nc), fl(nv,nc))
+         fl = 0._R8P
          do c=1, nc
             call seam_skin_cell(axis=axis, sgn=sg, ni=ni, nj=nj, nk=nk, c=c, i=i, j=j, k=k)
             cc = seam_fine_to_coarse(fec=fec, ni=ni, nj=nj, nk=nk, ioff=ioff, joff=joff, ri=ratios(1), ro=ratios(2), c=c)
@@ -2408,6 +2424,8 @@ contains
    if (ib_rows_ .and. .not.self%ib_maps%restricted_derived) return
    blended = 0_I4P
    associate(ni=>self%ni, nj=>self%nj, nk=>self%nk, ngc=>self%ngc, nb=>self%blocks_number, is_null=>self%adam%grid%null_xyz)
+   if (has_inert_energy(self%physics%model) .and. self%physics%passive_scalars > 0_I4P) &
+      call sanitize_inert_scalar_ghosts(ni=ni, nj=nj, nk=nk, ngc=ngc, blocks_number=nb, is_null=is_null, q=q)
    select case(self%physics%model)
    case(MODEL_EULER)
       call blend_inadmissible_ghosts_euler(ni=ni, nj=nj, nk=nk, ngc=ngc, blocks_number=nb, is_null=is_null, q=q, &
@@ -2747,6 +2765,7 @@ contains
       if (self%physics%planetary%is_conformal) lambda_max = lambda_max * self%physics%planetary%m_map_max
       if (.not.self%physics%planetary%is_cayley) lambda_max = lambda_max + self%physics%planetary%f_max
    endif
+   lambda_max = lambda_max + self%hyperviscosity_lambda() ! zero without [physics] hyperviscosity (issue #186, 1.2)
    lambda_max = lambda_max + self%sgs_lambda ! zero without a subgrid-scale model (issue #119, T1)
    dt_local = huge(1._R8P)
    if (lambda_max > 0._R8P) dt_local = self%time%CFL / lambda_max
@@ -3642,6 +3661,236 @@ contains
    !$omp end parallel do
    endsubroutine add_planetary_coriolis
 
+   subroutine add_planetary_basal_source(ni, nj, nk, ngc, blocks_number, x0, y0, inv_rmax2, is_conformal, g_reduced, &
+                                         topo_amp, topo_rad, topo_wid, has_deep_cheb, cm, cdm, cs, chb, cdhb,        &
+                                         x_cell, y_cell, q, dq)
+   !< Add 1.5-layer basal topography / deep-wind geopotential source `-g' rho m_map grad h_B` to `(IQ_RU, IQ_RV)` (#186, 1.2).
+   integer(I4P), intent(in)    :: ni, nj, nk, ngc, blocks_number
+   real(R8P),    intent(in)    :: x0, y0, inv_rmax2, g_reduced, topo_amp, topo_rad, topo_wid
+   logical,      intent(in)    :: is_conformal, has_deep_cheb
+   real(R8P),    intent(in)    :: cm(PLANETARY_NCOEF), cdm(PLANETARY_NCOEF), cs(PLANETARY_NCOEF)
+   real(R8P),    intent(in)    :: chb(PLANETARY_DEEP_NCOEF), cdhb(PLANETARY_DEEP_NCOEF)
+   real(R8P),    intent(in)    :: x_cell(1-ngc:,1:), y_cell(1-ngc:,1:)
+   real(R8P),    intent(in)    :: q(1:,1-ngc:,1-ngc:,1-ngc:,1:)
+   real(R8P),    intent(inout) :: dq(1:,1-ngc:,1-ngc:,1-ngc:,1:)
+   real(R8P)                   :: mc, mxc, myc, fc, hb, hbx, hby, fac
+   integer(I4P)                :: b, i, j, k
+
+   !$omp parallel do collapse(4) default(shared) private(b,i,j,k,mc,mxc,myc,fc,hb,hbx,hby,fac)
+   do b=1, blocks_number
+      do k=1, nk
+         do j=1, nj
+            do i=1, ni
+               call planetary_metric_point(x=x_cell(i,b), y=y_cell(j,b), x0=x0, y0=y0, inv_rmax2=inv_rmax2,    &
+                                           two_omega_sgn=0._R8P, is_conformal=is_conformal, cm=cm, cdm=cdm,    &
+                                           cs=cs, m_map=mc, mx=mxc, my=myc, f_cor=fc)
+               call planetary_topo_point(x=x_cell(i,b), y=y_cell(j,b), x0=x0, y0=y0, inv_rmax2=inv_rmax2,      &
+                                         topo_amp=topo_amp, topo_rad=topo_rad, topo_wid=topo_wid,              &
+                                         has_deep_cheb=has_deep_cheb, chb=chb, cdhb=cdhb, hb=hb, hbx=hbx, hby=hby)
+               fac = -g_reduced * mc * q(IQ_R,i,j,k,b)
+               dq(IQ_RU,i,j,k,b) = dq(IQ_RU,i,j,k,b) + fac * hbx
+               dq(IQ_RV,i,j,k,b) = dq(IQ_RV,i,j,k,b) + fac * hby
+            enddo
+         enddo
+      enddo
+   enddo
+   !$omp end parallel do
+   endsubroutine add_planetary_basal_source
+
+   subroutine add_hyperviscosity(ni, nj, nk, ngc, blocks_number, nu4, is_null, freeze, is_conformal, x0, y0, &
+                                 inv_rmax2, cm, cdm, cs, dxyz, x_cell, y_cell, q, q_aux, dq)
+   !< Add isotropic mirror-symmetric biharmonic momentum hyperviscosity `-nu_4 rho m_map^4 Delta^2 u` (#186, 1.2).
+   integer(I4P), intent(in)    :: ni, nj, nk, ngc, blocks_number
+   real(R8P),    intent(in)    :: nu4, x0, y0, inv_rmax2
+   logical,      intent(in)    :: is_null(3), is_conformal
+   integer(I4P), intent(in)    :: freeze(3)
+   real(R8P),    intent(in)    :: cm(PLANETARY_NCOEF), cdm(PLANETARY_NCOEF), cs(PLANETARY_NCOEF)
+   real(R8P),    intent(in)    :: dxyz(1:,1:), x_cell(1-ngc:,1:), y_cell(1-ngc:,1:)
+   real(R8P),    intent(in)    :: q(1:,1-ngc:,1-ngc:,1-ngc:,1:)
+   real(R8P),    intent(in)    :: q_aux(1:,1-ngc:,1-ngc:,1-ngc:,1:)
+   real(R8P),    intent(inout) :: dq(1:,1-ngc:,1-ngc:,1-ngc:,1:)
+   logical                     :: ax, ay, az
+   integer(I4P)                :: ia_comp(3), iq_comp(3), c, ia, b, i, j, k
+   real(R8P)                   :: idx2, idy2, idz2, idx4, idy4, idz4, mc, mxc, myc, fc, m4, coef, u0, bih
+
+   ax = .not.is_null(1) ; ay = .not.is_null(2) ; az = .not.is_null(3)
+   ia_comp = [IA_U, IA_V, IA_W]
+   iq_comp = [IQ_RU, IQ_RV, IQ_RW]
+   !$omp parallel do collapse(4) default(shared) &
+   !$omp& private(b,i,j,k,c,ia,idx2,idy2,idz2,idx4,idy4,idz4,mc,mxc,myc,fc,m4,coef,u0,bih)
+   do b=1, blocks_number
+      do k=1, nk
+         do j=1, nj
+            do i=1, ni
+               idx2 = 1._R8P / (dxyz(1,b) * dxyz(1,b)) ; idx4 = idx2 * idx2
+               idy2 = 1._R8P / (dxyz(2,b) * dxyz(2,b)) ; idy4 = idy2 * idy2
+               idz2 = 1._R8P / (dxyz(3,b) * dxyz(3,b)) ; idz4 = idz2 * idz2
+               m4 = 1._R8P
+               if (is_conformal) then
+                  call planetary_metric_point(x=x_cell(i,b), y=y_cell(j,b), x0=x0, y0=y0, inv_rmax2=inv_rmax2, &
+                                              two_omega_sgn=0._R8P, is_conformal=.true., cm=cm, cdm=cdm,       &
+                                              cs=cs, m_map=mc, mx=mxc, my=myc, f_cor=fc)
+                  m4 = (mc * mc) * (mc * mc)
+               endif
+               coef = -nu4 * m4 * q(IQ_R,i,j,k,b)
+               do c=1, 3
+                  if (freeze(c) > 0_I4P) cycle
+                  ia  = ia_comp(c)
+                  u0  = q_aux(ia,i,j,k,b)
+                  bih = 0._R8P
+                  if (ax) bih = bih + (((q_aux(ia,i+2,j,k,b) + q_aux(ia,i-2,j,k,b)) - &
+                                       4._R8P * (q_aux(ia,i+1,j,k,b) + q_aux(ia,i-1,j,k,b))) + 6._R8P * u0) * idx4
+                  if (ay) bih = bih + (((q_aux(ia,i,j+2,k,b) + q_aux(ia,i,j-2,k,b)) - &
+                                       4._R8P * (q_aux(ia,i,j+1,k,b) + q_aux(ia,i,j-1,k,b))) + 6._R8P * u0) * idy4
+                  if (az) bih = bih + (((q_aux(ia,i,j,k+2,b) + q_aux(ia,i,j,k-2,b)) - &
+                                       4._R8P * (q_aux(ia,i,j,k+1,b) + q_aux(ia,i,j,k-1,b))) + 6._R8P * u0) * idz4
+                  if (ax .and. ay) bih = bih + 2._R8P * ((((q_aux(ia,i+1,j+1,k,b) + q_aux(ia,i-1,j-1,k,b)) +   &
+                                                           (q_aux(ia,i+1,j-1,k,b) + q_aux(ia,i-1,j+1,k,b))) -  &
+                                                          2._R8P * ((q_aux(ia,i+1,j,k,b) + q_aux(ia,i-1,j,k,b)) + &
+                                                                    (q_aux(ia,i,j+1,k,b) + q_aux(ia,i,j-1,k,b)))) + &
+                                                         4._R8P * u0) * (idx2 * idy2)
+                  if (ax .and. az) bih = bih + 2._R8P * ((((q_aux(ia,i+1,j,k+1,b) + q_aux(ia,i-1,j,k-1,b)) +   &
+                                                           (q_aux(ia,i+1,j,k-1,b) + q_aux(ia,i-1,j,k+1,b))) -  &
+                                                          2._R8P * ((q_aux(ia,i+1,j,k,b) + q_aux(ia,i-1,j,k,b)) + &
+                                                                    (q_aux(ia,i,j,k+1,b) + q_aux(ia,i,j,k-1,b)))) + &
+                                                         4._R8P * u0) * (idx2 * idz2)
+                  if (ay .and. az) bih = bih + 2._R8P * ((((q_aux(ia,i,j+1,k+1,b) + q_aux(ia,i,j-1,k-1,b)) +   &
+                                                           (q_aux(ia,i,j+1,k-1,b) + q_aux(ia,i,j-1,k+1,b))) -  &
+                                                          2._R8P * ((q_aux(ia,i,j+1,k,b) + q_aux(ia,i,j-1,k,b)) + &
+                                                                    (q_aux(ia,i,j,k+1,b) + q_aux(ia,i,j,k-1,b)))) + &
+                                                         4._R8P * u0) * (idy2 * idz2)
+                  dq(iq_comp(c),i,j,k,b) = dq(iq_comp(c),i,j,k,b) + coef * bih
+               enddo
+            enddo
+         enddo
+      enddo
+   enddo
+   !$omp end parallel do
+   endsubroutine add_hyperviscosity
+
+   subroutine compute_inert_scalars_aux(ni, nj, nk, ngc, blocks_number, q, q_aux)
+   !< Populate specific passive scalars `q_aux(IA_S..IA_S+NS_MAX-1) = q(NV_EULER+1..NV_EULER+NS_MAX) / q(IQ_R)` (#186, 1.2).
+   integer(I4P), intent(in)    :: ni, nj, nk, ngc, blocks_number
+   real(R8P),    intent(in)    :: q(1:,1-ngc:,1-ngc:,1-ngc:,1:)
+   real(R8P),    intent(inout) :: q_aux(1:,1-ngc:,1-ngc:,1-ngc:,1:)
+   real(R8P)                   :: inv_r
+   integer(I4P)                :: b, i, j, k, s
+
+   !$omp parallel do collapse(4) default(shared) private(b,i,j,k,s,inv_r)
+   do b=1, blocks_number
+      do k=1-ngc, nk+ngc
+         do j=1-ngc, nj+ngc
+            do i=1-ngc, ni+ngc
+               inv_r = 1._R8P / q(IQ_R,i,j,k,b)
+               do s=1, NS_MAX
+                  q_aux(IA_S+s-1,i,j,k,b) = q(NV_EULER+s,i,j,k,b) * inv_r
+               enddo
+            enddo
+         enddo
+      enddo
+   enddo
+   !$omp end parallel do
+   endsubroutine compute_inert_scalars_aux
+
+   subroutine compute_inert_scalar_fluxes(di, dj, dk, ni, nj, nk, ngc, blocks_number, nscalars, S, eps, sigma, q_aux, fl)
+   !< Compute conservative mass-flux-upwind WENO face fluxes for passive scalars `NV_EULER+1..NV_EULER+NS_MAX` (#186, 1.2).
+   integer(I4P), intent(in)    :: di, dj, dk, ni, nj, nk, ngc, blocks_number, nscalars, S
+   real(R8P),    intent(in)    :: eps, sigma
+   real(R8P),    intent(in)    :: q_aux(1:,1-ngc:,1-ngc:,1-ngc:,1:)
+   real(R8P),    intent(inout) :: fl(1:,1-di:,1-dj:,1-dk:,1:)
+   real(R8P)                   :: s_sten(1-S_MAX:S_MAX), mf
+   integer(I4P)                :: b, i, j, k, m, ns
+
+   !$omp parallel do collapse(4) default(shared) private(b,i,j,k,m,ns,s_sten,mf)
+   do b=1, blocks_number
+      do k=1-dk, nk
+         do j=1-dj, nj
+            do i=1-di, ni
+               mf        = fl(IQ_R,i,j,k,b)
+               s_sten    = 0._R8P
+               do ns=1, nscalars
+                  do m=1-S, S
+                     s_sten(m) = q_aux(IA_S+ns-1,i+m*di,j+m*dj,k+m*dk,b)
+                  enddo
+                  fl(NV_EULER+ns,i,j,k,b) = inert_scalar_flux_1d(S=S, eps=eps, sigma=sigma, s_sten=s_sten, mass_flux=mf)
+               enddo
+               do ns=nscalars+1, NS_MAX
+                  fl(NV_EULER+ns,i,j,k,b) = 0._R8P
+               enddo
+            enddo
+         enddo
+      enddo
+   enddo
+   !$omp end parallel do
+   endsubroutine compute_inert_scalar_fluxes
+
+   subroutine count_nonfinite_inert_scalars(ni, nj, nk, ngc, blocks_number, q, n)
+   !< Add non-finite count over passive scalar slots `NV_EULER+1..NV_EULER+NS_MAX` on barotropic/isothermal Euler (#186).
+   integer(I4P), intent(in)    :: ni, nj, nk, ngc, blocks_number
+   real(R8P),    intent(in)    :: q(1:,1-ngc:,1-ngc:,1-ngc:,1:)
+   integer(I8P), intent(inout) :: n
+   integer(I8P), parameter     :: EXPONENT_MASK = 2047_I8P
+   integer(I8P)                :: n_s
+   integer(I4P)                :: b, i, j, k, v
+
+   n_s = 0_I8P
+   !$omp parallel do collapse(4) default(shared) private(b,i,j,k,v) reduction(+:n_s)
+   do b=1, blocks_number
+      do k=1, nk
+         do j=1, nj
+            do i=1, ni
+               do v=NV_EULER+1, NV_EULER+NS_MAX
+                  if (iand(ishft(transfer(q(v,i,j,k,b), 0_I8P), -52), EXPONENT_MASK) == EXPONENT_MASK) n_s = n_s + 1_I8P
+               enddo
+            enddo
+         enddo
+      enddo
+   enddo
+   !$omp end parallel do
+   n = n + n_s
+   endsubroutine count_nonfinite_inert_scalars
+
+   subroutine sanitize_inert_scalar_ghosts(ni, nj, nk, ngc, blocks_number, is_null, q)
+   !< Copy passive scalar slots `NV_EULER+1..NV_EULER+NS_MAX` from the interior anchor whenever a face ghost is
+   !< inadmissible (`q(IQ_R) <= 0` or non-finite), matching `blend_inadmissible_ghosts` with `to_anchor = .true.` (#186).
+   integer(I4P), intent(in)    :: ni, nj, nk, ngc, blocks_number
+   logical,      intent(in)    :: is_null(3)
+   real(R8P),    intent(inout) :: q(1:,1-ngc:,1-ngc:,1-ngc:,1:)
+   integer(I8P), parameter     :: EXPONENT_MASK = 2047_I8P
+   integer(I4P)                :: lo(3), hi(3), ia(3), ii, jj, kk, b, i, j, k, d, s, g, v
+   logical                     :: bad
+
+   do d=1, 3
+      if (is_null(d)) cycle
+      do s=0, 1
+         do g=1, ngc
+            lo = 1_I4P ; hi = [ni, nj, nk] ; ia = 0_I4P
+            ia(d) = merge(1_I4P, hi(d), s == 0)
+            lo(d) = merge(1_I4P - g, hi(d) + g, s == 0)
+            hi(d) = lo(d)
+            !$omp parallel do collapse(4) default(shared) private(b,i,j,k,v,ii,jj,kk,bad)
+            do b=1, blocks_number
+               do k=lo(3), hi(3)
+                  do j=lo(2), hi(2)
+                     do i=lo(1), hi(1)
+                        ii  = merge(ia(1), i, d == 1)
+                        jj  = merge(ia(2), j, d == 2)
+                        kk  = merge(ia(3), k, d == 3)
+                        bad = .not.(q(IQ_R,i,j,k,b) > 0._R8P)
+                        do v=1, NV_EULER+NS_MAX
+                           if (iand(ishft(transfer(q(v,i,j,k,b), 0_I8P), -52), EXPONENT_MASK) == EXPONENT_MASK) bad = .true.
+                        enddo
+                        if (bad) q(NV_EULER+1:NV_EULER+NS_MAX,i,j,k,b) = q(NV_EULER+1:NV_EULER+NS_MAX,ii,jj,kk,b)
+                     enddo
+                  enddo
+               enddo
+            enddo
+            !$omp end parallel do
+         enddo
+      enddo
+   enddo
+   endsubroutine sanitize_inert_scalar_ghosts
+
    subroutine add_gravity_sources(ni, nj, nk, ngc, blocks_number, g, q, flx, fly, flz, gc, dq)
    !< Add the external gravity sources (issue #73, M7-G1): `rho g` to the momentum and, from the face mass fluxes the
    !< continuity equation used, `1/2 sum_d g_d (F^rho_{d,i+1/2} + F^rho_{d,i-1/2})` to the energy (Mikami et al. 2008,
@@ -3893,7 +4142,7 @@ contains
    integer(I4P)                           :: f             !< Register face counter.
    real(R8P), pointer                     :: q_e(:,:,:,:,:) !< The equilibrium (a scratch register).
 
-   if (.not.self%physics%gravity%is_balanced) return
+   if (.not.self%is_equilibrium_balanced()) return
    if (.not.self%equilibrium_stale) return
    q_e => self%ts%scratch(1_I4P)
    associate(nb=>self%blocks_number, reg=>self%flux_register_copy)
@@ -4297,6 +4546,20 @@ contains
       call self%close_silw_wall_fluxes
    if (self%numerics%positivity_limiter == POSITIVITY_LIMITER_CELL) call self%limit_positivity(q=q, &
                                                                                          flux_register=flux_register, s=s)
+   if (has_inert_energy(self%physics%model) .and. self%physics%passive_scalars > 0_I4P) then
+      if (.not.is_null(1)) call compute_inert_scalar_fluxes(di=1_I4P, dj=0_I4P, dk=0_I4P, ni=ni, nj=nj, nk=nk, ngc=ngc, &
+                                                            blocks_number=nb, nscalars=self%physics%passive_scalars,    &
+                                                            S=self%weno%S, eps=self%weno%eps, sigma=self%weno%sigma,    &
+                                                            q_aux=self%q_aux, fl=self%flx_f)
+      if (.not.is_null(2)) call compute_inert_scalar_fluxes(di=0_I4P, dj=1_I4P, dk=0_I4P, ni=ni, nj=nj, nk=nk, ngc=ngc, &
+                                                            blocks_number=nb, nscalars=self%physics%passive_scalars,    &
+                                                            S=self%weno%S, eps=self%weno%eps, sigma=self%weno%sigma,    &
+                                                            q_aux=self%q_aux, fl=self%fly_f)
+      if (.not.is_null(3)) call compute_inert_scalar_fluxes(di=0_I4P, dj=0_I4P, dk=1_I4P, ni=ni, nj=nj, nk=nk, ngc=ngc, &
+                                                            blocks_number=nb, nscalars=self%physics%passive_scalars,    &
+                                                            S=self%weno%S, eps=self%weno%eps, sigma=self%weno%sigma,    &
+                                                            q_aux=self%q_aux, fl=self%flz_f)
+   endif
    if (self%physics%planetary%is_conformal)                                                                              &
       call scale_conformal_scalar_fluxes(nv=self%physics%nv, ni=ni, nj=nj, nk=nk, ngc=ngc, blocks_number=nb,             &
                                          x0=self%physics%planetary%x0, y0=self%physics%planetary%y0,                     &
@@ -4336,6 +4599,28 @@ contains
                                   is_conformal=self%physics%planetary%is_conformal, cm=self%physics%planetary%cm,        &
                                   cdm=self%physics%planetary%cdm, cs=self%physics%planetary%cs,                          &
                                   x_cell=self%adam%field%x_cell, y_cell=self%adam%field%y_cell, q=q, dq=dq)
+   if (self%physics%planetary%is_active .and. self%physics%planetary%has_basal)                                          &
+      call add_planetary_basal_source(ni=ni, nj=nj, nk=nk, ngc=ngc, blocks_number=nb, x0=self%physics%planetary%x0,      &
+                                      y0=self%physics%planetary%y0, inv_rmax2=self%physics%planetary%inv_rmax2,          &
+                                      is_conformal=self%physics%planetary%is_conformal,                                  &
+                                      g_reduced=self%physics%planetary%g_reduced,                                        &
+                                      topo_amp=self%physics%planetary%topo_amplitude,                                    &
+                                      topo_rad=self%physics%planetary%topo_radius,                                       &
+                                      topo_wid=self%physics%planetary%topo_width,                                        &
+                                      has_deep_cheb=self%physics%planetary%has_deep_cheb,                                &
+                                      cm=self%physics%planetary%cm, cdm=self%physics%planetary%cdm,                      &
+                                      cs=self%physics%planetary%cs, chb=self%physics%planetary%chb,                      &
+                                      cdhb=self%physics%planetary%cdhb, x_cell=self%adam%field%x_cell,                   &
+                                      y_cell=self%adam%field%y_cell, q=q, dq=dq)
+   if (self%physics%dissipation%has_hyperviscosity)                                                                      &
+      call add_hyperviscosity(ni=ni, nj=nj, nk=nk, ngc=ngc, blocks_number=nb, nu4=self%physics%dissipation%nu4,          &
+                              is_null=is_null, freeze=self%null_freeze(),                                                &
+                              is_conformal=self%physics%planetary%is_active .and. self%physics%planetary%is_conformal,   &
+                              x0=self%physics%planetary%x0, y0=self%physics%planetary%y0,                                &
+                              inv_rmax2=self%physics%planetary%inv_rmax2, cm=self%physics%planetary%cm,                  &
+                              cdm=self%physics%planetary%cdm, cs=self%physics%planetary%cs,                              &
+                              dxyz=self%adam%field%dxyz, x_cell=self%adam%field%x_cell, y_cell=self%adam%field%y_cell,   &
+                              q=q, q_aux=self%q_aux, dq=dq)
    if (self%physics%gravity%is_active) call add_gravity_sources(ni=ni, nj=nj, nk=nk, ngc=ngc, blocks_number=nb,         &
                                                                 g=self%physics%gravity%g_uniform, q=q, flx=self%flx_f, &
                                                                 fly=self%fly_f, flz=self%flz_f, gc=self%gcor, dq=dq)
@@ -4362,7 +4647,7 @@ contains
                                dxyz=self%adam%field%dxyz, is_null=is_null, q=q, q_aux=self%q_aux, dq=dq)
       endif
    endif
-   if (self%physics%gravity%is_balanced .and. .not.self%equilibrium_computing) &
+   if (self%is_equilibrium_balanced() .and. .not.self%equilibrium_computing) &
       call subtract_equilibrium_residual(nv=self%physics%nv, ni=ni, nj=nj, nk=nk, ngc=ngc, blocks_number=nb, &
                                          dq_e=self%dq_e, dq=dq)
    endassociate
@@ -4583,6 +4868,20 @@ contains
       call self%close_silw_wall_fluxes
    if (self%numerics%positivity_limiter == POSITIVITY_LIMITER_CELL) call self%limit_positivity(q=q, &
                                                                                          flux_register=flux_register, s=s)
+   if (has_inert_energy(self%physics%model) .and. self%physics%passive_scalars > 0_I4P) then
+      if (.not.is_null(1)) call compute_inert_scalar_fluxes(di=1_I4P, dj=0_I4P, dk=0_I4P, ni=ni, nj=nj, nk=nk, ngc=ngc, &
+                                                            blocks_number=nb, nscalars=self%physics%passive_scalars,    &
+                                                            S=self%weno%S, eps=self%weno%eps, sigma=self%weno%sigma,    &
+                                                            q_aux=self%q_aux, fl=self%flx_f)
+      if (.not.is_null(2)) call compute_inert_scalar_fluxes(di=0_I4P, dj=1_I4P, dk=0_I4P, ni=ni, nj=nj, nk=nk, ngc=ngc, &
+                                                            blocks_number=nb, nscalars=self%physics%passive_scalars,    &
+                                                            S=self%weno%S, eps=self%weno%eps, sigma=self%weno%sigma,    &
+                                                            q_aux=self%q_aux, fl=self%fly_f)
+      if (.not.is_null(3)) call compute_inert_scalar_fluxes(di=0_I4P, dj=0_I4P, dk=1_I4P, ni=ni, nj=nj, nk=nk, ngc=ngc, &
+                                                            blocks_number=nb, nscalars=self%physics%passive_scalars,    &
+                                                            S=self%weno%S, eps=self%weno%eps, sigma=self%weno%sigma,    &
+                                                            q_aux=self%q_aux, fl=self%flz_f)
+   endif
    if (self%physics%planetary%is_conformal)                                                                              &
       call scale_conformal_scalar_fluxes(nv=self%physics%nv, ni=ni, nj=nj, nk=nk, ngc=ngc, blocks_number=nb,             &
                                          x0=self%physics%planetary%x0, y0=self%physics%planetary%y0,                     &
@@ -4622,6 +4921,28 @@ contains
                                   is_conformal=self%physics%planetary%is_conformal, cm=self%physics%planetary%cm,        &
                                   cdm=self%physics%planetary%cdm, cs=self%physics%planetary%cs,                          &
                                   x_cell=self%adam%field%x_cell, y_cell=self%adam%field%y_cell, q=q, dq=dq)
+   if (self%physics%planetary%is_active .and. self%physics%planetary%has_basal)                                          &
+      call add_planetary_basal_source(ni=ni, nj=nj, nk=nk, ngc=ngc, blocks_number=nb, x0=self%physics%planetary%x0,      &
+                                      y0=self%physics%planetary%y0, inv_rmax2=self%physics%planetary%inv_rmax2,          &
+                                      is_conformal=self%physics%planetary%is_conformal,                                  &
+                                      g_reduced=self%physics%planetary%g_reduced,                                        &
+                                      topo_amp=self%physics%planetary%topo_amplitude,                                    &
+                                      topo_rad=self%physics%planetary%topo_radius,                                       &
+                                      topo_wid=self%physics%planetary%topo_width,                                        &
+                                      has_deep_cheb=self%physics%planetary%has_deep_cheb,                                &
+                                      cm=self%physics%planetary%cm, cdm=self%physics%planetary%cdm,                      &
+                                      cs=self%physics%planetary%cs, chb=self%physics%planetary%chb,                      &
+                                      cdhb=self%physics%planetary%cdhb, x_cell=self%adam%field%x_cell,                   &
+                                      y_cell=self%adam%field%y_cell, q=q, dq=dq)
+   if (self%physics%dissipation%has_hyperviscosity)                                                                      &
+      call add_hyperviscosity(ni=ni, nj=nj, nk=nk, ngc=ngc, blocks_number=nb, nu4=self%physics%dissipation%nu4,          &
+                              is_null=is_null, freeze=self%null_freeze(),                                                &
+                              is_conformal=self%physics%planetary%is_active .and. self%physics%planetary%is_conformal,   &
+                              x0=self%physics%planetary%x0, y0=self%physics%planetary%y0,                                &
+                              inv_rmax2=self%physics%planetary%inv_rmax2, cm=self%physics%planetary%cm,                  &
+                              cdm=self%physics%planetary%cdm, cs=self%physics%planetary%cs,                              &
+                              dxyz=self%adam%field%dxyz, x_cell=self%adam%field%x_cell, y_cell=self%adam%field%y_cell,   &
+                              q=q, q_aux=self%q_aux, dq=dq)
    if (self%physics%gravity%is_active) call add_gravity_sources(ni=ni, nj=nj, nk=nk, ngc=ngc, blocks_number=nb,         &
                                                                 g=self%physics%gravity%g_uniform, q=q, flx=self%flx_f, &
                                                                 fly=self%fly_f, flz=self%flz_f, gc=self%gcor, dq=dq)
@@ -4648,7 +4969,7 @@ contains
                                dxyz=self%adam%field%dxyz, is_null=is_null, q=q, q_aux=self%q_aux, dq=dq)
       endif
    endif
-   if (self%physics%gravity%is_balanced .and. .not.self%equilibrium_computing) &
+   if (self%is_equilibrium_balanced() .and. .not.self%equilibrium_computing) &
       call subtract_equilibrium_residual(nv=self%physics%nv, ni=ni, nj=nj, nk=nk, ngc=ngc, blocks_number=nb, &
                                          dq_e=self%dq_e, dq=dq)
    endassociate

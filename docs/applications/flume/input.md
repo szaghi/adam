@@ -227,6 +227,7 @@ replaces `cp`, `cv` by `gamma` and the code temperature becomes $p/\rho$:
 | `viscosity` | $\rho_0 u_0 L_0$ |
 | `conductivity` | $\rho_0 u_0 L_0 R$ |
 | `resistivity` | $u_0 L_0$ |
+| `hyperviscosity` | $u_0 L_0^3$ |
 | `[bc_*]` `wall_model_height` | $L_0$ |
 | `[bc_*]` `wall_model_filter` | $L_0 / u_0$ |
 | `[bc_*]` `wall_model_pressure_gradient_filter` | $L_0 / u_0$ |
@@ -245,10 +246,14 @@ replaces `cp`, `cv` by `gamma` and the code temperature becomes $p/\rho$:
 | `[gravity]` `g_x`, `g_y`, `g_z` | $u_0^2 / L_0$ |
 | `[gravity]` `G` | $u_0^2 / (\rho_0 L_0^2)$ |
 | `[gravity]` `froude`, `G_star`; `[initial_conditions]` `polytropic_gamma` | — (dimensionless) |
-| `[planetary]` `a`, `b`, `x0`, `y0` | $L_0$ |
+| `[planetary]` `a`, `b`, `x0`, `y0`, `topo_radius`, `topo_width` | $L_0$ |
+| `[planetary]` `topo_amplitude`; `[initial_conditions]` `lake_pulse_amplitude`; `[eos]` `reference_density`, `densities` | $\rho_0$ |
+| `[planetary]` `reduced_gravity` | $u_0^2 / \rho_0$ |
+| `[planetary]` `deep_jet_velocity`; `[eos]` `sound_speed` | $u_0$ |
 | `[planetary]` `omega_frame`, `f_coriolis` | $u_0 / L_0$ |
 | `[planetary]` `rotation_period` | $L_0 / u_0$ |
-| `[planetary]` `metric`, `hemisphere`, `coriolis_integrator`, `min_latitude_deg`, `reference_latitude_deg` | — (dimensionless) |
+| `[planetary]` `metric`, `hemisphere`, `coriolis_integrator`, `equilibrium`, `min_latitude_deg`, `reference_latitude_deg`, `deep_jet_lat_deg`, `deep_jet_fwhm_deg`; `[eos]` `type`, `exponents` | — (dimensionless) |
+| `[initial_conditions]` `lake_pulse_x`, `lake_pulse_y`, `lake_pulse_width` | $L_0$ |
 | `[cooling]` `temperatures` (each value) | $u_0^2 / R$ |
 | `[cooling]` `lambdas` (each value) | $L_0^5 u_0^3 \rho_0$ |
 | `[cooling]` `particle_mass` | $\rho_0 L_0^3$ |
@@ -295,6 +300,7 @@ the Navier–Stokes fluxes of every model, the resistivity the Ohmic ones of `mh
 | `resistivity` | real | `>= 0`; MHD only; with a number → fatal | Magnetic diffusivity $\eta$ (Ohmic resistivity). |
 | `magnetic_reynolds` | real | `> 0`; MHD only | $Rm$: $\eta = 1/Rm$. |
 | `lundquist` | real | `> 0`; MHD only; with `[reference]` it needs `velocity = alfvenic` | $S$: $\eta = 1/S$, the magnetic Reynolds number at the Alfvén speed. |
+| `hyperviscosity` | real | `>= 0`; hydrodynamic models only (isothermal and barotropic included); needs `[grid] ngc >= 2` when `> 0` | Biharmonic momentum hyperviscosity $\nu_4$ ($-\nu_4\rho m_{\mathrm{map}}^4\Delta^2\mathbf{u}$, [models](./models#dissipative-terms)). |
 | `viscosity_law` | string | `constant` (default), `power-law`, `sutherland`; other → fatal; `power-law` and `sutherland` need a viscosity | Temperature law of the viscosity. |
 | `viscosity_exponent` | real | `>= 0`; required by `power-law`, fatal without it | $\omega$ in $\mu(T) = \mu\,(T/T_\mathrm{ref})^\omega$ (non-negative: the diffusive time step bound evaluates the laws at the largest temperature a face can see). |
 | `reference_temperature` | real | `> 0`; required by `power-law` and `sutherland`, fatal without it | $T_\mathrm{ref}$ (code temperature $p/(\rho R)$), where $\mu$ is the given viscosity. |
@@ -328,17 +334,20 @@ accepted and reported at start-up.
 
 With `type = isothermal` or `barotropic`:
 
-- `physical_model` must be `euler` or `mhd-ideal`, without `passive_scalars`; `gamma`, `cp` and `cv` are fatal (they
-  would be ignored);
+- `physical_model` must be `euler` (with or without `passive_scalars`) or `mhd-ideal` (without `passive_scalars`);
+  `gamma`, `cp` and `cv` are fatal (they would be ignored);
+- `[reference]` is accepted (except when `type = barotropic` omits `exponents`, whose implicit Mathew & Federrath 2021
+  table is hard-coded in cgs; `velocity = acoustic` is fatal because there is no `gamma`);
 - the regions of `[initial_conditions]` and the `inflow` faces need no `p` (it is ignored);
 - the accepted initial conditions are `uniform`, `riemann-problem`, `rotated-riemann`, `sine-wave` (`wave_mode =
-  acoustic` or `jeans`), `linear`, `polynomial`, `shu-osher` and `boss-bodenheimer`, with `isothermal` also
+  acoustic`, `shear` or `jeans`), `linear`, `polynomial`, `shu-osher`, `boss-bodenheimer` and (for `barotropic`
+  `exponents = 2` with `[planetary]`) `lake-at-rest`, with `isothermal` also
   `singular-isothermal-sphere` and `bonnor-ebert`; the others are fatal;
 - `[gravity]` acts on the momentum only, so the `ngc >= S + 1` requirement of gravity does not apply;
 - `[numerics] positivity_limiter = cell` is the density-only limiter ([numerics](./numerics#isothermal-and-barotropic-equations-of-state));
   the sinks need it;
-- fatal: `[cooling]`, the dissipative terms, `[reference]`, immersed solids, and the `wall-noslip`, `wall-isothermal`
-  and `hydrostatic` faces;
+- `[physics] hyperviscosity` is accepted on `euler`; `[cooling]`, the Navier–Stokes / Ohmic dissipative terms,
+  immersed solids, and the `wall-noslip`, `wall-isothermal` and `hydrostatic` faces remain fatal;
 - the schemes are `weno` and `weno-riemann`, all reconstructions, with `llf`, `hll`, `hllc` (Euler) or `llf`, `hll`,
   `hlld` (MHD), on CPU and FNL;
 - with `physical_model = mhd-ideal` ([models](./models#isothermal-and-barotropic-mhd)): `[mhd] divergence_control`
@@ -419,6 +428,12 @@ nothing changes.
 | `f_coriolis` | real | alternative on `f-plane` | fatal with `metric = conformal`, or together with `omega_frame` / `rotation_period` | Direct constant signed Coriolis frequency $f_0$ on an `f-plane`. |
 | `min_latitude_deg` | real | no (35) | `[10, 89)`; otherwise fatal | Minimum $|\varphi_{\mathrm{pg}}|$ (degrees) covered by the degree-14 Chebyshev conformal chart. |
 | `reference_latitude_deg` | real | no (90) | degrees | Reference $|\varphi_{\mathrm{pg}}|$ used on an `f-plane` when `omega_frame` or `rotation_period` is given instead of `f_coriolis`. |
+| `equilibrium` | string | no (`none`) | `none` or `lake-at-rest`; other → fatal. `lake-at-rest` needs `[initial_conditions] type = lake-at-rest`, `[eos] type = barotropic` (`exponents = 2`), and is fatal with `reflux_policy = troubled` | Well-balanced subtraction of the initial resting shallow-water equilibrium ([models](./models#rotating-polar-stereographic-frame)). |
+| `reduced_gravity` | real | no (derived on single-segment $\Gamma=2$ barotropic EOS as $2 c_0^2/\rho_{\mathrm{ref}}$) | `>= 0`; if given on $\Gamma=2$ barotropic EOS it must match $2 c_0^2/\rho_{\mathrm{ref}}$ to $10^{-10}$ | Reduced gravity $g'$ scaling `-g' \rho m_map grad h_B` (code units $u_0^2/\rho_0$). |
+| `topo_amplitude` | real | no (0) | any (`0` disables analytic Gaussian bump/ring) | Amplitude of Gaussian basal elevation $h_B(r) = A\exp(-(r-r_t)^2/w_t^2)$ (thickness units $\rho_0$). |
+| `topo_radius`, `topo_width` | real | no (`0`, `1`) | `topo_radius >= 0`; `topo_width > 0` when `topo_amplitude /= 0` (fatal otherwise) | Ring radius ($0$: pole-centred bump) and Gaussian width ($L_0$). |
+| `deep_jet_velocity` | real | no (0) | any (`0` disables deep-jet geopotential) | Peak eastward speed of 1.5-layer deep zonal jet $v_{\theta,\mathrm{deep}}$ ($u_0$). |
+| `deep_jet_lat_deg`, `deep_jet_fwhm_deg` | real | no (`78`, `4`) | `deep_jet_fwhm_deg > 0` when `deep_jet_velocity /= 0` (fatal otherwise) | Deep-jet centre $|\varphi_{\mathrm{pg}}|$ (degrees, or radius on `f-plane`) and FWHM (degrees, or width on `f-plane`). |
 
 Constraints:
 
@@ -625,6 +640,7 @@ selected type uses is required** (fatal "failed to load" otherwise).
 | `polynomial` | any | 1 | `gradient_x`, `gradient_y`, `gradient_z`, `degree` (an integer $n \ge 1$). Every conservative variable is `q_1 (1 + sum_d g_d x_d^n)`: the ghost probe's field for the high-order seam operators ([#68](https://github.com/szaghi/adam/issues/68)), not a flow. Fatal under a non-dimensional reference (`g_d` has dimension $L^{-n}$). |
 | `bonnor-ebert` | **euler**, `[eos] type = isothermal` | 1 (its velocity) | Needs `[gravity] self_gravity`. `be_density` (`> 0`, required), `be_x0`, `be_y0`, `be_z0` (default 0), `be_overdensity` (`> 0`, default 1) ([initial conditions](./initial-conditions#bonnor-ebert-the-isothermal-lane–emden-sphere-self-gravity)). |
 | `boss-bodenheimer` | **euler**, `[eos]` isothermal or barotropic | 1 (the ambient medium) | Needs `[gravity] self_gravity`. `bb_radius`, `bb_density` (`> 0`, required), `bb_omega` (required), `bb_amplitude` (default 0.1), `bb_x0`, `bb_y0`, `bb_z0` (default 0) ([initial conditions](./initial-conditions#boss-bodenheimer-the-rotating-cloud-with-an-m-2-perturbation-self-gravity)). |
+| `lake-at-rest` | **euler**, `[eos]` barotropic (`exponents = 2`), `[planetary]` | 1 (free-surface level $\eta_0$ in `r`, velocity) | Optional Gaussian surface pulse: `lake_pulse_amplitude` (default 0), `lake_pulse_x`, `lake_pulse_y` (default 0), `lake_pulse_width` (`> 0` when amplitude $\neq 0$, default 1) ([initial conditions](./initial-conditions#lake-at-rest-shallow-water-rest-equilibrium-over-basal-topography)). |
 
 Five more types are accepted and documented, with their keys, in [initial conditions](./initial-conditions): `sine-wave`, `couette`, `becker-shock`, `polytrope` and `singular-isothermal-sphere`. A model mismatch (for example `glm-pulse` with `euler`) is fatal. The complete formulas are in the module header.
 With [`[eos] type = isothermal` or `barotropic`](#eos-optional-equation-of-state) only `uniform`, `riemann-problem`,

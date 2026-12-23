@@ -181,6 +181,8 @@ use :: adam_flume_parameters,     only : has_entropy, is_hydrodynamic, has_inert
                                         NV_AUX_MHD, &
                                         NV_EULER, NV_MHD
 use :: adam_flume_physics_object, only : flume_physics_object, primitive_state_to_conservative
+use :: adam_flume_planetary_library, only : planetary_topo_point
+use :: adam_flume_planetary_object,  only : flume_planetary_object
 use :: adam_flume_inflow_df_object, only : load_profile, profile_mean
 ! third party modules
 use :: finer,                     only : file_ini
@@ -251,6 +253,7 @@ character(len=14), parameter :: BE_KEY(5)=['be_x0         ', 'be_y0         ', '
                                            'be_overdensity'] !< Bonnor-Ebert keys.
 real(R8P),         parameter :: BE_DXI=1.e-3_R8P                         !< Bonnor-Ebert: Lane-Emden table step in xi.
 character(len=16), parameter :: IC_BB_STR="boss-bodenheimer"             !< Rotating cloud, m = 2 perturbation (#100).
+character(len=12), parameter :: IC_LAKE_AT_REST_STR="lake-at-rest"       !< Shallow-water lake at rest h + h_B = eta_0 (#186).
 character(len=12), parameter :: BB_KEY(7)=['bb_radius   ', 'bb_density  ', 'bb_omega    ', 'bb_amplitude', &
                                            'bb_x0       ', 'bb_y0       ', 'bb_z0       '] !< Boss-Bodenheimer keys.
 character(len=20), parameter :: STAR_KEY(6)=['star_radius         ', 'star_density        ', &
@@ -351,6 +354,8 @@ type :: flume_ic_object
                                                      !< r_0 (#100).
    real(R8P)                 :: bb(7)=0._R8P         !< Boss-Bodenheimer cloud: radius, density, omega, amplitude,
                                                      !< centre (#100).
+   type(flume_planetary_object) :: planetary         !< Planetary frame & basal topography copy (#186).
+   real(R8P)                 :: lake_pulse(4)=0._R8P !< Lake-at-rest Gaussian surface pulse: amplitude, x, y, width (#186).
    contains
       ! public methods
       procedure, pass(self) :: description            !< Return pretty-printed object description.
@@ -381,7 +386,7 @@ contains
    safe = any(self%ic_type == [character(15) :: IC_UNIFORM_STR, IC_RIEMANN_PROBLEM_STR, IC_ROTATED_RIEMANN_STR, &
                                                 IC_SINE_WAVE_STR, IC_LINEAR_STR, IC_POLYNOMIAL_STR, IC_SHU_OSHER_STR])
    if (self%model == MODEL_EULER_ISO) safe = safe .or. self%ic_type == IC_SIS_STR .or. self%ic_type == IC_BE_STR
-   safe = safe .or. self%ic_type == IC_BB_STR
+   safe = safe .or. self%ic_type == IC_BB_STR .or. self%ic_type == IC_LAKE_AT_REST_STR
    if (.not.is_hydrodynamic(self%model)) &
       safe = safe .or. any(self%ic_type == [character(15) :: IC_GLM_PULSE_STR, IC_DIVB_PEAK_STR, IC_MHD_LINEAR_WAVE_STR, &
                                                              IC_MHD_CPAW_STR, IC_MHD_ROTOR_STR, IC_FIELD_LOOP_STR])
@@ -452,6 +457,8 @@ contains
    desc = desc//NL//mpih%myrankstr//'  bonnor-ebert:   centre, central density, overdensity, r_0 '//trim(str(self%be))
    if (self%ic_type == IC_BB_STR) &
    desc = desc//NL//mpih%myrankstr//'  boss-bodenheimer: radius, density, omega, amplitude, centre '//trim(str(self%bb))
+   if (self%ic_type == IC_LAKE_AT_REST_STR) &
+   desc = desc//NL//mpih%myrankstr//'  lake-at-rest:   pulse amplitude, x, y, width '//trim(str(self%lake_pulse))
    endfunction description
 
    subroutine initialize(self, file_parameters, physics)
@@ -479,11 +486,12 @@ contains
    integer(I4P)                              :: error           !< Error status.
    integer(I4P)                              :: r, k            !< Counters.
 
-   self%gamma = physics%gamma
-   self%eos_arg = physics%eos_arg
-   self%R     = physics%R
-   self%cp    = physics%cp
-   self%model = physics%model
+   self%gamma     = physics%gamma
+   self%eos_arg   = physics%eos_arg
+   self%R         = physics%R
+   self%cp        = physics%cp
+   self%model     = physics%model
+   self%planetary = physics%planetary
    select case(self%model)
    case(MODEL_EULER, MODEL_EULER_DE, MODEL_EULER_PS, MODEL_EULER_DE_PS, MODEL_EULER_ISO, MODEL_EULER_BARO)
       self%nprim = 5_I4P
@@ -930,6 +938,19 @@ contains
       call ini_check()
       if (.not.(self%bb(1) > 0._R8P .and. self%bb(2) > 0._R8P)) &
          call mpih%error_stop(msg=': ['//INI_SECTION_NAME//'].(bb_radius, bb_density) must be positive')
+   case(IC_LAKE_AT_REST_STR)
+      if (self%model /= MODEL_EULER_BARO .or. .not.physics%planetary%is_active .or. &
+          .not.(physics%planetary%g_reduced > 0._R8P)) &
+         call mpih%error_stop(msg=': ['//INI_SECTION_NAME//'].(type) = '//IC_LAKE_AT_REST_STR//' requires '// &
+                                  '[eos].(type) = barotropic (exponents = 2) and an active [planetary] section (issue #186)')
+      self%regions_number = 1_I4P
+      call ini_get(file_parameters, INI_SECTION_NAME, 'lake_pulse_amplitude', self%lake_pulse(1), default=0._R8P)
+      call ini_get(file_parameters, INI_SECTION_NAME, 'lake_pulse_x',         self%lake_pulse(2), default=0._R8P)
+      call ini_get(file_parameters, INI_SECTION_NAME, 'lake_pulse_y',         self%lake_pulse(3), default=0._R8P)
+      call ini_get(file_parameters, INI_SECTION_NAME, 'lake_pulse_width',     self%lake_pulse(4), default=1._R8P)
+      call ini_check()
+      if (self%lake_pulse(1) /= 0._R8P .and. .not.(self%lake_pulse(4) > 0._R8P)) &
+         call mpih%error_stop(msg=': ['//INI_SECTION_NAME//'].(lake_pulse_width) must be positive')
    case(IC_RIEMANN_PROBLEM_STR)
       call ini_get(file_parameters, INI_SECTION_NAME, 'regions_number', self%regions_number, &
                    default=ini_count_sections(file_parameters, INI_SECTION_NAME//'_region_'))
@@ -947,7 +968,7 @@ contains
                                IC_SINE_WAVE_STR//', '// &
                                IC_COUETTE_STR//', '//IC_BECKER_STR//', '//IC_ISOTHERMAL_ATM_STR//', '// &
                                IC_POLYTROPIC_ATM_STR//', '//IC_RAYLEIGH_TAYLOR_STR//', '//IC_POLYTROPE_STR//', '// &
-                               IC_SIS_STR//', '//IC_BE_STR//', '//IC_BB_STR)
+                               IC_SIS_STR//', '//IC_BE_STR//', '//IC_BB_STR//', '//IC_LAKE_AT_REST_STR)
    endselect
 
    if (allocated(self%q_region)) deallocate(self%q_region)
@@ -1032,8 +1053,35 @@ contains
                                               1-field%ngc:, &
                                               1:)        !< Conservative variables.
    real(R8P)                             :: prim(8)    !< Primitive state of one cell.
+   real(R8P)                             :: hb, hbx, hby !< Basal elevation and gradient.
    integer(I4P)                          :: b, i, j, k !< Counters.
 
+   if (self%ic_type == IC_LAKE_AT_REST_STR) then
+      do b=1, field%blocks_number
+         do k=1, field%nk
+            do j=1, field%nj
+               do i=1, field%ni
+                  call planetary_topo_point(x=field%x_cell(i,b), y=field%y_cell(j,b), x0=self%planetary%x0,          &
+                                            y0=self%planetary%y0, inv_rmax2=self%planetary%inv_rmax2,                &
+                                            topo_amp=self%planetary%topo_amplitude,                                  &
+                                            topo_rad=self%planetary%topo_radius, topo_wid=self%planetary%topo_width, &
+                                            has_deep_cheb=self%planetary%has_deep_cheb, chb=self%planetary%chb,      &
+                                            cdhb=self%planetary%cdhb, hb=hb, hbx=hbx, hby=hby)
+                  prim    = 0._R8P
+                  prim(1) = self%prim_1(1) - hb
+                  if (.not.(prim(1) > 0._R8P)) &
+                     call mpih%error_stop(msg=': [initial_conditions].(type)=lake-at-rest has non-positive thickness '// &
+                                              'r_1 - h_B <= 0 (increase region 1 r or reduce topo_amplitude)')
+                  call primitive_state_to_conservative(model=self%model, gamma=self%gamma, prim=prim, q=q(:,i,j,k,b))
+                  if (self%passive_scalars > 0_I4P) &
+                     q(self%iq_scalar1:self%iq_scalar1+self%passive_scalars-1,i,j,k,b) = &
+                        q(IQ_R,i,j,k,b) * self%scalars(1:self%passive_scalars,1)
+               enddo
+            enddo
+         enddo
+      enddo
+      return
+   endif
    if (self%ic_type /= IC_ISOTHERMAL_ATM_STR .and. self%ic_type /= IC_POLYTROPIC_ATM_STR .and. &
        self%ic_type /= IC_RAYLEIGH_TAYLOR_STR) &
       call mpih%error_stop(msg=': [gravity].(equilibrium) = atmosphere needs ['//INI_SECTION_NAME//'].(type) = '// &
@@ -1076,6 +1124,37 @@ contains
    integer(I4P)                          :: b, i, j, k, r !< Counters.
 
    select case(self%ic_type)
+   case(IC_LAKE_AT_REST_STR)
+      ! shallow-water lake-at-rest h(x,y) = eta_0 - h_B(x,y) (+ optional surface pulse, issue #186, 1.2)
+      block
+         real(R8P) :: hb, hbx, hby, dh
+         do b=1, field%blocks_number
+            do k=1, field%nk
+               do j=1, field%nj
+                  do i=1, field%ni
+                     call planetary_topo_point(x=field%x_cell(i,b), y=field%y_cell(j,b), x0=self%planetary%x0,          &
+                                               y0=self%planetary%y0, inv_rmax2=self%planetary%inv_rmax2,                &
+                                               topo_amp=self%planetary%topo_amplitude,                                  &
+                                               topo_rad=self%planetary%topo_radius, topo_wid=self%planetary%topo_width, &
+                                               has_deep_cheb=self%planetary%has_deep_cheb, chb=self%planetary%chb,      &
+                                               cdhb=self%planetary%cdhb, hb=hb, hbx=hbx, hby=hby)
+                     dh = 0._R8P
+                     if (self%lake_pulse(1) /= 0._R8P) then
+                        dh = self%lake_pulse(1) * exp(-((field%x_cell(i,b) - self%lake_pulse(2))**2 + &
+                                                        (field%y_cell(j,b) - self%lake_pulse(3))**2) / &
+                                                      (self%lake_pulse(4)**2))
+                     endif
+                     prim    = self%prim_1
+                     prim(1) = self%prim_1(1) - hb + dh
+                     if (.not.(prim(1) > 0._R8P)) &
+                        call mpih%error_stop(msg=': [initial_conditions].(type)=lake-at-rest has non-positive '// &
+                                                 'initial thickness r_1 - h_B + pulse <= 0')
+                     call primitive_state_to_conservative(model=self%model, gamma=self%gamma, prim=prim, q=q(:,i,j,k,b))
+                  enddo
+               enddo
+            enddo
+         enddo
+      endblock
    case(IC_ISOTHERMAL_ATM_STR, IC_POLYTROPIC_ATM_STR)
       ! hydrostatic equilibrium of the constant gravity, region 1 at the origin (issue #73, M7-G0), with the region's
       ! velocity and field, and the optional pressure pulse (M7-G2b)
@@ -1602,7 +1681,7 @@ contains
    ! passive scalars (issue #92): rho s_k of every interior cell from the specific values of the first region whose box
    ! holds the cell centre (the riemann-problem rule; a region without a box holds every cell: region 1 for the
    ! closed-form solutions); the unused scalar slots stay zero
-   if (self%passive_scalars > 0_I4P) then
+   if (self%passive_scalars > 0_I4P .and. self%regions_number > 0_I4P) then
       do b=1, field%blocks_number
          do k=1, field%nk
             do j=1, field%nj

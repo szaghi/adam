@@ -35,7 +35,7 @@ module adam_flume_reference_object
 use :: adam_ini_library,      only : ini_mark_read
 use :: adam_mpih_global,      only : mpih
 ! FLUME modules
-use :: adam_flume_parameters, only : EOS_IDEAL
+use :: adam_flume_parameters, only : EOS_BAROTROPIC, EOS_IDEAL
 ! third party modules
 use :: finer,                 only : file_ini
 use :: penf,                  only : I4P, R8P, str
@@ -63,6 +63,8 @@ integer(I4P), parameter :: DIM_PSI_GLM(3)=[0_I4P, 2_I4P, 1_I4P]            !< GL
 integer(I4P), parameter :: DIM_FIELD_PER_LENGTH(3)=[-1_I4P, 1_I4P, 1_I4P]  !< div(B).
 integer(I4P), parameter :: DIM_VISCOSITY(3)=[1_I4P, 1_I4P, 2_I4P]         !< Dynamic viscosity, rho0 u0 L0.
 integer(I4P), parameter :: DIM_DIFFUSIVITY(3)=[1_I4P, 1_I4P, 0_I4P]       !< Diffusivity, u0 L0 (resistivity).
+integer(I4P), parameter :: DIM_HYPERVISC(3)=[3_I4P, 1_I4P, 0_I4P]         !< Biharmonic hyperviscosity, u0 L0^3 (issue #186).
+integer(I4P), parameter :: DIM_REDUCED_GRAV(3)=[0_I4P, 2_I4P, -2_I4P]     !< Shallow-water reduced gravity g', u0^2 / rho0 (#186).
 integer(I4P), parameter :: DIM_ACCELERATION(3)=[-1_I4P, 2_I4P, 0_I4P]     !< Acceleration, u0^2 / L0 (gravity).
 integer(I4P), parameter :: DIM_GRAV_CONST(3)=[-2_I4P, 2_I4P, -2_I4P]      !< Gravitational constant, u0^2/(rho0 L0^2).
 integer(I4P), parameter :: DIM_MASS(3)=[3_I4P, 0_I4P, 2_I4P]             !< Mass, rho0 L0^3 (a particle mass, issue #93).
@@ -187,13 +189,17 @@ contains
    print '(A)', mpih%myrankstr//'flume_reference_object%initialize start'
    self%is_active = file_parameters%has_section(section_name=INI_SECTION_NAME)
    if (self%is_active) then
-      ! issue #100: the layer converts gamma-law quantities, not a barotropic law (its sound speed, densities); refuse it before any
-      ! conversion reads the gas (this layer runs before the physics, so the physics cannot refuse it first)
+      ! issue #186, 1.2: [eos] isothermal and explicit-table barotropic convert via sound_speed (u0) and
+      ! reference_density/densities (rho0); refuse only the implicit Mathew & Federrath (2021) default table, whose
+      ! hardcoded breaks are in dimensional g cm^-3 and absent from the loaded INI
       if (file_parameters%has_section(section_name='eos')) then
          call file_parameters%get(section_name='eos', option_name='type', val=buff, error=error)
-         if (error <= 0 .and. trim(adjustl(buff)) /= EOS_IDEAL) &
-            call mpih%error_stop(msg=': [reference] is refused with [eos].(type)='//trim(adjustl(buff))// &
-                                     ' (issue #100)')
+         if (error <= 0 .and. trim(adjustl(buff)) == EOS_BAROTROPIC) then
+            call file_parameters%get(section_name='eos', option_name='exponents', val=buff, error=error)
+            if (error > 0) &
+               call mpih%error_stop(msg=': [reference] is refused with [eos].(type)=barotropic without explicit '// &
+                                        '[eos].(exponents) (the default MF2021 table has hardcoded cgs breaks)')
+         endif
       endif
       call self%load_context(file_parameters=file_parameters)
       call self%load_from_file(file_parameters=file_parameters)
@@ -320,7 +326,7 @@ contains
    base = name
    if (index(name, 'dq_') == 1) base = name(4:)
    select case(base)
-   case('r', 'rho')
+   case('r', 'rho', 'rs', 'rs1', 'rs2', 'rs3', 'rs4')
       dim = DIM_DENSITY
    case('ru', 'rv', 'rw')
       dim = DIM_MOMENTUM
@@ -335,7 +341,7 @@ contains
       dim = DIM_VELOCITY
    case('H', 'T')
       dim = DIM_VELOCITY2
-   case('beta')
+   case('beta', 's', 's1', 's2', 's3', 's4')
       dim = DIM_NONE
    case('divb')
       dim = DIM_FIELD_PER_LENGTH
@@ -451,6 +457,8 @@ contains
          kind = KIND_CONDUCTIVITY ; dim = DIM_VISCOSITY
       case('resistivity')
          kind = KIND_SCALED ; dim = DIM_DIFFUSIVITY
+      case('hyperviscosity') ! issue #186, 1.2: biharmonic momentum hyperviscosity nu_4 [L^4 / T = L0^3 u0]
+         kind = KIND_SCALED ; dim = DIM_HYPERVISC
       case('reference_temperature', 'sutherland_temperature')
          kind = KIND_TEMPERATURE ; dim = DIM_VELOCITY2
       case('temperature_unit_kelvin') ! kelvin per input temperature unit, so kelvin per code unit is it times u0^2 / R
@@ -467,13 +475,30 @@ contains
       case('G')
          kind = KIND_SCALED ; dim = DIM_GRAV_CONST
       endselect
-   case('planetary')
-      ! issue #186: polar stereographic metric and rotating frame
+   case('eos')
+      ! issue #186, 1.2: isothermal and explicit-table barotropic EOS under [reference]
       select case(option_name)
-      case('metric', 'hemisphere', 'coriolis_integrator', 'min_latitude_deg', 'reference_latitude_deg')
+      case('type', 'exponents')
          kind = KIND_NONE
-      case('a', 'b', 'x0', 'y0')
+      case('sound_speed')
+         kind = KIND_SCALED ; dim = DIM_VELOCITY
+      case('reference_density', 'densities')
+         kind = KIND_SCALED ; dim = DIM_DENSITY
+      endselect
+   case('planetary')
+      ! issue #186: polar stereographic metric, rotating frame, and 1.5-layer basal topography / deep jet
+      select case(option_name)
+      case('metric', 'hemisphere', 'coriolis_integrator', 'min_latitude_deg', 'reference_latitude_deg', &
+           'equilibrium', 'deep_jet_lat_deg', 'deep_jet_fwhm_deg')
+         kind = KIND_NONE
+      case('a', 'b', 'x0', 'y0', 'topo_radius', 'topo_width')
          kind = KIND_SCALED ; dim = DIM_LENGTH
+      case('topo_amplitude') ! shallow-water basal elevation h_B: same thickness scale rho0 = H0 as conservative r = H
+         kind = KIND_SCALED ; dim = DIM_DENSITY
+      case('reduced_gravity') ! g' = 2 c0^2 / H0: scales as u0^2 / rho0 so P = 1/2 g' H^2 holds for any (H0, L0, u0)
+         kind = KIND_SCALED ; dim = DIM_REDUCED_GRAV
+      case('deep_jet_velocity')
+         kind = KIND_SCALED ; dim = DIM_VELOCITY
       case('omega_frame', 'f_coriolis')
          kind = KIND_SCALED ; dim = DIM_INV_TIME
       case('rotation_period')
@@ -576,18 +601,20 @@ contains
       select case(option_name)
       case('amr_iterations', 'type', 's', 'pulse_axis', 'wave', 'wave_angle', 'polarisation', 'axis', 'regions_number', &
            'normal_x', 'normal_y', 'wave_mode', 'mach', 'polytropic_gamma', &
-           'star_pressure_factor', 'ch_mach', 'ch_pert')
+           'star_pressure_factor', 'ch_mach', 'ch_pert', &
+           'jet_preset', 'jet_lat_deg', 'jet_fwhm_deg', 'npv_fwhm_deg', 'pert_m', 'pert_lat_deg', 'pert_width_deg', &
+           'init_pv_tracer')
          kind = KIND_NONE
       case('x0', 'y0', 'radius', 'r0', 'r1', 'pulse_center', 'pulse_width', 'peak_x0', 'peak_y0', 'peak_radius', &
            'wavelength', 'loop_radius', 'interface_1', 'interface_2', 'period', 'interface_2_width', 'interface', &
            'wall_y0', 'height', 'shock_x0', 'star_radius', 'star_x0', 'star_y0', 'star_z0', 'ch_h', 'ch_lx', 'ch_lz', &
-           'wave_envelope_width', 'wave_envelope_center')
+           'wave_envelope_width', 'wave_envelope_center', 'lake_pulse_x', 'lake_pulse_y', 'lake_pulse_width')
          kind = KIND_SCALED ; dim = DIM_LENGTH
-      case('strength', 'kappa', 'v0', 'wall_velocity', 'ch_ub')
+      case('strength', 'kappa', 'v0', 'wall_velocity', 'ch_ub', 'jet_u0', 'npv_u0', 'pert_amp')
          kind = KIND_SCALED ; dim = DIM_VELOCITY
       case('wall_temperature')
          kind = KIND_TEMPERATURE ; dim = DIM_VELOCITY2
-      case('rho_in', 'rho_amplitude', 'star_density', 'ch_rho')
+      case('rho_in', 'rho_amplitude', 'star_density', 'ch_rho', 'lake_pulse_amplitude', 'jet_h0')
          kind = KIND_SCALED ; dim = DIM_DENSITY
       case('pulse_amplitude', 'peak_amplitude', 'b_par', 'mu', 'loop_amplitude')
          kind = KIND_SCALED ; dim = DIM_FIELD
@@ -649,10 +676,24 @@ contains
       case(5_I4P)
          dim = DIM_PRESSURE
       case(6_I4P:8_I4P)
-         dim = DIM_FIELD
+         if (self%physical_model == 'mhd-ideal') then
+            dim = DIM_FIELD
+         else
+            dim = DIM_DENSITY ! rs / rs1..rs3 on hydrodynamic models (#91, #92, #186)
+         endif
       case(9_I4P)
-         dim = DIM_FIELD
-         if (self%divergence_control == 'glm') dim = DIM_PSI_GLM
+         if (self%physical_model == 'mhd-ideal') then
+            dim = DIM_FIELD
+            if (self%divergence_control == 'glm') dim = DIM_PSI_GLM
+         else
+            dim = DIM_DENSITY ! rs4 (euler) or rs3 (euler-de)
+         endif
+      case(10_I4P)
+         if (self%physical_model == 'euler-de') then
+            dim = DIM_DENSITY ! rs4 (euler-de)
+         else
+            kind = KIND_UNKNOWN
+         endif
       case default
          kind = KIND_UNKNOWN
       endselect
@@ -667,7 +708,17 @@ contains
       case(7_I4P)
          dim = DIM_VELOCITY2
       case(9_I4P:11_I4P)
-         dim = DIM_FIELD
+         if (self%physical_model == 'mhd-ideal') then
+            dim = DIM_FIELD
+         else
+            dim = DIM_NONE ! specific entropy/scalars s, s1..s3 (#91, #92, #186)
+         endif
+      case(12_I4P:13_I4P)
+         if (self%physical_model /= 'mhd-ideal') then
+            dim = DIM_NONE ! specific scalars s4
+         else
+            kind = KIND_UNKNOWN
+         endif
       case default ! 6, the temperature: its unit needs the dimensional gas constant, not converted
          kind = KIND_UNKNOWN
       endselect

@@ -366,8 +366,12 @@ use :: adam_flume_fnl_kernels,         only : apply_cooling_dev, apply_cooling_e
                                               scatter_seam_cells_dev, scatter_seam_faces_dev,                          &
                                               poison_ghosts_dev, set_boundary_conditions_dev, set_inflow_df_dev,       &
                                               scale_conformal_scalar_fluxes_dev, compute_conformal_flux_difference_dev, &
-                                              add_planetary_coriolis_dev, apply_planetary_cayley_dev,                  &
-                                              compute_conservation_conformal_dev
+                                              add_planetary_coriolis_dev, add_planetary_basal_source_dev,              &
+                                              add_hyperviscosity_dev, apply_planetary_cayley_dev,                      &
+                                              compute_conservation_conformal_dev,                                      &
+                                              compute_conservation_inert_scalars_dev, compute_inert_scalars_aux_dev,   &
+                                              compute_inert_scalar_fluxes_dev, count_nonfinite_inert_scalars_dev,      &
+                                              sanitize_inert_scalar_ghosts_dev
 ! third party modules
 use :: fundal,                    only : dev_alloc, dev_assign_to_device, dev_free, dev_memcpy_from_device,     &
                                          dev_memcpy_to_device, dev_memory_total, mydev
@@ -923,7 +927,7 @@ contains
    call dev_alloc(fptr_dev=self%gcor_gpu, ubounds=[nb,ni+ngc,nj+ngc,nk+ngc,1], lbounds=[1,1-ngc,1-ngc,1-ngc,1], &
                   init_value=0._R8P, ierr=ierr)
    if (ierr /= 0_I4P) call mpih%error_stop(msg=': failed to allocate gcor_gpu in flume_fnl_object%allocate_gpu')
-   if (self%physics%gravity%is_balanced) then
+   if (self%is_equilibrium_balanced()) then
       call dev_alloc(fptr_dev=self%dq_e_gpu, ubounds=[nb,ni+ngc,nj+ngc,nk+ngc,nv], lbounds=[1,1-ngc,1-ngc,1-ngc,1], &
                      init_value=0._R8P, ierr=ierr)
       if (ierr /= 0_I4P) call mpih%error_stop(msg=': failed to allocate dq_e_gpu in flume_fnl_object%allocate_gpu')
@@ -967,9 +971,15 @@ contains
    case(MODEL_EULER_ISO) ! issue #100
       call count_nonfinite_euler_iso_dev(ni=self%ni, nj=self%nj, nk=self%nk, ngc=self%ngc, blocks_number=self%blocks_number, &
                                      q_gpu=self%q_gpu, n=n)
+      if (self%physics%passive_scalars > 0_I4P) &
+         call count_nonfinite_inert_scalars_dev(ni=self%ni, nj=self%nj, nk=self%nk, ngc=self%ngc, &
+                                                blocks_number=self%blocks_number, q_gpu=self%q_gpu, n=n)
    case(MODEL_EULER_BARO) ! issue #100, P3
       call count_nonfinite_euler_baro_dev(ni=self%ni, nj=self%nj, nk=self%nk, ngc=self%ngc, blocks_number=self%blocks_number, &
                                      q_gpu=self%q_gpu, n=n)
+      if (self%physics%passive_scalars > 0_I4P) &
+         call count_nonfinite_inert_scalars_dev(ni=self%ni, nj=self%nj, nk=self%nk, ngc=self%ngc, &
+                                                blocks_number=self%blocks_number, q_gpu=self%q_gpu, n=n)
    case(MODEL_EULER)
       call count_nonfinite_euler_dev(ni=self%ni, nj=self%nj, nk=self%nk, ngc=self%ngc, blocks_number=self%blocks_number, &
                                      q_gpu=self%q_gpu, n=n)
@@ -1071,10 +1081,18 @@ contains
       call compute_conservation_euler_iso_dev(ni=self%ni, nj=self%nj, nk=self%nk, ngc=self%ngc,                   &
                                           blocks_number=self%blocks_number, dxyz_gpu=self%field_fnl%dxyz_gpu, &
                                           q_gpu=self%q_gpu, integrals=integrals)
+      if (self%physics%passive_scalars > 0_I4P) &
+         call compute_conservation_inert_scalars_dev(ni=self%ni, nj=self%nj, nk=self%nk, ngc=self%ngc,               &
+                                                     blocks_number=self%blocks_number, dxyz_gpu=self%field_fnl%dxyz_gpu, &
+                                                     q_gpu=self%q_gpu, integrals=integrals)
    case(MODEL_EULER_BARO) ! issue #100, P3
       call compute_conservation_euler_baro_dev(ni=self%ni, nj=self%nj, nk=self%nk, ngc=self%ngc,                   &
                                           blocks_number=self%blocks_number, dxyz_gpu=self%field_fnl%dxyz_gpu, &
                                           q_gpu=self%q_gpu, integrals=integrals)
+      if (self%physics%passive_scalars > 0_I4P) &
+         call compute_conservation_inert_scalars_dev(ni=self%ni, nj=self%nj, nk=self%nk, ngc=self%ngc,               &
+                                                     blocks_number=self%blocks_number, dxyz_gpu=self%field_fnl%dxyz_gpu, &
+                                                     q_gpu=self%q_gpu, integrals=integrals)
    case(MODEL_EULER)
       call compute_conservation_euler_dev(ni=self%ni, nj=self%nj, nk=self%nk, ngc=self%ngc,                   &
                                           blocks_number=self%blocks_number, dxyz_gpu=self%field_fnl%dxyz_gpu, &
@@ -1547,9 +1565,15 @@ contains
    case(MODEL_EULER_ISO) ! issue #100: the EOS parameter is c0^2
       call compute_q_aux_euler_iso_dev(ni=self%ni, nj=self%nj, nk=self%nk, ngc=self%ngc, blocks_number=self%blocks_number, &
                                    gamma=self%physics%eos_arg, R=self%physics%R, q_gpu=q_gpu, q_aux_gpu=self%q_aux_gpu)
+      if (self%physics%passive_scalars > 0_I4P) &
+         call compute_inert_scalars_aux_dev(ni=self%ni, nj=self%nj, nk=self%nk, ngc=self%ngc, &
+                                            blocks_number=self%blocks_number, q_gpu=q_gpu, q_aux_gpu=self%q_aux_gpu)
    case(MODEL_EULER_BARO) ! issue #100, P3: the EOS parameter is the table id
       call compute_q_aux_euler_baro_dev(ni=self%ni, nj=self%nj, nk=self%nk, ngc=self%ngc, blocks_number=self%blocks_number, &
                                    gamma=self%physics%eos_arg, R=self%physics%R, q_gpu=q_gpu, q_aux_gpu=self%q_aux_gpu)
+      if (self%physics%passive_scalars > 0_I4P) &
+         call compute_inert_scalars_aux_dev(ni=self%ni, nj=self%nj, nk=self%nk, ngc=self%ngc, &
+                                            blocks_number=self%blocks_number, q_gpu=q_gpu, q_aux_gpu=self%q_aux_gpu)
    case(MODEL_EULER)
       call compute_q_aux_euler_dev(ni=self%ni, nj=self%nj, nk=self%nk, ngc=self%ngc, blocks_number=self%blocks_number, &
                                    gamma=self%physics%gamma, R=self%physics%R, q_gpu=q_gpu, q_aux_gpu=self%q_aux_gpu)
@@ -2036,9 +2060,9 @@ contains
    if (realms_number_ > 1_I4P .and. self%numerics%positivity_limiter == POSITIVITY_LIMITER_CELL) &
       call mpih%error_stop(msg=': [numerics].(positivity_limiter)=cell is not supported on multi-realm runs (the '// &
                                    'inter-realm seam faces carry no limiting factor)')
-   if (realms_number_ > 1_I4P .and. self%physics%gravity%is_balanced) &
-      call mpih%error_stop(msg=': [gravity].(equilibrium) = atmosphere is not supported on multi-realm runs '// &
-                                   '(the equilibrium residual would need the equilibrium of the peer realms at the seams)')
+   if (realms_number_ > 1_I4P .and. self%is_equilibrium_balanced()) &
+      call mpih%error_stop(msg=': well-balanced equilibrium ([gravity] or [planetary]) is not supported on '// &
+                                   'multi-realm runs (the equilibrium residual would need peer realms at the seams)')
    if (realms_number_ > 1_I4P .and. self%physics%gravity%self_gravity) &
       call mpih%error_stop(msg=': [gravity].(self_gravity) is not supported on multi-realm runs (each realm would '// &
                                    'solve its own Poisson equation; issue #81)')
@@ -2473,6 +2497,7 @@ contains
       call seam_gather_faces(faces=fface, nv=nv, flx_f_gpu=self%flx_f_gpu, fly_f_gpu=self%fly_f_gpu, &
                              flz_f_gpu=self%flz_f_gpu, out=fhi)
       do m=1, size(fdst)
+         fl = 0._R8P
          if (fface(2+fface(1,m)-1,m) == 0_I4P) then ! the fine block's minimum face: the donor is the left state
             qL(:,1) = self%seam%qc(1:nv,fcc(m)) ; qR(:,1) = buf(:,m)
          else
@@ -3050,6 +3075,8 @@ contains
    if (ib_rows_ .and. .not.self%ib_maps%restricted_derived) return
    blended = 0_I4P
    associate(ni=>self%ni, nj=>self%nj, nk=>self%nk, ngc=>self%ngc, nb=>self%blocks_number, is_null=>self%adam%grid%null_xyz)
+   if (has_inert_energy(self%physics%model) .and. self%physics%passive_scalars > 0_I4P) &
+      call sanitize_inert_scalar_ghosts_dev(ni=ni, nj=nj, nk=nk, ngc=ngc, blocks_number=nb, is_null=is_null, q_gpu=q_gpu)
    select case(self%physics%model)
    case(MODEL_EULER_ISO) ! issue #100
       call blend_inadmissible_ghosts_euler_iso_dev(ni=ni, nj=nj, nk=nk, ngc=ngc, blocks_number=nb, is_null=is_null, &
@@ -3391,6 +3418,7 @@ contains
       if (self%physics%planetary%is_conformal) lambda_max = lambda_max * self%physics%planetary%m_map_max
       if (.not.self%physics%planetary%is_cayley) lambda_max = lambda_max + self%physics%planetary%f_max
    endif
+   lambda_max = lambda_max + self%hyperviscosity_lambda() ! zero without [physics] hyperviscosity (issue #186, 1.2)
    lambda_max = lambda_max + self%sgs_lambda ! zero without a subgrid-scale model (issue #119, T1)
    dt_local = huge(1._R8P)
    if (lambda_max > 0._R8P) dt_local = self%time%CFL / lambda_max
@@ -4102,7 +4130,7 @@ contains
    integer(I4P)                           :: f                 !< Register face counter.
    integer(I4P)                           :: ierr              !< Error status.
 
-   if (.not.self%physics%gravity%is_balanced) return
+   if (.not.self%is_equilibrium_balanced()) return
    if (.not.self%equilibrium_stale) return
    associate(ni=>self%ni, nj=>self%nj, nk=>self%nk, ngc=>self%ngc, nv=>self%nv, nb=>self%blocks_number, &
              reg=>self%flux_register_copy)
@@ -4591,6 +4619,23 @@ contains
    if (self%physics%dissipation%is_active) call self%add_dissipative_fluxes_dev
    if (self%numerics%positivity_limiter == POSITIVITY_LIMITER_CELL) call self%limit_positivity_dev(q_gpu=q_gpu, &
                                                                                              flux_register=flux_register, s=s)
+   if (has_inert_energy(self%physics%model) .and. self%physics%passive_scalars > 0_I4P) then
+      if (.not.is_null(1)) call compute_inert_scalar_fluxes_dev(di=1_I4P, dj=0_I4P, dk=0_I4P, ni=ni, nj=nj, nk=nk,  &
+                                                                ngc=ngc, blocks_number=nb,                          &
+                                                                nscalars=self%physics%passive_scalars, S=self%weno%S,&
+                                                                eps=self%weno%eps, sigma=self%weno%sigma,           &
+                                                                q_aux_gpu=self%q_aux_gpu, fl_gpu=self%flx_f_gpu)
+      if (.not.is_null(2)) call compute_inert_scalar_fluxes_dev(di=0_I4P, dj=1_I4P, dk=0_I4P, ni=ni, nj=nj, nk=nk,  &
+                                                                ngc=ngc, blocks_number=nb,                          &
+                                                                nscalars=self%physics%passive_scalars, S=self%weno%S,&
+                                                                eps=self%weno%eps, sigma=self%weno%sigma,           &
+                                                                q_aux_gpu=self%q_aux_gpu, fl_gpu=self%fly_f_gpu)
+      if (.not.is_null(3)) call compute_inert_scalar_fluxes_dev(di=0_I4P, dj=0_I4P, dk=1_I4P, ni=ni, nj=nj, nk=nk,  &
+                                                                ngc=ngc, blocks_number=nb,                          &
+                                                                nscalars=self%physics%passive_scalars, S=self%weno%S,&
+                                                                eps=self%weno%eps, sigma=self%weno%sigma,           &
+                                                                q_aux_gpu=self%q_aux_gpu, fl_gpu=self%flz_f_gpu)
+   endif
    if (self%physics%planetary%is_conformal)                                                                              &
       call scale_conformal_scalar_fluxes_dev(nv=self%physics%nv, ni=ni, nj=nj, nk=nk, ngc=ngc, blocks_number=nb,         &
                                              x0=self%physics%planetary%x0, y0=self%physics%planetary%y0,                 &
@@ -4637,6 +4682,29 @@ contains
                                       cdm=self%physics%planetary%cdm, cs=self%physics%planetary%cs,                      &
                                       x_cell_gpu=self%field_fnl%x_cell_gpu, y_cell_gpu=self%field_fnl%y_cell_gpu,        &
                                       q_gpu=q_gpu, dq_gpu=dq_gpu)
+   if (self%physics%planetary%is_active .and. self%physics%planetary%has_basal)                                          &
+      call add_planetary_basal_source_dev(ni=ni, nj=nj, nk=nk, ngc=ngc, blocks_number=nb, x0=self%physics%planetary%x0,  &
+                                          y0=self%physics%planetary%y0, inv_rmax2=self%physics%planetary%inv_rmax2,      &
+                                          is_conformal=self%physics%planetary%is_conformal,                              &
+                                          g_reduced=self%physics%planetary%g_reduced,                                    &
+                                          topo_amp=self%physics%planetary%topo_amplitude,                                &
+                                          topo_rad=self%physics%planetary%topo_radius,                                   &
+                                          topo_wid=self%physics%planetary%topo_width,                                    &
+                                          has_deep_cheb=self%physics%planetary%has_deep_cheb,                            &
+                                          cm=self%physics%planetary%cm, cdm=self%physics%planetary%cdm,                  &
+                                          cs=self%physics%planetary%cs, chb=self%physics%planetary%chb,                  &
+                                          cdhb=self%physics%planetary%cdhb, x_cell_gpu=self%field_fnl%x_cell_gpu,        &
+                                          y_cell_gpu=self%field_fnl%y_cell_gpu, q_gpu=q_gpu, dq_gpu=dq_gpu)
+   if (self%physics%dissipation%has_hyperviscosity)                                                                      &
+      call add_hyperviscosity_dev(ni=ni, nj=nj, nk=nk, ngc=ngc, blocks_number=nb, nu4=self%physics%dissipation%nu4,      &
+                                  is_null=is_null, freeze=self%null_freeze(),                                            &
+                                  is_conformal=self%physics%planetary%is_active .and. self%physics%planetary%is_conformal,&
+                                  x0=self%physics%planetary%x0, y0=self%physics%planetary%y0,                            &
+                                  inv_rmax2=self%physics%planetary%inv_rmax2, cm=self%physics%planetary%cm,              &
+                                  cdm=self%physics%planetary%cdm, cs=self%physics%planetary%cs,                          &
+                                  dxyz_gpu=self%field_fnl%dxyz_gpu, x_cell_gpu=self%field_fnl%x_cell_gpu,                &
+                                  y_cell_gpu=self%field_fnl%y_cell_gpu, q_gpu=q_gpu, q_aux_gpu=self%q_aux_gpu,           &
+                                  dq_gpu=dq_gpu)
    if (self%physics%gravity%is_active) &
       call add_gravity_sources_dev(ni=ni, nj=nj, nk=nk, ngc=ngc, blocks_number=nb, g=self%physics%gravity%g_uniform, &
                                    q_gpu=q_gpu,                                                                      &
@@ -4669,7 +4737,7 @@ contains
                                    q_aux_gpu=self%q_aux_gpu, dq_gpu=dq_gpu)
       endif
    endif
-   if (self%physics%gravity%is_balanced .and. .not.self%equilibrium_computing) &
+   if (self%is_equilibrium_balanced() .and. .not.self%equilibrium_computing) &
       call subtract_equilibrium_residual_dev(nv=self%physics%nv, ni=ni, nj=nj, nk=nk, ngc=ngc, blocks_number=nb, &
                                              dq_e_gpu=self%dq_e_gpu, dq_gpu=dq_gpu)
    endassociate
@@ -4882,6 +4950,23 @@ contains
    if (self%physics%dissipation%is_active) call self%add_dissipative_fluxes_dev
    if (self%numerics%positivity_limiter == POSITIVITY_LIMITER_CELL) call self%limit_positivity_dev(q_gpu=q_gpu, &
                                                                                              flux_register=flux_register, s=s)
+   if (has_inert_energy(self%physics%model) .and. self%physics%passive_scalars > 0_I4P) then
+      if (.not.is_null(1)) call compute_inert_scalar_fluxes_dev(di=1_I4P, dj=0_I4P, dk=0_I4P, ni=ni, nj=nj, nk=nk,  &
+                                                                ngc=ngc, blocks_number=nb,                          &
+                                                                nscalars=self%physics%passive_scalars, S=self%weno%S,&
+                                                                eps=self%weno%eps, sigma=self%weno%sigma,           &
+                                                                q_aux_gpu=self%q_aux_gpu, fl_gpu=self%flx_f_gpu)
+      if (.not.is_null(2)) call compute_inert_scalar_fluxes_dev(di=0_I4P, dj=1_I4P, dk=0_I4P, ni=ni, nj=nj, nk=nk,  &
+                                                                ngc=ngc, blocks_number=nb,                          &
+                                                                nscalars=self%physics%passive_scalars, S=self%weno%S,&
+                                                                eps=self%weno%eps, sigma=self%weno%sigma,           &
+                                                                q_aux_gpu=self%q_aux_gpu, fl_gpu=self%fly_f_gpu)
+      if (.not.is_null(3)) call compute_inert_scalar_fluxes_dev(di=0_I4P, dj=0_I4P, dk=1_I4P, ni=ni, nj=nj, nk=nk,  &
+                                                                ngc=ngc, blocks_number=nb,                          &
+                                                                nscalars=self%physics%passive_scalars, S=self%weno%S,&
+                                                                eps=self%weno%eps, sigma=self%weno%sigma,           &
+                                                                q_aux_gpu=self%q_aux_gpu, fl_gpu=self%flz_f_gpu)
+   endif
    if (self%physics%planetary%is_conformal)                                                                              &
       call scale_conformal_scalar_fluxes_dev(nv=self%physics%nv, ni=ni, nj=nj, nk=nk, ngc=ngc, blocks_number=nb,         &
                                              x0=self%physics%planetary%x0, y0=self%physics%planetary%y0,                 &
@@ -4928,6 +5013,29 @@ contains
                                       cdm=self%physics%planetary%cdm, cs=self%physics%planetary%cs,                      &
                                       x_cell_gpu=self%field_fnl%x_cell_gpu, y_cell_gpu=self%field_fnl%y_cell_gpu,        &
                                       q_gpu=q_gpu, dq_gpu=dq_gpu)
+   if (self%physics%planetary%is_active .and. self%physics%planetary%has_basal)                                          &
+      call add_planetary_basal_source_dev(ni=ni, nj=nj, nk=nk, ngc=ngc, blocks_number=nb, x0=self%physics%planetary%x0,  &
+                                          y0=self%physics%planetary%y0, inv_rmax2=self%physics%planetary%inv_rmax2,      &
+                                          is_conformal=self%physics%planetary%is_conformal,                              &
+                                          g_reduced=self%physics%planetary%g_reduced,                                    &
+                                          topo_amp=self%physics%planetary%topo_amplitude,                                &
+                                          topo_rad=self%physics%planetary%topo_radius,                                   &
+                                          topo_wid=self%physics%planetary%topo_width,                                    &
+                                          has_deep_cheb=self%physics%planetary%has_deep_cheb,                            &
+                                          cm=self%physics%planetary%cm, cdm=self%physics%planetary%cdm,                  &
+                                          cs=self%physics%planetary%cs, chb=self%physics%planetary%chb,                  &
+                                          cdhb=self%physics%planetary%cdhb, x_cell_gpu=self%field_fnl%x_cell_gpu,        &
+                                          y_cell_gpu=self%field_fnl%y_cell_gpu, q_gpu=q_gpu, dq_gpu=dq_gpu)
+   if (self%physics%dissipation%has_hyperviscosity)                                                                      &
+      call add_hyperviscosity_dev(ni=ni, nj=nj, nk=nk, ngc=ngc, blocks_number=nb, nu4=self%physics%dissipation%nu4,      &
+                                  is_null=is_null, freeze=self%null_freeze(),                                            &
+                                  is_conformal=self%physics%planetary%is_active .and. self%physics%planetary%is_conformal,&
+                                  x0=self%physics%planetary%x0, y0=self%physics%planetary%y0,                            &
+                                  inv_rmax2=self%physics%planetary%inv_rmax2, cm=self%physics%planetary%cm,              &
+                                  cdm=self%physics%planetary%cdm, cs=self%physics%planetary%cs,                          &
+                                  dxyz_gpu=self%field_fnl%dxyz_gpu, x_cell_gpu=self%field_fnl%x_cell_gpu,                &
+                                  y_cell_gpu=self%field_fnl%y_cell_gpu, q_gpu=q_gpu, q_aux_gpu=self%q_aux_gpu,           &
+                                  dq_gpu=dq_gpu)
    if (self%physics%gravity%is_active) &
       call add_gravity_sources_dev(ni=ni, nj=nj, nk=nk, ngc=ngc, blocks_number=nb, g=self%physics%gravity%g_uniform, &
                                    q_gpu=q_gpu,                                                                      &
@@ -4960,7 +5068,7 @@ contains
                                    q_aux_gpu=self%q_aux_gpu, dq_gpu=dq_gpu)
       endif
    endif
-   if (self%physics%gravity%is_balanced .and. .not.self%equilibrium_computing) &
+   if (self%is_equilibrium_balanced() .and. .not.self%equilibrium_computing) &
       call subtract_equilibrium_residual_dev(nv=self%physics%nv, ni=ni, nj=nj, nk=nk, ngc=ngc, blocks_number=nb, &
                                              dq_e_gpu=self%dq_e_gpu, dq_gpu=dq_gpu)
    endassociate

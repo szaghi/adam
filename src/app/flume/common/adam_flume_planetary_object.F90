@@ -19,8 +19,10 @@ module adam_flume_planetary_object
 
 use :: adam_ini_library,             only : ini_check, ini_get
 use :: adam_mpih_global,             only : mpih
-use :: adam_flume_planetary_library, only : build_conformal_chebyshev, CORIOLIS_CAYLEY, CORIOLIS_EXPLICIT,           &
-                                            HEMISPHERE_NORTH, HEMISPHERE_SOUTH, METRIC_CONFORMAL, METRIC_FPLANE,     &
+use :: adam_flume_parameters,        only : EOS_BAROTROPIC
+use :: adam_flume_planetary_library, only : build_conformal_chebyshev, build_deep_jet_chebyshev, CORIOLIS_CAYLEY,    &
+                                            CORIOLIS_EXPLICIT, EQUILIBRIUM_LAKE, EQUILIBRIUM_NONE, HEMISPHERE_NORTH, &
+                                            HEMISPHERE_SOUTH, METRIC_CONFORMAL, METRIC_FPLANE, PLANETARY_DEEP_NCOEF, &
                                             PLANETARY_NCOEF
 use :: finer,                        only : file_ini
 use :: penf,                         only : I4P, R8P, str
@@ -37,9 +39,13 @@ type :: flume_planetary_object
    logical                   :: is_active=.false.         !< `[planetary]` section present.
    logical                   :: is_conformal=.false.      !< `metric == 'conformal'`.
    logical                   :: is_cayley=.false.         !< `coriolis_integrator == 'cayley'`.
+   logical                   :: has_basal=.false.         !< Axisymmetric basal topography or deep-jet geopotential active.
+   logical                   :: has_deep_cheb=.false.     !< Chebyshev deep-jet equivalent topography active.
+   logical                   :: is_balanced=.false.       !< `equilibrium == 'lake-at-rest'` well-balanced subtraction.
    character(:), allocatable :: metric                    !< `'conformal'` or `'f-plane'`.
    character(:), allocatable :: hemisphere                !< `'north'` or `'south'`.
    character(:), allocatable :: coriolis_integrator       !< `'explicit'` or `'cayley'`.
+   character(:), allocatable :: equilibrium               !< `'none'` or `'lake-at-rest'`.
    real(R8P)                 :: hemisphere_sign=1._R8P    !< `+1` (`north`) or `-1` (`south`).
    real(R8P)                 :: a=0._R8P                  !< Equatorial 1-bar radius (`conformal`).
    real(R8P)                 :: b=0._R8P                  !< Polar 1-bar radius (`conformal`).
@@ -53,9 +59,18 @@ type :: flume_planetary_object
    real(R8P)                 :: r_max=1._R8P              !< Outer stereographic chart radius.
    real(R8P)                 :: inv_rmax2=0._R8P          !< `1 / r_max^2`.
    real(R8P)                 :: m_map_max=1._R8P          !< Maximum conformal map factor on `[0, r_max]`.
-   real(R8P)                 :: cm(PLANETARY_NCOEF)=0._R8P  !< Chebyshev coefficients of `m_map(r)`.
-   real(R8P)                 :: cdm(PLANETARY_NCOEF)=0._R8P !< Chebyshev coefficients of `(1/r) dm_map/dr`.
-   real(R8P)                 :: cs(PLANETARY_NCOEF)=0._R8P  !< Chebyshev coefficients of `sin|phi_pg|(r)`.
+   real(R8P)                 :: g_reduced=0._R8P          !< Reduced gravity `g'` (`2 c0^2 / rho_ref` on `Gamma = 2` RSW).
+   real(R8P)                 :: topo_amplitude=0._R8P     !< Analytic Gaussian basal bump/ring amplitude.
+   real(R8P)                 :: topo_radius=0._R8P        !< Analytic Gaussian ring radius (`0`: centered bump).
+   real(R8P)                 :: topo_width=1._R8P         !< Analytic Gaussian width (`> 0`).
+   real(R8P)                 :: deep_jet_velocity=0._R8P  !< Peak eastward speed of 1.5-layer deep jet.
+   real(R8P)                 :: deep_jet_lat_deg=78._R8P  !< Deep-jet center `|phi_pg|` [deg] (or radius on `f-plane`).
+   real(R8P)                 :: deep_jet_fwhm_deg=4._R8P  !< Deep-jet FWHM [deg] (or width on `f-plane`).
+   real(R8P)                 :: cm(PLANETARY_NCOEF)=0._R8P   !< Chebyshev coefficients of `m_map(r)`.
+   real(R8P)                 :: cdm(PLANETARY_NCOEF)=0._R8P  !< Chebyshev coefficients of `(1/r) dm_map/dr`.
+   real(R8P)                 :: cs(PLANETARY_NCOEF)=0._R8P   !< Chebyshev coefficients of `sin|phi_pg|(r)`.
+   real(R8P)                 :: chb(PLANETARY_DEEP_NCOEF)=0._R8P  !< Chebyshev coefficients of deep-jet `h_B(r)`.
+   real(R8P)                 :: cdhb(PLANETARY_DEEP_NCOEF)=0._R8P !< Chebyshev coefficients of deep-jet `(1/r) dh_B/dr`.
    contains
       procedure, pass(self) :: description    !< Return pretty-printed object description.
       procedure, pass(self) :: load_from_file !< Parse `[planetary]` and build Chebyshev metric tables.
@@ -80,31 +95,47 @@ contains
    else
       desc = desc//', f0 '//trim(str(self%two_omega_sgn))
    endif
+   if (self%has_basal .or. self%is_balanced .or. self%g_reduced > 0._R8P) &
+      desc = desc//NL//mpih%myrankstr//'  planetary RSW:   g_reduced '//trim(str(self%g_reduced))//           &
+             ', equilibrium '//self%equilibrium//', topo_amp '//trim(str(self%topo_amplitude))//              &
+             ', deep_jet_u '//trim(str(self%deep_jet_velocity))
    endfunction description
 
-   subroutine load_from_file(self, file_parameters)
-   !< Load `[planetary]` options and precompute degree-14 Chebyshev metric expansions on the host.
-   class(flume_planetary_object), intent(inout) :: self            !< Planetary object.
-   type(file_ini),                intent(in)    :: file_parameters !< Simulation INI handler.
-   character(999)                               :: buff            !< String buffer.
-   real(R8P)                                    :: period, f_in    !< Rotation period, direct `f_coriolis`.
-   logical                                      :: has_om, has_per, has_f !< Option presence flags.
-   integer(I4P)                                 :: error           !< FiNeR error status.
+   subroutine load_from_file(self, file_parameters, eos, sound_speed, rho_ref, eos_exponents)
+   !< Load `[planetary]` options and precompute degree-14 Chebyshev metric and deep-jet expansions on the host.
+   class(flume_planetary_object), intent(inout)        :: self             !< Planetary object.
+   type(file_ini),                intent(in)           :: file_parameters  !< Simulation INI handler.
+   character(*),                  intent(in), optional :: eos              !< `[eos].(type)`.
+   real(R8P),                     intent(in), optional :: sound_speed      !< `[eos].(sound_speed)`.
+   real(R8P),                     intent(in), optional :: rho_ref          !< `[eos].(reference_density)`.
+   real(R8P),                     intent(in), optional :: eos_exponents(:) !< `[eos].(exponents)`.
+   character(999)                                      :: buff             !< String buffer.
+   real(R8P)                                           :: period, f_in     !< Rotation period, direct `f_coriolis`.
+   real(R8P)                                           :: g_eos            !< Exact `2 c0^2 / rho_ref` of `Gamma = 2` EOS.
+   logical                                             :: has_om, has_per, has_f, has_g, is_rsw_eos !< Option flags.
+   integer(I4P)                                        :: error            !< FiNeR error status.
 
-   self%is_active    = .false.
-   self%is_conformal = .false.
-   self%is_cayley    = .false.
-   self%m_map_max    = 1._R8P
-   self%f_max        = 0._R8P
-   self%cm           = 0._R8P ; self%cm(1) = 1._R8P
-   self%cdm          = 0._R8P
-   self%cs           = 0._R8P ; self%cs(1) = 1._R8P
+   self%is_active     = .false.
+   self%is_conformal  = .false.
+   self%is_cayley     = .false.
+   self%has_basal     = .false.
+   self%has_deep_cheb = .false.
+   self%is_balanced   = .false.
+   self%m_map_max     = 1._R8P
+   self%f_max         = 0._R8P
+   self%g_reduced     = 0._R8P
+   self%cm            = 0._R8P ; self%cm(1) = 1._R8P
+   self%cdm           = 0._R8P
+   self%cs            = 0._R8P ; self%cs(1) = 1._R8P
+   self%chb           = 0._R8P
+   self%cdhb          = 0._R8P
    if (.not.file_parameters%has_section(section_name=INI_SECTION_NAME)) return
 
    self%is_active           = .true.
    self%metric              = METRIC_CONFORMAL
    self%hemisphere          = HEMISPHERE_NORTH
    self%coriolis_integrator = CORIOLIS_EXPLICIT
+   self%equilibrium         = EQUILIBRIUM_NONE
 
    ! Read character keys before optional numeric probes (nvfortran 26.x FiNeR class(*) precaution, see gravity_object)
    call file_parameters%get(section_name=INI_SECTION_NAME, option_name='metric', val=buff, error=error)
@@ -113,6 +144,8 @@ contains
    if (error <= 0) self%hemisphere = trim(adjustl(buff))
    call file_parameters%get(section_name=INI_SECTION_NAME, option_name='coriolis_integrator', val=buff, error=error)
    if (error <= 0) self%coriolis_integrator = trim(adjustl(buff))
+   call file_parameters%get(section_name=INI_SECTION_NAME, option_name='equilibrium', val=buff, error=error)
+   if (error <= 0) self%equilibrium = trim(adjustl(buff))
 
    select case(self%metric)
    case(METRIC_CONFORMAL)
@@ -142,6 +175,16 @@ contains
    case default
       call mpih%error_stop(msg=': unknown ['//INI_SECTION_NAME//'].(coriolis_integrator) "'// &
                                self%coriolis_integrator//'"; expected '//CORIOLIS_EXPLICIT//' or '//CORIOLIS_CAYLEY)
+   endselect
+
+   select case(self%equilibrium)
+   case(EQUILIBRIUM_NONE)
+      self%is_balanced = .false.
+   case(EQUILIBRIUM_LAKE)
+      self%is_balanced = .true.
+   case default
+      call mpih%error_stop(msg=': unknown ['//INI_SECTION_NAME//'].(equilibrium) "'// &
+                               self%equilibrium//'"; expected '//EQUILIBRIUM_NONE//' or '//EQUILIBRIUM_LAKE)
    endselect
 
    call ini_get(file_parameters, INI_SECTION_NAME, 'x0', self%x0, default=0._R8P)
@@ -200,6 +243,65 @@ contains
                               sin(abs(self%ref_latitude_deg) * PI / 180._R8P)
       endif
       self%f_max = abs(self%two_omega_sgn)
+   endif
+
+   ! 1.5-layer RSW reduced gravity, analytic Gaussian topography, and deep-jet equivalent topography (issue #186, 1.2)
+   is_rsw_eos = .false.
+   g_eos      = 0._R8P
+   if (present(eos) .and. present(sound_speed) .and. present(rho_ref) .and. present(eos_exponents)) then
+      if (eos == EOS_BAROTROPIC .and. size(eos_exponents) == 1_I4P) then
+         if (abs(eos_exponents(1) - 2._R8P) <= 1.e-12_R8P) then
+            is_rsw_eos = .true.
+            g_eos      = 2._R8P * (sound_speed * sound_speed) / rho_ref
+         endif
+      endif
+   endif
+   call file_parameters%get(section_name=INI_SECTION_NAME, option_name='reduced_gravity', val=self%g_reduced, error=error)
+   has_g = error <= 0
+   if (has_g) then
+      if (.not.(self%g_reduced > 0._R8P)) &
+         call mpih%error_stop(msg=': ['//INI_SECTION_NAME//'].(reduced_gravity) must be positive')
+      if (is_rsw_eos) then
+         if (abs(self%g_reduced - g_eos) > 1.e-11_R8P * g_eos) &
+            call mpih%error_stop(msg=': ['//INI_SECTION_NAME//'].(reduced_gravity)='//trim(str(self%g_reduced))// &
+                                     ' disagrees with 2 * sound_speed^2 / reference_density = '//trim(str(g_eos))// &
+                                     ' of the Gamma = 2 barotropic shallow-water EOS')
+         self%g_reduced = g_eos
+      endif
+   elseif (is_rsw_eos) then
+      self%g_reduced = g_eos
+   endif
+
+   call ini_get(file_parameters, INI_SECTION_NAME, 'topo_amplitude',    self%topo_amplitude,    default=0._R8P)
+   call ini_get(file_parameters, INI_SECTION_NAME, 'topo_radius',       self%topo_radius,       default=0._R8P)
+   call ini_get(file_parameters, INI_SECTION_NAME, 'topo_width',        self%topo_width,        default=1._R8P)
+   call ini_get(file_parameters, INI_SECTION_NAME, 'deep_jet_velocity', self%deep_jet_velocity, default=0._R8P)
+   call ini_get(file_parameters, INI_SECTION_NAME, 'deep_jet_lat_deg',  self%deep_jet_lat_deg,  default=78._R8P)
+   call ini_get(file_parameters, INI_SECTION_NAME, 'deep_jet_fwhm_deg', self%deep_jet_fwhm_deg, default=4._R8P)
+   call ini_check()
+
+   if (self%topo_radius < 0._R8P) &
+      call mpih%error_stop(msg=': ['//INI_SECTION_NAME//'].(topo_radius) must be >= 0')
+   if (self%topo_amplitude /= 0._R8P .and. .not.(self%topo_width > 0._R8P)) &
+      call mpih%error_stop(msg=': ['//INI_SECTION_NAME//'].(topo_width) must be positive when topo_amplitude /= 0')
+   if (self%deep_jet_velocity /= 0._R8P .and. .not.(self%deep_jet_fwhm_deg > 0._R8P)) &
+      call mpih%error_stop(msg=': ['//INI_SECTION_NAME//'].(deep_jet_fwhm_deg) must be positive when deep_jet_velocity /= 0')
+
+   self%has_deep_cheb = self%deep_jet_velocity /= 0._R8P
+   self%has_basal     = (self%topo_amplitude /= 0._R8P) .or. self%has_deep_cheb
+   if ((self%has_basal .or. self%is_balanced) .and. .not.(self%g_reduced > 0._R8P)) &
+      call mpih%error_stop(msg=': ['//INI_SECTION_NAME//'] basal topography / lake-at-rest needs reduced_gravity > 0 '// &
+                               '(or single-segment [eos] type = barotropic, exponents = 2)')
+   if (self%has_deep_cheb) then
+      if (.not.self%is_conformal) then
+         self%r_max     = max(4._R8P * (abs(self%deep_jet_lat_deg) + self%deep_jet_fwhm_deg), 1._R8P)
+         self%inv_rmax2 = 1._R8P / (self%r_max * self%r_max)
+      endif
+      call build_deep_jet_chebyshev(a=self%a, b=self%b, r_max=self%r_max, hemisphere_sign=self%hemisphere_sign, &
+                                    two_omega_sgn=self%two_omega_sgn, is_conformal=self%is_conformal,           &
+                                    g_reduced=self%g_reduced, u_deep=self%deep_jet_velocity,                    &
+                                    lat_deg=self%deep_jet_lat_deg, fwhm_deg=self%deep_jet_fwhm_deg,             &
+                                    chb=self%chb, cdhb=self%cdhb)
    endif
    endsubroutine load_from_file
 endmodule adam_flume_planetary_object

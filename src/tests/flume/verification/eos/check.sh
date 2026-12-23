@@ -149,7 +149,8 @@ for leg in $LEGS; do
       eo4)
          refuse cooling "\[cooling\] is refused $ISO" --set "cooling:particle_mass=1.0"
          refuse viscosity "dissipative terms .* are refused with" --set "physics:viscosity=0.01"
-         refuse reference "\[reference\] is refused $ISO" --set "reference:length=1.0"
+         refuse reference "\[reference\]\.\(velocity\)=acoustic needs \[physics\]\.\(gamma\)" \
+            --set "reference:velocity=acoustic" --set "reference:pressure=1.0"
          refuse solids "immersed solids are refused $ISO" --set "solids:number=1" --set "solid_1:name=cylinder" \
             --set "solid_1:bc_type=2" --set "solid_1:definition=analytical_circle" \
             --set "solid_1:circle_center_x=0.5" --set "solid_1:circle_center_y=0.5" \
@@ -162,8 +163,8 @@ for leg in $LEGS; do
             --set "initial_conditions:radius=0.1" --set "initial_conditions:strength=1.0"
          refuse euler-de "isothermal needs \[physics\]\.\(physical_model\)=euler or mhd-ideal" \
             --set "physics:physical_model=euler-de"
-         refuse scalars "isothermal needs \[physics\]\.\(physical_model\)=euler or mhd-ideal without passive_scalars" \
-            --set "physics:passive_scalars=1"
+         refuse scalars "\[physics\]\.\(passive_scalars\) needs a hydrodynamic physical_model" \
+            --set "physics:physical_model=mhd-ideal" --set "physics:passive_scalars=1"
          refuse gas "gamma, cp, cv are not used with \[eos\]\.\(type\) = isothermal" --keep-gas
          refuse no-speed "failed to load \[eos\]\.\(sound_speed\)" --unset "eos:sound_speed"
          refuse negative-speed "\[eos\]\.\(sound_speed\) must be positive" --set "eos:sound_speed=-1.0"
@@ -210,7 +211,8 @@ for leg in $LEGS; do
             --exponents "1 1 1 1 1 1 1 1 1"
          eb4 reference-density "\[eos\]\.\(reference_density\) must be positive" --rho-ref -1.0
          eb4 gas "gamma, cp, cv are not used with \[eos\]\.\(type\) = barotropic" --keep-gas
-         eb4 reference "\[reference\] is refused with \[eos\]\.\(type\)=barotropic" --set "reference:length=1.0"
+         eb4 reference "\[reference\] is refused with \[eos\]\.\(type\)=barotropic without explicit \[eos\]\.\(exponents\)" \
+            --set "reference:length=1.0"
          eb4 no-speed "failed to load \[eos\]\.\(sound_speed\) \(needed by type = barotropic\)" \
             --unset "eos:sound_speed" ;;
       eb5)

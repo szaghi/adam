@@ -25,6 +25,7 @@ accepted values.
 | `boss-bodenheimer` (self-gravity, `[eos]` isothermal or barotropic) | ✓ | ✗ | ✗ | 1 (the ambient medium) |
 | `channel`, `boundary-layer` (`euler` only) | ✓ | ✗ | ✗ | 0 |
 | `taylor-green`, `isotropic-turbulence` (`euler` or `euler-de`) | ✓ | ✗ | ✗ | 0 |
+| `lake-at-rest` (`euler`, `[eos] barotropic` $\Gamma=2$, `[planetary]` required) | ✓ | ✗ | ✗ | 1 (the surface level $\eta_0$) |
 
 "MHD" in the error messages means `[physics] physical_model = mhd-ideal`. `glm` versus `none` is chosen separately by
 `[mhd] divergence_control`.
@@ -1090,3 +1091,18 @@ $$
 on the integer wavevectors up to $3k_0$, with random phases from a seed: the same field on any rank count or resolution.
 Keys: `hit_density`, `hit_urms`, `hit_mach`, `hit_k0` (all required, $> 0$), `hit_seed` (default 1, $> 0$). No region
 section. The box $[0, 2\pi]^3$, its periodicity and the resolution of $3k_0$ are the input's: not checked.
+
+## `lake-at-rest`: shallow-water rest equilibrium over basal topography
+
+The resting free-surface equilibrium of a 1.5-layer / rotating shallow-water run ([#186](https://github.com/szaghi/adam/issues/186);
+`euler` with `[eos] type = barotropic`, `exponents = 2`, and an active `[planetary]` section):
+
+$$H(x, y) = \eta_0 - h_B(x, y) + A\,\exp\!\left(-\frac{(x - x_p)^2 + (y - y_p)^2}{w_p^2}\right),
+\qquad \mathbf{u} = \mathbf{u}_1,$$
+
+where $\eta_0$ is `r` of `[initial_conditions_region_1]` (velocity $\mathbf{0}$ for exact rest), $h_B(x, y)$ is the
+axisymmetric basal topography + deep-jet geopotential configured in `[planetary]`, and `lake_pulse_amplitude` $A$
+(default 0), `lake_pulse_x` $x_p$, `lake_pulse_y` $y_p$ (defaults 0) and `lake_pulse_width` $w_p$ (default 1, $> 0$
+when $A \neq 0$) add an optional Gaussian surface-height perturbation. Non-positive thickness $H \le 0$ anywhere in the
+domain stops the run at initialisation. Pair with `[planetary] equilibrium = lake-at-rest` to hold the unperturbed state
+($A = 0, \mathbf{u}_1 = \mathbf{0}$) to machine precision across uniform and 2:1 AMR conformal grids.
