@@ -25,8 +25,8 @@ use :: adam_mpih_global,          only : host_memory_avail, mpih
 use :: adam_flume_parameters,          only : IA_S, IA_V, IA_W, IQ_BX, IQ_BY, IQ_BZ, IQ_PSI, IQ_R, IQ_RE, IQ_RU, &
                                               IQ_RV, IQ_RW, IQ_S, NS_MAX, NV_EULER, S_MAX
 use :: adam_flume_planetary_library,   only : inert_scalar_flux_1d, PLANETARY_DEEP_NCOEF, PLANETARY_NCOEF, &
-                                              planetary_cayley_pair, &
-                                              planetary_metric_point, planetary_topo_point
+                                              PLANETARY_SPONGE_NCOEF, planetary_cayley_pair,               &
+                                              planetary_metric_point, planetary_sponge_point, planetary_topo_point
 use :: adam_flume_common_library,      only : flume_common_object, regrid_phases_t, flume_seam_sync_object,        &
                                               ib_cut_spacing,                                                          &
                                               seam_face_cells, seam_fine_to_coarse, seam_skin_cell, seam_skin_index,   &
@@ -2764,6 +2764,7 @@ contains
    if (self%physics%planetary%is_active) then
       if (self%physics%planetary%is_conformal) lambda_max = lambda_max * self%physics%planetary%m_map_max
       if (.not.self%physics%planetary%is_cayley) lambda_max = lambda_max + self%physics%planetary%f_max
+      if (self%physics%planetary%has_sponge) lambda_max = lambda_max + self%physics%planetary%sponge_rate
    endif
    lambda_max = lambda_max + self%hyperviscosity_lambda() ! zero without [physics] hyperviscosity (issue #186, 1.2)
    lambda_max = lambda_max + self%sgs_lambda ! zero without a subgrid-scale model (issue #119, T1)
@@ -3259,15 +3260,20 @@ contains
    !< Apply exact orthogonal 2x2 Cayley rotation over `dt_sub` to `(IQ_RU, IQ_RV)` on the host (issue #186, 1.1).
    class(flume_cpu_object), intent(inout) :: self   !< The equation.
    real(R8P),               intent(in)    :: dt_sub !< Substep duration.
-   real(R8P)                              :: mc, mxc, myc, fc, ru0, rv0, ru1, rv1
+   real(R8P)                              :: mc, mxc, myc, fc, ru0, rv0, ru1, rv1, dx_c, dy_c
    integer(I4P)                           :: b, i, j, k
 
    associate(p=>self%physics%planetary, x=>self%adam%field%x_cell, y=>self%adam%field%y_cell, q=>self%q)
-   !$omp parallel do collapse(4) default(shared) private(b,i,j,k,mc,mxc,myc,fc,ru0,rv0,ru1,rv1)
+   !$omp parallel do collapse(4) default(shared) private(b,i,j,k,mc,mxc,myc,fc,ru0,rv0,ru1,rv1,dx_c,dy_c)
    do b=1, self%blocks_number
       do k=1, self%nk
          do j=1, self%nj
             do i=1, self%ni
+               if (p%has_sponge) then
+                  dx_c = x(i,b) - p%x0
+                  dy_c = y(j,b) - p%y0
+                  if (dx_c * dx_c + dy_c * dy_c >= p%sp_r_out2) cycle
+               endif
                call planetary_metric_point(x=x(i,b), y=y(j,b), x0=p%x0, y0=p%y0, inv_rmax2=p%inv_rmax2,           &
                                            two_omega_sgn=p%two_omega_sgn, is_conformal=p%is_conformal, cm=p%cm,   &
                                            cdm=p%cdm, cs=p%cs, m_map=mc, mx=mxc, my=myc, f_cor=fc)
@@ -3767,6 +3773,54 @@ contains
    enddo
    !$omp end parallel do
    endsubroutine add_hyperviscosity
+
+   subroutine add_planetary_sponge(nv, ni, nj, nk, ngc, blocks_number, iq_s1, x0, y0, r_in2, r_out2, inv_dr2_out, &
+                                   inv_span2, sponge_rate, ch_sp, com_sp, chq_sp, x_cell, y_cell, q, dq)
+   !< Apply axisymmetric circular outer sponge relaxation (`r_in < r < r_out`) and clamped equilibrium collar
+   !< (`dq = 0` for `r >= r_out`) on the host (#186, G1).
+   integer(I4P), intent(in)    :: nv, ni, nj, nk, ngc, blocks_number, iq_s1
+   real(R8P),    intent(in)    :: x0, y0, r_in2, r_out2, inv_dr2_out, inv_span2, sponge_rate
+   real(R8P),    intent(in)    :: ch_sp(PLANETARY_SPONGE_NCOEF)
+   real(R8P),    intent(in)    :: com_sp(PLANETARY_SPONGE_NCOEF)
+   real(R8P),    intent(in)    :: chq_sp(PLANETARY_SPONGE_NCOEF)
+   real(R8P),    intent(in)    :: x_cell(1-ngc:,1:), y_cell(1-ngc:,1:)
+   real(R8P),    intent(in)    :: q(1:,1-ngc:,1-ngc:,1-ngc:,1:)
+   real(R8P),    intent(inout) :: dq(1:,1-ngc:,1-ngc:,1-ngc:,1:)
+   real(R8P), parameter        :: HALF_PI = 0.5_R8P * acos(-1._R8P)
+   real(R8P)                   :: dx, dy, r2, h_eq, ru_eq, rv_eq, hq_eq, s_sp, sig
+   integer(I4P)                :: b, i, j, k, v
+
+   !$omp parallel do collapse(4) default(shared) private(b,i,j,k,v,dx,dy,r2,h_eq,ru_eq,rv_eq,hq_eq,s_sp,sig)
+   do b=1, blocks_number
+      do k=1, nk
+         do j=1, nj
+            do i=1, ni
+               dx = x_cell(i,b) - x0
+               dy = y_cell(j,b) - y0
+               r2 = dx * dx + dy * dy
+               if (r2 > r_in2) then
+                  if (r2 >= r_out2) then
+                     do v=1, nv
+                        dq(v,i,j,k,b) = 0._R8P
+                     enddo
+                  else
+                     call planetary_sponge_point(x=x_cell(i,b), y=y_cell(j,b), x0=x0, y0=y0, r_in2=r_in2,          &
+                                                 inv_span2=inv_span2, ch_sp=ch_sp, com_sp=com_sp, chq_sp=chq_sp,   &
+                                                 h_eq=h_eq, ru_eq=ru_eq, rv_eq=rv_eq, hq_eq=hq_eq)
+                     s_sp = sin(HALF_PI * (r2 - r_in2) * inv_dr2_out)
+                     sig  = sponge_rate * (s_sp * s_sp)
+                     dq(IQ_R,i,j,k,b)  = dq(IQ_R,i,j,k,b)  - sig * (q(IQ_R,i,j,k,b)  - h_eq)
+                     dq(IQ_RU,i,j,k,b) = dq(IQ_RU,i,j,k,b) - sig * (q(IQ_RU,i,j,k,b) - ru_eq)
+                     dq(IQ_RV,i,j,k,b) = dq(IQ_RV,i,j,k,b) - sig * (q(IQ_RV,i,j,k,b) - rv_eq)
+                     if (iq_s1 > 0_I4P) dq(iq_s1,i,j,k,b) = dq(iq_s1,i,j,k,b) - sig * (q(iq_s1,i,j,k,b) - hq_eq)
+                  endif
+               endif
+            enddo
+         enddo
+      enddo
+   enddo
+   !$omp end parallel do
+   endsubroutine add_planetary_sponge
 
    subroutine compute_inert_scalars_aux(ni, nj, nk, ngc, blocks_number, q, q_aux)
    !< Populate specific passive scalars `q_aux(IA_S..IA_S+NS_MAX-1) = q(NV_EULER+1..NV_EULER+NS_MAX) / q(IQ_R)` (#186, 1.2).
@@ -4650,6 +4704,16 @@ contains
    if (self%is_equilibrium_balanced() .and. .not.self%equilibrium_computing) &
       call subtract_equilibrium_residual(nv=self%physics%nv, ni=ni, nj=nj, nk=nk, ngc=ngc, blocks_number=nb, &
                                          dq_e=self%dq_e, dq=dq)
+   if (self%physics%planetary%is_active .and. self%physics%planetary%has_sponge)                                       &
+      call add_planetary_sponge(nv=self%physics%nv, ni=ni, nj=nj, nk=nk, ngc=ngc, blocks_number=nb,                    &
+                                iq_s1=self%physics%planetary%sp_iq_s1, x0=self%physics%planetary%x0,                   &
+                                y0=self%physics%planetary%y0, r_in2=self%physics%planetary%sp_r_in2,                   &
+                                r_out2=self%physics%planetary%sp_r_out2,                                               &
+                                inv_dr2_out=self%physics%planetary%sp_inv_dr2_out,                                     &
+                                inv_span2=self%physics%planetary%sp_inv_span2,                                         &
+                                sponge_rate=self%physics%planetary%sponge_rate, ch_sp=self%physics%planetary%ch_sp,    &
+                                com_sp=self%physics%planetary%com_sp, chq_sp=self%physics%planetary%chq_sp,            &
+                                x_cell=self%adam%field%x_cell, y_cell=self%adam%field%y_cell, q=q, dq=dq)
    endassociate
    endsubroutine compute_residuals_weno
 
@@ -4972,6 +5036,16 @@ contains
    if (self%is_equilibrium_balanced() .and. .not.self%equilibrium_computing) &
       call subtract_equilibrium_residual(nv=self%physics%nv, ni=ni, nj=nj, nk=nk, ngc=ngc, blocks_number=nb, &
                                          dq_e=self%dq_e, dq=dq)
+   if (self%physics%planetary%is_active .and. self%physics%planetary%has_sponge)                                       &
+      call add_planetary_sponge(nv=self%physics%nv, ni=ni, nj=nj, nk=nk, ngc=ngc, blocks_number=nb,                    &
+                                iq_s1=self%physics%planetary%sp_iq_s1, x0=self%physics%planetary%x0,                   &
+                                y0=self%physics%planetary%y0, r_in2=self%physics%planetary%sp_r_in2,                   &
+                                r_out2=self%physics%planetary%sp_r_out2,                                               &
+                                inv_dr2_out=self%physics%planetary%sp_inv_dr2_out,                                     &
+                                inv_span2=self%physics%planetary%sp_inv_span2,                                         &
+                                sponge_rate=self%physics%planetary%sponge_rate, ch_sp=self%physics%planetary%ch_sp,    &
+                                com_sp=self%physics%planetary%com_sp, chq_sp=self%physics%planetary%chq_sp,            &
+                                x_cell=self%adam%field%x_cell, y_cell=self%adam%field%y_cell, q=q, dq=dq)
    endassociate
    endsubroutine compute_residuals_riemann
 

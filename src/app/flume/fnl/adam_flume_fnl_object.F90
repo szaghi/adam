@@ -367,7 +367,8 @@ use :: adam_flume_fnl_kernels,         only : apply_cooling_dev, apply_cooling_e
                                               poison_ghosts_dev, set_boundary_conditions_dev, set_inflow_df_dev,       &
                                               scale_conformal_scalar_fluxes_dev, compute_conformal_flux_difference_dev, &
                                               add_planetary_coriolis_dev, add_planetary_basal_source_dev,              &
-                                              add_hyperviscosity_dev, apply_planetary_cayley_dev,                      &
+                                              add_planetary_sponge_dev, add_hyperviscosity_dev,                        &
+                                              apply_planetary_cayley_dev,                                              &
                                               compute_conservation_conformal_dev,                                      &
                                               compute_conservation_inert_scalars_dev, compute_inert_scalars_aux_dev,   &
                                               compute_inert_scalar_fluxes_dev, count_nonfinite_inert_scalars_dev,      &
@@ -3417,6 +3418,7 @@ contains
    if (self%physics%planetary%is_active) then
       if (self%physics%planetary%is_conformal) lambda_max = lambda_max * self%physics%planetary%m_map_max
       if (.not.self%physics%planetary%is_cayley) lambda_max = lambda_max + self%physics%planetary%f_max
+      if (self%physics%planetary%has_sponge) lambda_max = lambda_max + self%physics%planetary%sponge_rate
    endif
    lambda_max = lambda_max + self%hyperviscosity_lambda() ! zero without [physics] hyperviscosity (issue #186, 1.2)
    lambda_max = lambda_max + self%sgs_lambda ! zero without a subgrid-scale model (issue #119, T1)
@@ -3876,9 +3878,10 @@ contains
    associate(p=>self%physics%planetary)
    call apply_planetary_cayley_dev(ni=self%ni, nj=self%nj, nk=self%nk, ngc=self%ngc, blocks_number=self%blocks_number, &
                                    dt_sub=dt_sub, x0=p%x0, y0=p%y0, inv_rmax2=p%inv_rmax2,                             &
-                                   two_omega_sgn=p%two_omega_sgn, is_conformal=p%is_conformal, cm=p%cm, cdm=p%cdm,     &
-                                   cs=p%cs, x_cell_gpu=self%field_fnl%x_cell_gpu,                                      &
-                                   y_cell_gpu=self%field_fnl%y_cell_gpu, q_gpu=self%q_gpu)
+                                   two_omega_sgn=p%two_omega_sgn, is_conformal=p%is_conformal,                         &
+                                   has_sponge=p%has_sponge, r_out2=p%sp_r_out2, cm=p%cm, cdm=p%cdm, cs=p%cs,           &
+                                   x_cell_gpu=self%field_fnl%x_cell_gpu, y_cell_gpu=self%field_fnl%y_cell_gpu,         &
+                                   q_gpu=self%q_gpu)
    endassociate
    endsubroutine apply_planetary_cayley
 
@@ -4740,6 +4743,17 @@ contains
    if (self%is_equilibrium_balanced() .and. .not.self%equilibrium_computing) &
       call subtract_equilibrium_residual_dev(nv=self%physics%nv, ni=ni, nj=nj, nk=nk, ngc=ngc, blocks_number=nb, &
                                              dq_e_gpu=self%dq_e_gpu, dq_gpu=dq_gpu)
+   if (self%physics%planetary%is_active .and. self%physics%planetary%has_sponge)                                       &
+      call add_planetary_sponge_dev(nv=self%physics%nv, ni=ni, nj=nj, nk=nk, ngc=ngc, blocks_number=nb,                &
+                                    iq_s1=self%physics%planetary%sp_iq_s1, x0=self%physics%planetary%x0,               &
+                                    y0=self%physics%planetary%y0, r_in2=self%physics%planetary%sp_r_in2,               &
+                                    r_out2=self%physics%planetary%sp_r_out2,                                           &
+                                    inv_dr2_out=self%physics%planetary%sp_inv_dr2_out,                                 &
+                                    inv_span2=self%physics%planetary%sp_inv_span2,                                     &
+                                    sponge_rate=self%physics%planetary%sponge_rate, ch_sp=self%physics%planetary%ch_sp,&
+                                    com_sp=self%physics%planetary%com_sp, chq_sp=self%physics%planetary%chq_sp,        &
+                                    x_cell_gpu=self%field_fnl%x_cell_gpu, y_cell_gpu=self%field_fnl%y_cell_gpu,        &
+                                    q_gpu=q_gpu, dq_gpu=dq_gpu)
    endassociate
    endsubroutine compute_residuals_weno_dev
 
@@ -5071,6 +5085,17 @@ contains
    if (self%is_equilibrium_balanced() .and. .not.self%equilibrium_computing) &
       call subtract_equilibrium_residual_dev(nv=self%physics%nv, ni=ni, nj=nj, nk=nk, ngc=ngc, blocks_number=nb, &
                                              dq_e_gpu=self%dq_e_gpu, dq_gpu=dq_gpu)
+   if (self%physics%planetary%is_active .and. self%physics%planetary%has_sponge)                                       &
+      call add_planetary_sponge_dev(nv=self%physics%nv, ni=ni, nj=nj, nk=nk, ngc=ngc, blocks_number=nb,                &
+                                    iq_s1=self%physics%planetary%sp_iq_s1, x0=self%physics%planetary%x0,               &
+                                    y0=self%physics%planetary%y0, r_in2=self%physics%planetary%sp_r_in2,               &
+                                    r_out2=self%physics%planetary%sp_r_out2,                                           &
+                                    inv_dr2_out=self%physics%planetary%sp_inv_dr2_out,                                 &
+                                    inv_span2=self%physics%planetary%sp_inv_span2,                                     &
+                                    sponge_rate=self%physics%planetary%sponge_rate, ch_sp=self%physics%planetary%ch_sp,&
+                                    com_sp=self%physics%planetary%com_sp, chq_sp=self%physics%planetary%chq_sp,        &
+                                    x_cell_gpu=self%field_fnl%x_cell_gpu, y_cell_gpu=self%field_fnl%y_cell_gpu,        &
+                                    q_gpu=q_gpu, dq_gpu=dq_gpu)
    endassociate
    endsubroutine compute_residuals_riemann_dev
 

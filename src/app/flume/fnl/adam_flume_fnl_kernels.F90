@@ -24,7 +24,8 @@ use :: adam_flume_cooling_library, only : cooled_internal_energy, cooling_functi
 use :: adam_flume_parameters,     only : COOLING_NODES_MAX, IA_S, IA_U, IA_V, IA_W, IQ_R, IQ_RE, IQ_RU, IQ_RV, IQ_RW, &
                                          IQ_S, NS_MAX, NV_EULER, S_MAX
 use :: adam_flume_planetary_library, only : inert_scalar_flux_1d, PLANETARY_DEEP_NCOEF, PLANETARY_NCOEF, &
-                                            planetary_cayley_pair, planetary_metric_point, planetary_topo_point
+                                            PLANETARY_SPONGE_NCOEF, planetary_cayley_pair,               &
+                                            planetary_metric_point, planetary_sponge_point, planetary_topo_point
 ! third party modules
 use :: penf,                      only : I4P, I8P, R8P
 
@@ -60,6 +61,7 @@ public :: scale_conformal_scalar_fluxes_dev
 public :: compute_conformal_flux_difference_dev
 public :: add_planetary_coriolis_dev
 public :: add_planetary_basal_source_dev
+public :: add_planetary_sponge_dev
 public :: add_hyperviscosity_dev
 public :: apply_planetary_cayley_dev
 public :: compute_conservation_conformal_dev
@@ -1360,34 +1362,41 @@ contains
    endsubroutine add_planetary_coriolis_dev
 
    subroutine apply_planetary_cayley_dev(ni, nj, nk, ngc, blocks_number, dt_sub, x0, y0, inv_rmax2, two_omega_sgn, &
-                                         is_conformal, cm, cdm, cs, x_cell_gpu, y_cell_gpu, q_gpu)
+                                         is_conformal, has_sponge, r_out2, cm, cdm, cs, x_cell_gpu, y_cell_gpu, q_gpu)
    !< Apply exact orthogonal 2x2 Cayley rotation over `dt_sub` to `(IQ_RU, IQ_RV)` on the device (issue #186, 1.1).
    integer(I4P), intent(in)    :: ni, nj, nk, ngc                     !< Grid dimensions.
    integer(I4P), intent(in)    :: blocks_number                       !< Active blocks number.
    real(R8P),    intent(in)    :: dt_sub                              !< Substep duration (`0.5 * dt` for Strang).
    real(R8P),    intent(in)    :: x0, y0, inv_rmax2, two_omega_sgn    !< Metric and Coriolis parameters.
-   logical,      intent(in)    :: is_conformal                        !< Conformal vs `f-plane`.
+   logical,      intent(in)    :: is_conformal, has_sponge            !< Conformal vs `f-plane`, outer sponge flag.
+   real(R8P),    intent(in)    :: r_out2                              !< Outer collar `R_outer^2` when `has_sponge`.
    real(R8P),    intent(in)    :: cm(PLANETARY_NCOEF)                 !< Chebyshev coefficients of `m_map`.
    real(R8P),    intent(in)    :: cdm(PLANETARY_NCOEF)                !< Chebyshev coefficients of `(1/r) dm_map/dr`.
    real(R8P),    intent(in)    :: cs(PLANETARY_NCOEF)                 !< Chebyshev coefficients of `sin|phi_pg|`.
    real(R8P),    intent(in)    :: x_cell_gpu(1:,1-ngc:)               !< Cell x coordinates [nb, 1-ngc:ni+ngc].
    real(R8P),    intent(in)    :: y_cell_gpu(1:,1-ngc:)               !< Cell y coordinates [nb, 1-ngc:nj+ngc].
    real(R8P),    intent(inout) :: q_gpu(1:,1-ngc:,1-ngc:,1-ngc:,1:)   !< Committed conservative state.
-   real(R8P)                   :: xc, yc, mc, mxc, myc, fc, ru0, rv0, ru1, rv1
+   real(R8P)                   :: xc, yc, dx_c, dy_c, mc, mxc, myc, fc, ru0, rv0, ru1, rv1
    integer(I4P)                :: b, i, j, k
 
    !$acc parallel loop independent gang vector collapse(4) DEVICEVAR(x_cell_gpu,y_cell_gpu,q_gpu) &
-   !$acc& firstprivate(ni,nj,nk,blocks_number,dt_sub,x0,y0,inv_rmax2,two_omega_sgn,is_conformal,cm,cdm,cs) &
-   !$acc& private(xc,yc,mc,mxc,myc,fc,ru0,rv0,ru1,rv1)
+   !$acc& firstprivate(ni,nj,nk,blocks_number,dt_sub,x0,y0,inv_rmax2,two_omega_sgn,is_conformal,has_sponge,r_out2,cm,cdm,cs) &
+   !$acc& private(xc,yc,dx_c,dy_c,mc,mxc,myc,fc,ru0,rv0,ru1,rv1)
    !$omp OMPLOOP collapse(4) DEVICEPTR(x_cell_gpu,y_cell_gpu,q_gpu) &
-   !$omp& map(to:cm,cdm,cs) firstprivate(ni,nj,nk,blocks_number,dt_sub,x0,y0,inv_rmax2,two_omega_sgn,is_conformal) &
-   !$omp& private(xc,yc,mc,mxc,myc,fc,ru0,rv0,ru1,rv1)
+   !$omp& map(to:cm,cdm,cs) &
+   !$omp& firstprivate(ni,nj,nk,blocks_number,dt_sub,x0,y0,inv_rmax2,two_omega_sgn,is_conformal,has_sponge,r_out2) &
+   !$omp& private(xc,yc,dx_c,dy_c,mc,mxc,myc,fc,ru0,rv0,ru1,rv1)
    do k=1, nk
    do j=1, nj
    do i=1, ni
    do b=1, blocks_number
-      xc  = x_cell_gpu(b,i)
-      yc  = y_cell_gpu(b,j)
+      xc = x_cell_gpu(b,i)
+      yc = y_cell_gpu(b,j)
+      if (has_sponge) then
+         dx_c = xc - x0
+         dy_c = yc - y0
+         if (dx_c * dx_c + dy_c * dy_c >= r_out2) cycle
+      endif
       call planetary_metric_point(x=xc, y=yc, x0=x0, y0=y0, inv_rmax2=inv_rmax2, two_omega_sgn=two_omega_sgn, &
                                   is_conformal=is_conformal, cm=cm, cdm=cdm, cs=cs, m_map=mc, mx=mxc, my=myc, f_cor=fc)
       ru0 = q_gpu(b,i,j,k,IQ_RU)
@@ -1501,6 +1510,63 @@ contains
    enddo
    enddo
    endsubroutine add_planetary_basal_source_dev
+
+   subroutine add_planetary_sponge_dev(nv, ni, nj, nk, ngc, blocks_number, iq_s1, x0, y0, r_in2, r_out2, inv_dr2_out, &
+                                       inv_span2, sponge_rate, ch_sp, com_sp, chq_sp, x_cell_gpu, y_cell_gpu, q_gpu, dq_gpu)
+   !< Apply axisymmetric circular outer sponge relaxation (`r_in < r < r_out`) and clamped equilibrium collar
+   !< (`dq = 0` for `r >= r_out`) on the device (#186, G1).
+   integer(I4P), intent(in)    :: nv, ni, nj, nk, ngc, blocks_number, iq_s1
+   real(R8P),    intent(in)    :: x0, y0, r_in2, r_out2, inv_dr2_out, inv_span2, sponge_rate
+   real(R8P),    intent(in)    :: ch_sp(PLANETARY_SPONGE_NCOEF)
+   real(R8P),    intent(in)    :: com_sp(PLANETARY_SPONGE_NCOEF)
+   real(R8P),    intent(in)    :: chq_sp(PLANETARY_SPONGE_NCOEF)
+   real(R8P),    intent(in)    :: x_cell_gpu(1:,1-ngc:), y_cell_gpu(1:,1-ngc:)
+   real(R8P),    intent(in)    :: q_gpu(1:,1-ngc:,1-ngc:,1-ngc:,1:)
+   real(R8P),    intent(inout) :: dq_gpu(1:,1-ngc:,1-ngc:,1-ngc:,1:)
+   real(R8P), parameter        :: HALF_PI = 0.5_R8P * acos(-1._R8P)
+   real(R8P)                   :: xc, yc, dx, dy, r2, h_eq, ru_eq, rv_eq, hq_eq, s_sp, sig
+   integer(I4P)                :: b, i, j, k, v
+
+   !$acc parallel loop independent gang vector collapse(4) DEVICEVAR(x_cell_gpu,y_cell_gpu,q_gpu,dq_gpu) &
+   !$acc& copyin(ch_sp,com_sp,chq_sp) &
+   !$acc& firstprivate(nv,ni,nj,nk,blocks_number,iq_s1,x0,y0,r_in2,r_out2,inv_dr2_out,inv_span2,sponge_rate) &
+   !$acc& private(xc,yc,dx,dy,r2,h_eq,ru_eq,rv_eq,hq_eq,s_sp,sig,v)
+   !$omp OMPLOOP collapse(4) DEVICEPTR(x_cell_gpu,y_cell_gpu,q_gpu,dq_gpu) &
+   !$omp& map(to:ch_sp,com_sp,chq_sp) &
+   !$omp& firstprivate(nv,ni,nj,nk,blocks_number,iq_s1,x0,y0,r_in2,r_out2,inv_dr2_out,inv_span2,sponge_rate) &
+   !$omp& private(xc,yc,dx,dy,r2,h_eq,ru_eq,rv_eq,hq_eq,s_sp,sig,v)
+   do k=1, nk
+   do j=1, nj
+   do i=1, ni
+   do b=1, blocks_number
+      xc = x_cell_gpu(b,i)
+      yc = y_cell_gpu(b,j)
+      dx = xc - x0
+      dy = yc - y0
+      r2 = dx * dx + dy * dy
+      if (r2 > r_in2) then
+         if (r2 >= r_out2) then
+            !$acc loop seq
+            do v=1, nv
+               dq_gpu(b,i,j,k,v) = 0._R8P
+            enddo
+         else
+            call planetary_sponge_point(x=xc, y=yc, x0=x0, y0=y0, r_in2=r_in2, inv_span2=inv_span2, &
+                                        ch_sp=ch_sp, com_sp=com_sp, chq_sp=chq_sp,                  &
+                                        h_eq=h_eq, ru_eq=ru_eq, rv_eq=rv_eq, hq_eq=hq_eq)
+            s_sp = sin(HALF_PI * (r2 - r_in2) * inv_dr2_out)
+            sig  = sponge_rate * (s_sp * s_sp)
+            dq_gpu(b,i,j,k,IQ_R)  = dq_gpu(b,i,j,k,IQ_R)  - sig * (q_gpu(b,i,j,k,IQ_R)  - h_eq)
+            dq_gpu(b,i,j,k,IQ_RU) = dq_gpu(b,i,j,k,IQ_RU) - sig * (q_gpu(b,i,j,k,IQ_RU) - ru_eq)
+            dq_gpu(b,i,j,k,IQ_RV) = dq_gpu(b,i,j,k,IQ_RV) - sig * (q_gpu(b,i,j,k,IQ_RV) - rv_eq)
+            if (iq_s1 > 0_I4P) dq_gpu(b,i,j,k,iq_s1) = dq_gpu(b,i,j,k,iq_s1) - sig * (q_gpu(b,i,j,k,iq_s1) - hq_eq)
+         endif
+      endif
+   enddo
+   enddo
+   enddo
+   enddo
+   endsubroutine add_planetary_sponge_dev
 
    subroutine add_hyperviscosity_dev(ni, nj, nk, ngc, blocks_number, nu4, is_null, freeze, is_conformal, x0, y0, &
                                      inv_rmax2, cm, cdm, cs, dxyz_gpu, x_cell_gpu, y_cell_gpu, q_gpu, q_aux_gpu, dq_gpu)

@@ -4177,7 +4177,7 @@ contains
    !< Refuse `[planetary]` combinations that are not defined: inactive x or y directions (the polar chart and horizontal
    !< Coriolis act in the x-y plane), MHD models (magnetic induction metric terms are out of scope), immersed solids
    !< under `metric = conformal`, and `reflux_check` under `metric = conformal` (whose coarse cells scale reflux by m_map).
-   class(flume_common_object), intent(in) :: self !< The equation.
+   class(flume_common_object), intent(inout) :: self !< The equation.
 
    if (.not.self%physics%planetary%is_active) return
    if (self%adam%grid%null_xyz(1) .or. self%adam%grid%null_xyz(2)) &
@@ -4198,6 +4198,10 @@ contains
          call mpih%error_stop(msg=': [planetary].(equilibrium) = lake-at-rest requires '// &
                                   '[initial_conditions].(type) = lake-at-rest (issue #186)')
    endif
+   if (self%physics%planetary%has_sponge) &
+      call self%ic%build_planetary_sponge(domain_emin=self%adam%grid%domain_emin, &
+                                          domain_emax=self%adam%grid%domain_emax, &
+                                          planetary=self%physics%planetary)
    endsubroutine check_planetary
 
    subroutine log_gravity_regime(self)

@@ -53,7 +53,12 @@ def draw(data: dict[str, Any], out: Path) -> None:
 
     style_specs = (
         ("k4", "o", PAPER_PALETTE[1], r"1-D $k = 4$ ($|\mathbf{k}|^4 = 256$)"),
-        ("k2d_4_4", "D", PAPER_PALETTE[3], r"2-D $(k_x,k_y)=(4,4)$ ($|\mathbf{k}|^4 = 1024$)"),
+        (
+            "k2d_4_4",
+            "D",
+            PAPER_PALETTE[3],
+            r"2-D $(k_x,k_y)=(4,4)$ ($|\mathbf{k}|^4 = 1024$)",
+        ),
         ("k8", "s", PAPER_PALETTE[2], r"1-D $k = 8$ ($|\mathbf{k}|^4 = 4096$)"),
         ("k16", "^", PAPER_PALETTE[4], r"1-D $k = 16$ ($|\mathbf{k}|^4 = 65536$)"),
     )
@@ -85,9 +90,15 @@ def draw(data: dict[str, Any], out: Path) -> None:
 
     ax1.set_xlim(-0.03, 1.05)
     ax1.set_ylim(0.32, 1.04)
-    ax1.set_xlabel(r"scaled hyperviscous time $\tau = \nu_4 |\mathbf{k}|^4 t$", fontsize=8.5)
-    ax1.set_ylabel(r"normalised shear amplitude $\hat{u}(t) / \hat{u}(0)$", fontsize=8.5)
-    ax1.set_title(r"(a) Universal collapse onto $\exp(-\nu_4 |\mathbf{k}|^4 t)$", fontsize=9.5)
+    ax1.set_xlabel(
+        r"scaled hyperviscous time $\tau = \nu_4 |\mathbf{k}|^4 t$", fontsize=8.5
+    )
+    ax1.set_ylabel(
+        r"normalised shear amplitude $\hat{u}(t) / \hat{u}(0)$", fontsize=8.5
+    )
+    ax1.set_title(
+        r"(a) Universal collapse onto $\exp(-\nu_4 |\mathbf{k}|^4 t)$", fontsize=9.5
+    )
     ax1.legend(fontsize=7.3, frameon=False, loc="upper right")
     ax1.grid(True, alpha=0.3)
 
@@ -117,8 +128,12 @@ def draw(data: dict[str, Any], out: Path) -> None:
     ax2.set_xlim(3.3, 19.5)
     ax2.set_ylim(8.0e-3, 1.3e1)
     ax2.set_xlabel(r"wavenumber magnitude $|\mathbf{k}|$", fontsize=8.5)
-    ax2.set_ylabel(r"measured decay rate $\gamma_{\mathrm{num}}$ ($\mathrm{s}^{-1}$)", fontsize=8.5)
-    ax2.set_title(r"(b) $k^4$ scaling and 2-D rotational isotropy ($< 0.7\%$ err)", fontsize=9.5)
+    ax2.set_ylabel(
+        r"measured decay rate $\gamma_{\mathrm{num}}$ ($\mathrm{s}^{-1}$)", fontsize=8.5
+    )
+    ax2.set_title(
+        r"(b) $k^4$ scaling and 2-D rotational isotropy ($< 0.7\%$ err)", fontsize=9.5
+    )
     ax2.legend(fontsize=7.3, frameon=False, loc="upper left")
     ax2.grid(True, which="both", alpha=0.3)
 
@@ -131,7 +146,10 @@ def main() -> int:
     """Parse arguments and render light/dark hyperviscosity decay PNGs."""
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument(
-        "--json", type=Path, required=True, help="JSON file written by check_step12.py --json-out"
+        "--json",
+        type=Path,
+        required=True,
+        help="JSON file written by check_step12.py --json-out",
     )
     parser.add_argument(
         "--out",

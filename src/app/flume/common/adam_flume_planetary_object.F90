@@ -23,7 +23,7 @@ use :: adam_flume_parameters,        only : EOS_BAROTROPIC
 use :: adam_flume_planetary_library, only : build_conformal_chebyshev, build_deep_jet_chebyshev, CORIOLIS_CAYLEY,    &
                                             CORIOLIS_EXPLICIT, EQUILIBRIUM_LAKE, EQUILIBRIUM_NONE, HEMISPHERE_NORTH, &
                                             HEMISPHERE_SOUTH, METRIC_CONFORMAL, METRIC_FPLANE, PLANETARY_DEEP_NCOEF, &
-                                            PLANETARY_NCOEF
+                                            PLANETARY_NCOEF, PLANETARY_SPONGE_NCOEF
 use :: finer,                        only : file_ini
 use :: penf,                         only : I4P, R8P, str
 
@@ -42,6 +42,8 @@ type :: flume_planetary_object
    logical                   :: has_basal=.false.         !< Axisymmetric basal topography or deep-jet geopotential active.
    logical                   :: has_deep_cheb=.false.     !< Chebyshev deep-jet equivalent topography active.
    logical                   :: is_balanced=.false.       !< `equilibrium == 'lake-at-rest'` well-balanced subtraction.
+   logical                   :: has_sponge=.false.        !< Axisymmetric circular outer sponge & equilibrium collar active.
+   integer(I4P)              :: sp_iq_s1=0_I4P            !< Conservative slot of passive scalar 1 relaxed by sponge (`0`: none).
    character(:), allocatable :: metric                    !< `'conformal'` or `'f-plane'`.
    character(:), allocatable :: hemisphere                !< `'north'` or `'south'`.
    character(:), allocatable :: coriolis_integrator       !< `'explicit'` or `'cayley'`.
@@ -67,11 +69,21 @@ type :: flume_planetary_object
    real(R8P)                 :: deep_jet_lat_deg=78._R8P  !< Deep-jet center `|phi_pg|` [deg] (or radius on `f-plane`).
    real(R8P)                 :: deep_jet_fwhm_deg=4._R8P  !< Deep-jet FWHM [deg] (or width on `f-plane`).
    real(R8P)                 :: delta_omega_deep=0._R8P   !< Solid-body deep rotation offset `omega_deep - omega_frame`.
+   real(R8P)                 :: sponge_radius=0._R8P      !< Inner radius `R_sponge` of axisymmetric circular sponge (`0`: off).
+   real(R8P)                 :: sponge_outer_radius=0._R8P!< Outer collar radius `R_outer > R_sponge` (`dq = 0` for `r >= R_outer`).
+   real(R8P)                 :: sponge_rate=0._R8P        !< Peak sponge relaxation rate `sigma_max >= 0` [1/time].
+   real(R8P)                 :: sp_r_in2=0._R8P           !< `R_sponge^2`.
+   real(R8P)                 :: sp_r_out2=0._R8P          !< `R_outer^2`.
+   real(R8P)                 :: sp_inv_dr2_out=0._R8P     !< `1 / (R_outer^2 - R_sponge^2)`.
+   real(R8P)                 :: sp_inv_span2=0._R8P       !< `1 / (R_sp_max^2 - R_sponge^2)` for sponge Chebyshev table.
    real(R8P)                 :: cm(PLANETARY_NCOEF)=0._R8P   !< Chebyshev coefficients of `m_map(r)`.
    real(R8P)                 :: cdm(PLANETARY_NCOEF)=0._R8P  !< Chebyshev coefficients of `(1/r) dm_map/dr`.
    real(R8P)                 :: cs(PLANETARY_NCOEF)=0._R8P   !< Chebyshev coefficients of `sin|phi_pg|(r)`.
    real(R8P)                 :: chb(PLANETARY_DEEP_NCOEF)=0._R8P  !< Chebyshev coefficients of deep-jet `h_B(r)`.
    real(R8P)                 :: cdhb(PLANETARY_DEEP_NCOEF)=0._R8P !< Chebyshev coefficients of deep-jet `(1/r) dh_B/dr`.
+   real(R8P)                 :: ch_sp(PLANETARY_SPONGE_NCOEF)=0._R8P  !< Sponge equilibrium `H_eq(r^2)`.
+   real(R8P)                 :: com_sp(PLANETARY_SPONGE_NCOEF)=0._R8P !< Sponge equilibrium `v_theta,eq(r) / r`.
+   real(R8P)                 :: chq_sp(PLANETARY_SPONGE_NCOEF)=0._R8P !< Sponge equilibrium `(H s_1)_eq(r^2)`.
    contains
       procedure, pass(self) :: description    !< Return pretty-printed object description.
       procedure, pass(self) :: load_from_file !< Parse `[planetary]` and build Chebyshev metric tables.
@@ -100,6 +112,9 @@ contains
       desc = desc//NL//mpih%myrankstr//'  planetary RSW:   g_reduced '//trim(str(self%g_reduced))//           &
              ', equilibrium '//self%equilibrium//', topo_amp '//trim(str(self%topo_amplitude))//              &
              ', deep_jet_u '//trim(str(self%deep_jet_velocity))
+   if (self%has_sponge) &
+      desc = desc//NL//mpih%myrankstr//'  planetary sponge: R_in '//trim(str(self%sponge_radius))//           &
+             ', R_out '//trim(str(self%sponge_outer_radius))//', rate '//trim(str(self%sponge_rate))
    endfunction description
 
    subroutine load_from_file(self, file_parameters, eos, sound_speed, rho_ref, eos_exponents)
@@ -124,15 +139,27 @@ contains
    self%has_basal     = .false.
    self%has_deep_cheb = .false.
    self%is_balanced   = .false.
+   self%has_sponge    = .false.
+   self%sp_iq_s1      = 0_I4P
    self%m_map_max     = 1._R8P
    self%f_max         = 0._R8P
    self%g_reduced     = 0._R8P
-   self%delta_omega_deep = 0._R8P
+   self%delta_omega_deep    = 0._R8P
+   self%sponge_radius       = 0._R8P
+   self%sponge_outer_radius = 0._R8P
+   self%sponge_rate         = 0._R8P
+   self%sp_r_in2            = 0._R8P
+   self%sp_r_out2           = 0._R8P
+   self%sp_inv_dr2_out      = 0._R8P
+   self%sp_inv_span2        = 0._R8P
    self%cm            = 0._R8P ; self%cm(1) = 1._R8P
    self%cdm           = 0._R8P
    self%cs            = 0._R8P ; self%cs(1) = 1._R8P
    self%chb           = 0._R8P
    self%cdhb          = 0._R8P
+   self%ch_sp         = 0._R8P
+   self%com_sp        = 0._R8P
+   self%chq_sp        = 0._R8P
    if (.not.file_parameters%has_section(section_name=INI_SECTION_NAME)) return
 
    self%is_active           = .true.
@@ -331,6 +358,25 @@ contains
                                     g_reduced=self%g_reduced, u_deep=self%deep_jet_velocity,                    &
                                     lat_deg=self%deep_jet_lat_deg, fwhm_deg=self%deep_jet_fwhm_deg,             &
                                     delta_omega_deep=self%delta_omega_deep, chb=self%chb, cdhb=self%cdhb)
+   endif
+
+   call ini_get(file_parameters, INI_SECTION_NAME, 'sponge_radius',       self%sponge_radius,       default=0._R8P)
+   call ini_get(file_parameters, INI_SECTION_NAME, 'sponge_outer_radius', self%sponge_outer_radius, default=0._R8P)
+   call ini_get(file_parameters, INI_SECTION_NAME, 'sponge_rate',         self%sponge_rate,         default=0._R8P)
+   call ini_check()
+   if (self%sponge_rate < 0._R8P) &
+      call mpih%error_stop(msg=': ['//INI_SECTION_NAME//'].(sponge_rate) must be >= 0')
+   if (self%sponge_radius < 0._R8P .or. self%sponge_outer_radius < 0._R8P) &
+      call mpih%error_stop(msg=': ['//INI_SECTION_NAME//'].(sponge_radius / sponge_outer_radius) must be >= 0')
+   if (self%sponge_rate > 0._R8P) then
+      if (.not.(self%sponge_radius > 0._R8P .and. self%sponge_outer_radius > self%sponge_radius)) &
+         call mpih%error_stop(msg=': ['//INI_SECTION_NAME//'] sponge_rate > 0 requires 0 < sponge_radius < sponge_outer_radius')
+      self%has_sponge     = .true.
+      self%sp_r_in2       = self%sponge_radius * self%sponge_radius
+      self%sp_r_out2      = self%sponge_outer_radius * self%sponge_outer_radius
+      self%sp_inv_dr2_out = 1._R8P / (self%sp_r_out2 - self%sp_r_in2)
+   elseif (self%sponge_radius > 0._R8P .or. self%sponge_outer_radius > 0._R8P) then
+      call mpih%error_stop(msg=': ['//INI_SECTION_NAME//'] sponge_radius / sponge_outer_radius requires sponge_rate > 0')
    endif
    endsubroutine load_from_file
 endmodule adam_flume_planetary_object

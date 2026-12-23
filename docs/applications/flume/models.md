@@ -609,6 +609,22 @@ $\mathbf{u} = \mathbf{0}$), FLUME evaluates and subtracts the discrete residual 
 2:1 AMR reflux correction) once per grid, holding $|\mathbf{u}|/c_{\mathrm{gw}}$ at machine precision across uniform and
 2:1 AMR conformal grids.
 
+**Axisymmetric circular outer sponge and equilibrium collar.** On a square polar stereographic domain $[-L, L]^2$,
+a flow stationary at low latitudes in one rotating frame $\Omega_1$ carries the solid-body azimuthal drift
+$v_\theta^{(2)}(r) = (\Omega_1 - \Omega_2)s(r)$ in another frame $\Omega_2$, which collides with square boundary walls
+$x, y = \pm L$ and breaks rotational frame covariance. Setting `sponge_rate` $= \sigma_{\max} > 0$ with
+$0 < R_{\mathrm{sponge}} < R_{\mathrm{outer}} < L - n_{\mathrm{gc}}\Delta x$ (`sponge_radius`, `sponge_outer_radius`)
+inscribes a circular absorbing buffer inside the square box:
+
+$$\partial_t\mathbf{q} \mathrel{+}= -\sigma_{\max}\sin^2\!\left(\frac{\pi}{2}\frac{r^2 - R_{\mathrm{sponge}}^2}{R_{\mathrm{outer}}^2 - R_{\mathrm{sponge}}^2}\right)\!\bigl(\mathbf{q} - \mathbf{q}_{\mathrm{eq}}(x, y)\bigr)
+\quad (R_{\mathrm{sponge}} < r < R_{\mathrm{outer}}),
+\qquad \partial_t\mathbf{q} \equiv \mathbf{0} \quad (r \ge R_{\mathrm{outer}}),$$
+
+where $\mathbf{q}_{\mathrm{eq}}(x, y)$ is evaluated without square roots from degree-32 Chebyshev tables in $r^2$ of the
+axisymmetric initial equilibrium $(H_{\mathrm{eq}}, v_{\theta,\mathrm{eq}}/r, (Hs_1)_{\mathrm{eq}})$. Active stencils inside
+$r < R_{\mathrm{outer}}$ never reach the square domain walls, preserving exact discrete $C_4$ / $C_2$ rotational symmetry
+and Galilean rotational covariance across coordinate frames ([polar-frame verification](./verification/polar-frame)).
+
 ## Units and scaling
 
 The equations above carry no dimensionless number. Take three references, a density $\rho_0$, a length $L_0$ and a

@@ -34,7 +34,9 @@ B_SAT = 54_364_000.0
 T_SAT = 38_018.0
 
 
-def run_flume(exe: Path, work: Path, ini_text: str, np_ranks: int, mpi_launcher: str) -> str:
+def run_flume(
+    exe: Path, work: Path, ini_text: str, np_ranks: int, mpi_launcher: str
+) -> str:
     """Write `input.ini` inside `work`, run FLUME under MPI, and return stdout.
 
     Parameters
@@ -66,7 +68,14 @@ def run_flume(exe: Path, work: Path, ini_text: str, np_ranks: int, mpi_launcher:
     (work / "input.ini").write_text(ini_text, encoding="utf-8")
 
     if mpi_launcher == "srun":
-        cmd = ["srun", "--mpi=pmix", "-n", str(np_ranks), str(exe.resolve()), "input.ini"]
+        cmd = [
+            "srun",
+            "--mpi=pmix",
+            "-n",
+            str(np_ranks),
+            str(exe.resolve()),
+            "input.ini",
+        ]
     else:
         cmd = [mpi_launcher, "-np", str(np_ranks), str(exe.resolve()), "input.ini"]
 
@@ -125,9 +134,15 @@ def read_blocks(
                     ks = (
                         slice(ngc, raw.shape[2] - ngc)
                         if not null_z and raw.shape[2] > 2 * ngc
-                        else (slice(ngc, ngc + 1) if raw.shape[2] > 2 * ngc else slice(0, 1))
+                        else (
+                            slice(ngc, ngc + 1)
+                            if raw.shape[2] > 2 * ngc
+                            else slice(0, 1)
+                        )
                     )
-                    entry[name] = raw[ngc : raw.shape[0] - ngc, ngc : raw.shape[1] - ngc, ks]
+                    entry[name] = raw[
+                        ngc : raw.shape[0] - ngc, ngc : raw.shape[1] - ngc, ks
+                    ]
                     entry[f"{name}_full"] = raw
                 shape_int = entry[fields[0]].shape
                 ix = origin[0] + (np.arange(shape_int[0]) + ngc + 0.5) * dxyz[0]
@@ -529,9 +544,13 @@ conservation_history_save = 50
 """
 
 
-def check_lake_at_rest(exe: Path, root: Path, np_ranks: int, launcher: str) -> dict[str, float]:
+def check_lake_at_rest(
+    exe: Path, root: Path, np_ranks: int, launcher: str
+) -> dict[str, float]:
     """Run and verify all three well-balanced conformal RSW lake-at-rest legs."""
-    c_gw = math.sqrt(2.0) * 350.0  # g' = 2 * c0^2 / H0 = 2.45, H0 = 1e5 => c_gw = sqrt(2) * 350
+    c_gw = (
+        math.sqrt(2.0) * 350.0
+    )  # g' = 2 * c0^2 / H0 = 2.45, H0 = 1e5 => c_gw = sqrt(2) * 350
     metrics: dict[str, float] = {}
 
     cases = (
@@ -546,7 +565,13 @@ def check_lake_at_rest(exe: Path, root: Path, np_ranks: int, launcher: str) -> d
         run_flume(
             exe,
             wdir,
-            lake_ini(name, amr=amr, scheme_space=scheme, it_max=steps, with_reference=with_ref),
+            lake_ini(
+                name,
+                amr=amr,
+                scheme_space=scheme,
+                it_max=steps,
+                with_reference=with_ref,
+            ),
             np_ranks=np_ranks,
             mpi_launcher=launcher,
         )
@@ -576,10 +601,13 @@ def check_lake_at_rest(exe: Path, root: Path, np_ranks: int, launcher: str) -> d
 
         if name == "lake_ref" and amr_step0 is not None:
             ref_diff = max(
-                float(np.max(np.abs(b0[k]["r"] - amr_step0[k]["r"]))) / 1.0e5 for k in b0
+                float(np.max(np.abs(b0[k]["r"] - amr_step0[k]["r"]))) / 1.0e5
+                for k in b0
             )
             metrics["lake_ref_vs_code_rel_h0"] = ref_diff
-            print(f"  [1.2 lake] dimensional [reference] vs code H0 match: {ref_diff:.3e}")
+            print(
+                f"  [1.2 lake] dimensional [reference] vs code H0 match: {ref_diff:.3e}"
+            )
             if ref_diff > 1.0e-12:
                 raise AssertionError(
                     f"[reference] dimensional lake-at-rest mismatch: {ref_diff:.3e}"
@@ -612,7 +640,9 @@ def mode_projection(
     return num / den
 
 
-def check_hyperviscosity(exe: Path, root: Path, np_ranks: int, launcher: str) -> dict[str, Any]:
+def check_hyperviscosity(
+    exe: Path, root: Path, np_ranks: int, launcher: str
+) -> dict[str, Any]:
     """Run and verify `k = 4, 8, 16` + 2-D `(4, 4)` biharmonic hyperviscosity decay."""
     nu4 = 5.0e-5
     specs = (
@@ -810,7 +840,9 @@ conservation_history_save = 50
 """
 
 
-def check_passive_tracers(exe: Path, root: Path, np_ranks: int, launcher: str) -> dict[str, float]:
+def check_passive_tracers(
+    exe: Path, root: Path, np_ranks: int, launcher: str
+) -> dict[str, float]:
     """Run 1,000-step conformal 2:1 AMR passive-tracer conservation + bitwise flow check."""
     w_ps = root / "tracer_amr_ps2"
     w_base = root / "tracer_amr_ps0"
@@ -830,7 +862,9 @@ def check_passive_tracers(exe: Path, root: Path, np_ranks: int, launcher: str) -
     )
 
     hist = read_conservation_history(w_ps, "tracer_ps2")
-    drift_r = float(np.max(np.abs(hist["int_r"] - hist["int_r"][0])) / abs(hist["int_r"][0]))
+    drift_r = float(
+        np.max(np.abs(hist["int_r"] - hist["int_r"][0])) / abs(hist["int_r"][0])
+    )
     drift_rs1 = float(
         np.max(np.abs(hist["int_rs1"] - hist["int_rs1"][0])) / abs(hist["int_rs1"][0])
     )
@@ -841,9 +875,15 @@ def check_passive_tracers(exe: Path, root: Path, np_ranks: int, launcher: str) -
     max_rs4_hist = float(np.max(np.abs(hist["int_rs4"])))
 
     b_ps = read_blocks(
-        w_ps, "tracer_ps2", 1000, ("r", "ru", "rv", "rw", "rE", "rs1", "rs2", "rs3", "rs4"), ngc=3
+        w_ps,
+        "tracer_ps2",
+        1000,
+        ("r", "ru", "rv", "rw", "rE", "rs1", "rs2", "rs3", "rs4"),
+        ngc=3,
     )
-    b_base = read_blocks(w_base, "tracer_ps0", 1000, ("r", "ru", "rv", "rw", "rE"), ngc=3)
+    b_base = read_blocks(
+        w_base, "tracer_ps0", 1000, ("r", "ru", "rv", "rw", "rE"), ngc=3
+    )
 
     max_s1_dev = 0.0
     s2_min = float("inf")
@@ -858,10 +898,14 @@ def check_passive_tracers(exe: Path, root: Path, np_ranks: int, launcher: str) -
         s2_min = min(s2_min, float(np.min(s2)))
         s2_max = max(s2_max, float(np.max(s2)))
         max_unused = max(
-            max_unused, float(np.max(np.abs(blk["rs3"]))), float(np.max(np.abs(blk["rs4"])))
+            max_unused,
+            float(np.max(np.abs(blk["rs3"]))),
+            float(np.max(np.abs(blk["rs4"]))),
         )
         for fld in ("r", "ru", "rv", "rw", "rE"):
-            max_flow_diff = max(max_flow_diff, float(np.max(np.abs(blk[fld] - b_base[key][fld]))))
+            max_flow_diff = max(
+                max_flow_diff, float(np.max(np.abs(blk[fld] - b_base[key][fld])))
+            )
 
     w_smooth = root / "tracer_amr_smooth"
     run_flume(
@@ -872,7 +916,9 @@ def check_passive_tracers(exe: Path, root: Path, np_ranks: int, launcher: str) -
         mpi_launcher=launcher,
     )
     b_sm = read_blocks(w_smooth, "tracer_smooth", 40, ("r", "rs1"), ngc=3)
-    smooth_s1_dev = max(float(np.max(np.abs(blk["rs1"] / blk["r"] - 1.0))) for blk in b_sm.values())
+    smooth_s1_dev = max(
+        float(np.max(np.abs(blk["rs1"] / blk["r"] - 1.0))) for blk in b_sm.values()
+    )
 
     print(
         f"  [1.2 ps]   1000-step conformal 2:1 AMR (blocks={len(b_ps)}): "
@@ -893,7 +939,9 @@ def check_passive_tracers(exe: Path, root: Path, np_ranks: int, launcher: str) -
             f"Smooth uniform passive scalar s1 deviated > 1e-13: {smooth_s1_dev:.3e}"
         )
     if max_s1_dev > 1.0e-4:
-        raise AssertionError(f"Shocked passive scalar s1 deviated > 1e-4: {max_s1_dev:.3e}")
+        raise AssertionError(
+            f"Shocked passive scalar s1 deviated > 1e-4: {max_s1_dev:.3e}"
+        )
     if max_unused != 0.0 or max_rs3_hist != 0.0 or max_rs4_hist != 0.0:
         raise AssertionError("Unused passive-scalar slots rs3..rs4 are non-zero")
     if max_flow_diff != 0.0:
@@ -924,7 +972,10 @@ def main() -> int:
         "--launcher", choices=("mpirun", "srun"), default="mpirun", help="MPI launcher"
     )
     parser.add_argument(
-        "--work", type=Path, default=Path("/tmp/flume-step12-gate"), help="scratch work root"
+        "--work",
+        type=Path,
+        default=Path("/tmp/flume-step12-gate"),
+        help="scratch work root",
     )
     parser.add_argument(
         "--json-out", type=Path, default=None, help="optional JSON summary output path"
@@ -937,7 +988,9 @@ def main() -> int:
     if not args.exe.exists():
         raise FileNotFoundError(f"Executable not found: {args.exe}")
 
-    print(f"== FLUME #186 Step 1.2 gate ({args.exe}, np={args.np}, launcher={args.launcher}) ==")
+    print(
+        f"== FLUME #186 Step 1.2 gate ({args.exe}, np={args.np}, launcher={args.launcher}) =="
+    )
     lake = check_lake_at_rest(args.exe, args.work, args.np, args.launcher)
     hv = check_hyperviscosity(args.exe, args.work, args.np, args.launcher)
     ps = check_passive_tracers(args.exe, args.work, args.np, args.launcher)

@@ -491,7 +491,7 @@ contains
       case('metric', 'hemisphere', 'coriolis_integrator', 'min_latitude_deg', 'reference_latitude_deg', &
            'equilibrium', 'deep_jet_lat_deg', 'deep_jet_fwhm_deg')
          kind = KIND_NONE
-      case('a', 'b', 'x0', 'y0', 'topo_radius', 'topo_width')
+      case('a', 'b', 'x0', 'y0', 'topo_radius', 'topo_width', 'sponge_radius', 'sponge_outer_radius')
          kind = KIND_SCALED ; dim = DIM_LENGTH
       case('topo_amplitude') ! shallow-water basal elevation h_B: same thickness scale rho0 = H0 as conservative r = H
          kind = KIND_SCALED ; dim = DIM_DENSITY
@@ -499,7 +499,7 @@ contains
          kind = KIND_SCALED ; dim = DIM_REDUCED_GRAV
       case('deep_jet_velocity')
          kind = KIND_SCALED ; dim = DIM_VELOCITY
-      case('omega_frame', 'f_coriolis', 'deep_omega')
+      case('omega_frame', 'f_coriolis', 'deep_omega', 'sponge_rate')
          kind = KIND_SCALED ; dim = DIM_INV_TIME
       case('rotation_period', 'deep_rotation_period')
          kind = KIND_SCALED ; dim = DIM_TIME

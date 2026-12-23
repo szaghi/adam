@@ -436,6 +436,9 @@ nothing changes.
 | `deep_jet_lat_deg`, `deep_jet_fwhm_deg` | real | no (`78`, `4`) | `deep_jet_fwhm_deg > 0` when `deep_jet_velocity /= 0` (fatal otherwise) | Deep-jet centre $|\varphi_{\mathrm{pg}}|$ (degrees, or radius on `f-plane`) and FWHM (degrees, or width on `f-plane`). |
 | `deep_omega` | real | no | `>= 0`; giving both `deep_omega` and `deep_rotation_period` → fatal | Angular velocity $\Omega_{\mathrm{deep}}$ of the deep abyssal layer; contributes $v_{\theta,\mathrm{deep}} = \pm(\Omega_{\mathrm{deep}} - \Omega_{\mathrm{frame}})s(r)$ to the 1.5-layer basal geopotential $h_B(r)$ (`u_0 / L_0`). |
 | `deep_rotation_period` | real | no | `> 0`; alternative to `deep_omega` | Rotation period $2\pi/\Omega_{\mathrm{deep}}$ of the deep abyssal layer (`L_0 / u_0`). |
+| `sponge_radius` | real | with `sponge_rate > 0` | `>= 0` (`> 0` when `sponge_rate > 0`); giving `sponge_radius` or `sponge_outer_radius` with `sponge_rate == 0` → fatal | Inner radius $R_{\mathrm{sponge}}$ of the axisymmetric circular outer sponge layer ($L_0$). |
+| `sponge_outer_radius` | real | with `sponge_rate > 0` | `> sponge_radius`, inscribed inside the $(x, y)$ domain box (`< min(|x_box - x0|, |y_box - y0|)`); otherwise fatal | Outer collar radius $R_{\mathrm{outer}}$ beyond which $\partial_t\mathbf{q} \equiv \mathbf{0}$ holds the exact axisymmetric initial equilibrium ($L_0$). |
+| `sponge_rate` | real | no (`0`) | `>= 0`; needs `[initial_conditions] type` $\in$ `{polar-jet, lake-at-rest, uniform}` (`u = v = 0` for `uniform`); otherwise fatal | Peak relaxation rate $\sigma_{\max}$ of the circular sponge $-\sigma_{\max}\sin^2\!\big(\tfrac{\pi}{2}\tfrac{r^2 - R_{\mathrm{sponge}}^2}{R_{\mathrm{outer}}^2 - R_{\mathrm{sponge}}^2}\big)(\mathbf{q} - \mathbf{q}_{\mathrm{eq}})$ on $R_{\mathrm{sponge}} < r < R_{\mathrm{outer}}$ ($u_0 / L_0$). |
 
 Constraints:
 

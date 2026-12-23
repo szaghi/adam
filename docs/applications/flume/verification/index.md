@@ -269,6 +269,16 @@ The boundaries a shock/boundary-layer interaction needs, a non-reflecting outflo
 
 </div>
 
+## Rotating planetary atmospheres
+
+Oblate conformal polar stereographic metric, Coriolis integrators, 1.5-layer barotropic shallow-water balance, and rotational frame covariance on Saturn's polar hexagon.
+
+<div class="adam-gallery adam-catalog">
+
+[![Rotating conformal polar frame](/flume/polar-frame.png)<strong>Rotating conformal polar frame: balance and covariance</strong><span>Saturn's $78.3^\circ\mathrm{N}$ jet + North Polar Vortex over 20 rotations in $\Omega_{\mathrm{hex}}$ and $\Omega_{\mathrm{int}}$: growth-rate and vertex-drift covariance, bitwise rotational symmetry, CPU against FNL</span><em>physics + contract</em>](./polar-frame)
+
+</div>
+
 ## Infrastructure
 
 Contracts below the physics: every ghost cell on a linear field, the non-finite state guard, ranks that own no block, and the covariance of the non-dimensional form. [Group page](./infrastructure/).
@@ -316,6 +326,7 @@ order they were implemented.
 | [#119](https://github.com/szaghi/adam/issues/119) | Turbulence | [The ILES baseline (T0)](./turbulence/iles-baseline), [Subgrid-scale models (T1)](./turbulence/sgs-models), [The hybrid central/WENO scheme (T2)](./turbulence/hybrid-scheme), [Plane channel and the wall model (T3)](./turbulence/channel), [Compressible boundary layer (T3.7)](./turbulence/boundary-layer) |
 | [#178](https://github.com/szaghi/adam/issues/178) | The sharp immersed boundary | [Supersonic vortex between immersed walls: the wall order](./euler/annulus-vortex), [the rotated channel](./euler/ib-slip-channel), [the Mach 3 cylinder](./euler/ib-slip-cylinder), [the double Mach reflection on a wedge](./euler/ib-slip-dmr), [the vortex on a 3-D octree](./euler/ib-slip-octree) |
 | [#121](https://github.com/szaghi/adam/issues/121) | Boundaries and shock interaction for supersonic boundary layers (the STREAmS roadmap) | [Non-reflecting boundary](./streams/non-reflecting), [Shock generator and regular reflection](./streams/shock-generator), [Shock/boundary-layer interaction](./streams/sbli) |
+| [#186](https://github.com/szaghi/adam/issues/186) | Rotating oblate polar stereographic RSW & polar-jet balance (Phase 1, G1) | [Rotating conformal polar frame: balance and covariance](./polar-frame) |
 
 ## Running a case
 

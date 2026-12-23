@@ -181,11 +181,12 @@ use :: adam_flume_parameters,     only : has_entropy, is_hydrodynamic, has_inert
                                         NV_AUX_MHD, &
                                         NV_EULER, NV_MHD
 use :: adam_flume_physics_object, only : flume_physics_object, primitive_state_to_conservative
-use :: adam_flume_planetary_library, only : build_polar_jet_table, eval_polar_jet_point, planetary_topo_point, &
-                                            POLAR_JET_NQ, PRESET_CUSTOM, PRESET_NORTH_HEX, PRESET_ROSTAMI_N,   &
-                                            PRESET_SOUTH_60S, PRESET_SOUTH_74S, SATURN_PERIOD_HEX_S,           &
-                                            snyder_conformal_factor, snyder_meridional_curvature,              &
-                                            snyder_stereographic_radius
+use :: adam_flume_planetary_library, only : build_polar_jet_table, build_sponge_chebyshev, eval_polar_jet_point, &
+                                            PLANETARY_SPONGE_DEG, PLANETARY_SPONGE_NCOEF, planetary_sponge_point, &
+                                            planetary_topo_point, POLAR_JET_NQ, PRESET_CUSTOM, PRESET_NORTH_HEX,  &
+                                            PRESET_ROSTAMI_N, PRESET_SOUTH_60S, PRESET_SOUTH_74S,                 &
+                                            SATURN_PERIOD_HEX_S, snyder_conformal_factor,                         &
+                                            snyder_meridional_curvature, snyder_stereographic_radius
 use :: adam_flume_planetary_object,  only : flume_planetary_object
 use :: adam_flume_inflow_df_object, only : load_profile, profile_mean
 ! third party modules
@@ -386,6 +387,7 @@ type :: flume_ic_object
       procedure, pass(self) :: load_from_file         !< Load config from file.
       procedure, pass(self) :: set_initial_conditions !< Set initial conditions on the blocks interior.
       procedure, pass(self) :: set_equilibrium        !< Set the hydrostatic equilibrium on the blocks interior.
+      procedure, pass(self) :: build_planetary_sponge !< Build outer axisymmetric sponge Chebyshev tables (#186, G1).
       procedure, pass(self) :: is_barotropic_safe     !< True if the IC type builds its density without gamma (#100).
       ! private methods
       procedure, pass(self), private :: atmosphere_state        !< Primitive state of the atmosphere at a point.
@@ -1199,26 +1201,47 @@ contains
    case(IC_POLAR_JET_STR)
       ! 1.5-layer nonlinear cyclogeostrophic polar jet + optional non-divergent mode-m seed & PV tracer (#186, 1.3)
       block
-         real(R8P) :: hj, uj, vj, hqj
+         real(R8P) :: hj, uj, vj, hqj, r_sp_arg, dx_c, dy_c, r2_c, ru_sp, rv_sp
+         r_sp_arg = merge(self%planetary%sponge_radius, 0._R8P, self%planetary%has_sponge)
          do b=1, field%blocks_number
             do k=1, field%nk
                do j=1, field%nj
                   do i=1, field%ni
-                     call eval_polar_jet_point(x=field%x_cell(i,b), y=field%y_cell(j,b), x0=self%planetary%x0,          &
-                                               y0=self%planetary%y0, r_max=self%pj_rmax, inv_rmax2=self%pj_inv_rmax2,   &
-                                               is_conformal=self%planetary%is_conformal, cm=self%planetary%cm,          &
-                                               cdm=self%planetary%cdm, cs=self%planetary%cs, h_tab=self%pj_h,           &
-                                               dh_dr_tab=self%pj_dh_dr, vth_tab=self%pj_vth,                            &
-                                               dvth_dr_tab=self%pj_dvth_dr, absvort_tab=self%pj_absvort,                &
-                                               pert_m=self%pert_m, pert_amp=self%pert_amp, r_pert=self%pj_r_pert,       &
-                                               m_pert=self%pj_m_pert, w_pert=self%pj_w_pert, h_out=hj, u_out=uj,        &
-                                               v_out=vj, hq_out=hqj)
-                     prim    = 0._R8P
-                     prim(1) = hj
-                     prim(2) = uj
-                     prim(3) = vj
-                     call primitive_state_to_conservative(model=self%model, gamma=self%gamma, prim=prim, q=q(:,i,j,k,b))
-                     if (self%passive_scalars > 0_I4P .and. self%init_pv_tracer) q(self%iq_scalar1,i,j,k,b) = hqj
+                     dx_c = field%x_cell(i,b) - self%planetary%x0
+                     dy_c = field%y_cell(j,b) - self%planetary%y0
+                     r2_c = dx_c * dx_c + dy_c * dy_c
+                     if (self%planetary%has_sponge .and. r2_c >= self%planetary%sp_r_in2) then
+                        call planetary_sponge_point(x=field%x_cell(i,b), y=field%y_cell(j,b), x0=self%planetary%x0, &
+                                                    y0=self%planetary%y0, r_in2=self%planetary%sp_r_in2,            &
+                                                    inv_span2=self%planetary%sp_inv_span2,                          &
+                                                    ch_sp=self%planetary%ch_sp, com_sp=self%planetary%com_sp,       &
+                                                    chq_sp=self%planetary%chq_sp, h_eq=hj, ru_eq=ru_sp,             &
+                                                    rv_eq=rv_sp, hq_eq=hqj)
+                        prim    = 0._R8P
+                        prim(1) = hj
+                        prim(2) = ru_sp / hj
+                        prim(3) = rv_sp / hj
+                        call primitive_state_to_conservative(model=self%model, gamma=self%gamma, prim=prim, q=q(:,i,j,k,b))
+                        q(IQ_RU,i,j,k,b) = ru_sp
+                        q(IQ_RV,i,j,k,b) = rv_sp
+                        if (self%passive_scalars > 0_I4P .and. self%init_pv_tracer) q(self%iq_scalar1,i,j,k,b) = hqj
+                     else
+                        call eval_polar_jet_point(x=field%x_cell(i,b), y=field%y_cell(j,b), x0=self%planetary%x0,        &
+                                                  y0=self%planetary%y0, r_max=self%pj_rmax, inv_rmax2=self%pj_inv_rmax2, &
+                                                  is_conformal=self%planetary%is_conformal, cm=self%planetary%cm,        &
+                                                  cdm=self%planetary%cdm, cs=self%planetary%cs, h_tab=self%pj_h,         &
+                                                  dh_dr_tab=self%pj_dh_dr, vth_tab=self%pj_vth,                          &
+                                                  dvth_dr_tab=self%pj_dvth_dr, absvort_tab=self%pj_absvort,              &
+                                                  pert_m=self%pert_m, pert_amp=self%pert_amp, r_pert=self%pj_r_pert,     &
+                                                  m_pert=self%pj_m_pert, w_pert=self%pj_w_pert, h_out=hj, u_out=uj,      &
+                                                  v_out=vj, hq_out=hqj, r_sponge=r_sp_arg)
+                        prim    = 0._R8P
+                        prim(1) = hj
+                        prim(2) = uj
+                        prim(3) = vj
+                        call primitive_state_to_conservative(model=self%model, gamma=self%gamma, prim=prim, q=q(:,i,j,k,b))
+                        if (self%passive_scalars > 0_I4P .and. self%init_pv_tracer) q(self%iq_scalar1,i,j,k,b) = hqj
+                     endif
                   enddo
                enddo
             enddo
@@ -2542,10 +2565,11 @@ contains
    elseif (is_rost) then
       c_gw_loc  = sqrt(self%planetary%g_reduced * self%jet_h0)
       l_def_loc = c_gw_loc / max(abs(self%planetary%two_omega_sgn), 1.e-30_R8P)
-      self%pj_rmax      = 12._R8P * l_def_loc
+      self%pj_rmax      = max(12._R8P * l_def_loc, 2._R8P * self%planetary%sponge_outer_radius)
       self%pj_inv_rmax2 = 1._R8P / (self%pj_rmax * self%pj_rmax)
    else
-      self%pj_rmax      = max(4._R8P * (abs(self%jet_lat_deg) + self%jet_fwhm_m), 1._R8P)
+      self%pj_rmax      = max(4._R8P * (abs(self%jet_lat_deg) + self%jet_fwhm_m), &
+                              2._R8P * self%planetary%sponge_outer_radius, 1._R8P)
       self%pj_inv_rmax2 = 1._R8P / (self%pj_rmax * self%pj_rmax)
    endif
 
@@ -2604,4 +2628,76 @@ contains
       self%pj_w_pert = self%pj_m_pert * (0.6_R8P * self%jet_fwhm_m)
    endif
    endsubroutine load_polar_jet_from_file
+
+   subroutine build_planetary_sponge(self, domain_emin, domain_emax, planetary)
+   !< Populate degree-32 Chebyshev equilibrium tables `(ch_sp, com_sp, chq_sp)` on `[R_sponge^2, R_sp_max^2]` (#186, G1).
+   class(flume_ic_object),       intent(inout) :: self           !< Initial conditions.
+   real(R8P),                    intent(in)    :: domain_emin(3) !< Domain minimum corner.
+   real(R8P),                    intent(in)    :: domain_emax(3) !< Domain maximum corner.
+   type(flume_planetary_object), intent(inout) :: planetary      !< Realm `[planetary]` object.
+   real(R8P)                                   :: h_nodes(PLANETARY_SPONGE_NCOEF)
+   real(R8P)                                   :: om_nodes(PLANETARY_SPONGE_NCOEF)
+   real(R8P)                                   :: hq_nodes(PLANETARY_SPONGE_NCOEF)
+   real(R8P)                                   :: dx_max, dy_max, r_max2, u_j, r2_j, r_j, hj, uj, vj, hqj, hb, hbx, hby
+   integer(I4P)                                :: j
+
+   if (.not.planetary%has_sponge) return
+   dx_max = max(abs(domain_emin(1) - planetary%x0), abs(domain_emax(1) - planetary%x0))
+   dy_max = max(abs(domain_emin(2) - planetary%y0), abs(domain_emax(2) - planetary%y0))
+   r_max2 = max(1.15_R8P * (dx_max * dx_max + dy_max * dy_max), 1.10_R8P * planetary%sp_r_out2)
+   if (planetary%sponge_outer_radius >= min(dx_max, dy_max)) &
+      call mpih%error_stop(msg=': [planetary].(sponge_outer_radius) must be inscribed inside the x-y domain box')
+   if (self%ic_type == IC_POLAR_JET_STR .and. sqrt(r_max2) > self%pj_rmax) &
+      call mpih%error_stop(msg=': [planetary] sponge corner radius exceeds polar-jet chart r_max '// &
+                               '(decrease [planetary].(min_latitude_deg) or domain box size)')
+
+   do j=0, PLANETARY_SPONGE_DEG
+      u_j  = cos(PI * real(j, R8P) / real(PLANETARY_SPONGE_DEG, R8P))
+      r2_j = planetary%sp_r_in2 + 0.5_R8P * (u_j + 1._R8P) * (r_max2 - planetary%sp_r_in2)
+      r_j  = sqrt(max(r2_j, 0._R8P))
+      select case(self%ic_type)
+      case(IC_POLAR_JET_STR)
+         call eval_polar_jet_point(x=planetary%x0 + r_j, y=planetary%y0, x0=planetary%x0, y0=planetary%y0,          &
+                                   r_max=self%pj_rmax, inv_rmax2=self%pj_inv_rmax2,                                 &
+                                   is_conformal=planetary%is_conformal, cm=planetary%cm, cdm=planetary%cdm,         &
+                                   cs=planetary%cs, h_tab=self%pj_h, dh_dr_tab=self%pj_dh_dr, vth_tab=self%pj_vth,  &
+                                   dvth_dr_tab=self%pj_dvth_dr, absvort_tab=self%pj_absvort, pert_m=0_I4P,          &
+                                   pert_amp=0._R8P, r_pert=self%pj_r_pert, m_pert=self%pj_m_pert,                   &
+                                   w_pert=self%pj_w_pert, h_out=hj, u_out=uj, v_out=vj, hq_out=hqj)
+         h_nodes(j+1)  = hj
+         om_nodes(j+1) = vj / max(r_j, 1.e-30_R8P)
+         hq_nodes(j+1) = merge(hqj, 0._R8P, self%passive_scalars > 0_I4P .and. self%init_pv_tracer)
+      case(IC_LAKE_AT_REST_STR)
+         call planetary_topo_point(x=planetary%x0 + r_j, y=planetary%y0, x0=planetary%x0, y0=planetary%y0,          &
+                                   inv_rmax2=planetary%inv_rmax2, topo_amp=planetary%topo_amplitude,                &
+                                   topo_rad=planetary%topo_radius, topo_wid=planetary%topo_width,                   &
+                                   has_deep_cheb=planetary%has_deep_cheb, chb=planetary%chb, cdhb=planetary%cdhb,   &
+                                   hb=hb, hbx=hbx, hby=hby)
+         h_nodes(j+1)  = self%prim_1(1) - hb
+         om_nodes(j+1) = 0._R8P
+         hq_nodes(j+1) = 0._R8P
+         if (self%passive_scalars > 0_I4P) hq_nodes(j+1) = h_nodes(j+1) * self%scalars(1,1)
+      case(IC_UNIFORM_STR)
+         if (self%prim_1(2) /= 0._R8P .or. self%prim_1(3) /= 0._R8P) &
+            call mpih%error_stop(msg=': [planetary] sponge with [initial_conditions].(type)=uniform requires u = v = 0')
+         h_nodes(j+1)  = self%prim_1(1)
+         om_nodes(j+1) = 0._R8P
+         hq_nodes(j+1) = 0._R8P
+         if (self%passive_scalars > 0_I4P) hq_nodes(j+1) = h_nodes(j+1) * self%scalars(1,1)
+      case default
+         call mpih%error_stop(msg=': [planetary] sponge requires [initial_conditions].(type) = polar-jet, '// &
+                                  'lake-at-rest or uniform (u = v = 0)')
+      endselect
+   enddo
+
+   call build_sponge_chebyshev(h_nodes=h_nodes, om_nodes=om_nodes, hq_nodes=hq_nodes, &
+                               ch_sp=planetary%ch_sp, com_sp=planetary%com_sp, chq_sp=planetary%chq_sp)
+   planetary%sp_inv_span2 = 1._R8P / (r_max2 - planetary%sp_r_in2)
+   if (self%ic_type == IC_POLAR_JET_STR) then
+      planetary%sp_iq_s1 = merge(self%iq_scalar1, 0_I4P, self%passive_scalars > 0_I4P .and. self%init_pv_tracer)
+   else
+      planetary%sp_iq_s1 = merge(self%iq_scalar1, 0_I4P, self%passive_scalars > 0_I4P)
+   endif
+   self%planetary = planetary
+   endsubroutine build_planetary_sponge
 endmodule adam_flume_ic_object

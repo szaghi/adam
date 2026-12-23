@@ -26,11 +26,11 @@ import numpy as np
 mpl.use("Agg")
 mpl.rcParams["figure.facecolor"] = "#f3ede1"
 mpl.rcParams["savefig.facecolor"] = "#f3ede1"
-import matplotlib.pyplot as plt
+import matplotlib.pyplot as plt  # noqa: E402
 
 DOCS_SCRIPTS = Path(__file__).resolve().parents[4] / "docs" / "scripts"
 sys.path.insert(0, str(DOCS_SCRIPTS))
-from figure_theme import PAPER_PALETTE, theme, themes
+from figure_theme import PAPER_PALETTE, theme, themes  # noqa: E402
 
 DPI = 150
 

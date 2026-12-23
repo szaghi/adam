@@ -373,6 +373,13 @@ export default withMermaid({
                         ],
                       },
                       {
+                        text: 'Rotating planetary atmospheres',
+                        collapsed: true,
+                        items: [
+                          { text: 'Rotating conformal polar frame', link: '/applications/flume/verification/polar-frame' },
+                        ],
+                      },
+                      {
                         text: 'Infrastructure',
                         collapsed: true,
                         items: [

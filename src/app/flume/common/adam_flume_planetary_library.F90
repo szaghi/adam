@@ -23,6 +23,8 @@ public :: PLANETARY_CHEB_DEG
 public :: PLANETARY_NCOEF
 public :: PLANETARY_DEEP_DEG
 public :: PLANETARY_DEEP_NCOEF
+public :: PLANETARY_SPONGE_DEG
+public :: PLANETARY_SPONGE_NCOEF
 public :: POLAR_JET_NQ
 public :: PRESET_NORTH_HEX
 public :: PRESET_SOUTH_74S
@@ -47,18 +49,23 @@ public :: snyder_conformal_factor
 public :: snyder_phi_abs_of_radius
 public :: build_conformal_chebyshev
 public :: build_deep_jet_chebyshev
+public :: build_sponge_chebyshev
 public :: build_polar_jet_table
 public :: eval_polar_jet_point
 public :: planetary_clenshaw
+public :: planetary_clenshaw_sponge
 public :: planetary_metric_point
 public :: planetary_topo_point
+public :: planetary_sponge_point
 public :: planetary_cayley_pair
 public :: inert_scalar_flux_1d
 
-integer(I4P),     parameter :: PLANETARY_CHEB_DEG  = 14_I4P       !< Chebyshev polynomial degree in `u = 2 (r/r_max)^2 - 1`.
-integer(I4P),     parameter :: PLANETARY_NCOEF     = 15_I4P       !< Number of Chebyshev coefficients (`PLANETARY_CHEB_DEG + 1`).
-integer(I4P),     parameter :: PLANETARY_DEEP_DEG  = 64_I4P       !< Chebyshev degree for localized 1.5-layer deep-jet `h_B(r)`.
-integer(I4P),     parameter :: PLANETARY_DEEP_NCOEF = 65_I4P      !< Number of deep-jet Chebyshev coefficients (`PLANETARY_DEEP_DEG + 1`).
+integer(I4P),     parameter :: PLANETARY_CHEB_DEG   = 14_I4P       !< Chebyshev polynomial degree in `u = 2 (r/r_max)^2 - 1`.
+integer(I4P),     parameter :: PLANETARY_NCOEF      = 15_I4P       !< Number of Chebyshev coefficients (`PLANETARY_CHEB_DEG + 1`).
+integer(I4P),     parameter :: PLANETARY_DEEP_DEG   = 64_I4P       !< Chebyshev degree for localized 1.5-layer deep-jet `h_B(r)`.
+integer(I4P),     parameter :: PLANETARY_DEEP_NCOEF = 65_I4P       !< Number of deep-jet Chebyshev coefficients (`PLANETARY_DEEP_DEG + 1`).
+integer(I4P),     parameter :: PLANETARY_SPONGE_DEG   = 32_I4P     !< Chebyshev degree in `r^2` for outer axisymmetric sponge collar.
+integer(I4P),     parameter :: PLANETARY_SPONGE_NCOEF = 33_I4P     !< Number of sponge Chebyshev coefficients (`PLANETARY_SPONGE_DEG + 1`).
 integer(I4P),     parameter :: POLAR_JET_NQ        = 4097_I4P     !< Radial quadrature nodes for `polar-jet` balance (`4096` intervals).
 character(len=17),parameter :: PRESET_NORTH_HEX    = 'north_hexagon_78N' !< Saturn North 78.33 deg N hexagon jet + NPV.
 character(len=18),parameter :: PRESET_SOUTH_74S    = 'south_subpolar_74S'!< Saturn South 73.85 deg S subpolar jet + SPV.
@@ -731,21 +738,23 @@ contains
 
    pure subroutine eval_polar_jet_point(x, y, x0, y0, r_max, inv_rmax2, is_conformal, cm, cdm, cs, &
                                         h_tab, dh_dr_tab, vth_tab, dvth_dr_tab, absvort_tab,       &
-                                        pert_m, pert_amp, r_pert, m_pert, w_pert, h_out, u_out, v_out, hq_out)
+                                        pert_m, pert_amp, r_pert, m_pert, w_pert, h_out, u_out, v_out, hq_out, r_sponge)
    !< Evaluate balanced polar-jet state `(H, u, v)` and conservative PV density `HQ = f_cor + zeta` at `(x, y)` (#186, 1.3),
    !< optionally superposing an exact non-divergent streamfunction mode-`m` seed `delta u = m_map (-dpsi/dy, +dpsi/dx)`.
-   real(R8P),    intent(in)  :: x, y, x0, y0, r_max, inv_rmax2
-   logical,      intent(in)  :: is_conformal
-   real(R8P),    intent(in)  :: cm(PLANETARY_NCOEF), cdm(PLANETARY_NCOEF), cs(PLANETARY_NCOEF)
-   real(R8P),    intent(in)  :: h_tab(POLAR_JET_NQ), dh_dr_tab(POLAR_JET_NQ)
-   real(R8P),    intent(in)  :: vth_tab(POLAR_JET_NQ), dvth_dr_tab(POLAR_JET_NQ), absvort_tab(POLAR_JET_NQ)
-   integer(I4P), intent(in)  :: pert_m
-   real(R8P),    intent(in)  :: pert_amp, r_pert, m_pert, w_pert
-   real(R8P),    intent(out) :: h_out, u_out, v_out, hq_out
-   real(R8P)                 :: dx, dy, r2, r, dr, pos, t, h00, h10, h01, h11, vth, absv
-   real(R8P)                 :: mc, mxc, myc, fc, theta, ct, st, rc2, g_env, dg_dr, d2g_dr2
-   real(R8P)                 :: a_psi, cm_th, sm_th, dpsi_dx, dpsi_dy, lap_psi
-   integer(I4P)              :: idx
+   real(R8P),    intent(in)           :: x, y, x0, y0, r_max, inv_rmax2
+   logical,      intent(in)           :: is_conformal
+   real(R8P),    intent(in)           :: cm(PLANETARY_NCOEF), cdm(PLANETARY_NCOEF), cs(PLANETARY_NCOEF)
+   real(R8P),    intent(in)           :: h_tab(POLAR_JET_NQ), dh_dr_tab(POLAR_JET_NQ)
+   real(R8P),    intent(in)           :: vth_tab(POLAR_JET_NQ), dvth_dr_tab(POLAR_JET_NQ), absvort_tab(POLAR_JET_NQ)
+   integer(I4P), intent(in)           :: pert_m
+   real(R8P),    intent(in)           :: pert_amp, r_pert, m_pert, w_pert
+   real(R8P),    intent(out)          :: h_out, u_out, v_out, hq_out
+   real(R8P),    intent(in), optional :: r_sponge
+   real(R8P)                          :: dx, dy, r2, r, dr, pos, t, h00, h10, h01, h11, vth, absv
+   real(R8P)                          :: mc, mxc, myc, fc, ct, st, rc2, g_env, dg_dr, d2g_dr2
+   real(R8P)                          :: a_psi, cm_th, sm_th, c_next, dpsi_dx, dpsi_dy, lap_psi
+   real(R8P)                          :: r_sp, r_a, dr_t, xi_t, chi, dchi, d2chi, g_raw, dg_raw
+   integer(I4P)                       :: idx, km
 
    dx = x - x0
    dy = y - y0
@@ -778,7 +787,8 @@ contains
    endif
    hq_out = absv
 
-   if (pert_m >= 1_I4P .and. pert_amp /= 0._R8P .and. r > 1.e-12_R8P * w_pert) then
+   r_sp = 0._R8P ; if (present(r_sponge)) r_sp = r_sponge
+   if (pert_m >= 1_I4P .and. pert_amp /= 0._R8P .and. r > 1.e-12_R8P * w_pert .and. (r_sp <= 0._R8P .or. r < r_sp)) then
       call planetary_metric_point(x=x, y=y, x0=x0, y0=y0, inv_rmax2=inv_rmax2, two_omega_sgn=0._R8P, &
                                   is_conformal=is_conformal, cm=cm, cdm=cdm, cs=cs, m_map=mc, mx=mxc, my=myc, f_cor=fc)
       a_psi = pert_amp / max(m_pert * real(pert_m, R8P) / max(r_pert, 1.e-12_R8P * w_pert), &
@@ -788,9 +798,30 @@ contains
       dg_dr = g_env * (2._R8P * r * rc2 / (r2 * (r2 + rc2)) - 2._R8P * (r - r_pert) / (w_pert * w_pert))
       d2g_dr2 = dg_dr * (2._R8P * r * rc2 / (r2 * (r2 + rc2)) - 2._R8P * (r - r_pert) / (w_pert * w_pert)) + &
                 g_env * (2._R8P * rc2 * (rc2 - 3._R8P * r2) / ((r2 * (r2 + rc2))**2) - 2._R8P / (w_pert * w_pert))
-      theta   = atan2(dy, dx)
-      cm_th   = cos(real(pert_m, R8P) * theta)
-      sm_th   = sin(real(pert_m, R8P) * theta)
+      if (r_sp > 0._R8P) then
+         r_a = 0.85_R8P * r_sp
+         if (r > r_a) then
+            dr_t    = r_sp - r_a
+            xi_t    = (r - r_a) / dr_t
+            chi     = 1._R8P - (xi_t**3) * (10._R8P - 15._R8P * xi_t + 6._R8P * xi_t * xi_t)
+            dchi    = -(30._R8P * (xi_t * xi_t) * ((1._R8P - xi_t)**2)) / dr_t
+            d2chi   = -(60._R8P * xi_t * (1._R8P - 3._R8P * xi_t + 2._R8P * xi_t * xi_t)) / (dr_t * dr_t)
+            g_raw   = g_env
+            dg_raw  = dg_dr
+            g_env   = g_raw * chi
+            dg_dr   = dg_raw * chi + g_raw * dchi
+            d2g_dr2 = d2g_dr2 * chi + 2._R8P * dg_raw * dchi + g_raw * d2chi
+         endif
+      endif
+      ! Exact complex-power recurrence (cos(m theta), sin(m theta)) from (ct, st) = (dx/r, dy/r):
+      ! zero atan2/cos/sin calls, and bit-for-bit invariant under (dx, dy) -> (-dx, -dy) for even m.
+      cm_th = 1._R8P
+      sm_th = 0._R8P
+      do km=1, pert_m
+         c_next = cm_th * ct - sm_th * st
+         sm_th  = sm_th * ct + cm_th * st
+         cm_th  = c_next
+      enddo
       dpsi_dx = a_psi * (dg_dr * ct * cm_th + g_env * (real(pert_m, R8P) / r) * st * sm_th)
       dpsi_dy = a_psi * (dg_dr * st * cm_th - g_env * (real(pert_m, R8P) / r) * ct * sm_th)
       u_out   = u_out - mc * dpsi_dy
@@ -799,6 +830,86 @@ contains
       hq_out  = hq_out + (mc * mc) * lap_psi
    endif
    endsubroutine eval_polar_jet_point
+
+   pure function planetary_clenshaw_sponge(u, c) result(val)
+   !< Evaluate `sum_{k=0}^{32} c(k+1) T_k(u)` for `u in [-1, 1]` by Clenshaw recurrence (`PLANETARY_SPONGE_NCOEF`).
+   real(R8P), intent(in) :: u                         !< Normalized coordinate `2 (r^2 - r_in^2)/(r_max^2 - r_in^2) - 1`.
+   real(R8P), intent(in) :: c(PLANETARY_SPONGE_NCOEF) !< Chebyshev coefficients `1..33`.
+   real(R8P)             :: val                       !< Evaluated value.
+   real(R8P)             :: b0, b1, b2, two_u
+   integer(I4P)          :: k
+   !$acc routine seq
+   !$omp declare target
+
+   two_u = 2._R8P * u
+   b1 = 0._R8P
+   b2 = 0._R8P
+   do k=PLANETARY_SPONGE_NCOEF, 2, -1
+      b0 = c(k) + two_u * b1 - b2
+      b2 = b1
+      b1 = b0
+   enddo
+   val = c(1) + u * b1 - b2
+   endfunction planetary_clenshaw_sponge
+
+   pure subroutine build_sponge_chebyshev(h_nodes, om_nodes, hq_nodes, ch_sp, com_sp, chq_sp)
+   !< Compute degree-32 DCT-I Chebyshev coefficients `(ch_sp, com_sp, chq_sp)` from Lobatto node samples on `[r_in^2, r_max^2]`.
+   real(R8P), intent(in)  :: h_nodes(PLANETARY_SPONGE_NCOEF)  !< Equilibrium thickness `H_eq` at Lobatto nodes `j = 0..32`.
+   real(R8P), intent(in)  :: om_nodes(PLANETARY_SPONGE_NCOEF) !< Equilibrium angular rate `v_theta,eq / r` at Lobatto nodes.
+   real(R8P), intent(in)  :: hq_nodes(PLANETARY_SPONGE_NCOEF) !< Equilibrium scalar density `(H s_1)_eq` at Lobatto nodes.
+   real(R8P), intent(out) :: ch_sp(PLANETARY_SPONGE_NCOEF)    !< Chebyshev coefficients of `H_eq`.
+   real(R8P), intent(out) :: com_sp(PLANETARY_SPONGE_NCOEF)   !< Chebyshev coefficients of `v_theta,eq / r`.
+   real(R8P), intent(out) :: chq_sp(PLANETARY_SPONGE_NCOEF)   !< Chebyshev coefficients of `(H s_1)_eq`.
+   real(R8P)              :: w(PLANETARY_SPONGE_NCOEF), c_ang
+   integer(I4P)           :: j, k
+
+   w = 1._R8P
+   w(1)                      = 0.5_R8P
+   w(PLANETARY_SPONGE_NCOEF) = 0.5_R8P
+   do k=0, PLANETARY_SPONGE_DEG
+      ch_sp(k+1)  = 0._R8P
+      com_sp(k+1) = 0._R8P
+      chq_sp(k+1) = 0._R8P
+      do j=0, PLANETARY_SPONGE_DEG
+         c_ang       = cos(PI * real(k * j, R8P) / real(PLANETARY_SPONGE_DEG, R8P))
+         ch_sp(k+1)  = ch_sp(k+1)  + w(j+1) * h_nodes(j+1)  * c_ang
+         com_sp(k+1) = com_sp(k+1) + w(j+1) * om_nodes(j+1) * c_ang
+         chq_sp(k+1) = chq_sp(k+1) + w(j+1) * hq_nodes(j+1) * c_ang
+      enddo
+      ch_sp(k+1)  = (2._R8P / real(PLANETARY_SPONGE_DEG, R8P)) * ch_sp(k+1)
+      com_sp(k+1) = (2._R8P / real(PLANETARY_SPONGE_DEG, R8P)) * com_sp(k+1)
+      chq_sp(k+1) = (2._R8P / real(PLANETARY_SPONGE_DEG, R8P)) * chq_sp(k+1)
+   enddo
+   ch_sp(1)                       = 0.5_R8P * ch_sp(1)
+   com_sp(1)                      = 0.5_R8P * com_sp(1)
+   chq_sp(1)                      = 0.5_R8P * chq_sp(1)
+   ch_sp(PLANETARY_SPONGE_NCOEF)  = 0.5_R8P * ch_sp(PLANETARY_SPONGE_NCOEF)
+   com_sp(PLANETARY_SPONGE_NCOEF) = 0.5_R8P * com_sp(PLANETARY_SPONGE_NCOEF)
+   chq_sp(PLANETARY_SPONGE_NCOEF) = 0.5_R8P * chq_sp(PLANETARY_SPONGE_NCOEF)
+   endsubroutine build_sponge_chebyshev
+
+   pure subroutine planetary_sponge_point(x, y, x0, y0, r_in2, inv_span2, ch_sp, com_sp, chq_sp, h_eq, ru_eq, rv_eq, hq_eq)
+   !< Evaluate exact axisymmetric equilibrium `(H_eq, (Hu)_eq, (Hv)_eq, (H s_1)_eq)` in the outer sponge collar `r >= R_sponge`
+   !< with zero `sqrt` and exact `0-ULP` `C_4`/`C_2` rotational symmetry (#186, G1).
+   real(R8P), intent(in)  :: x, y, x0, y0, r_in2, inv_span2
+   real(R8P), intent(in)  :: ch_sp(PLANETARY_SPONGE_NCOEF)
+   real(R8P), intent(in)  :: com_sp(PLANETARY_SPONGE_NCOEF)
+   real(R8P), intent(in)  :: chq_sp(PLANETARY_SPONGE_NCOEF)
+   real(R8P), intent(out) :: h_eq, ru_eq, rv_eq, hq_eq
+   real(R8P)              :: dx, dy, r2, u, om_eq
+   !$acc routine seq
+   !$omp declare target
+
+   dx    = x - x0
+   dy    = y - y0
+   r2    = dx * dx + dy * dy
+   u     = min(1._R8P, max(-1._R8P, 2._R8P * (r2 - r_in2) * inv_span2 - 1._R8P))
+   h_eq  = planetary_clenshaw_sponge(u=u, c=ch_sp)
+   om_eq = planetary_clenshaw_sponge(u=u, c=com_sp)
+   ru_eq = -h_eq * om_eq * dy
+   rv_eq =  h_eq * om_eq * dx
+   hq_eq = planetary_clenshaw_sponge(u=u, c=chq_sp)
+   endsubroutine planetary_sponge_point
 
    pure subroutine planetary_topo_point(x, y, x0, y0, inv_rmax2, topo_amp, topo_rad, topo_wid, has_deep_cheb, &
                                         chb, cdhb, hb, hbx, hby)
