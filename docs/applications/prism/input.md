@@ -231,6 +231,7 @@ off.
 | `gamma_exponent` | real | `CLASSIC`, `CLASSIC_DIRECT`, `BERMUDEZ` | — | `> 0`, otherwise fatal | Exponent of the damping profile. |
 | `alfa_max` | real | `CFS` | — | `>= 0`, otherwise fatal | CFS frequency shift (spelled `alfa`). |
 | `k_max` | real | `CFS` | — | `> 0`, otherwise fatal | CFS stretching. |
+| `alfa_min` | real | no (`CFS`) | `0` | in `[0, alfa_max]`, otherwise fatal | Floor of the CFS α profile, α = `alfa_min` + (`alfa_max` − `alfa_min`)(1−ξ)²; with 0 the outer cell has α = 0. `[PIC] wall_absorb = plane` needs it > 0 ([removal at the planes](./pic#removal-at-the-planes)). |
 | `beta` | real | `BERMUDEZ` | — | `>= 0`, otherwise fatal | Bermúdez profile coefficient. |
 | `particle_ballistic` | logical | no | `.false.` | PIC with the conserving current, otherwise fatal | Particles deep in the layer feel no field and keep their velocity ([particles in the layer](./pml#particles-in-the-layer)). |
 | `particle_ballistic_depth` | real | no | `10` | `>= 0`, otherwise fatal | Depth of the ballistic zone, cells from the PML interface (default: the TSC + Q10 footprint, 8 cells, plus 2). |
@@ -277,6 +278,12 @@ The backend constraints are in the [PML hazards](./hazards#pml-constraints).
 | `wall_temperature` | real | cond. (a `diffuse` face) | `0` | `> 0` K with a `diffuse` face, otherwise fatal | Temperature of the diffuse walls. |
 | `wall_drift_x`, `wall_drift_y`, `wall_drift_z` | real | no | `0` | the normal component must not point out of the domain at a `diffuse` face, otherwise fatal | Mean velocity (m/s) of the diffuse re-emission. |
 | `wall_seed` | int | no | `20261218` | — | Seed of the counter-based random numbers of the diffuse walls. |
+| `wall_margin` | real | no | `0` | a whole number of cells `>= 0`, otherwise fatal; the plane beyond the middle of the domain is fatal | Distance, cells inwards from the PML interface, of the plane of a PEC face with a PML layer ([planes in the PML faces](./pic#planes-in-the-pml-faces)). |
+| `wall_selector` | string | no | `face` | `face`, `species`, `barrier`; other values are fatal | Which particles a wall reflects: by face (`wall_model[_<face>]`), by species, or by a potential barrier. |
+| `wall_model_electrons`, `wall_model_ions`, `wall_model_neutrals` | string | no | `absorb` | as `wall_model` | The wall of each class of species (`wall_selector = species`). |
+| `wall_barrier`, `wall_barrier_<face>` | real | no | `0` | a barrier on a non-PEC face is fatal | Potential barrier (V) of every PEC face, or of one (`wall_selector = barrier`): a particle whose normal kinetic energy is below q × barrier is reflected. |
+| `wall_model_reflect` | string | no | `specular` | `specular`, `diffuse`, `diffuse_elastic`; `absorb` is fatal | The wall model of the particles a barrier reflects. |
+| `wall_absorb` | string | no | `layer` | `layer`, `plane`; other values are fatal. `plane` needs a CFS PML, a uniform grid and one realm; a particle on or beyond an absorbing plane at t0 is fatal | Where the absorbed particles of a PEC face with a PML layer leave: `layer` through the layer to its PEC (grounded sink), `plane` removed at the plane with the static correction of their field (EXPERIMENTAL, [removal at the planes](./pic#removal-at-the-planes)). |
 
 The particle closure at the domain faces follows the field `[bc_*] type`: periodic faces wrap the particles, PEC faces
 are walls (`wall_model`: absorbing or reflecting), every other kind keeps the legacy closure, where a particle leaving

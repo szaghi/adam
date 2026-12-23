@@ -63,6 +63,9 @@ type :: prism_pml_object
    ! keeps the velocity it crossed that depth with: no velocity jump (no spurious radiation), and since it crossed it
    ! outwards its normal velocity stays positive, so it cannot come back to the interior; it reaches the outer wall (sink)
    logical                   :: particle_ballistic = .false.        !< Ballistic particles deep in the layer.
+   real(R8P)                 :: alpha_min = 0._R8P                  !< EXPERIMENTAL (CFS): floor of the alpha profile, 1/s,
+                                                                    !< alpha = alpha_min + (alpha_max - alpha_min) (1-d)^2
+                                                                    !< (default 0: alpha closes to 0 at the outer PEC).
    real(R8P)                 :: particle_ballistic_depth = 10._R8P  !< Depth of the ballistic zone, cells.
    real(R8P)                 :: ballistic_lo(3) = -huge(1._R8P)     !< x <= lo(a): ballistic, low face of axis a.
    real(R8P)                 :: ballistic_hi(3) = huge(1._R8P)      !< x >= hi(a): ballistic, high face of axis a.
@@ -161,6 +164,7 @@ contains
       self%gamma_max = self%gamma_max*physics%T0
       self%gamma_eff_max = self%gamma_eff_max*physics%T0
       self%alpha_max = self%alpha_max*physics%T0
+      self%alpha_min = self%alpha_min*physics%T0
       self%beta = self%beta*physics%T0/physics%L0**self%gamma_exponent
       self%bermudez_eps = BERMUDEZ_EPS/physics%L0
    endif
@@ -320,6 +324,10 @@ contains
       call ini_check()
       if (self%k_max <= 0._R8P) call mpih%error_stop(msg=': invalid ['//INI_SECTION_NAME//'].(k_max), must be > 0')
       self%gamma_eff_max = self%gamma_max
+      call ini_get(file_parameters, INI_SECTION_NAME, 'alfa_min', self%alpha_min, default=0._R8P)
+      call ini_check()
+      if (self%alpha_min < 0._R8P .or. self%alpha_min > self%alpha_max) &
+         call mpih%error_stop(msg=': invalid ['//INI_SECTION_NAME//'].(alfa_min), must be in [0, alfa_max]')
    case (PML_TYPE_BERMUDEZ)
       call ini_get(file_parameters, INI_SECTION_NAME, 'beta', self%beta)
       call ini_check()
@@ -592,6 +600,7 @@ contains
    self%exact_decay = .false.
    self%gamma_exponent = 0._R8P
    self%alpha_max = 0._R8P
+   self%alpha_min = 0._R8P
    self%k_max     = 1._R8P
    self%beta      = 0._R8P
    self%bermudez_eps = BERMUDEZ_EPS

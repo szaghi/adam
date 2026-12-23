@@ -22,7 +22,7 @@ $\xi = \operatorname{clamp}(1 - d/L, 0, 1)$ is 1 at the boundary and 0 at the in
 | `PML_type` | Damping $\gamma$ | $\alpha$, $\kappa$ | Parameters |
 |---|---|---|---|
 | `CLASSIC` | $\gamma_{\max}\,\xi^{m}$ | $\alpha = 0$, $\kappa = 1$ | `gamma_max`, `gamma_exponent` ($m$) |
-| `CFS` (CPML) | $\gamma_{\max}\,\xi^{2}$ | $\alpha = \alpha_{\max}(1-\xi)^2$, $\kappa = 1 + (\kappa_{\max}-1)\,\xi^2$ | `gamma_max`, `alfa_max`, `k_max` |
+| `CFS` (CPML) | $\gamma_{\max}\,\xi^{2}$ | $\alpha = \alpha_{\min} + (\alpha_{\max}-\alpha_{\min})(1-\xi)^2$, $\kappa = 1 + (\kappa_{\max}-1)\,\xi^2$ | `gamma_max`, `alfa_max`, `alfa_min` (default 0), `k_max` |
 | `BERMUDEZ` | $\beta / (W d/L + \epsilon)^{m}$, $\epsilon = 10^{-6}$ | $\alpha = 0$, $\kappa = 1$ | `beta`, `gamma_exponent` |
 | `CLASSIC_DIRECT` | $\gamma_{\max}\,\xi^{m}$ | — | `gamma_max`, `gamma_exponent` |
 

@@ -16,6 +16,7 @@ use :: adam_prism_fnl_library
 ! third party modules
 use :: adam_ini_library, only : ini_check, ini_get
 use :: adam_prism_pic_bc_object, only : pic_periodic_axes
+use :: adam_prism_fnl_pic_removal_object, only : prism_fnl_pic_removal_object
 use :: adam_stepper_object, only : LAYOUT_V_LAST, stepper_butcher_stages, stepper_stored_fields
 use :: finer, only : file_ini
 use :: fundal, save_memory_status_gpu=>save_memory_status
@@ -60,6 +61,7 @@ type, extends(prism_common_object) :: prism_fnl_object
    type(prism_fnl_pic_conserving_object) :: conserving_fnl !< GPU charge-conserving PIC current.
    type(prism_fnl_plasma_frequencies_object) :: plasma_freq_fnl !< GPU plasma frequencies (PIC time-step limit).
    type(prism_fnl_pml_object)     :: pml_fnl     !< GPU PML compact metadata/state.
+   type(prism_fnl_pic_removal_object) :: removal_fnl !< EXPERIMENTAL: removal at the PML planes (outflow R1s).
    type(prism_fnl_probes_object)  :: probes_fnl  !< GPU field probes.
    ! device data
    real(R8P), pointer :: q_gpu(:,:,:,:,:)=>null()           !< Field cell centered variables.
@@ -5657,20 +5659,7 @@ contains
    call self%apply_fwl_flows
 
    ! end-of-step charge and current
-   call self%pic_fnl%particle_cartesian_grid_index_dev(field_fnl=self%field_fnl, field=self%adam%field, &
-                                                       grid=self%adam%grid, q_pic_gpu=self%pic_fnl%q_pic_gpu)
-   if (cc%blocks) then
-      call cc%deposit_matched_charge_blocks(field_fnl=self%field_fnl, maps=self%adam%maps, &
-                                            tree=self%adam%tree, grid=self%adam%grid, pic_fnl=self%pic_fnl, &
-                                            q=self%q_gpu, nv=self%nv)
-   elseif (cc%solver == CONSERVING_SOLVER_MODIFIED) then
-      call cc%deposit_modified_charge(pic_fnl=self%pic_fnl, field_fnl=self%field_fnl, field=self%adam%field, &
-                                      grid=self%adam%grid, q=self%q_gpu, nv=self%nv)
-   else
-      call self%pic_fnl%particle_weighting_dev(field_fnl=self%field_fnl, field=self%adam%field, grid=self%adam%grid, &
-                                               q_gpu=self%q_gpu, q_pic_gpu=self%pic_fnl%q_pic_gpu, nv=self%nv)
-      call self%fold_deposited_ghosts_dev(q_gpu=self%q_gpu, v_first=self%nv, v_last=self%nv)
-   endif
+   call deposit_end_of_step_charge_dev(self)
    call self%finalize_charge_conservation_diagnostic
    if (cc%blocks) then
       call cc%store_block_current(field_fnl=self%field_fnl, maps=self%adam%maps, q=self%q_gpu, var_jx=var_jx, s_hist=nrk)
@@ -5692,6 +5681,8 @@ contains
    endassociate
    ! the particle terms of the plasma frequencies, while q_pic, pic_fields and the map are aligned (issue #129, R7)
    if (self%plasma_freq%active) call self%compute_plasma_frequencies(cells=.false.)
+   ! EXPERIMENTAL (outflow R1s): the particles absorbed at the PML planes, removed with the static correction (CPU twin)
+   if (self%pic%bc%absorb_at_plane) call remove_at_planes_with_correction_dev(self)
    ! absorbing faces: the particles whose shape has left the domain are removed after the end-of-step deposit (CPU twin)
    call self%pic_fnl%remove_absorbed_dev(pic=self%pic, q_pic=self%q_pic, field_fnl=self%field_fnl, field=self%adam%field, &
                                          grid=self%adam%grid)
@@ -5710,6 +5701,118 @@ contains
    call self%migrate_particles
    call self%locate_particles_end_of_step
    endsubroutine integrate_rk_ssp_pic_charge_conserving
+
+   subroutine deposit_end_of_step_charge_dev(self)
+   !< The end-of-step charge of the conserving path (located particles, matched or modified deposit), q_gpu(nv). Also
+   !< after the removal at the PML planes (remove_at_planes_with_correction_dev).
+   class(prism_fnl_object), intent(inout) :: self !< The equation.
+
+   associate(cc=>self%conserving_fnl)
+   call self%pic_fnl%particle_cartesian_grid_index_dev(field_fnl=self%field_fnl, field=self%adam%field, &
+                                                       grid=self%adam%grid, q_pic_gpu=self%pic_fnl%q_pic_gpu)
+   if (cc%blocks) then
+      call cc%deposit_matched_charge_blocks(field_fnl=self%field_fnl, maps=self%adam%maps, &
+                                            tree=self%adam%tree, grid=self%adam%grid, pic_fnl=self%pic_fnl, &
+                                            q=self%q_gpu, nv=self%nv)
+   elseif (cc%solver == CONSERVING_SOLVER_MODIFIED) then
+      call cc%deposit_modified_charge(pic_fnl=self%pic_fnl, field_fnl=self%field_fnl, field=self%adam%field, &
+                                      grid=self%adam%grid, q=self%q_gpu, nv=self%nv)
+   else
+      call self%pic_fnl%particle_weighting_dev(field_fnl=self%field_fnl, field=self%adam%field, grid=self%adam%grid, &
+                                               q_gpu=self%q_gpu, q_pic_gpu=self%pic_fnl%q_pic_gpu, nv=self%nv)
+      call self%fold_deposited_ghosts_dev(q_gpu=self%q_gpu, v_first=self%nv, v_last=self%nv)
+   endif
+   endassociate
+   endsubroutine deposit_end_of_step_charge_dev
+
+   subroutine build_removal_solver_dev(self)
+   !< EXPERIMENTAL (outflow R1s): the static stretching of the CFS layers along each axis, h = alpha/(kappa alpha + gamma),
+   !< c = gamma/(kappa (kappa alpha + gamma)) (1 and 0 out of the layers), with the CPU formulas,
+   !< and the separable solver of prism_fnl_pic_removal_object.
+   class(prism_fnl_object), intent(inout) :: self !< The equation.
+   real(R8P), allocatable :: hh(:,:), cc(:,:)
+   integer(I4P), allocatable :: off(:,:)
+   integer(I4P) :: n(3), f, d, w, i, ig, b
+   real(R8P)    :: ds(3), dist, span, depth, gam, alp, kap
+
+   ds = self%adam%field%dxyz(:,1)
+   n = nint((self%adam%grid%domain_emax - self%adam%grid%domain_emin) / ds)
+   if (trim(self%pml%pml_type) /= 'CFS') call mpih%error_stop(msg=': [PIC] wall_absorb = plane needs a CFS PML')
+   do b=1, self%adam%field%blocks_number
+      if (any(abs(self%adam%field%dxyz(:,b) - ds) > 1.e-9_R8P*ds)) &
+         call mpih%error_stop(msg=': [PIC] wall_absorb = plane needs a uniform grid')
+   enddo
+   allocate(hh(maxval(n),3), cc(maxval(n),3)) ; hh = 1._R8P ; cc = 0._R8P
+   do f=1, 6
+      if (.not.(self%pml%enabled .and. self%pml%layer(f))) cycle
+      d = (f + 1_I4P) / 2_I4P
+      w = ceiling(self%pml%width / ds(d) - 1.e-9_R8P, I4P)
+      span = real(w - 1_I4P, R8P) * ds(d)
+      do i=1, w
+         dist = real(i - 1_I4P, R8P) * ds(d)
+         depth = 1._R8P ; if (span > 0._R8P) depth = 1._R8P - dist / span
+         depth = max(0._R8P, min(1._R8P, depth))
+         gam = self%pml%gamma_max * depth**2
+         alp = self%pml%alpha_min + (self%pml%alpha_max - self%pml%alpha_min) * (1._R8P - depth)**2
+         kap = 1._R8P + (self%pml%k_max - 1._R8P) * depth**2
+         ig = merge(i, n(d) + 1_I4P - i, mod(f, 2_I4P) == 1_I4P)
+         hh(ig,d) = alp / (kap*alp + gam)
+         cc(ig,d) = gam / (kap*(kap*alp + gam))
+      enddo
+   enddo
+   allocate(off(self%adam%field%blocks_number,3)) ; off = 0_I4P
+   do b=1, self%adam%field%blocks_number
+      off(b,:) = nint((self%adam%field%emin(:,b) - self%adam%grid%domain_emin) / ds)
+   enddo
+   call self%removal_fnl%initialize(n=n, ds=ds, periodic=self%pic%bc%is_periodic, h=hh, c=cc, &
+                                    half_stencil=self%fdv_half_stencils(1), nb=self%adam%field%blocks_number, ni=self%ni, &
+                                    nj=self%nj, nk=self%nk, off=off)
+   if (mpih%myrank == 0) call mpih%print_message('PIC removal at the PML planes (FNL): static solver built, cells '// &
+                                                 trim(str(n(1),.true.))//' x '//trim(str(n(2),.true.))//' x '// &
+                                                 trim(str(n(3),.true.)))
+   endsubroutine build_removal_solver_dev
+
+   subroutine remove_at_planes_with_correction_dev(self)
+   !< EXPERIMENTAL (outflow R1s), device twin of the CPU remove_at_planes_with_correction: the particles absorbed at the
+   !< PML planes removed, the field of their charge taken away (prism_fnl_pic_removal_object). The static stretching of the
+   !< CFS layers along each axis, h = alpha/(kappa alpha + gamma), c = gamma/(kappa (kappa alpha + gamma)), is built on the
+   !< host at the first removal with the CPU formulas.
+   class(prism_fnl_object), intent(inout) :: self !< The equation.
+   real(R8P), allocatable :: hh(:,:), cc(:,:)
+   integer(I4P), allocatable :: off(:,:)
+   integer(I4P) :: n(3), f, d, w, i, ig, b, removed_all
+   real(R8P)    :: ds(3), dist, span, depth, gam, alp, kap, inv_eps_scale, t_start, t_dep, t_solve, rmax
+
+   t_start = MPI_WTIME()
+   if (self%removal_fnl%count_candidates(pic_fnl=self%pic_fnl, pic=self%pic) == 0_I4P) return
+   ds = self%adam%field%dxyz(:,1)
+   n = nint((self%adam%grid%domain_emax - self%adam%grid%domain_emin) / ds)
+   if (.not.self%removal_fnl%active) call build_removal_solver_dev(self)
+   call self%removal_fnl%save_charge(q_gpu=self%q_gpu, ngc=self%ngc, nv=self%nv, ni=self%ni, nj=self%nj, nk=self%nk)
+   call self%removal_fnl%remove_particles(pic_fnl=self%pic_fnl, pic=self%pic, q_pic=self%q_pic, field_fnl=self%field_fnl, &
+                                          field=self%adam%field, grid=self%adam%grid, removed_all=removed_all)
+   if (removed_all == 0_I4P) return
+   call self%sync_particle_number
+   call deposit_end_of_step_charge_dev(self)
+   !$acc wait
+   t_dep = MPI_WTIME()
+   select case (self%physics%physical_model)
+   case (ADIM_EM_PHYSICAL_MODEL, ADIM_PIC_PHYSICAL_MODEL)
+      inv_eps_scale = 1._R8P
+   case default
+      inv_eps_scale = 1._R8P / EPS0
+   endselect
+   call self%removal_fnl%solve_and_correct(q_gpu=self%q_gpu, ngc=self%ngc, nv=self%nv, ni=self%ni, nj=self%nj, &
+                                           nk=self%nk, pml_fnl=self%pml_fnl, inv_eps_scale=inv_eps_scale, &
+                                           t_solve=t_solve, gauss_rho=rmax)
+   !$acc wait
+   if (mpih%myrank == 0) call mpih%print_message('PIC removed at the PML planes (FNL): '//trim(str(removed_all,.true.))// &
+                                                 ' particles, max|rho| '//trim(str(rmax))//', in all '// &
+                                                 trim(str(self%removal_fnl%removed,.true.))//'; time s: total '// &
+                                                 trim(str(MPI_WTIME()-t_start))//' (removal + charge deposit '// &
+                                                 trim(str(t_dep-t_start))//', solve '//trim(str(t_solve))// &
+                                                 ' of which exchanges '//trim(str(self%removal_fnl%t_comm))//')')
+   endsubroutine remove_at_planes_with_correction_dev
 
    subroutine initialize_pic_conserving_current_time_zero(self)
    !< Deposit rho (esirkepov_Q<N>) and the conserving current at t=0 on device, then return them to the host q.

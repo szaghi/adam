@@ -25,6 +25,7 @@ integer(I4P), parameter :: PML_FACE_Z_P = 6_I4P
 integer(I4P), parameter :: PML_VARS_PER_FACE = 4_I4P
 integer(I4P), parameter :: CFS_PROFILE_EXPONENT = 2_I4P
 real(R8P),    parameter :: BERMUDEZ_EPS = 1.e-6_R8P
+real(R8P), save         :: ALPHA_MIN = 0._R8P       !< EXPERIMENTAL [PML] alfa_min (host-only, coefficient setup).
 character(len=14), parameter :: PML_TYPE_NONE           = 'NONE'
 character(len=14), parameter :: PML_TYPE_CLASSIC        = 'CLASSIC'
 character(len=14), parameter :: PML_TYPE_CLASSIC_DIRECT = 'CLASSIC_DIRECT'
@@ -288,6 +289,7 @@ contains
    self%gamma_max       = pml%gamma_max
    self%gamma_exponent  = pml%gamma_exponent
    self%alpha_max       = pml%alpha_max
+   ALPHA_MIN            = pml%alpha_min
    self%k_max           = pml%k_max
    self%beta            = pml%beta
    self%bermudez_eps    = pml%bermudez_eps
@@ -694,7 +696,7 @@ contains
          endif
          depth = max(0._R8P, min(1._R8P, depth))
          gamma(li) = gamma_max * depth**CFS_PROFILE_EXPONENT
-         alpha(li) = alpha_max * (1._R8P - depth)**CFS_PROFILE_EXPONENT
+         alpha(li) = ALPHA_MIN + (alpha_max - ALPHA_MIN) * (1._R8P - depth)**CFS_PROFILE_EXPONENT
          kappa(li) = 1._R8P + (k_max - 1._R8P) * depth**CFS_PROFILE_EXPONENT
       end select
    enddo

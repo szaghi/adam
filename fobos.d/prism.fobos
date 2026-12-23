@@ -5,6 +5,8 @@ modes = prism-cpu-gnu prism-cpu-gnu-debug prism-fnl-nvf prism-fnl-nvf-debug pris
 # sources, and with one directory per compiler an incremental build of one app left the other's modules stale.
 # Every mode links an FFT library for ELISHA's t0 elliptic solves (issue #84, E3b): FFTW on the host (-D_FFTW, the CPU
 # and AMD modes; cuFFT is NVIDIA only), cuFFT on the NVIDIA FNL modes (-D_CUFFT, -cudalib=cufft).
+# The NVIDIA FNL modes also link cuBLAS (-D_CUBLAS): the GEMMs of the experimental removal at the PML planes (outflow R1s,
+# adam_prism_fnl_pic_removal_object.F90); the other device modes run a plain device loop there.
 
 [prism-cpu-gnu]
 template = template-gnu
@@ -42,24 +44,24 @@ target   = adam_prism_cpu.F90
 template = template-nvf
 mod_dir  = ./mod/prism/nvf/
 obj_dir  = ./obj/prism/nvf/
-preproc  = -D_FNL -D_MPI_ $MOTION_SHARED -DDEV_OAC -DHERALD_OAC -DCOMPILER_NVF -D_CUFFT -w
-lflags   = -acc -gpu=$NVF_CC$NVF_LTO -fast -Minfo=all -cudalib=cufft $NVF_SPLIT
+preproc  = -D_FNL -D_MPI_ $MOTION_SHARED -DDEV_OAC -DHERALD_OAC -DCOMPILER_NVF -D_CUFFT -D_CUBLAS -w
+lflags   = -acc -gpu=$NVF_CC$NVF_LTO -fast -Minfo=all -cudalib=cufft,cublas $NVF_SPLIT
 target   = adam_prism_fnl.F90
 
 [prism-fnl-nvf-debug]
 template = template-nvf-debug
 mod_dir  = ./mod/prism/nvf/debug/
 obj_dir  = ./obj/prism/nvf/debug/
-preproc  = -D_FNL -D_MPI_ $MOTION_SHARED -DDEV_OAC -DHERALD_OAC -DCOMPILER_NVF -D_CUFFT -w
-lflags   = -acc -gpu=$NVF_CC -Minfo=all -C -gopt -Mbounds -traceback -Mchkptr -Mchkstk -Ktrap=fp -g -O0 -cudalib=cufft
+preproc  = -D_FNL -D_MPI_ $MOTION_SHARED -DDEV_OAC -DHERALD_OAC -DCOMPILER_NVF -D_CUFFT -D_CUBLAS -w
+lflags   = -acc -gpu=$NVF_CC -Minfo=all -C -gopt -Mbounds -traceback -Mchkptr -Mchkstk -Ktrap=fp -g -O0 -cudalib=cufft,cublas
 target   = adam_prism_fnl.F90
 
 [prism-fnl-nvf-spacehpc]
 template  = template-nvf
 mod_dir   = ./mod/prism/nvf-spacehpc/
 obj_dir   = ./obj/prism/nvf-spacehpc/
-preproc   = -D_FNL -D_MPI_ $MOTION_SHARED -DDEV_OAC -DHERALD_OAC -DCOMPILER_NVF -D_CUFFT -w
-lflags    = -acc -gpu=$NVF_CC$NVF_LTO -fast -Minfo=all -cudalib=cufft $NVF_SPLIT
+preproc   = -D_FNL -D_MPI_ $MOTION_SHARED -DDEV_OAC -DHERALD_OAC -DCOMPILER_NVF -D_CUFFT -D_CUBLAS -w
+lflags    = -acc -gpu=$NVF_CC$NVF_LTO -fast -Minfo=all -cudalib=cufft,cublas $NVF_SPLIT
 target    = adam_prism_fnl.F90
 
 [prism-fnl-omp-amd]

@@ -115,6 +115,8 @@ type :: prism_pic_bc_object
    real(R8P)    :: wall_barrier(6) = 0._R8P       !< Potential barrier of each face, V (selector barrier).
    integer(I4P) :: barrier_model = WALL_MODEL_SPECULAR !< Wall model of the particles reflected by a barrier.
    real(R8P)    :: wall_margin = 0._R8P           !< Cells from the PML interface inwards to the reflection plane.
+   logical      :: absorb_at_plane = .false.      !< EXPERIMENTAL ([PIC] wall_absorb = plane, outflow R1s): the particles
+                                                  !< a PML face absorbs are removed at its plane, with the static correction.
    logical      :: may_reflect(6) = .false.       !< Some particle can be reflected by the face.
    logical      :: may_absorb(6) = .false.        !< Some particle can be absorbed by the wall of the face.
    logical      :: has_plane(6) = .false.         !< The face reflects at a plane inside the domain (PML face).
@@ -149,6 +151,8 @@ type :: prism_pic_bc_object
       procedure, pass(self) :: reflection_model        !< Wall model reflecting a particle at a face.
       procedure, pass(self) :: decide_fates            !< Decide (barrier) and reset the wall fates of the particles.
       procedure, pass(self) :: any_plane               !< True if a face reflects at an inner plane.
+      procedure, pass(self) :: removed_at_plane        !< True if a particle is removed at the plane of a PML face.
+      procedure, pass(self) :: beyond_absorbing_plane  !< True if a particle is on or beyond an absorbing PML plane.
       procedure, pass(self) :: images_in_ghosts        !< True if the gather ghosts of a face hold the mirror images.
       procedure, pass(self) :: wrap_periodic_positions !< Bring the particles that crossed a periodic face back in the domain.
 endtype prism_pic_bc_object
@@ -374,8 +378,8 @@ contains
    do f=1, 6
       d = (f + 1_I4P) / 2_I4P
       n = nint(self%domain_length(d) / dxyz(d))
-      self%has_plane(f) = layer(f) .and. self%may_reflect(f) .and. self%pic_bc_type(f) /= PIC_BC_PERIODIC .and. &
-                          self%pic_bc_type(f) /= PIC_BC_LEGACY
+      self%has_plane(f) = layer(f) .and. (self%may_reflect(f) .or. (self%absorb_at_plane .and. self%may_absorb(f))) &
+                          .and. self%pic_bc_type(f) /= PIC_BC_PERIODIC .and. self%pic_bc_type(f) /= PIC_BC_LEGACY
       if (self%has_plane(f)) then
          w = ceiling(width/dxyz(d) - 1.e-9_R8P, I4P) + nint(self%wall_margin, I4P)
          if (2_I4P*w >= n) call mpih%error_stop(msg=': ['//FACE_NAMES(f)//'] the reflection plane (PML width + '// &
@@ -445,6 +449,50 @@ contains
       if (self%is_absorbing(2*d  ) .and. x(d) >= self%domain_emax(d) + depth(d)) absorbed = .true.
    enddo
    endfunction is_absorbed
+
+   pure function removed_at_plane(self, qp) result(removed)
+   !< True if a particle is removed at the plane of a PML face (absorb_at_plane): its position is on or beyond the plane
+   !< and the face does not reflect it.
+   class(prism_pic_bc_object), intent(in) :: self    !< PIC BC object.
+   real(R8P),                  intent(in) :: qp(1:)  !< Particle state (q_pic column).
+   logical                                :: removed !< Removed.
+   integer(I4P)                           :: f, d    !< Face, axis.
+
+   removed = .false.
+   if (.not.self%absorb_at_plane) return
+   do f=1, 6
+      if (.not.self%has_plane(f)) cycle
+      d = (f + 1_I4P) / 2_I4P
+      if (mod(f, 2_I4P) == 1_I4P) then
+         if (qp(d) > self%wall_x(f)) cycle
+      else
+         if (qp(d) < self%wall_x(f)) cycle
+      endif
+      if (.not.self%particle_reflects(qp, f)) removed = .true.
+   enddo
+   endfunction removed_at_plane
+
+   pure function beyond_absorbing_plane(self, qp) result(beyond)
+   !< True if a particle is on or beyond the plane of a PML face that removes particles there (absorb_at_plane), whatever
+   !< its fate: the region between the plane and the outer PEC, the layer included, must hold no charge at t0 (the static
+   !< correction of the removal assumes the layer's fields are those of charges outside it).
+   class(prism_pic_bc_object), intent(in) :: self    !< PIC BC object.
+   real(R8P),                  intent(in) :: qp(1:)  !< Particle state (q_pic column).
+   logical                                :: beyond  !< On or beyond a plane.
+   integer(I4P)                           :: f, d    !< Face, axis.
+
+   beyond = .false.
+   if (.not.self%absorb_at_plane) return
+   do f=1, 6
+      if (.not.self%has_plane(f)) cycle
+      d = (f + 1_I4P) / 2_I4P
+      if (mod(f, 2_I4P) == 1_I4P) then
+         if (qp(d) <= self%wall_x(f)) beyond = .true.
+      else
+         if (qp(d) >= self%wall_x(f)) beyond = .true.
+      endif
+   enddo
+   endfunction beyond_absorbing_plane
 
    pure function any_absorbing(self) result(absorbing)
    !< True if a face has the absorbing closure.

@@ -208,6 +208,7 @@ contains
    procedure, pass(self) :: shape_order                   !< B-spline order of the particle shape (-1 if not a B-spline).
    procedure, pass(self) :: removal_depth                 !< Depth beyond an absorbing face of an empty base shape.
    procedure, pass(self) :: remove_absorbed               !< Remove the particles absorbed by the faces (end of a step).
+   procedure, pass(self) :: remove_at_planes              !< Remove the particles absorbed at the PML planes (end of a step).
    procedure, pass(self) :: set_gaussian_support_cells    !< Automatic Gaussian support radius on the final grid.
    procedure, pass(self) :: stencil_radius_cells          !< Max cells reached by deposit/gather stencils beyond the particle cell.
    procedure, pass(self) :: CIC_charge_weighting          !< Cloud-in-Cell weighting of particle quantities to the grid.
@@ -1239,7 +1240,8 @@ contains
       !< `wall_margin` (cells >= 0, default 0, integer: the reflection plane of a PML face, inwards from the interface),
       !< `wall_selector` (face, default; species: `wall_model_{electrons,ions,neutrals}`, default absorb; barrier:
       !< `wall_barrier` V for every PEC face, `wall_barrier_<face>` to override it, `wall_model_reflect` the model of the
-      !< reflected particles, default specular).
+      !< reflected particles, default specular). EXPERIMENTAL (outflow R1s): `wall_absorb` (layer, default: the absorbed
+      !< particles go through the PML to its PEC; plane: removed at the plane of the PML face, with the static correction).
       character(99) :: model_buff !< Option value.
       integer(I4P)  :: model      !< Wall model.
       integer(I4P)  :: f          !< Counter.
@@ -1277,6 +1279,18 @@ contains
       call ini_check()
       if (self%bc%wall_margin < 0._R8P .or. abs(self%bc%wall_margin - anint(self%bc%wall_margin)) > 1.e-12_R8P) &
          call mpih%error_stop(msg=': ['//INI_SECTION_NAME//'].(wall_margin) must be a whole number of cells >= 0')
+      model_buff = ''
+      call ini_get(file_parameters, INI_SECTION_NAME, 'wall_absorb', model_buff, default='layer')
+      call ini_check()
+      select case(trim(adjustl(model_buff)))
+      case('layer')
+         self%bc%absorb_at_plane = .false.
+      case('plane')
+         self%bc%absorb_at_plane = .true.
+      case default
+         call mpih%error_stop(msg=': ['//INI_SECTION_NAME//'].(wall_absorb) unknown: "'//trim(model_buff)// &
+                                  '"; accepted: layer, plane')
+      endselect
       model_buff = ''
       call ini_get(file_parameters, INI_SECTION_NAME, 'wall_selector', model_buff, default='face')
       call ini_check()
@@ -1521,6 +1535,39 @@ contains
    q_pic(:,self%particle_number-n_abs+1:self%particle_number) = 0._R8P
    self%particle_number = self%particle_number - n_abs
    endsubroutine remove_absorbed
+
+   subroutine remove_at_planes(self, q_pic, removed)
+   !< Remove the particles absorbed at the planes of the PML faces (bc%removed_at_plane; EXPERIMENTAL, outflow R1s), end
+   !< of a step after the end-of-step deposit: their charge is added to the absorbed charge, the slots compacted as the
+   !< migration does. The caller deposits the charge again and corrects the field; it locates the particles again.
+   class(prism_pic_object), intent(inout) :: self         !< PIC object.
+   real(R8P),               intent(inout) :: q_pic(1:,1:) !< PIC variables.
+   integer(I4P),            intent(out)   :: removed      !< Particles removed on this rank.
+   integer(I4P), allocatable              :: departed(:)  !< Indexes of the removed particles.
+   integer(I4P), allocatable              :: moves(:,:)   !< Compaction moves [from/to, move].
+   integer(I4P)                           :: n, n_moves
+
+   removed = 0_I4P
+   do n=1, self%particle_number
+      if (self%bc%removed_at_plane(q_pic(:,n))) removed = removed + 1_I4P
+   enddo
+   if (removed == 0_I4P) return
+   allocate(departed(removed))
+   removed = 0_I4P
+   do n=1, self%particle_number
+      if (.not.self%bc%removed_at_plane(q_pic(:,n))) cycle
+      removed = removed + 1_I4P
+      departed(removed) = n
+      self%bc%absorbed_charge = self%bc%absorbed_charge + q_pic(7,n)
+   enddo
+   self%bc%absorbed_number = self%bc%absorbed_number + removed
+   call compaction_moves(particle_number=self%particle_number, departed=departed, moves=moves, n_moves=n_moves)
+   do n=1, n_moves
+      q_pic(:,moves(2,n)) = q_pic(:,moves(1,n))
+   enddo
+   q_pic(:,self%particle_number-removed+1:self%particle_number) = 0._R8P
+   self%particle_number = self%particle_number - removed
+   endsubroutine remove_at_planes
 
    subroutine distribute_particles(self, field, grid, q_pic)
    !< Keep only the particles owned by the local blocks: the injection fills the whole set on every rank (same sequence),

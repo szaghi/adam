@@ -773,6 +773,7 @@ contains
    implicit none
    class(prism_common_object), intent(inout) :: self       !< The equation.
    real(R8P), allocatable                    :: q_all(:,:) !< Whole injected set, when the capacity is smaller.
+   integer(I4P)                              :: n, nbeyond !< Particle counter, particles beyond an absorbing plane.
 
    if (.not. is_pic_model(self%physics%physical_model)) return
 
@@ -791,6 +792,16 @@ contains
    endif
    ! the wall fates of the particles already near a wall (barrier selector), before the first deposit
    call self%pic%bc%decide_fates(q_pic=self%q_pic, particle_number=self%pic%particle_number)
+   ! [PIC] wall_absorb = plane: no particle on or beyond an absorbing plane (in the PML layer) at t0
+   if (self%pic%bc%absorb_at_plane) then
+      nbeyond = 0_I4P
+      do n=1, self%pic%particle_number
+         if (self%pic%bc%beyond_absorbing_plane(self%q_pic(:,n))) nbeyond = nbeyond + 1_I4P
+      enddo
+      call MPI_ALLREDUCE(MPI_IN_PLACE, nbeyond, 1, MPI_INTEGER, MPI_SUM, MPI_COMM_WORLD, mpih%error)
+      if (nbeyond > 0_I4P) call mpih%error_stop(msg=': [PIC] wall_absorb = plane: '//trim(str(nbeyond,.true.))// &
+                                                    ' particles on or beyond an absorbing plane (PML layer side) at t0')
+   endif
 
    if (trim(self%pic%current_weighting_model) == CONSERVING_CURRENT_WEIGHTING_MODEL) then
       ! The CPU backend deposits the conserving current from a centered virtual trajectory.

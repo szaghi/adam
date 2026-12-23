@@ -13,6 +13,7 @@ use :: gideon, only : FD_D1, FV_FACE, GIDEON_S_MAX, gideon_fd_curl_c, gideon_fd_
                       gideon_fd_face_c, gideon_fd_gradient_c, gideon_fv_face_c
 use :: selah, only : box, box_interior, OPERATOR_FLOW
 use :: seth,  only : seth_weno_descaling
+use :: adam_prism_pic_removal_slab_object, only : prism_pic_removal_slab_object
 
 implicit none
 private
@@ -38,6 +39,7 @@ type, extends(prism_common_object) :: prism_cpu_object !commentate procedure AMR
    real(R8P), allocatable :: charge_conservation_acc(:,:,:,:)  !< Accumulator for rho/dt + weighted div(J) diagnostic.
    real(R8P), allocatable :: charge_conservation_divj(:,:,:,:) !< Workspace for stage div(J) diagnostic.
    real(R8P), allocatable :: londrillo_current_matrix_x(:,:,:)    !< Cached factored x-line matrices for the londrillo PIC current.
+   type(prism_pic_removal_slab_object) :: removal !< EXPERIMENTAL: removal at the PML planes with the static correction (R1s).
    real(R8P), allocatable :: londrillo_current_matrix_y(:,:,:)    !< Cached factored y-line matrices for the londrillo PIC current.
    real(R8P), allocatable :: londrillo_current_matrix_z(:,:,:)    !< Cached factored z-line matrices for the londrillo PIC current.
    integer(I4P), allocatable :: londrillo_current_pivot_x(:,:)    !< Cached x-line pivots for the londrillo PIC current.
@@ -3729,7 +3731,6 @@ contains
       depth = max(0._R8P, min(1._R8P, depth))
       gamma = self%pml%beta / distance_to_outer**self%pml%gamma_exponent
    case ('CFS')
-      if (self%pml%profile_center) error stop 'prism_cpu_object: [PML] profile_center (experimental) is FNL only'
       if (span > 0._R8P) then
          depth = 1._R8P - center_distance / span
       else
@@ -3737,7 +3738,7 @@ contains
       endif
       depth = max(0._R8P, min(1._R8P, depth))
       gamma = self%pml%gamma_max * depth**CFS_PROFILE_EXPONENT
-      alpha = self%pml%alpha_max * (1._R8P - depth)**CFS_PROFILE_EXPONENT
+      alpha = self%pml%alpha_min + (self%pml%alpha_max - self%pml%alpha_min) * (1._R8P - depth)**CFS_PROFILE_EXPONENT
       kappa = 1._R8P + (self%pml%k_max - 1._R8P) * depth**CFS_PROFILE_EXPONENT
    case default
       gamma = 0._R8P
@@ -4571,6 +4572,8 @@ contains
    call self%compute_coils_current(q=self%q)
    ! the particle terms of the plasma frequencies, while q_pic, pic_fields and the map are aligned (issue #129, R7)
    if (self%plasma_freq%active) call self%compute_plasma_frequencies(cells=.false.)
+   ! EXPERIMENTAL (outflow R1s): the particles absorbed at the PML planes, removed with the static correction
+   if (self%pic%bc%absorb_at_plane) call remove_at_planes_with_correction(self=self)
    ! absorbing faces: the particles whose shape has left the domain are removed after the end-of-step deposit
    if (self%pic%bc%any_absorbing()) then
       call self%pic%remove_absorbed(q_pic=self%q_pic, dxyz=self%adam%field%dxyz(:,1))
@@ -5880,6 +5883,203 @@ contains
    endif
    q(self%nv,1:self%ni,1:self%nj,1:self%nk,b) = fa
    endsubroutine deposit_matched_charge_box
+
+   subroutine remove_at_planes_with_correction(self)
+   !< EXPERIMENTAL (outflow R1s): remove the particles absorbed at the planes of the PML faces (end of a step, after the
+   !< end-of-step deposit) and take away the field of their charge: the static equilibrium of the CFS scheme with
+   !< div D_c = rho_removed, solved in slabs by prism_pic_removal_slab_object (the same object as the FNL backend),
+   !< D -= D_c and the auxiliary fields of the layers -= their static part, c D(D_c). The removed charge is the end-of-step
+   !< charge minus that of the particles left (deposited again). Uniform grid, one realm.
+   class(prism_cpu_object), intent(inout) :: self
+   real(R8P), pointer                     :: rho_old(:,:,:,:), bo(:,:,:,:,:)
+   integer(I4P)                           :: removed, removed_all, nb, b, i, j, k
+   real(R8P)                              :: inv_eps_scale, inv_mu_scale, rloc, rmax
+   real(R8P)                              :: t_start, t_deposit, t_solve, t_end
+
+   t_start = MPI_WTIME()
+   call self%pic%remove_at_planes(q_pic=self%q_pic, removed=removed)
+   call MPI_ALLREDUCE(removed, removed_all, 1, MPI_INTEGER, MPI_SUM, MPI_COMM_WORLD, mpih%error)
+   if (removed_all == 0_I4P) return
+   if (.not.self%removal%active) call build_removal_solver(self=self)
+   nb = self%adam%field%blocks_number
+   rho_old => self%removal%rho_old ; bo => self%removal%bo
+   ! the end-of-step charge before the removal (the deposit of all the particles, still in q)
+   do k=1, self%nk
+      do j=1, self%nj
+         do i=1, self%ni
+            do b=1, nb
+               rho_old(b,i,j,k) = self%q(self%nv,i,j,k,b)
+            enddo
+         enddo
+      enddo
+   enddo
+   self%removal%removed = self%removal%removed + removed_all
+   call self%pic%particle_cartesian_grid_index(field=self%adam%field, grid=self%adam%grid, q_pic=self%q_pic)
+   call deposit_pic_modified_charge(self=self, q=self%q)
+   t_deposit = MPI_WTIME()
+   ! the removed charge on the blocks
+   rloc = 0._R8P
+   do k=1, self%nk
+      do j=1, self%nj
+         do i=1, self%ni
+            do b=1, nb
+               rho_old(b,i,j,k) = rho_old(b,i,j,k) - self%q(self%nv,i,j,k,b)
+               rloc = max(rloc, abs(rho_old(b,i,j,k)))
+            enddo
+         enddo
+      enddo
+   enddo
+   call MPI_ALLREDUCE(rloc, rmax, 1, MPI_REAL8, MPI_MAX, MPI_COMM_WORLD, mpih%error)
+   call self%removal%solve(t_solve=t_solve)
+   call select_pml_field_scales(self=self, inv_eps_scale=inv_eps_scale, inv_mu_scale=inv_mu_scale)
+   associate(hx=>self%removal%host%ax(1)%h, hy=>self%removal%host%ax(2)%h, hz=>self%removal%host%ax(3)%h, &
+             off=>self%removal%off)
+   ! D -= D_c, D_c,d = -h_d D_d phi
+   do b=1, nb
+      do k=1, self%nk
+         do j=1, self%nj
+            do i=1, self%ni
+               self%q(VAR_DX,i,j,k,b) = self%q(VAR_DX,i,j,k,b) + hx(off(b,1)+i) * bo(b,i,j,k,1)
+               self%q(VAR_DY,i,j,k,b) = self%q(VAR_DY,i,j,k,b) + hy(off(b,2)+j) * bo(b,i,j,k,2)
+               self%q(VAR_DZ,i,j,k,b) = self%q(VAR_DZ,i,j,k,b) + hz(off(b,3)+k) * bo(b,i,j,k,3)
+            enddo
+         enddo
+      enddo
+   enddo
+   endassociate
+   ! the auxiliary fields fed by D (q_face 1, 2 of each face) -= c D_n(D_c,t) (their static part)
+   call correct_x_faces(blocks=self%pml%blocks_x_m, face=PML_FACE_X_M, qf=self%pml%q_pml_x_m)
+   call correct_x_faces(blocks=self%pml%blocks_x_p, face=PML_FACE_X_P, qf=self%pml%q_pml_x_p)
+   call correct_y_faces(blocks=self%pml%blocks_y_m, face=PML_FACE_Y_M, qf=self%pml%q_pml_y_m)
+   call correct_y_faces(blocks=self%pml%blocks_y_p, face=PML_FACE_Y_P, qf=self%pml%q_pml_y_p)
+   call correct_z_faces(blocks=self%pml%blocks_z_m, face=PML_FACE_Z_M, qf=self%pml%q_pml_z_m)
+   call correct_z_faces(blocks=self%pml%blocks_z_p, face=PML_FACE_Z_P, qf=self%pml%q_pml_z_p)
+   t_end = MPI_WTIME()
+   if (mpih%myrank == 0) call mpih%print_message('PIC removed at the PML planes: '//trim(str(removed_all,.true.))// &
+                                                 ' particles, max|rho| '//trim(str(rmax))//', in all '// &
+                                                 trim(str(self%removal%removed,.true.))//'; time s: total '// &
+                                                 trim(str(t_end-t_start))//' (removal + charge deposit '// &
+                                                 trim(str(t_deposit-t_start))//', solve '//trim(str(t_solve))// &
+                                                 ' of which exchanges '//trim(str(self%removal%t_comm))//')')
+   contains
+      subroutine correct_x_faces(blocks, face, qf)
+      integer(I4P), allocatable, intent(in)    :: blocks(:)
+      integer(I4P),              intent(in)    :: face
+      real(R8P),    allocatable, intent(inout) :: qf(:,:,:,:,:)
+      integer(I4P)                             :: lid, li, b, i, j, k, i0
+
+      if (.not.allocated(blocks)) return
+      associate(c1=>self%removal%host%ax(1)%c, h2=>self%removal%host%ax(2)%h, h3=>self%removal%host%ax(3)%h, &
+                off=>self%removal%off)
+      do lid=1, size(blocks)
+         b = blocks(lid)
+         i0 = self%pml%ni_pml(1,b,face)
+         do k=1, self%nk
+            do j=1, self%nj
+               do li=1, self%pml%ni_pml(2,b,face) - i0 + 1_I4P
+                  i = i0 + li - 1_I4P
+                  qf(1,li,j,k,lid) = qf(1,li,j,k,lid) + c1(off(b,1)+i) * h2(off(b,2)+j) * bo(b,i,j,k,4) * inv_eps_scale
+                  qf(2,li,j,k,lid) = qf(2,li,j,k,lid) + c1(off(b,1)+i) * h3(off(b,3)+k) * bo(b,i,j,k,5) * inv_eps_scale
+               enddo
+            enddo
+         enddo
+      enddo
+      endassociate
+      endsubroutine correct_x_faces
+
+      subroutine correct_y_faces(blocks, face, qf)
+      integer(I4P), allocatable, intent(in)    :: blocks(:)
+      integer(I4P),              intent(in)    :: face
+      real(R8P),    allocatable, intent(inout) :: qf(:,:,:,:,:)
+      integer(I4P)                             :: lid, lj, b, i, j, k, j0
+
+      if (.not.allocated(blocks)) return
+      associate(c2=>self%removal%host%ax(2)%c, h1=>self%removal%host%ax(1)%h, h3=>self%removal%host%ax(3)%h, &
+                off=>self%removal%off)
+      do lid=1, size(blocks)
+         b = blocks(lid)
+         j0 = self%pml%nj_pml(1,b,face)
+         do k=1, self%nk
+            do lj=1, self%pml%nj_pml(2,b,face) - j0 + 1_I4P
+               j = j0 + lj - 1_I4P
+               do i=1, self%ni
+                  qf(1,i,lj,k,lid) = qf(1,i,lj,k,lid) + c2(off(b,2)+j) * h1(off(b,1)+i) * bo(b,i,j,k,4) * inv_eps_scale
+                  qf(2,i,lj,k,lid) = qf(2,i,lj,k,lid) + c2(off(b,2)+j) * h3(off(b,3)+k) * bo(b,i,j,k,6) * inv_eps_scale
+               enddo
+            enddo
+         enddo
+      enddo
+      endassociate
+      endsubroutine correct_y_faces
+
+      subroutine correct_z_faces(blocks, face, qf)
+      integer(I4P), allocatable, intent(in)    :: blocks(:)
+      integer(I4P),              intent(in)    :: face
+      real(R8P),    allocatable, intent(inout) :: qf(:,:,:,:,:)
+      integer(I4P)                             :: lid, lk, b, i, j, k, k0
+
+      if (.not.allocated(blocks)) return
+      associate(c3=>self%removal%host%ax(3)%c, h1=>self%removal%host%ax(1)%h, h2=>self%removal%host%ax(2)%h, &
+                off=>self%removal%off)
+      do lid=1, size(blocks)
+         b = blocks(lid)
+         k0 = self%pml%nk_pml(1,b,face)
+         do lk=1, self%pml%nk_pml(2,b,face) - k0 + 1_I4P
+            k = k0 + lk - 1_I4P
+            do j=1, self%nj
+               do i=1, self%ni
+                  qf(1,i,j,lk,lid) = qf(1,i,j,lk,lid) + c3(off(b,3)+k) * h1(off(b,1)+i) * bo(b,i,j,k,5) * inv_eps_scale
+                  qf(2,i,j,lk,lid) = qf(2,i,j,lk,lid) + c3(off(b,3)+k) * h2(off(b,2)+j) * bo(b,i,j,k,6) * inv_eps_scale
+               enddo
+            enddo
+         enddo
+      enddo
+      endassociate
+      endsubroutine correct_z_faces
+   endsubroutine remove_at_planes_with_correction
+
+   subroutine build_removal_solver(self)
+   !< EXPERIMENTAL (outflow R1s): the static stretching of the CFS layers along each axis, h = alpha/(kappa alpha + gamma),
+   !< c = gamma/(kappa (kappa alpha + gamma)) (1 and 0 out of the layers), and the separable solver in slabs.
+   class(prism_cpu_object), intent(inout) :: self
+   real(R8P),    allocatable :: hh(:,:), cc(:,:)
+   integer(I4P), allocatable :: off(:,:)
+   integer(I4P)              :: n(3), b, i, ig, d, f, w, span_cells
+   real(R8P)                 :: ds(3), gam, alp, kap, dist
+
+   ds = self%adam%field%dxyz(:,1)
+   n = nint((self%adam%grid%domain_emax - self%adam%grid%domain_emin) / ds)
+   if (trim(self%pml%pml_type) /= 'CFS') call mpih%error_stop(msg=': [PIC] wall_absorb = plane needs a CFS PML')
+   do b=1, self%adam%field%blocks_number
+      if (any(abs(self%adam%field%dxyz(:,b) - ds) > 1.e-9_R8P*ds)) &
+         call mpih%error_stop(msg=': [PIC] wall_absorb = plane needs a uniform grid')
+   enddo
+   allocate(hh(maxval(n),3), cc(maxval(n),3)) ; hh = 1._R8P ; cc = 0._R8P
+   do f=1, 6
+      if (.not.(self%pml%enabled .and. self%pml%layer(f))) cycle
+      d = (f + 1_I4P) / 2_I4P
+      w = ceiling(self%pml%width / ds(d) - 1.e-9_R8P, I4P)
+      span_cells = w - 1_I4P
+      do i=1, w
+         dist = real(i - 1_I4P, R8P) * ds(d)
+         call compute_pml_coefficients(self=self, center_distance=dist, span=real(span_cells, R8P)*ds(d), gamma=gam, &
+                                       alpha=alp, kappa=kap)
+         ig = merge(i, n(d) + 1_I4P - i, mod(f, 2_I4P) == 1_I4P)
+         hh(ig,d) = alp / (kap*alp + gam)
+         cc(ig,d) = gam / (kap*(kap*alp + gam))
+      enddo
+   enddo
+   allocate(off(self%adam%field%blocks_number,3))
+   do b=1, self%adam%field%blocks_number
+      off(b,:) = nint((self%adam%field%emin(:,b) - self%adam%grid%domain_emin) / ds)
+   enddo
+   call self%removal%initialize(n=n, ds=ds, periodic=self%pic%bc%is_periodic, h=hh, c=cc, &
+                                half_stencil=self%fdv_half_stencils(1), nb=self%adam%field%blocks_number, ni=self%ni, &
+                                nj=self%nj, nk=self%nk, off=off)
+   if (mpih%myrank == 0) call mpih%print_message('PIC removal at the PML planes: static solver built, cells '// &
+                                                 trim(str(n(1),.true.))//' x '//trim(str(n(2),.true.))//' x '// &
+                                                 trim(str(n(3),.true.)))
+   endsubroutine build_removal_solver
 
    subroutine deposit_pic_modified_charge(self, q)
    !< Deposit the unfiltered particle shape, then apply P_c=Q A in all directions.

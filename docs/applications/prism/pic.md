@@ -123,6 +123,31 @@ The particle closure of a face is derived from its field kind, with no key of it
   run, a conserving current whose support reaches the face stops the run, and the standard deposit drops what spills
   into the boundary ghosts.
 
+### Planes in the PML faces
+
+A PEC face with a PML layer whose wall may reflect gets a plane inside the domain: the PML interface moved inwards by
+`[PIC] wall_margin` cells. The particles it reflects bounce there, with the same unfolded deposit and mirrored gather as
+at a PEC wall (the fold is per particle, so reflected and passing particles share the cells); the filters stay open at
+the plane (the fields there have no images), so continuity and Gauss's law hold to round-off. The outer PEC behind the
+layer absorbs the particles that go through it. `wall_selector` chooses which particles a wall reflects: per face
+(`wall_model[_<face>]`), per class of species (`wall_model_{electrons,ions,neutrals}`), or by a potential barrier
+(`wall_barrier[_<face>]`, V: a particle whose normal kinetic energy is below q × barrier is reflected with
+`wall_model_reflect`). The fate of a particle is decided once its shape comes within reach of a wall, before its
+deposit touches it, and kept in the wall marker of its state until it moves away again.
+
+### Removal at the planes
+
+EXPERIMENTAL. With `[PIC] wall_absorb = plane` a particle that a PEC face with a CFS layer absorbs is removed when it
+crosses the plane of the face, before it enters the layer, and the field of its charge is taken away at once: the static
+equilibrium of the CFS scheme with the removed charge, D_c = −h ∇φ with Σ_d (D_d)ᵀ h_d D_d φ = ρ_removed (h = α/(κα+γ),
+1 out of the layers), is subtracted from D, and its part c D(D_c) from the auxiliary variables fed by D (c =
+γ/(κ(κα+γ))). The interior Gauss law holds after the removal, and no charge ever moves inside the layer, where the CFS
+does not damp a static field. The problem is separable: the operators of the three axes and their eigenvectors are built
+once, and each step with removals is a direct solve, distributed in slabs of whole planes (all-to-all transpositions),
+the dense transforms as matrix products (cuBLAS on the NVIDIA FNL modes) and the derivatives applied as band operators;
+its cost does not depend on the number of particles removed. It needs `[PML] alfa_min` > 0 (with α = 0 in the outer cell
+the problem is singular), a uniform grid and one realm; a particle on or beyond an absorbing plane at t0 stops the run.
+
 ## The fields at t0
 
 `[PIC] initialization = coherent` (the only value) builds the initial field from the initial particles: their charge is
