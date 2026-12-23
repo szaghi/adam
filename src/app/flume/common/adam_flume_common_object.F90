@@ -297,6 +297,7 @@ type, extends(realm_object) :: flume_common_object
       procedure, pass(self), private :: check_divb_flux       !< Check [diagnostics] divb_flux (#68 A2).
       procedure, pass(self), private :: check_positivity_limiter !< Refuse the limiter where it cannot work.
       procedure, pass(self), private :: check_gravity !< Refuse gravity where it is not defined (issue #73).
+      procedure, pass(self), private :: check_planetary !< Refuse planetary metric where it is not defined (issue #186).
       procedure, pass(self), private :: check_barotropic !< Refuse what a barotropic gas does not define (#100).
       procedure, pass(self), private :: check_slices     !< Check the slices interpolation types.
       procedure, pass(self), private :: check_weno_scheme     !< Refuse the centred WENO schemes.
@@ -1749,6 +1750,7 @@ contains
       allocate(self%wm_avg_x(self%wm_avg_nv,1,1,1,1), self%wm_avg_y(self%wm_avg_nv,1,1,1,1), self%wm_avg_z(self%wm_avg_nv,1,1,1,1), source=0._R8P)
    endif
    call self%check_gravity
+   call self%check_planetary
    call self%sinks%load_from_file(file_parameters=file_parameters, model=self%physics%model,                        &
                                   self_gravity=self%physics%gravity%self_gravity,                                   &
                                   domain_emin=self%adam%grid%domain_emin, domain_emax=self%adam%grid%domain_emax, &
@@ -4129,6 +4131,23 @@ contains
       call mpih%error_stop(msg=': [gravity].(equilibrium) = atmosphere is refused with [numerics].(reflux_policy) = '// &
                                'troubled (the reflux cells change per step; the equilibrium residual is fixed)')
    endsubroutine check_gravity
+
+   subroutine check_planetary(self)
+   !< Refuse `[planetary]` combinations that are not defined: inactive x or y directions (the polar chart and horizontal
+   !< Coriolis act in the x-y plane), MHD models (magnetic induction metric terms are out of scope), immersed solids
+   !< under `metric = conformal`, and `reflux_check` under `metric = conformal` (whose coarse cells scale reflux by m_map).
+   class(flume_common_object), intent(in) :: self !< The equation.
+
+   if (.not.self%physics%planetary%is_active) return
+   if (self%adam%grid%null_xyz(1) .or. self%adam%grid%null_xyz(2)) &
+      call mpih%error_stop(msg=': [planetary] requires active x and y directions (null_x = null_y = .false., issue #186)')
+   if (.not.is_hydrodynamic(self%physics%model)) &
+      call mpih%error_stop(msg=': [planetary] is defined for hydrodynamic models only (issue #186)')
+   if (self%physics%planetary%is_conformal .and. self%ib%solids_number > 0_I4P) &
+      call mpih%error_stop(msg=': [planetary].(metric) = conformal is refused with immersed solids (issue #186)')
+   if (self%physics%planetary%is_conformal .and. self%numerics%reflux_check) &
+      call mpih%error_stop(msg=': [numerics].(reflux_check) is refused with [planetary].(metric) = conformal (issue #186)')
+   endsubroutine check_planetary
 
    subroutine log_gravity_regime(self)
    !< Log once (rank 0, at the first step; every rank reduces) how stiff gravity is (issue #73, D-M7-6): `|g| dt` against

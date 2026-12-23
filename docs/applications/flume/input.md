@@ -13,7 +13,7 @@ below; otherwise the file is itself a single-realm input.
 
 A realm input is read in this order: `[IO]` → `[reference]` (if present it converts the file to code units, then
 `[IO]` is read again) → `[numerics]` → `[physics]`
-(+ `[eos]`, `[mhd]`, `[gravity]`) → `[runge_kutta].scheme` (memory budget) → `[grid]` → `[amr]` (tree, seam fill, markers) → `[solids]`
+(+ `[eos]`, `[mhd]`, `[gravity]`, `[planetary]`) → `[runge_kutta].scheme` (memory budget) → `[grid]` → `[amr]` (tree, seam fill, markers) → `[solids]`
 → `[slices]` → `[runge_kutta]` → `[weno]` → `[fdv]` → `[bc_*]` → `[time]` →
 `[initial_conditions]` → `[diagnostics]` → `[IO].save_auxiliary_fields`. After reading, FLUME applies
 cross-section checks (slices, WENO scheme, Riemann solver per model, ghost cells, even block cells for AMR).
@@ -245,6 +245,10 @@ replaces `cp`, `cv` by `gamma` and the code temperature becomes $p/\rho$:
 | `[gravity]` `g_x`, `g_y`, `g_z` | $u_0^2 / L_0$ |
 | `[gravity]` `G` | $u_0^2 / (\rho_0 L_0^2)$ |
 | `[gravity]` `froude`, `G_star`; `[initial_conditions]` `polytropic_gamma` | — (dimensionless) |
+| `[planetary]` `a`, `b`, `x0`, `y0` | $L_0$ |
+| `[planetary]` `omega_frame`, `f_coriolis` | $u_0 / L_0$ |
+| `[planetary]` `rotation_period` | $L_0 / u_0$ |
+| `[planetary]` `metric`, `hemisphere`, `coriolis_integrator`, `min_latitude_deg`, `reference_latitude_deg` | — (dimensionless) |
 | `[cooling]` `temperatures` (each value) | $u_0^2 / R$ |
 | `[cooling]` `lambdas` (each value) | $L_0^5 u_0^3 \rho_0$ |
 | `[cooling]` `particle_mass` | $\rho_0 L_0^3$ |
@@ -394,6 +398,36 @@ Constraints:
 
 With `self_gravity` the conservation history gains the columns `W` $= \tfrac12\sum\rho\Phi\,dV$ and `E_plus_W`, the
 energy the scheme conserves.
+
+---
+
+## [planetary] (optional: rotating polar stereographic frame)
+
+Places a hydrodynamic model in a polar rotating frame ([#186](https://github.com/szaghi/adam/issues/186);
+[models](./models#rotating-polar-stereographic-frame)). Without the section there is no rotation or conformal metric and
+nothing changes.
+
+| Key | Type | Req. | Accepted / invalid | Meaning |
+|-----|------|------|--------------------|---------|
+| `metric` | string | no (`conformal`) | `conformal` or `f-plane`; other → fatal | `conformal`: Snyder oblate polar stereographic chart of axes `a`, `b`. `f-plane`: flat Cartesian metric ($m_{\mathrm{map}} = 1$) with constant Coriolis frequency. |
+| `hemisphere` | string | no (`north`) | `north` or `south`; other → fatal | Sign of $f_{\mathrm{cor}} = \pm 2\Omega\sin|\varphi_{\mathrm{pg}}|$ (`+` north, `-` south). |
+| `coriolis_integrator` | string | no (`explicit`) | `explicit` or `cayley`; other → fatal | `explicit`: stage source $(+f_{\mathrm{cor}}\rho v, -f_{\mathrm{cor}}\rho u)$. `cayley`: Strang-split two half-step orthogonal $2\times 2$ Cayley rotations. |
+| `a`, `b` | real | with `conformal` | `0 < b <= a`; otherwise fatal | Equatorial and polar 1-bar radii of the oblate planet (dimensional length with [`[reference]`](#reference-optional-dimensional-input)). |
+| `x0`, `y0` | real | no (0) | any | Stereographic pole coordinates in the $(x, y)$ plane. |
+| `omega_frame` | real | one of `omega_frame`, `rotation_period` (`conformal`), or `f_coriolis` (`f-plane`) | `>= 0`; giving both `omega_frame` and `rotation_period` → fatal | Rotating-frame angular speed $\Omega$ (rad / time). |
+| `rotation_period` | real | alternative to `omega_frame` | `> 0`; otherwise fatal | Frame rotation period $T = 2\pi/\Omega$ (time). |
+| `f_coriolis` | real | alternative on `f-plane` | fatal with `metric = conformal`, or together with `omega_frame` / `rotation_period` | Direct constant signed Coriolis frequency $f_0$ on an `f-plane`. |
+| `min_latitude_deg` | real | no (35) | `[10, 89)`; otherwise fatal | Minimum $|\varphi_{\mathrm{pg}}|$ (degrees) covered by the degree-14 Chebyshev conformal chart. |
+| `reference_latitude_deg` | real | no (90) | degrees | Reference $|\varphi_{\mathrm{pg}}|$ used on an `f-plane` when `omega_frame` or `rotation_period` is given instead of `f_coriolis`. |
+
+Constraints:
+
+- hydrodynamic models only (`mhd-ideal` is fatal), single-realm runs only, and both `x` and `y` must be active
+  (`null_x` or `null_y` is fatal);
+- immersed solids are fatal with `[planetary]`, and `[numerics] reflux_check = .true.` is fatal with
+  `metric = conformal`;
+- with `metric = conformal` the conservation history integrates physical cell volumes
+  $\Delta x\,\Delta y\,\Delta z / m_{\mathrm{map}}^2$.
 
 ## [cooling] (optional: optically thin radiative cooling)
 

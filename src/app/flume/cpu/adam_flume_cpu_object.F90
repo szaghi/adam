@@ -23,6 +23,7 @@ use :: adam_seam_exchange,        only : seam_fill_all, seam_ghosts_to_state, pa
 use :: adam_mpih_global,          only : host_memory_avail, mpih
 ! FLUME modules
 use :: adam_flume_parameters,          only : IQ_BX, IQ_BY, IQ_BZ, IQ_PSI, IQ_R, IQ_RE, IQ_RU, IQ_RV, IQ_RW, IQ_S
+use :: adam_flume_planetary_library,   only : PLANETARY_NCOEF, planetary_cayley_pair, planetary_metric_point
 use :: adam_flume_common_library,      only : flume_common_object, regrid_phases_t, flume_seam_sync_object,        &
                                               ib_cut_spacing,                                                          &
                                               seam_face_cells, seam_fine_to_coarse, seam_skin_cell, seam_skin_index,   &
@@ -350,6 +351,7 @@ type, extends(flume_common_object) :: flume_cpu_object
       procedure, pass(self) :: check_nonfinite         !< Stop on a non-finite committed state.
       procedure, pass(self) :: sync_dual_energy        !< Synchronise the total energy and the entropy (issue #91).
       procedure, pass(self) :: apply_cooling           !< Radiative cooling of the committed state (issue #93).
+      procedure, pass(self) :: apply_planetary_cayley  !< Half-step Cayley Coriolis rotation (issue #186).
       procedure, pass(self) :: cooling_time_min        !< Shortest cooling time of the committed state (issue #93).
       procedure, pass(self) :: initialize_flume        !< Initialize the CPU backend.
       procedure, pass(self) :: limit_positivity        !< Apply the positivity limiter to the stage face fluxes.
@@ -819,7 +821,8 @@ contains
    real(R8P)                              :: w                !< Gravitational energy.
    real(R8P), allocatable                 :: integrals(:)     !< Volume integrals [nv].
    real(R8P), allocatable                 :: compensation(:)  !< Neumaier compensation of each integral [nv].
-   real(R8P)                              :: volume           !< Cell volume.
+   real(R8P)                              :: volume, cell_vol !< Block cell volume, conformal-weighted cell volume.
+   real(R8P)                              :: mc, mxc, myc, fc !< Conformal metric temporaries.
    real(R8P)                              :: term, total      !< Cell contribution, updated sum.
    integer(I4P)                           :: b, i, j, k, v    !< Counters.
 
@@ -832,8 +835,18 @@ contains
       do k=1, self%nk
          do j=1, self%nj
             do i=1, self%ni
+               cell_vol = volume
+               if (self%physics%planetary%is_conformal) then
+                  call planetary_metric_point(x=self%adam%field%x_cell(i,b), y=self%adam%field%y_cell(j,b), &
+                                              x0=self%physics%planetary%x0, y0=self%physics%planetary%y0,   &
+                                              inv_rmax2=self%physics%planetary%inv_rmax2, two_omega_sgn=0._R8P, &
+                                              is_conformal=.true., cm=self%physics%planetary%cm,            &
+                                              cdm=self%physics%planetary%cdm, cs=self%physics%planetary%cs, &
+                                              m_map=mc, mx=mxc, my=myc, f_cor=fc)
+                  cell_vol = volume / (mc * mc)
+               endif
                do v=1, self%physics%nv
-                  term  = self%q(v,i,j,k,b) * volume
+                  term  = self%q(v,i,j,k,b) * cell_vol
                   total = integrals(v) + term
                   if (abs(integrals(v)) >= abs(term)) then
                      compensation(v) = compensation(v) + ((integrals(v) - total) + term)
@@ -1425,6 +1438,8 @@ contains
    if (realms_number_ > 1_I4P .and. self%physics%gravity%is_balanced) &
       call mpih%error_stop(msg=': [gravity].(equilibrium) = atmosphere is not supported on multi-realm runs (the '// &
                                'equilibrium residual would need the equilibrium of the peer realms at the seams)')
+   if (realms_number_ > 1_I4P .and. self%physics%planetary%is_active) &
+      call mpih%error_stop(msg=': [planetary] is not supported on multi-realm runs (issue #186)')
    if (realms_number_ > 1_I4P .and. self%physics%gravity%self_gravity) &
       call mpih%error_stop(msg=': [gravity].(self_gravity) is not supported on multi-realm runs (each realm would '// &
                                'solve its own Poisson equation; issue #81)')
@@ -2452,6 +2467,8 @@ contains
    call self%log_gravity_regime
    call self%refresh_equilibrium_residual
    call self%advance_inflow_df
+   if (self%physics%planetary%is_active .and. self%physics%planetary%is_cayley) &
+      call self%apply_planetary_cayley(dt_sub=0.5_R8P * self%time%dt)
    call self%integrate
    self%time%time = self%time%time + self%time%dt
    call self%time%print_progress(nodes_number=self%adam%tree%nodes_number)
@@ -2529,6 +2546,13 @@ contains
          ! breaks the cancellation of the B_z the flux divergence generates (#78: 70 times the uniform level, 3.3
          ! without B in the reflux); rho, rho u, E and psi are refluxed
          if (self%physics%model == MODEL_MHD_EGLM) delta(IQ_BX:IQ_BZ) = 0._R8P
+         if (self%physics%planetary%is_conformal) &
+            call scale_conformal_reflux_delta(nv=self%nv, x=self%adam%field%x_cell(i,face%coarse_block),     &
+                                              y=self%adam%field%y_cell(j,face%coarse_block),                 &
+                                              x0=self%physics%planetary%x0, y0=self%physics%planetary%y0,    &
+                                              inv_rmax2=self%physics%planetary%inv_rmax2,                    &
+                                              cm=self%physics%planetary%cm, cdm=self%physics%planetary%cdm,  &
+                                              cs=self%physics%planetary%cs, delta=delta)
          theta = 1._R8P
          if (limit) theta = reflux_positivity_theta(nv=self%nv, q=self%q(:,i,j,k,face%coarse_block), d=scale*delta, &
                                                     mag_w=mag_w, psi_w=psi_w,                                     &
@@ -2719,6 +2743,10 @@ contains
          call mpih%error_stop(msg=': no CPU kernels for physical model "'//self%physics%physical_model//'"')
       endselect
    endif
+   if (self%physics%planetary%is_active) then
+      if (self%physics%planetary%is_conformal) lambda_max = lambda_max * self%physics%planetary%m_map_max
+      if (.not.self%physics%planetary%is_cayley) lambda_max = lambda_max + self%physics%planetary%f_max
+   endif
    lambda_max = lambda_max + self%sgs_lambda ! zero without a subgrid-scale model (issue #119, T1)
    dt_local = huge(1._R8P)
    if (lambda_max > 0._R8P) dt_local = self%time%CFL / lambda_max
@@ -2796,6 +2824,13 @@ contains
             if (allocated(self%seam_e(f)%d)) delta = delta - self%seam_e(f)%d(:,c)
          endif
          if (self%physics%model == MODEL_MHD_EGLM) delta(IQ_BX:IQ_BZ) = 0._R8P
+         if (self%physics%planetary%is_conformal) &
+            call scale_conformal_reflux_delta(nv=self%nv, x=self%adam%field%x_cell(i,face%coarse_block),     &
+                                              y=self%adam%field%y_cell(j,face%coarse_block),                 &
+                                              x0=self%physics%planetary%x0, y0=self%physics%planetary%y0,    &
+                                              inv_rmax2=self%physics%planetary%inv_rmax2,                    &
+                                              cm=self%physics%planetary%cm, cdm=self%physics%planetary%cdm,  &
+                                              cs=self%physics%planetary%cs, delta=delta)
          dq(:,i,j,k,face%coarse_block) = dq(:,i,j,k,face%coarse_block) + &
                                          real(sgn, R8P) / self%adam%field%dxyz(axis,face%coarse_block) * delta
       enddo
@@ -3025,6 +3060,8 @@ contains
    call self%log_gravity_regime
    call self%refresh_equilibrium_residual
    call self%advance_inflow_df
+   if (self%physics%planetary%is_active .and. self%physics%planetary%is_cayley) &
+      call self%apply_planetary_cayley(dt_sub=0.5_R8P * self%time%dt)
    ! the end_of_step seams: every stage reads the peer state of the last exchange, held by the ghosts of q (#113); the
    ! stage states take them at begin_stage_forest (#132 rule 1)
    call self%ts%begin_step(field=self%adam%field, q=self%q, phi=self%ib%phi)
@@ -3046,6 +3083,8 @@ contains
    integer(I4P)                                             :: m                 !< Substep.
 
    if (has_entropy(self%physics%model)) call self%sync_dual_energy
+   if (self%physics%planetary%is_active .and. self%physics%planetary%is_cayley) &
+      call self%apply_planetary_cayley(dt_sub=0.5_R8P * self%time%dt)
    call self%apply_forcing
    ! the flows composed with the forest's field step by SELAH (lie, the field first: one flow of the whole dt; #134 D4)
    do m=1, self%flows%substeps()
@@ -3196,6 +3235,35 @@ contains
    call MPI_ALLREDUCE(MPI_IN_PLACE, radiated, 1, MPI_REAL8, MPI_SUM, MPI_COMM_WORLD, mpih%error)
    self%physics%cooling%radiated = self%physics%cooling%radiated + radiated
    endsubroutine apply_cooling
+
+   subroutine apply_planetary_cayley(self, dt_sub)
+   !< Apply exact orthogonal 2x2 Cayley rotation over `dt_sub` to `(IQ_RU, IQ_RV)` on the host (issue #186, 1.1).
+   class(flume_cpu_object), intent(inout) :: self   !< The equation.
+   real(R8P),               intent(in)    :: dt_sub !< Substep duration.
+   real(R8P)                              :: mc, mxc, myc, fc, ru0, rv0, ru1, rv1
+   integer(I4P)                           :: b, i, j, k
+
+   associate(p=>self%physics%planetary, x=>self%adam%field%x_cell, y=>self%adam%field%y_cell, q=>self%q)
+   !$omp parallel do collapse(4) default(shared) private(b,i,j,k,mc,mxc,myc,fc,ru0,rv0,ru1,rv1)
+   do b=1, self%blocks_number
+      do k=1, self%nk
+         do j=1, self%nj
+            do i=1, self%ni
+               call planetary_metric_point(x=x(i,b), y=y(j,b), x0=p%x0, y0=p%y0, inv_rmax2=p%inv_rmax2,           &
+                                           two_omega_sgn=p%two_omega_sgn, is_conformal=p%is_conformal, cm=p%cm,   &
+                                           cdm=p%cdm, cs=p%cs, m_map=mc, mx=mxc, my=myc, f_cor=fc)
+               ru0 = q(IQ_RU,i,j,k,b)
+               rv0 = q(IQ_RV,i,j,k,b)
+               call planetary_cayley_pair(ru_in=ru0, rv_in=rv0, alpha=0.5_R8P * fc * dt_sub, ru_out=ru1, rv_out=rv1)
+               q(IQ_RU,i,j,k,b) = ru1
+               q(IQ_RV,i,j,k,b) = rv1
+            enddo
+         enddo
+      enddo
+   enddo
+   !$omp end parallel do
+   endassociate
+   endsubroutine apply_planetary_cayley
 
    function cooling_time_min(self) result(t_cool)
    !< Return the shortest cooling time of the committed state on this rank, `t_cool = rho e / (n^2 Lambda(T))`
@@ -3418,6 +3486,161 @@ contains
    enddo
    !$omp end parallel do
    endsubroutine compute_flux_difference
+
+   pure subroutine scale_conformal_reflux_delta(nv, x, y, x0, y0, inv_rmax2, cm, cdm, cs, delta)
+   !< Scale coarse-cell reflux mismatch `delta` by `m_map^2` (scalars) and `m_map` (`IQ_RU, IQ_RV`) (issue #186, 1.1).
+   integer(I4P), intent(in)    :: nv
+   real(R8P),    intent(in)    :: x, y, x0, y0, inv_rmax2
+   real(R8P),    intent(in)    :: cm(PLANETARY_NCOEF), cdm(PLANETARY_NCOEF), cs(PLANETARY_NCOEF)
+   real(R8P),    intent(inout) :: delta(nv)
+   real(R8P)                   :: mc, mc2, mxc, myc, fc
+   integer(I4P)                :: v
+
+   call planetary_metric_point(x=x, y=y, x0=x0, y0=y0, inv_rmax2=inv_rmax2, two_omega_sgn=0._R8P, &
+                               is_conformal=.true., cm=cm, cdm=cdm, cs=cs, m_map=mc, mx=mxc, my=myc, f_cor=fc)
+   mc2 = mc * mc
+   do v=1, nv
+      if (v == IQ_RU .or. v == IQ_RV) then
+         delta(v) = delta(v) * mc
+      else
+         delta(v) = delta(v) * mc2
+      endif
+   enddo
+   endsubroutine scale_conformal_reflux_delta
+
+   subroutine scale_conformal_scalar_fluxes(nv, ni, nj, nk, ngc, blocks_number, x0, y0, inv_rmax2, cm, cdm, cs, &
+                                            dxyz, x_cell, y_cell, flx, fly)
+   !< Divide horizontal scalar face fluxes (`v /= IQ_RU, IQ_RV`) by `m_map` on the host (issue #186, 1.1).
+   integer(I4P), intent(in)    :: nv, ni, nj, nk, ngc, blocks_number
+   real(R8P),    intent(in)    :: x0, y0, inv_rmax2
+   real(R8P),    intent(in)    :: cm(PLANETARY_NCOEF), cdm(PLANETARY_NCOEF), cs(PLANETARY_NCOEF)
+   real(R8P),    intent(in)    :: dxyz(1:,1:), x_cell(1-ngc:,1:), y_cell(1-ngc:,1:)
+   real(R8P),    intent(inout) :: flx(1:,0:,1:,1:,1:), fly(1:,1:,0:,1:,1:)
+   real(R8P)                   :: xf, yf, mf, mx, my, fc, inv_m
+   integer(I4P)                :: b, i, j, k, v
+
+   !$omp parallel do collapse(4) default(shared) private(b,i,j,k,v,xf,mf,mx,my,fc,inv_m)
+   do b=1, blocks_number
+      do k=1, nk
+         do j=1, nj
+            do i=0, ni
+               xf = x_cell(i,b) + 0.5_R8P * dxyz(1,b)
+               call planetary_metric_point(x=xf, y=y_cell(j,b), x0=x0, y0=y0, inv_rmax2=inv_rmax2, two_omega_sgn=0._R8P, &
+                                           is_conformal=.true., cm=cm, cdm=cdm, cs=cs, m_map=mf, mx=mx, my=my, f_cor=fc)
+               inv_m = 1._R8P / mf
+               do v=1, nv
+                  if (v /= IQ_RU .and. v /= IQ_RV) flx(v,i,j,k,b) = flx(v,i,j,k,b) * inv_m
+               enddo
+            enddo
+         enddo
+      enddo
+   enddo
+   !$omp end parallel do
+
+   !$omp parallel do collapse(4) default(shared) private(b,i,j,k,v,yf,mf,mx,my,fc,inv_m)
+   do b=1, blocks_number
+      do k=1, nk
+         do j=0, nj
+            do i=1, ni
+               yf = y_cell(j,b) + 0.5_R8P * dxyz(2,b)
+               call planetary_metric_point(x=x_cell(i,b), y=yf, x0=x0, y0=y0, inv_rmax2=inv_rmax2, two_omega_sgn=0._R8P, &
+                                           is_conformal=.true., cm=cm, cdm=cdm, cs=cs, m_map=mf, mx=mx, my=my, f_cor=fc)
+               inv_m = 1._R8P / mf
+               do v=1, nv
+                  if (v /= IQ_RU .and. v /= IQ_RV) fly(v,i,j,k,b) = fly(v,i,j,k,b) * inv_m
+               enddo
+            enddo
+         enddo
+      enddo
+   enddo
+   !$omp end parallel do
+   endsubroutine scale_conformal_scalar_fluxes
+
+   subroutine compute_conformal_flux_difference(nv, ni, nj, nk, ngc, blocks_number, is_null, freeze, x0, y0, inv_rmax2, &
+                                                cm, cdm, cs, dxyz, x_cell, y_cell, q, flx, fly, flz, dq)
+   !< Conformal polar stereographic flux difference + horizontal momentum curvature source on the host (issue #186, 1.1).
+   integer(I4P), intent(in)    :: nv, ni, nj, nk, ngc, blocks_number
+   logical,      intent(in)    :: is_null(3)
+   integer(I4P), intent(in)    :: freeze(3)
+   real(R8P),    intent(in)    :: x0, y0, inv_rmax2
+   real(R8P),    intent(in)    :: cm(PLANETARY_NCOEF), cdm(PLANETARY_NCOEF), cs(PLANETARY_NCOEF)
+   real(R8P),    intent(in)    :: dxyz(1:,1:), x_cell(1-ngc:,1:), y_cell(1-ngc:,1:)
+   real(R8P),    intent(in)    :: q(1:,1-ngc:,1-ngc:,1-ngc:,1:)
+   real(R8P),    intent(in)    :: flx(1:,0:,1:,1:,1:), fly(1:,1:,0:,1:,1:), flz(1:,1:,1:,0:,1:)
+   real(R8P),    intent(inout) :: dq(1:,1-ngc:,1-ngc:,1-ngc:,1:)
+   real(R8P)                   :: wx, wy, wz, dx, dy, dz, mc, mc2, mxc, myc, fc, inv_rho, ru, rv, ruu_rvv, two_ruv
+   integer(I4P)                :: b, i, j, k, v
+
+   wx = merge(0._R8P, 1._R8P, is_null(1))
+   wy = merge(0._R8P, 1._R8P, is_null(2))
+   wz = merge(0._R8P, 1._R8P, is_null(3))
+   !$omp parallel do collapse(4) default(firstprivate) shared(dxyz,x_cell,y_cell,q,flx,fly,flz,dq,cm,cdm,cs)
+   do b=1, blocks_number
+      do k=1, nk
+         do j=1, nj
+            do i=1, ni
+               dx = dxyz(1,b) ; dy = dxyz(2,b) ; dz = dxyz(3,b)
+               call planetary_metric_point(x=x_cell(i,b), y=y_cell(j,b), x0=x0, y0=y0, inv_rmax2=inv_rmax2, &
+                                           two_omega_sgn=0._R8P, is_conformal=.true., cm=cm, cdm=cdm, cs=cs, &
+                                           m_map=mc, mx=mxc, my=myc, f_cor=fc)
+               mc2 = mc * mc
+               do v=1, nv
+                  if (v == IQ_RU .or. v == IQ_RV) then
+                     dq(v,i,j,k,b) = -(mc * (wx * (flx(v,i,j,k,b) - flx(v,i-1,j,k,b)) / dx + &
+                                             wy * (fly(v,i,j,k,b) - fly(v,i,j-1,k,b)) / dy) + &
+                                       wz * (flz(v,i,j,k,b) - flz(v,i,j,k-1,b)) / dz)
+                  else
+                     dq(v,i,j,k,b) = -(mc2 * (wx * (flx(v,i,j,k,b) - flx(v,i-1,j,k,b)) / dx + &
+                                              wy * (fly(v,i,j,k,b) - fly(v,i,j-1,k,b)) / dy) + &
+                                       wz * (flz(v,i,j,k,b) - flz(v,i,j,k-1,b)) / dz)
+                  endif
+               enddo
+               ru      = q(IQ_RU,i,j,k,b)
+               rv      = q(IQ_RV,i,j,k,b)
+               inv_rho = 1._R8P / q(IQ_R,i,j,k,b)
+               ruu_rvv = (ru * ru - rv * rv) * inv_rho
+               two_ruv = 2._R8P * ru * rv * inv_rho
+               dq(IQ_RU,i,j,k,b) = dq(IQ_RU,i,j,k,b) + ruu_rvv * mxc + two_ruv * myc
+               dq(IQ_RV,i,j,k,b) = dq(IQ_RV,i,j,k,b) - ruu_rvv * myc + two_ruv * mxc
+               if (freeze(1) > 0_I4P) dq(freeze(1),i,j,k,b) = 0._R8P
+               if (freeze(2) > 0_I4P) dq(freeze(2),i,j,k,b) = 0._R8P
+               if (freeze(3) > 0_I4P) dq(freeze(3),i,j,k,b) = 0._R8P
+            enddo
+         enddo
+      enddo
+   enddo
+   !$omp end parallel do
+   endsubroutine compute_conformal_flux_difference
+
+   subroutine add_planetary_coriolis(ni, nj, nk, ngc, blocks_number, x0, y0, inv_rmax2, two_omega_sgn, is_conformal, &
+                                     cm, cdm, cs, x_cell, y_cell, q, dq)
+   !< Add explicit stage Coriolis source `( +f_cor rho v, -f_cor rho u )` on the host (issue #186, 1.1).
+   integer(I4P), intent(in)    :: ni, nj, nk, ngc, blocks_number
+   real(R8P),    intent(in)    :: x0, y0, inv_rmax2, two_omega_sgn
+   logical,      intent(in)    :: is_conformal
+   real(R8P),    intent(in)    :: cm(PLANETARY_NCOEF), cdm(PLANETARY_NCOEF), cs(PLANETARY_NCOEF)
+   real(R8P),    intent(in)    :: x_cell(1-ngc:,1:), y_cell(1-ngc:,1:)
+   real(R8P),    intent(in)    :: q(1:,1-ngc:,1-ngc:,1-ngc:,1:)
+   real(R8P),    intent(inout) :: dq(1:,1-ngc:,1-ngc:,1-ngc:,1:)
+   real(R8P)                   :: mc, mxc, myc, fc
+   integer(I4P)                :: b, i, j, k
+
+   !$omp parallel do collapse(4) default(shared) private(b,i,j,k,mc,mxc,myc,fc)
+   do b=1, blocks_number
+      do k=1, nk
+         do j=1, nj
+            do i=1, ni
+               call planetary_metric_point(x=x_cell(i,b), y=y_cell(j,b), x0=x0, y0=y0, inv_rmax2=inv_rmax2, &
+                                           two_omega_sgn=two_omega_sgn, is_conformal=is_conformal, cm=cm,   &
+                                           cdm=cdm, cs=cs, m_map=mc, mx=mxc, my=myc, f_cor=fc)
+               dq(IQ_RU,i,j,k,b) = dq(IQ_RU,i,j,k,b) + fc * q(IQ_RV,i,j,k,b)
+               dq(IQ_RV,i,j,k,b) = dq(IQ_RV,i,j,k,b) - fc * q(IQ_RU,i,j,k,b)
+            enddo
+         enddo
+      enddo
+   enddo
+   !$omp end parallel do
+   endsubroutine add_planetary_coriolis
 
    subroutine add_gravity_sources(ni, nj, nk, ngc, blocks_number, g, q, flx, fly, flz, gc, dq)
    !< Add the external gravity sources (issue #73, M7-G1): `rho g` to the momentum and, from the face mass fluxes the
@@ -4074,6 +4297,13 @@ contains
       call self%close_silw_wall_fluxes
    if (self%numerics%positivity_limiter == POSITIVITY_LIMITER_CELL) call self%limit_positivity(q=q, &
                                                                                          flux_register=flux_register, s=s)
+   if (self%physics%planetary%is_conformal)                                                                              &
+      call scale_conformal_scalar_fluxes(nv=self%physics%nv, ni=ni, nj=nj, nk=nk, ngc=ngc, blocks_number=nb,             &
+                                         x0=self%physics%planetary%x0, y0=self%physics%planetary%y0,                     &
+                                         inv_rmax2=self%physics%planetary%inv_rmax2, cm=self%physics%planetary%cm,       &
+                                         cdm=self%physics%planetary%cdm, cs=self%physics%planetary%cs,                   &
+                                         dxyz=self%adam%field%dxyz, x_cell=self%adam%field%x_cell,                       &
+                                         y_cell=self%adam%field%y_cell, flx=self%flx_f, fly=self%fly_f)
    if (present(flux_register) .and. present(s) .and. self%numerics%reflux) then
       if (flux_register%nfaces > 0_I4P) call self%accumulate_seam_fluxes(s=s, flux_register=flux_register)
       if (flux_register%nfaces > 0_I4P .and. self%numerics%reflux_policy == REFLUX_POLICY_TROUBLED) &
@@ -4081,7 +4311,15 @@ contains
    endif
    ! the conservation monitors of the solids (#178 5.1): the final face fluxes of the stage
    if (self%ib%conservation_history .and. present(s)) call self%ib_monitor_stage(q=q, s=s)
-   if (self%ib%closure == 'silw') then ! the sharp closure: no cut spacing (#178 D5)
+   if (self%physics%planetary%is_conformal) then
+      call compute_conformal_flux_difference(nv=self%physics%nv, ni=ni, nj=nj, nk=nk, ngc=ngc, blocks_number=nb,         &
+                                             is_null=is_null, freeze=self%null_freeze(), x0=self%physics%planetary%x0,   &
+                                             y0=self%physics%planetary%y0, inv_rmax2=self%physics%planetary%inv_rmax2,   &
+                                             cm=self%physics%planetary%cm, cdm=self%physics%planetary%cdm,               &
+                                             cs=self%physics%planetary%cs, dxyz=self%adam%field%dxyz,                    &
+                                             x_cell=self%adam%field%x_cell, y_cell=self%adam%field%y_cell, q=q,          &
+                                             flx=self%flx_f, fly=self%fly_f, flz=self%flz_f, dq=dq)
+   elseif (self%ib%closure == 'silw') then ! the sharp closure: no cut spacing (#178 D5)
       call compute_flux_difference(nv=self%physics%nv, ni=ni, nj=nj, nk=nk, ngc=ngc, blocks_number=nb, is_null=is_null,  &
                                    freeze=self%null_freeze(),                                                           &
                                    dxyz=self%adam%field%dxyz, flx=self%flx_f, fly=self%fly_f, flz=self%flz_f, dq=dq)
@@ -4091,6 +4329,13 @@ contains
                                    dxyz=self%adam%field%dxyz, flx=self%flx_f, fly=self%fly_f, flz=self%flz_f, dq=dq, &
                                    phi=self%ib%phi)
    endif
+   if (self%physics%planetary%is_active .and. .not.self%physics%planetary%is_cayley)                                     &
+      call add_planetary_coriolis(ni=ni, nj=nj, nk=nk, ngc=ngc, blocks_number=nb, x0=self%physics%planetary%x0,          &
+                                  y0=self%physics%planetary%y0, inv_rmax2=self%physics%planetary%inv_rmax2,              &
+                                  two_omega_sgn=self%physics%planetary%two_omega_sgn,                                    &
+                                  is_conformal=self%physics%planetary%is_conformal, cm=self%physics%planetary%cm,        &
+                                  cdm=self%physics%planetary%cdm, cs=self%physics%planetary%cs,                          &
+                                  x_cell=self%adam%field%x_cell, y_cell=self%adam%field%y_cell, q=q, dq=dq)
    if (self%physics%gravity%is_active) call add_gravity_sources(ni=ni, nj=nj, nk=nk, ngc=ngc, blocks_number=nb,         &
                                                                 g=self%physics%gravity%g_uniform, q=q, flx=self%flx_f, &
                                                                 fly=self%fly_f, flz=self%flz_f, gc=self%gcor, dq=dq)
@@ -4338,6 +4583,13 @@ contains
       call self%close_silw_wall_fluxes
    if (self%numerics%positivity_limiter == POSITIVITY_LIMITER_CELL) call self%limit_positivity(q=q, &
                                                                                          flux_register=flux_register, s=s)
+   if (self%physics%planetary%is_conformal)                                                                              &
+      call scale_conformal_scalar_fluxes(nv=self%physics%nv, ni=ni, nj=nj, nk=nk, ngc=ngc, blocks_number=nb,             &
+                                         x0=self%physics%planetary%x0, y0=self%physics%planetary%y0,                     &
+                                         inv_rmax2=self%physics%planetary%inv_rmax2, cm=self%physics%planetary%cm,       &
+                                         cdm=self%physics%planetary%cdm, cs=self%physics%planetary%cs,                   &
+                                         dxyz=self%adam%field%dxyz, x_cell=self%adam%field%x_cell,                       &
+                                         y_cell=self%adam%field%y_cell, flx=self%flx_f, fly=self%fly_f)
    if (present(flux_register) .and. present(s) .and. self%numerics%reflux) then
       if (flux_register%nfaces > 0_I4P) call self%accumulate_seam_fluxes(s=s, flux_register=flux_register)
       if (flux_register%nfaces > 0_I4P .and. self%numerics%reflux_policy == REFLUX_POLICY_TROUBLED) &
@@ -4345,7 +4597,15 @@ contains
    endif
    ! the conservation monitors of the solids (#178 5.1): the final face fluxes of the stage
    if (self%ib%conservation_history .and. present(s)) call self%ib_monitor_stage(q=q, s=s)
-   if (self%ib%closure == 'silw') then ! the sharp closure: no cut spacing (#178 D5)
+   if (self%physics%planetary%is_conformal) then
+      call compute_conformal_flux_difference(nv=self%physics%nv, ni=ni, nj=nj, nk=nk, ngc=ngc, blocks_number=nb,         &
+                                             is_null=is_null, freeze=self%null_freeze(), x0=self%physics%planetary%x0,   &
+                                             y0=self%physics%planetary%y0, inv_rmax2=self%physics%planetary%inv_rmax2,   &
+                                             cm=self%physics%planetary%cm, cdm=self%physics%planetary%cdm,               &
+                                             cs=self%physics%planetary%cs, dxyz=self%adam%field%dxyz,                    &
+                                             x_cell=self%adam%field%x_cell, y_cell=self%adam%field%y_cell, q=q,          &
+                                             flx=self%flx_f, fly=self%fly_f, flz=self%flz_f, dq=dq)
+   elseif (self%ib%closure == 'silw') then ! the sharp closure: no cut spacing (#178 D5)
       call compute_flux_difference(nv=self%physics%nv, ni=ni, nj=nj, nk=nk, ngc=ngc, blocks_number=nb, is_null=is_null,  &
                                    freeze=self%null_freeze(),                                                           &
                                    dxyz=self%adam%field%dxyz, flx=self%flx_f, fly=self%fly_f, flz=self%flz_f, dq=dq)
@@ -4355,6 +4615,13 @@ contains
                                    dxyz=self%adam%field%dxyz, flx=self%flx_f, fly=self%fly_f, flz=self%flz_f, dq=dq, &
                                    phi=self%ib%phi)
    endif
+   if (self%physics%planetary%is_active .and. .not.self%physics%planetary%is_cayley)                                     &
+      call add_planetary_coriolis(ni=ni, nj=nj, nk=nk, ngc=ngc, blocks_number=nb, x0=self%physics%planetary%x0,          &
+                                  y0=self%physics%planetary%y0, inv_rmax2=self%physics%planetary%inv_rmax2,              &
+                                  two_omega_sgn=self%physics%planetary%two_omega_sgn,                                    &
+                                  is_conformal=self%physics%planetary%is_conformal, cm=self%physics%planetary%cm,        &
+                                  cdm=self%physics%planetary%cdm, cs=self%physics%planetary%cs,                          &
+                                  x_cell=self%adam%field%x_cell, y_cell=self%adam%field%y_cell, q=q, dq=dq)
    if (self%physics%gravity%is_active) call add_gravity_sources(ni=ni, nj=nj, nk=nk, ngc=ngc, blocks_number=nb,         &
                                                                 g=self%physics%gravity%g_uniform, q=q, flx=self%flx_f, &
                                                                 fly=self%fly_f, flz=self%flz_f, gc=self%gcor, dq=dq)

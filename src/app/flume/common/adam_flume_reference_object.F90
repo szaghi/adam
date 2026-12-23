@@ -52,6 +52,7 @@ integer(I4P), parameter :: DIM_NONE(3)=[0_I4P, 0_I4P, 0_I4P]               !< Di
 integer(I4P), parameter :: DIM_LENGTH(3)=[1_I4P, 0_I4P, 0_I4P]             !< Length.
 integer(I4P), parameter :: DIM_INV_LENGTH(3)=[-1_I4P, 0_I4P, 0_I4P]        !< Inverse length.
 integer(I4P), parameter :: DIM_TIME(3)=[1_I4P, -1_I4P, 0_I4P]              !< Time.
+integer(I4P), parameter :: DIM_INV_TIME(3)=[-1_I4P, 1_I4P, 0_I4P]          !< Inverse time (angular velocity, Coriolis).
 integer(I4P), parameter :: DIM_VELOCITY(3)=[0_I4P, 1_I4P, 0_I4P]           !< Velocity.
 integer(I4P), parameter :: DIM_VELOCITY2(3)=[0_I4P, 2_I4P, 0_I4P]          !< Velocity squared (specific enthalpy).
 integer(I4P), parameter :: DIM_DENSITY(3)=[0_I4P, 0_I4P, 2_I4P]            !< Density.
@@ -465,6 +466,18 @@ contains
          kind = KIND_SCALED ; dim = DIM_ACCELERATION
       case('G')
          kind = KIND_SCALED ; dim = DIM_GRAV_CONST
+      endselect
+   case('planetary')
+      ! issue #186: polar stereographic metric and rotating frame
+      select case(option_name)
+      case('metric', 'hemisphere', 'coriolis_integrator', 'min_latitude_deg', 'reference_latitude_deg')
+         kind = KIND_NONE
+      case('a', 'b', 'x0', 'y0')
+         kind = KIND_SCALED ; dim = DIM_LENGTH
+      case('omega_frame', 'f_coriolis')
+         kind = KIND_SCALED ; dim = DIM_INV_TIME
+      case('rotation_period')
+         kind = KIND_SCALED ; dim = DIM_TIME
       endselect
    case('sinks')
       ! issue #94: the initial sinks, lists of one value each

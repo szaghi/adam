@@ -16,7 +16,8 @@ module adam_flume_fnl_object
 use :: adam_flux_register_object, only : face_tangential_ratios, flux_register_object, SEAM_KIND_INTRA_REALM_AMR
 use :: adam_flume_cooling_object, only : flume_cooling_object
 use :: adam_flume_bc_object,      only : BC_DOUBLE_MACH
-use :: adam_flume_parameters,     only : COOLING_NODES_MAX, IQ_BX, IQ_PSI, IQ_R, IQ_RE, IQ_RU
+use :: adam_flume_parameters,     only : COOLING_NODES_MAX, IQ_BX, IQ_PSI, IQ_R, IQ_RE, IQ_RU, IQ_RV
+use :: adam_flume_planetary_library, only : PLANETARY_NCOEF, planetary_metric_point
 use :: adam_maps_object,          only : CADENCE_END_OF_STEP, face_axis_sign
 use :: adam_parameters,           only : BC_SEAM, FEC_TO_DELTA
 use :: adam_realm_object,         only : realm_object, realm_pointer
@@ -363,7 +364,10 @@ use :: adam_flume_fnl_kernels,         only : apply_cooling_dev, apply_cooling_e
                                               gather_seam_faces_dev, gather_seam_stencils_dev, pack_seam_skins_dev,    &
                                               pack_density_dev, unpack_potential_dev,                                  &
                                               scatter_seam_cells_dev, scatter_seam_faces_dev,                          &
-                                              poison_ghosts_dev, set_boundary_conditions_dev, set_inflow_df_dev
+                                              poison_ghosts_dev, set_boundary_conditions_dev, set_inflow_df_dev,       &
+                                              scale_conformal_scalar_fluxes_dev, compute_conformal_flux_difference_dev, &
+                                              add_planetary_coriolis_dev, apply_planetary_cayley_dev,                  &
+                                              compute_conservation_conformal_dev
 ! third party modules
 use :: fundal,                    only : dev_alloc, dev_assign_to_device, dev_free, dev_memcpy_from_device,     &
                                          dev_memcpy_to_device, dev_memory_total, mydev
@@ -466,6 +470,7 @@ type, extends(flume_common_object) :: flume_fnl_object
       procedure, pass(self) :: check_nonfinite         !< Stop on a non-finite committed state.
       procedure, pass(self) :: sync_dual_energy        !< Synchronise the total energy and the entropy (issue #91).
       procedure, pass(self) :: apply_cooling           !< Radiative cooling of the committed state (issue #93).
+      procedure, pass(self) :: apply_planetary_cayley  !< Half-step Cayley Coriolis rotation (issue #186).
       procedure, pass(self) :: refresh_sink_accelerations => refresh_sink_accelerations_fnl !< The device potential (#94).
       procedure, pass(self) :: cooling_time_min        !< Shortest cooling time of the committed state (issue #93).
       procedure, pass(self) :: accrete_sinks_gpu       !< Threshold accretion of the committed device state (issue #94).
@@ -1051,6 +1056,16 @@ contains
 
    if (.not.self%time%is_to_save(cadence=self%diagnostics%conservation_history_save)) return
    allocate(integrals(self%physics%nv))
+   if (self%physics%planetary%is_conformal) then
+      call compute_conservation_conformal_dev(nv=self%physics%nv, ni=self%ni, nj=self%nj, nk=self%nk, ngc=self%ngc,   &
+                                              blocks_number=self%blocks_number, x0=self%physics%planetary%x0,         &
+                                              y0=self%physics%planetary%y0, inv_rmax2=self%physics%planetary%inv_rmax2,&
+                                              cm=self%physics%planetary%cm, cdm=self%physics%planetary%cdm,           &
+                                              cs=self%physics%planetary%cs, dxyz_gpu=self%field_fnl%dxyz_gpu,         &
+                                              x_cell_gpu=self%field_fnl%x_cell_gpu,                                   &
+                                              y_cell_gpu=self%field_fnl%y_cell_gpu, q_gpu=self%q_gpu,                 &
+                                              integrals=integrals)
+   else
    select case(self%physics%model)
    case(MODEL_EULER_ISO) ! issue #100
       call compute_conservation_euler_iso_dev(ni=self%ni, nj=self%nj, nk=self%nk, ngc=self%ngc,                   &
@@ -1107,6 +1122,7 @@ contains
    case default
       call mpih%error_stop(msg=': no FNL kernels for physical model "'//self%physics%physical_model//'"')
    endselect
+   endif
    call MPI_ALLREDUCE(MPI_IN_PLACE, integrals, size(integrals), MPI_REAL8, MPI_SUM, MPI_COMM_WORLD, mpih%error)
    factors = self%output_factors(self%q_name) * self%units%length_output()**3
    row = integrals * factors
@@ -2029,6 +2045,8 @@ contains
    if (realms_number_ > 1_I4P .and. self%numerics%reflux_cadence == REFLUX_CADENCE_STAGE) &
       call mpih%error_stop(msg=': [numerics].(reflux_cadence) = stage is not supported on multi-realm runs (the '// &
                                'per-stage reflux corrects intra-realm 2:1 faces only; issue #81)')
+   if (realms_number_ > 1_I4P .and. self%physics%planetary%is_active) &
+      call mpih%error_stop(msg=': [planetary] is not supported on multi-realm runs (issue #186)')
    ! ELISHA's device backends (issue #136): the cuFFT spectral solver and the OpenACC hierarchical one; set_potential
    ! sets up the one the grid needs. Without cuFFT the host solvers stay, and a mode without an FFT library stops at the
    ! first solve (ELISHA_ERR_NO_FFT), as before
@@ -3091,6 +3109,8 @@ contains
    call self%log_gravity_regime
    call self%refresh_equilibrium_residual
    call self%advance_inflow_df
+   if (self%physics%planetary%is_active .and. self%physics%planetary%is_cayley) &
+      call self%apply_planetary_cayley(dt_sub=0.5_R8P * self%time%dt)
    call self%integrate_dev
    self%time%time = self%time%time + self%time%dt
    call self%time%print_progress(nodes_number=self%adam%tree%nodes_number)
@@ -3182,6 +3202,9 @@ contains
             endif
          enddo
       endif
+      if (self%physics%planetary%is_conformal) &
+         call scale_conformal_reflux_slab(self=self, axis=axis, sgn=sgn, b=face%coarse_block, &
+                                          nface_cells=face%nface_cells, delta=delta)
       call dev_alloc(fptr_dev=delta_gpu, lbounds=[1,1], ubounds=[self%nv,face%nface_cells], ierr=ierr)
       if (ierr /= 0_I4P) call mpih%error_stop(msg=': failed to allocate delta_gpu in apply_reflux_to_stage_forest')
       call dev_memcpy_to_device(dst=delta_gpu, src=delta)
@@ -3364,6 +3387,10 @@ contains
          call mpih%error_stop(msg=': no FNL kernels for physical model "'//self%physics%physical_model//'"')
       endselect
    endif
+   if (self%physics%planetary%is_active) then
+      if (self%physics%planetary%is_conformal) lambda_max = lambda_max * self%physics%planetary%m_map_max
+      if (.not.self%physics%planetary%is_cayley) lambda_max = lambda_max + self%physics%planetary%f_max
+   endif
    lambda_max = lambda_max + self%sgs_lambda ! zero without a subgrid-scale model (issue #119, T1)
    dt_local = huge(1._R8P)
    if (lambda_max > 0._R8P) dt_local = self%time%CFL / lambda_max
@@ -3438,6 +3465,9 @@ contains
             if (.not.face%troubled(c)) delta(:,c) = 0._R8P
          enddo
       endif
+      if (self%physics%planetary%is_conformal) &
+         call scale_conformal_reflux_slab(self=self, axis=axis, sgn=sgn, b=face%coarse_block, &
+                                          nface_cells=face%nface_cells, delta=delta)
       call dev_alloc(fptr_dev=delta_gpu, lbounds=[1,1], ubounds=[self%nv,face%nface_cells], ierr=ierr)
       if (ierr /= 0_I4P) call mpih%error_stop(msg=': failed to allocate delta_gpu in reflux_stage')
       call dev_memcpy_to_device(dst=delta_gpu, src=delta)
@@ -3674,6 +3704,8 @@ contains
    call self%log_gravity_regime
    call self%refresh_equilibrium_residual
    call self%advance_inflow_df
+   if (self%physics%planetary%is_active .and. self%physics%planetary%is_cayley) &
+      call self%apply_planetary_cayley(dt_sub=0.5_R8P * self%time%dt)
    ! the end_of_step seams: every stage reads the peer state of the last exchange, held by the ghosts of q_gpu (#113);
    ! the stage states take them at begin_stage_forest (#132 rule 1)
    call ts_begin_step(self)
@@ -3721,6 +3753,8 @@ contains
    integer(I4P)                                             :: m                 !< Substep.
 
    if (has_entropy(self%physics%model)) call self%sync_dual_energy
+   if (self%physics%planetary%is_active .and. self%physics%planetary%is_cayley) &
+      call self%apply_planetary_cayley(dt_sub=0.5_R8P * self%time%dt)
    call self%apply_forcing
    ! the flows composed with the forest's field step by SELAH (lie, the field first: one flow of the whole dt; #134 D4)
    do m=1, self%flows%substeps()
@@ -3805,6 +3839,47 @@ contains
    call MPI_ALLREDUCE(MPI_IN_PLACE, radiated, 1, MPI_REAL8, MPI_SUM, MPI_COMM_WORLD, mpih%error)
    self%physics%cooling%radiated = self%physics%cooling%radiated + radiated
    endsubroutine apply_cooling
+
+   subroutine apply_planetary_cayley(self, dt_sub)
+   !< Apply exact orthogonal 2x2 Cayley rotation over `dt_sub` to `(IQ_RU, IQ_RV)` on the device (issue #186, 1.1).
+   class(flume_fnl_object), intent(inout) :: self   !< The equation.
+   real(R8P),               intent(in)    :: dt_sub !< Substep duration.
+
+   associate(p=>self%physics%planetary)
+   call apply_planetary_cayley_dev(ni=self%ni, nj=self%nj, nk=self%nk, ngc=self%ngc, blocks_number=self%blocks_number, &
+                                   dt_sub=dt_sub, x0=p%x0, y0=p%y0, inv_rmax2=p%inv_rmax2,                             &
+                                   two_omega_sgn=p%two_omega_sgn, is_conformal=p%is_conformal, cm=p%cm, cdm=p%cdm,     &
+                                   cs=p%cs, x_cell_gpu=self%field_fnl%x_cell_gpu,                                      &
+                                   y_cell_gpu=self%field_fnl%y_cell_gpu, q_gpu=self%q_gpu)
+   endassociate
+   endsubroutine apply_planetary_cayley
+
+   pure subroutine scale_conformal_reflux_slab(self, axis, sgn, b, nface_cells, delta)
+   !< Scale a host coarse-face reflux mismatch slab `delta(1:nv, 1:nface_cells)` by `m_map^2` (scalars) and `m_map`
+   !< (`IQ_RU, IQ_RV`) at each coarse skin cell center (issue #186, 1.1).
+   class(flume_fnl_object), intent(in)    :: self                     !< The equation.
+   integer(I4P),            intent(in)    :: axis, sgn, b, nface_cells !< Coarse face normal, side, block, cell count.
+   real(R8P),               intent(inout) :: delta(1:,1:)             !< Flux mismatch [nv, nface_cells].
+   real(R8P)                              :: mc, mc2, mxc, myc, fc
+   integer(I4P)                           :: c, i, j, k, v
+
+   associate(p=>self%physics%planetary, x=>self%adam%field%x_cell, y=>self%adam%field%y_cell)
+   do c=1, nface_cells
+      call seam_skin_cell(axis=axis, sgn=sgn, ni=self%ni, nj=self%nj, nk=self%nk, c=c, i=i, j=j, k=k)
+      call planetary_metric_point(x=x(i,b), y=y(j,b), x0=p%x0, y0=p%y0, inv_rmax2=p%inv_rmax2, &
+                                  two_omega_sgn=0._R8P, is_conformal=.true., cm=p%cm, cdm=p%cdm, cs=p%cs, &
+                                  m_map=mc, mx=mxc, my=myc, f_cor=fc)
+      mc2 = mc * mc
+      do v=1, self%nv
+         if (v == IQ_RU .or. v == IQ_RV) then
+            delta(v,c) = delta(v,c) * mc
+         else
+            delta(v,c) = delta(v,c) * mc2
+         endif
+      enddo
+   enddo
+   endassociate
+   endsubroutine scale_conformal_reflux_slab
 
    subroutine accrete_sinks_gpu(self)
    !< Threshold accretion of the committed device state (issue #94): the cells within an accretion radius of a sink are
@@ -4516,6 +4591,14 @@ contains
    if (self%physics%dissipation%is_active) call self%add_dissipative_fluxes_dev
    if (self%numerics%positivity_limiter == POSITIVITY_LIMITER_CELL) call self%limit_positivity_dev(q_gpu=q_gpu, &
                                                                                              flux_register=flux_register, s=s)
+   if (self%physics%planetary%is_conformal)                                                                              &
+      call scale_conformal_scalar_fluxes_dev(nv=self%physics%nv, ni=ni, nj=nj, nk=nk, ngc=ngc, blocks_number=nb,         &
+                                             x0=self%physics%planetary%x0, y0=self%physics%planetary%y0,                 &
+                                             inv_rmax2=self%physics%planetary%inv_rmax2, cm=self%physics%planetary%cm,   &
+                                             cdm=self%physics%planetary%cdm, cs=self%physics%planetary%cs,               &
+                                             dxyz_gpu=self%field_fnl%dxyz_gpu, x_cell_gpu=self%field_fnl%x_cell_gpu,     &
+                                             y_cell_gpu=self%field_fnl%y_cell_gpu, flx_f_gpu=self%flx_f_gpu,             &
+                                             fly_f_gpu=self%fly_f_gpu)
    if (present(flux_register) .and. present(s) .and. self%numerics%reflux) then
       if (flux_register%nfaces > 0_I4P) call self%accumulate_seam_fluxes(s=s, flux_register=flux_register)
       if (flux_register%nfaces > 0_I4P .and. self%numerics%reflux_policy == REFLUX_POLICY_TROUBLED) &
@@ -4523,7 +4606,18 @@ contains
    endif
    ! the conservation monitors of the solids (#178 5.1): the final face fluxes of the stage
    if (self%ib%conservation_history .and. present(s)) call self%ib_monitor_stage_gpu(s=s)
-   if (self%ib%solids_number > 0_I4P .and. self%ib%closure /= 'silw') then ! the sharp closure: no cut spacing (#178 D5)
+   if (self%physics%planetary%is_conformal) then
+      call compute_conformal_flux_difference_dev(nv=self%physics%nv, ni=ni, nj=nj, nk=nk, ngc=ngc, blocks_number=nb,     &
+                                                 is_null=is_null, freeze=self%null_freeze(),                             &
+                                                 x0=self%physics%planetary%x0, y0=self%physics%planetary%y0,             &
+                                                 inv_rmax2=self%physics%planetary%inv_rmax2,                             &
+                                                 cm=self%physics%planetary%cm, cdm=self%physics%planetary%cdm,           &
+                                                 cs=self%physics%planetary%cs, dxyz_gpu=self%field_fnl%dxyz_gpu,         &
+                                                 x_cell_gpu=self%field_fnl%x_cell_gpu,                                   &
+                                                 y_cell_gpu=self%field_fnl%y_cell_gpu, q_gpu=q_gpu,                      &
+                                                 flx_f_gpu=self%flx_f_gpu, fly_f_gpu=self%fly_f_gpu,                     &
+                                                 flz_f_gpu=self%flz_f_gpu, dq_gpu=dq_gpu)
+   elseif (self%ib%solids_number > 0_I4P .and. self%ib%closure /= 'silw') then ! the sharp closure: no cut spacing (#178 D5)
       call compute_flux_difference_ib_dev(nv=self%physics%nv, ni=ni, nj=nj, nk=nk, ngc=ngc, blocks_number=nb,           &
                                           is_null=is_null, freeze=self%null_freeze(), dxyz_gpu=self%field_fnl%dxyz_gpu, &
                                           flx_f_gpu=self%flx_f_gpu,                                                      &
@@ -4535,6 +4629,14 @@ contains
                                        flx_f_gpu=self%flx_f_gpu,                                                         &
                                        fly_f_gpu=self%fly_f_gpu, flz_f_gpu=self%flz_f_gpu, dq_gpu=dq_gpu)
    endif
+   if (self%physics%planetary%is_active .and. .not.self%physics%planetary%is_cayley)                                     &
+      call add_planetary_coriolis_dev(ni=ni, nj=nj, nk=nk, ngc=ngc, blocks_number=nb, x0=self%physics%planetary%x0,      &
+                                      y0=self%physics%planetary%y0, inv_rmax2=self%physics%planetary%inv_rmax2,          &
+                                      two_omega_sgn=self%physics%planetary%two_omega_sgn,                                &
+                                      is_conformal=self%physics%planetary%is_conformal, cm=self%physics%planetary%cm,    &
+                                      cdm=self%physics%planetary%cdm, cs=self%physics%planetary%cs,                      &
+                                      x_cell_gpu=self%field_fnl%x_cell_gpu, y_cell_gpu=self%field_fnl%y_cell_gpu,        &
+                                      q_gpu=q_gpu, dq_gpu=dq_gpu)
    if (self%physics%gravity%is_active) &
       call add_gravity_sources_dev(ni=ni, nj=nj, nk=nk, ngc=ngc, blocks_number=nb, g=self%physics%gravity%g_uniform, &
                                    q_gpu=q_gpu,                                                                      &
@@ -4780,6 +4882,14 @@ contains
    if (self%physics%dissipation%is_active) call self%add_dissipative_fluxes_dev
    if (self%numerics%positivity_limiter == POSITIVITY_LIMITER_CELL) call self%limit_positivity_dev(q_gpu=q_gpu, &
                                                                                              flux_register=flux_register, s=s)
+   if (self%physics%planetary%is_conformal)                                                                              &
+      call scale_conformal_scalar_fluxes_dev(nv=self%physics%nv, ni=ni, nj=nj, nk=nk, ngc=ngc, blocks_number=nb,         &
+                                             x0=self%physics%planetary%x0, y0=self%physics%planetary%y0,                 &
+                                             inv_rmax2=self%physics%planetary%inv_rmax2, cm=self%physics%planetary%cm,   &
+                                             cdm=self%physics%planetary%cdm, cs=self%physics%planetary%cs,               &
+                                             dxyz_gpu=self%field_fnl%dxyz_gpu, x_cell_gpu=self%field_fnl%x_cell_gpu,     &
+                                             y_cell_gpu=self%field_fnl%y_cell_gpu, flx_f_gpu=self%flx_f_gpu,             &
+                                             fly_f_gpu=self%fly_f_gpu)
    if (present(flux_register) .and. present(s) .and. self%numerics%reflux) then
       if (flux_register%nfaces > 0_I4P) call self%accumulate_seam_fluxes(s=s, flux_register=flux_register)
       if (flux_register%nfaces > 0_I4P .and. self%numerics%reflux_policy == REFLUX_POLICY_TROUBLED) &
@@ -4787,7 +4897,18 @@ contains
    endif
    ! the conservation monitors of the solids (#178 5.1): the final face fluxes of the stage
    if (self%ib%conservation_history .and. present(s)) call self%ib_monitor_stage_gpu(s=s)
-   if (self%ib%solids_number > 0_I4P .and. self%ib%closure /= 'silw') then ! the sharp closure: no cut spacing (#178 D5)
+   if (self%physics%planetary%is_conformal) then
+      call compute_conformal_flux_difference_dev(nv=self%physics%nv, ni=ni, nj=nj, nk=nk, ngc=ngc, blocks_number=nb,     &
+                                                 is_null=is_null, freeze=self%null_freeze(),                             &
+                                                 x0=self%physics%planetary%x0, y0=self%physics%planetary%y0,             &
+                                                 inv_rmax2=self%physics%planetary%inv_rmax2,                             &
+                                                 cm=self%physics%planetary%cm, cdm=self%physics%planetary%cdm,           &
+                                                 cs=self%physics%planetary%cs, dxyz_gpu=self%field_fnl%dxyz_gpu,         &
+                                                 x_cell_gpu=self%field_fnl%x_cell_gpu,                                   &
+                                                 y_cell_gpu=self%field_fnl%y_cell_gpu, q_gpu=q_gpu,                      &
+                                                 flx_f_gpu=self%flx_f_gpu, fly_f_gpu=self%fly_f_gpu,                     &
+                                                 flz_f_gpu=self%flz_f_gpu, dq_gpu=dq_gpu)
+   elseif (self%ib%solids_number > 0_I4P .and. self%ib%closure /= 'silw') then ! the sharp closure: no cut spacing (#178 D5)
       call compute_flux_difference_ib_dev(nv=self%physics%nv, ni=ni, nj=nj, nk=nk, ngc=ngc, blocks_number=nb,           &
                                           is_null=is_null, freeze=self%null_freeze(), dxyz_gpu=self%field_fnl%dxyz_gpu, &
                                           flx_f_gpu=self%flx_f_gpu,                                                      &
@@ -4799,6 +4920,14 @@ contains
                                        flx_f_gpu=self%flx_f_gpu,                                                         &
                                        fly_f_gpu=self%fly_f_gpu, flz_f_gpu=self%flz_f_gpu, dq_gpu=dq_gpu)
    endif
+   if (self%physics%planetary%is_active .and. .not.self%physics%planetary%is_cayley)                                     &
+      call add_planetary_coriolis_dev(ni=ni, nj=nj, nk=nk, ngc=ngc, blocks_number=nb, x0=self%physics%planetary%x0,      &
+                                      y0=self%physics%planetary%y0, inv_rmax2=self%physics%planetary%inv_rmax2,          &
+                                      two_omega_sgn=self%physics%planetary%two_omega_sgn,                                &
+                                      is_conformal=self%physics%planetary%is_conformal, cm=self%physics%planetary%cm,    &
+                                      cdm=self%physics%planetary%cdm, cs=self%physics%planetary%cs,                      &
+                                      x_cell_gpu=self%field_fnl%x_cell_gpu, y_cell_gpu=self%field_fnl%y_cell_gpu,        &
+                                      q_gpu=q_gpu, dq_gpu=dq_gpu)
    if (self%physics%gravity%is_active) &
       call add_gravity_sources_dev(ni=ni, nj=nj, nk=nk, ngc=ngc, blocks_number=nb, g=self%physics%gravity%g_uniform, &
                                    q_gpu=q_gpu,                                                                      &

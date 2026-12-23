@@ -24,6 +24,7 @@ use :: adam_flume_cooling_object, only : flume_cooling_object
 use :: adam_flume_dissipation_object, only : flume_dissipation_object
 use :: adam_flume_gravity_object, only : flume_gravity_object
 use :: adam_flume_mhd_object,    only : flume_mhd_object
+use :: adam_flume_planetary_object, only : flume_planetary_object
 use :: adam_flume_eos_tables_library, only : EOS_SEGMENTS_MAX, barotropic_c2, barotropic_pressure, register_barotropic_table
 use :: adam_flume_parameters,    only : DUAL_ENERGY_ETA, EOS_BAROTROPIC, EOS_IDEAL, EOS_ISOTHERMAL, MODEL_EULER_BARO, &
                                         MODEL_EULER_ISO,                                                                 &
@@ -73,6 +74,7 @@ type :: flume_physics_object
    type(flume_dissipation_object) :: dissipation !< Dissipative coefficients (`[physics]`, issue #65).
    type(flume_gravity_object) :: gravity !< External gravity (`[gravity]`, issue #73).
    type(flume_cooling_object) :: cooling !< Radiative cooling (`[cooling]`, issue #93).
+   type(flume_planetary_object) :: planetary !< Rotating polar stereographic frame (`[planetary]`, issue #186).
    contains
       ! public methods
       procedure, pass(self) :: description    !< Return pretty-printed object description.
@@ -121,6 +123,7 @@ contains
                    trim(str(NS_MAX, .true.))//' slots, from slot '//trim(str(self%iq_scalar1, .true.))//NL
    desc = desc//self%dissipation%description()//NL
    desc = desc//self%gravity%description()//NL
+   desc = desc//self%planetary%description()//NL
    desc = desc//self%cooling%description()
    endfunction description
 
@@ -243,6 +246,7 @@ contains
    call self%dissipation%load_from_file(file_parameters=file_parameters, model=self%model, cp=self%cp, &
                                         kelvin=self%temperature_unit_kelvin)
    call self%gravity%load_from_file(file_parameters=file_parameters)
+   call self%planetary%load_from_file(file_parameters=file_parameters)
    call self%cooling%load_from_file(file_parameters=file_parameters, model=self%model, gamma=self%gamma, R=self%R)
    ! issue #100: the dissipative energy sources are not defined for a barotropic gas; gravity is (P4), on the momentum
    ! only, and so are the sinks (their c_s^2 and thermal energy come from the equation of state)

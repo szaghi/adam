@@ -2,7 +2,7 @@
 
 # Build modes
 
-The fobos files define 112 modes. Build one with `fobis build --mode <mode>`; the executables go to `exe/`.
+The fobos files define 134 modes. Build one with `fobis build --mode <mode>`; the executables go to `exe/`.
 
 - **Varsets.** A varset selects the machine and toolchain: for nvfortran, the GPU compute capability (`$NVF_CC`). The default varset is `local_gnu`. Every nvfortran mode needs `--varset` with an NVF varset, or `-gpu=$NVF_CC` stays unexpanded and the first nvfortran call fails. The varset table is on the [install page](/start/install#varsets-one-per-machine-and-toolchain). In the tables, **default** is `local_gnu` (or the machine's GNU varset: `ci_gnu`, `iac_gnu`); **NVF** is a varset that sets `$NVF_CC` (`local_nvf`, `iac_nvf`, `leonardo`, `spacehpc`); **AMD** is `local_amd` or `thera_amd`, combined with a `gfx*` varset to change `$GPU_ARCH` from its default, gfx942.
 - **Names.** `<target>-<backend>-<compiler>[-<variant>]`: `cpu` is the CPU backend (MPI, optionally OpenMP), `fnl` the GPU backend (OpenACC with `nvf`, OpenMP offload with `omp-amd`). Build clean after switching compiler: `.mod` files work only with the compiler that wrote them.
@@ -110,12 +110,17 @@ Status: does not build (superseded by FLUME).
 | `test-flume-mhd-library-gnu` | CPU (gfortran) | — | default |
 | `test-flume-mhd-library-fnl-nvf` | FNL, OpenACC (nvfortran) | — | NVF |
 | `test-flume-mhd-library-fnl-omp-amd` | FNL, OpenMP offload (amdflang) | — | AMD |
+| `test-flume-silw-euler-gnu` | CPU (gfortran) | — | default |
+| `test-flume-silw-ns-gnu` | CPU (gfortran) | — | default |
+| `test-flume-silw-masks-gnu` | CPU (gfortran) | — | default |
+| `test-flume-silw-budget-gnu` | CPU (gfortran) | — | default |
 | `test-flume-mirror-projection-gnu` | CPU (gfortran) | — | default |
 | `test-flume-positivity-gnu` | CPU (gfortran) | — | default |
 | `test-flume-sensor-gnu` | CPU (gfortran) | — | default |
 | `test-flume-weno-weights-gnu` | CPU (gfortran) | — | default |
 | `test-flume-user-criterion-cpu-gnu` | CPU (gfortran) | — | default |
 | `test-flume-kolmogorov-marker-gnu` | CPU (gfortran) | — | default |
+| `test-flume-planetary-gnu` | CPU (gfortran) | — | default |
 | `test-ripple-crest-criterion-cpu-gnu` | CPU (gfortran) | — | default |
 | `test-amr-geo-box-gnu` | CPU (gfortran) | — | default |
 | `test-amr-geo-box-gnu-debug` | CPU (gfortran) | debug flags | default |
@@ -169,5 +174,22 @@ Status: does not build (superseded by FLUME).
 | `test-rr-gnu` | CPU (gfortran) | — | default |
 | `test-ini-extends-gnu` | CPU (gfortran) | — | default |
 | `test-ini-extends-gnu-debug` | CPU (gfortran) | debug flags | default |
+| `test-ib-silw-gnu` | CPU (gfortran) | — | default |
+| `test-ib-silw-gnu-debug` | CPU (gfortran) | debug flags | default |
+| `test-ib-points-gnu` | CPU (gfortran) | — | default |
+| `test-ib-points-gnu-debug` | CPU (gfortran) | debug flags | default |
+| `test-ib-geometry-gnu` | CPU (gfortran) | — | default |
+| `test-ib-geometry-gnu-debug` | CPU (gfortran) | debug flags | default |
+| `test-ib-hygiene-gnu` | CPU (gfortran) | — | default |
+| `test-ib-hygiene-gnu-debug` | CPU (gfortran) | debug flags | default |
 | `test-ib-rectangle-phi-gnu` | CPU (gfortran) | — | default |
 | `test-ib-rectangle-phi-gnu-debug` | CPU (gfortran) | debug flags | default |
+| `test-ib-fossil-query-gnu` | CPU (gfortran) | — | default |
+| `test-ib-fossil-query-fnl-nvf` | FNL, OpenACC (nvfortran) | — | NVF |
+| `test-ib-fossil-bodies-gnu` | CPU (gfortran) | — | default |
+| `test-ib-fossil-load-gnu` | CPU (gfortran) | — | default |
+| `test-ib-fossil-phi-gnu` | CPU (gfortran) | — | default |
+| `test-ib-invert-guard-gnu` | CPU (gfortran) | — | default |
+| `test-ib-fossil-wedge-gnu` | CPU (gfortran) | — | default |
+| `test-ib-fossil-phi-fnl-nvf` | FNL, OpenACC (nvfortran) | — | NVF |
+| `test-ib-fossil-phi-fnl-nvf-nofma` | FNL, OpenACC (nvfortran) | — | NVF |

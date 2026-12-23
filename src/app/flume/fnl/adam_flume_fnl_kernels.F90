@@ -22,6 +22,7 @@ use :: adam_flume_common_library, only : reflux_positivity_theta,               
                                          wall_noslip_ghost, BC_HYDROSTATIC, hydrostatic_ghost, nonreflecting_ghost
 use :: adam_flume_cooling_library, only : cooled_internal_energy, cooling_function
 use :: adam_flume_parameters,     only : COOLING_NODES_MAX, IQ_R, IQ_RE, IQ_RU, IQ_RV, IQ_RW, IQ_S
+use :: adam_flume_planetary_library, only : PLANETARY_NCOEF, planetary_cayley_pair, planetary_metric_point
 ! third party modules
 use :: penf,                      only : I4P, I8P, R8P
 
@@ -53,6 +54,11 @@ public :: set_boundary_conditions_dev
 public :: pack_seam_skins_dev
 public :: poison_ghosts_dev
 public :: unpack_potential_dev
+public :: scale_conformal_scalar_fluxes_dev
+public :: compute_conformal_flux_difference_dev
+public :: add_planetary_coriolis_dev
+public :: apply_planetary_cayley_dev
+public :: compute_conservation_conformal_dev
 
 contains
    ! public procedures
@@ -1169,4 +1175,277 @@ contains
    enddo
    t_cool = tc
    endsubroutine compute_cooling_time_min_dev
+
+   subroutine scale_conformal_scalar_fluxes_dev(nv, ni, nj, nk, ngc, blocks_number, x0, y0, inv_rmax2, cm, cdm, cs, &
+                                                dxyz_gpu, x_cell_gpu, y_cell_gpu, flx_f_gpu, fly_f_gpu)
+   !< Divide horizontal scalar face fluxes (`v /= IQ_RU, IQ_RV`) by `m_map(x_face, y_face)` for exact area conservation
+   !< of `q / m_map^2` (issue #186, 1.1).
+   integer(I4P), intent(in)    :: nv, ni, nj, nk, ngc              !< Grid dimensions.
+   integer(I4P), intent(in)    :: blocks_number                    !< Active blocks number.
+   real(R8P),    intent(in)    :: x0, y0, inv_rmax2                !< Pole center and `1 / r_max^2`.
+   real(R8P),    intent(in)    :: cm(PLANETARY_NCOEF)              !< Chebyshev coefficients of `m_map`.
+   real(R8P),    intent(in)    :: cdm(PLANETARY_NCOEF)             !< Chebyshev coefficients of `(1/r) dm_map/dr`.
+   real(R8P),    intent(in)    :: cs(PLANETARY_NCOEF)              !< Chebyshev coefficients of `sin|phi_pg|`.
+   real(R8P),    intent(in)    :: dxyz_gpu(1:,1:)                  !< Block spacings [nb, 3].
+   real(R8P),    intent(in)    :: x_cell_gpu(1:,1-ngc:)            !< Cell x coordinates [nb, 1-ngc:ni+ngc].
+   real(R8P),    intent(in)    :: y_cell_gpu(1:,1-ngc:)            !< Cell y coordinates [nb, 1-ngc:nj+ngc].
+   real(R8P),    intent(inout) :: flx_f_gpu(1:,0:,1:,1:,1:)        !< X-face fluxes.
+   real(R8P),    intent(inout) :: fly_f_gpu(1:,1:,0:,1:,1:)        !< Y-face fluxes.
+   real(R8P)                   :: xf, yf, xc, yc, mf, mx, my, fc, inv_m
+   integer(I4P)                :: b, i, j, k, v
+
+   !$acc parallel loop independent gang vector collapse(4) DEVICEVAR(dxyz_gpu,x_cell_gpu,y_cell_gpu,flx_f_gpu) &
+   !$acc& firstprivate(nv,ni,nj,nk,blocks_number,x0,y0,inv_rmax2,cm,cdm,cs) private(xf,yc,mf,mx,my,fc,inv_m)
+   !$omp OMPLOOP collapse(4) DEVICEPTR(dxyz_gpu,x_cell_gpu,y_cell_gpu,flx_f_gpu) &
+   !$omp& map(to:cm,cdm,cs) firstprivate(nv,ni,nj,nk,blocks_number,x0,y0,inv_rmax2) private(xf,yc,mf,mx,my,fc,inv_m)
+   do k=1, nk
+   do j=1, nj
+   do i=0, ni
+   do b=1, blocks_number
+      xf = x_cell_gpu(b,i) + 0.5_R8P * dxyz_gpu(b,1)
+      yc = y_cell_gpu(b,j)
+      call planetary_metric_point(x=xf, y=yc, x0=x0, y0=y0, inv_rmax2=inv_rmax2, two_omega_sgn=0._R8P, &
+                                  is_conformal=.true., cm=cm, cdm=cdm, cs=cs, m_map=mf, mx=mx, my=my, f_cor=fc)
+      inv_m = 1._R8P / mf
+      !$acc loop seq
+      do v=1, nv
+         if (v /= IQ_RU .and. v /= IQ_RV) flx_f_gpu(b,i,j,k,v) = flx_f_gpu(b,i,j,k,v) * inv_m
+      enddo
+   enddo
+   enddo
+   enddo
+   enddo
+
+   !$acc parallel loop independent gang vector collapse(4) DEVICEVAR(dxyz_gpu,x_cell_gpu,y_cell_gpu,fly_f_gpu) &
+   !$acc& firstprivate(nv,ni,nj,nk,blocks_number,x0,y0,inv_rmax2,cm,cdm,cs) private(xc,yf,mf,mx,my,fc,inv_m)
+   !$omp OMPLOOP collapse(4) DEVICEPTR(dxyz_gpu,x_cell_gpu,y_cell_gpu,fly_f_gpu) &
+   !$omp& map(to:cm,cdm,cs) firstprivate(nv,ni,nj,nk,blocks_number,x0,y0,inv_rmax2) private(xc,yf,mf,mx,my,fc,inv_m)
+   do k=1, nk
+   do j=0, nj
+   do i=1, ni
+   do b=1, blocks_number
+      xc = x_cell_gpu(b,i)
+      yf = y_cell_gpu(b,j) + 0.5_R8P * dxyz_gpu(b,2)
+      call planetary_metric_point(x=xc, y=yf, x0=x0, y0=y0, inv_rmax2=inv_rmax2, two_omega_sgn=0._R8P, &
+                                  is_conformal=.true., cm=cm, cdm=cdm, cs=cs, m_map=mf, mx=mx, my=my, f_cor=fc)
+      inv_m = 1._R8P / mf
+      !$acc loop seq
+      do v=1, nv
+         if (v /= IQ_RU .and. v /= IQ_RV) fly_f_gpu(b,i,j,k,v) = fly_f_gpu(b,i,j,k,v) * inv_m
+      enddo
+   enddo
+   enddo
+   enddo
+   enddo
+   endsubroutine scale_conformal_scalar_fluxes_dev
+
+   subroutine compute_conformal_flux_difference_dev(nv, ni, nj, nk, ngc, blocks_number, is_null, freeze, x0, y0, &
+                                                    inv_rmax2, cm, cdm, cs, dxyz_gpu, x_cell_gpu, y_cell_gpu,    &
+                                                    q_gpu, flx_f_gpu, fly_f_gpu, flz_f_gpu, dq_gpu)
+   !< Conformal polar stereographic flux difference + horizontal momentum metric-curvature source (issue #186, 1.1).
+   integer(I4P), intent(in)    :: nv, ni, nj, nk, ngc                 !< Grid dimensions.
+   integer(I4P), intent(in)    :: blocks_number                       !< Active blocks number.
+   logical,      intent(in)    :: is_null(3)                          !< Null directions.
+   integer(I4P), intent(in)    :: freeze(3)                           !< Frozen variables on null directions.
+   real(R8P),    intent(in)    :: x0, y0, inv_rmax2                   !< Pole center and `1 / r_max^2`.
+   real(R8P),    intent(in)    :: cm(PLANETARY_NCOEF)                 !< Chebyshev coefficients of `m_map`.
+   real(R8P),    intent(in)    :: cdm(PLANETARY_NCOEF)                !< Chebyshev coefficients of `(1/r) dm_map/dr`.
+   real(R8P),    intent(in)    :: cs(PLANETARY_NCOEF)                 !< Chebyshev coefficients of `sin|phi_pg|`.
+   real(R8P),    intent(in)    :: dxyz_gpu(1:,1:)                     !< Block spacings [nb, 3].
+   real(R8P),    intent(in)    :: x_cell_gpu(1:,1-ngc:)               !< Cell x coordinates [nb, 1-ngc:ni+ngc].
+   real(R8P),    intent(in)    :: y_cell_gpu(1:,1-ngc:)               !< Cell y coordinates [nb, 1-ngc:nj+ngc].
+   real(R8P),    intent(in)    :: q_gpu(1:,1-ngc:,1-ngc:,1-ngc:,1:)   !< Stage conservative state.
+   real(R8P),    intent(in)    :: flx_f_gpu(1:,0:,1:,1:,1:)           !< X-face fluxes (scalars divided by `m_map`).
+   real(R8P),    intent(in)    :: fly_f_gpu(1:,1:,0:,1:,1:)           !< Y-face fluxes (scalars divided by `m_map`).
+   real(R8P),    intent(in)    :: flz_f_gpu(1:,1:,1:,0:,1:)           !< Z-face fluxes.
+   real(R8P),    intent(inout) :: dq_gpu(1:,1-ngc:,1-ngc:,1-ngc:,1:)  !< Residuals.
+   real(R8P)                   :: wx, wy, wz, xc, yc, mc, mc2, mxc, myc, fc, rho, ru, rv, inv_rho, ruu_rvv, two_ruv
+   integer(I4P)                :: fx, fy, fz, b, i, j, k, v
+
+   wx = merge(0._R8P, 1._R8P, is_null(1)) ; fx = freeze(1)
+   wy = merge(0._R8P, 1._R8P, is_null(2)) ; fy = freeze(2)
+   wz = merge(0._R8P, 1._R8P, is_null(3)) ; fz = freeze(3)
+   !$acc parallel loop independent gang vector collapse(4) &
+   !$acc& DEVICEVAR(dxyz_gpu,x_cell_gpu,y_cell_gpu,q_gpu,flx_f_gpu,fly_f_gpu,flz_f_gpu,dq_gpu) &
+   !$acc& firstprivate(nv,ni,nj,nk,blocks_number,wx,wy,wz,fx,fy,fz,x0,y0,inv_rmax2,cm,cdm,cs) &
+   !$acc& private(xc,yc,mc,mc2,mxc,myc,fc,rho,ru,rv,inv_rho,ruu_rvv,two_ruv)
+   !$omp OMPLOOP collapse(4) &
+   !$omp& DEVICEPTR(dxyz_gpu,x_cell_gpu,y_cell_gpu,q_gpu,flx_f_gpu,fly_f_gpu,flz_f_gpu,dq_gpu) &
+   !$omp& map(to:cm,cdm,cs) firstprivate(nv,ni,nj,nk,blocks_number,wx,wy,wz,fx,fy,fz,x0,y0,inv_rmax2) &
+   !$omp& private(xc,yc,mc,mc2,mxc,myc,fc,rho,ru,rv,inv_rho,ruu_rvv,two_ruv)
+   do k=1, nk
+   do j=1, nj
+   do i=1, ni
+   do b=1, blocks_number
+      xc = x_cell_gpu(b,i)
+      yc = y_cell_gpu(b,j)
+      call planetary_metric_point(x=xc, y=yc, x0=x0, y0=y0, inv_rmax2=inv_rmax2, two_omega_sgn=0._R8P, &
+                                  is_conformal=.true., cm=cm, cdm=cdm, cs=cs, m_map=mc, mx=mxc, my=myc, f_cor=fc)
+      mc2 = mc * mc
+      !$acc loop seq
+      do v=1, nv
+         if (v == IQ_RU .or. v == IQ_RV) then
+            dq_gpu(b,i,j,k,v) = -(mc * (wx * (flx_f_gpu(b,i,j,k,v) - flx_f_gpu(b,i-1,j,k,v)) / dxyz_gpu(b,1) + &
+                                        wy * (fly_f_gpu(b,i,j,k,v) - fly_f_gpu(b,i,j-1,k,v)) / dxyz_gpu(b,2)) + &
+                                  wz * (flz_f_gpu(b,i,j,k,v) - flz_f_gpu(b,i,j,k-1,v)) / dxyz_gpu(b,3))
+         else
+            dq_gpu(b,i,j,k,v) = -(mc2 * (wx * (flx_f_gpu(b,i,j,k,v) - flx_f_gpu(b,i-1,j,k,v)) / dxyz_gpu(b,1) + &
+                                         wy * (fly_f_gpu(b,i,j,k,v) - fly_f_gpu(b,i,j-1,k,v)) / dxyz_gpu(b,2)) + &
+                                  wz * (flz_f_gpu(b,i,j,k,v) - flz_f_gpu(b,i,j,k-1,v)) / dxyz_gpu(b,3))
+         endif
+      enddo
+      rho     = q_gpu(b,i,j,k,IQ_R)
+      ru      = q_gpu(b,i,j,k,IQ_RU)
+      rv      = q_gpu(b,i,j,k,IQ_RV)
+      inv_rho = 1._R8P / rho
+      ruu_rvv = (ru * ru - rv * rv) * inv_rho
+      two_ruv = 2._R8P * ru * rv * inv_rho
+      dq_gpu(b,i,j,k,IQ_RU) = dq_gpu(b,i,j,k,IQ_RU) + ruu_rvv * mxc + two_ruv * myc
+      dq_gpu(b,i,j,k,IQ_RV) = dq_gpu(b,i,j,k,IQ_RV) - ruu_rvv * myc + two_ruv * mxc
+      if (fx > 0_I4P) dq_gpu(b,i,j,k,fx) = 0._R8P
+      if (fy > 0_I4P) dq_gpu(b,i,j,k,fy) = 0._R8P
+      if (fz > 0_I4P) dq_gpu(b,i,j,k,fz) = 0._R8P
+   enddo
+   enddo
+   enddo
+   enddo
+   endsubroutine compute_conformal_flux_difference_dev
+
+   subroutine add_planetary_coriolis_dev(ni, nj, nk, ngc, blocks_number, x0, y0, inv_rmax2, two_omega_sgn, is_conformal, &
+                                         cm, cdm, cs, x_cell_gpu, y_cell_gpu, q_gpu, dq_gpu)
+   !< Add explicit stage Coriolis source `( +f_cor rho v, -f_cor rho u )` on the horizontal momentum (issue #186, 1.1).
+   integer(I4P), intent(in)    :: ni, nj, nk, ngc                     !< Grid dimensions.
+   integer(I4P), intent(in)    :: blocks_number                       !< Active blocks number.
+   real(R8P),    intent(in)    :: x0, y0, inv_rmax2, two_omega_sgn    !< Metric and Coriolis parameters.
+   logical,      intent(in)    :: is_conformal                        !< Conformal vs `f-plane`.
+   real(R8P),    intent(in)    :: cm(PLANETARY_NCOEF)                 !< Chebyshev coefficients of `m_map`.
+   real(R8P),    intent(in)    :: cdm(PLANETARY_NCOEF)                !< Chebyshev coefficients of `(1/r) dm_map/dr`.
+   real(R8P),    intent(in)    :: cs(PLANETARY_NCOEF)                 !< Chebyshev coefficients of `sin|phi_pg|`.
+   real(R8P),    intent(in)    :: x_cell_gpu(1:,1-ngc:)               !< Cell x coordinates [nb, 1-ngc:ni+ngc].
+   real(R8P),    intent(in)    :: y_cell_gpu(1:,1-ngc:)               !< Cell y coordinates [nb, 1-ngc:nj+ngc].
+   real(R8P),    intent(in)    :: q_gpu(1:,1-ngc:,1-ngc:,1-ngc:,1:)   !< Stage conservative state.
+   real(R8P),    intent(inout) :: dq_gpu(1:,1-ngc:,1-ngc:,1-ngc:,1:)  !< Residuals.
+   real(R8P)                   :: xc, yc, mc, mxc, myc, fc
+   integer(I4P)                :: b, i, j, k
+
+   !$acc parallel loop independent gang vector collapse(4) DEVICEVAR(x_cell_gpu,y_cell_gpu,q_gpu,dq_gpu) &
+   !$acc& firstprivate(ni,nj,nk,blocks_number,x0,y0,inv_rmax2,two_omega_sgn,is_conformal,cm,cdm,cs) &
+   !$acc& private(xc,yc,mc,mxc,myc,fc)
+   !$omp OMPLOOP collapse(4) DEVICEPTR(x_cell_gpu,y_cell_gpu,q_gpu,dq_gpu) &
+   !$omp& map(to:cm,cdm,cs) firstprivate(ni,nj,nk,blocks_number,x0,y0,inv_rmax2,two_omega_sgn,is_conformal) &
+   !$omp& private(xc,yc,mc,mxc,myc,fc)
+   do k=1, nk
+   do j=1, nj
+   do i=1, ni
+   do b=1, blocks_number
+      xc = x_cell_gpu(b,i)
+      yc = y_cell_gpu(b,j)
+      call planetary_metric_point(x=xc, y=yc, x0=x0, y0=y0, inv_rmax2=inv_rmax2, two_omega_sgn=two_omega_sgn, &
+                                  is_conformal=is_conformal, cm=cm, cdm=cdm, cs=cs, m_map=mc, mx=mxc, my=myc, f_cor=fc)
+      dq_gpu(b,i,j,k,IQ_RU) = dq_gpu(b,i,j,k,IQ_RU) + fc * q_gpu(b,i,j,k,IQ_RV)
+      dq_gpu(b,i,j,k,IQ_RV) = dq_gpu(b,i,j,k,IQ_RV) - fc * q_gpu(b,i,j,k,IQ_RU)
+   enddo
+   enddo
+   enddo
+   enddo
+   endsubroutine add_planetary_coriolis_dev
+
+   subroutine apply_planetary_cayley_dev(ni, nj, nk, ngc, blocks_number, dt_sub, x0, y0, inv_rmax2, two_omega_sgn, &
+                                         is_conformal, cm, cdm, cs, x_cell_gpu, y_cell_gpu, q_gpu)
+   !< Apply exact orthogonal 2x2 Cayley rotation over `dt_sub` to `(IQ_RU, IQ_RV)` on the device (issue #186, 1.1).
+   integer(I4P), intent(in)    :: ni, nj, nk, ngc                     !< Grid dimensions.
+   integer(I4P), intent(in)    :: blocks_number                       !< Active blocks number.
+   real(R8P),    intent(in)    :: dt_sub                              !< Substep duration (`0.5 * dt` for Strang).
+   real(R8P),    intent(in)    :: x0, y0, inv_rmax2, two_omega_sgn    !< Metric and Coriolis parameters.
+   logical,      intent(in)    :: is_conformal                        !< Conformal vs `f-plane`.
+   real(R8P),    intent(in)    :: cm(PLANETARY_NCOEF)                 !< Chebyshev coefficients of `m_map`.
+   real(R8P),    intent(in)    :: cdm(PLANETARY_NCOEF)                !< Chebyshev coefficients of `(1/r) dm_map/dr`.
+   real(R8P),    intent(in)    :: cs(PLANETARY_NCOEF)                 !< Chebyshev coefficients of `sin|phi_pg|`.
+   real(R8P),    intent(in)    :: x_cell_gpu(1:,1-ngc:)               !< Cell x coordinates [nb, 1-ngc:ni+ngc].
+   real(R8P),    intent(in)    :: y_cell_gpu(1:,1-ngc:)               !< Cell y coordinates [nb, 1-ngc:nj+ngc].
+   real(R8P),    intent(inout) :: q_gpu(1:,1-ngc:,1-ngc:,1-ngc:,1:)   !< Committed conservative state.
+   real(R8P)                   :: xc, yc, mc, mxc, myc, fc, ru0, rv0, ru1, rv1
+   integer(I4P)                :: b, i, j, k
+
+   !$acc parallel loop independent gang vector collapse(4) DEVICEVAR(x_cell_gpu,y_cell_gpu,q_gpu) &
+   !$acc& firstprivate(ni,nj,nk,blocks_number,dt_sub,x0,y0,inv_rmax2,two_omega_sgn,is_conformal,cm,cdm,cs) &
+   !$acc& private(xc,yc,mc,mxc,myc,fc,ru0,rv0,ru1,rv1)
+   !$omp OMPLOOP collapse(4) DEVICEPTR(x_cell_gpu,y_cell_gpu,q_gpu) &
+   !$omp& map(to:cm,cdm,cs) firstprivate(ni,nj,nk,blocks_number,dt_sub,x0,y0,inv_rmax2,two_omega_sgn,is_conformal) &
+   !$omp& private(xc,yc,mc,mxc,myc,fc,ru0,rv0,ru1,rv1)
+   do k=1, nk
+   do j=1, nj
+   do i=1, ni
+   do b=1, blocks_number
+      xc  = x_cell_gpu(b,i)
+      yc  = y_cell_gpu(b,j)
+      call planetary_metric_point(x=xc, y=yc, x0=x0, y0=y0, inv_rmax2=inv_rmax2, two_omega_sgn=two_omega_sgn, &
+                                  is_conformal=is_conformal, cm=cm, cdm=cdm, cs=cs, m_map=mc, mx=mxc, my=myc, f_cor=fc)
+      ru0 = q_gpu(b,i,j,k,IQ_RU)
+      rv0 = q_gpu(b,i,j,k,IQ_RV)
+      call planetary_cayley_pair(ru_in=ru0, rv_in=rv0, alpha=0.5_R8P * fc * dt_sub, ru_out=ru1, rv_out=rv1)
+      q_gpu(b,i,j,k,IQ_RU) = ru1
+      q_gpu(b,i,j,k,IQ_RV) = rv1
+   enddo
+   enddo
+   enddo
+   enddo
+   endsubroutine apply_planetary_cayley_dev
+
+   subroutine compute_conservation_conformal_dev(nv, ni, nj, nk, ngc, blocks_number, x0, y0, inv_rmax2, cm, cdm, cs, &
+                                                 dxyz_gpu, x_cell_gpu, y_cell_gpu, q_gpu, integrals)
+   !< Compute physical area-weighted volume integrals `sum(q_v * dx * dy * dz / m_map^2)` on the device (issue #186, 1.1).
+   integer(I4P), intent(in)  :: nv, ni, nj, nk, ngc                 !< Grid dimensions (`nv <= 10`).
+   integer(I4P), intent(in)  :: blocks_number                       !< Active blocks number.
+   real(R8P),    intent(in)  :: x0, y0, inv_rmax2                   !< Pole center and `1 / r_max^2`.
+   real(R8P),    intent(in)  :: cm(PLANETARY_NCOEF)                 !< Chebyshev coefficients of `m_map`.
+   real(R8P),    intent(in)  :: cdm(PLANETARY_NCOEF)                !< Chebyshev coefficients of `(1/r) dm_map/dr`.
+   real(R8P),    intent(in)  :: cs(PLANETARY_NCOEF)                 !< Chebyshev coefficients of `sin|phi_pg|`.
+   real(R8P),    intent(in)  :: dxyz_gpu(1:,1:)                     !< Block spacings [nb, 3].
+   real(R8P),    intent(in)  :: x_cell_gpu(1:,1-ngc:)               !< Cell x coordinates [nb, 1-ngc:ni+ngc].
+   real(R8P),    intent(in)  :: y_cell_gpu(1:,1-ngc:)               !< Cell y coordinates [nb, 1-ngc:nj+ngc].
+   real(R8P),    intent(in)  :: q_gpu(1:,1-ngc:,1-ngc:,1-ngc:,1:)   !< Committed conservative state.
+   real(R8P),    intent(out) :: integrals(:)                        !< Volume integrals [1:nv].
+   real(R8P)                 :: xc, yc, mc, mxc, myc, fc, dvol
+   real(R8P)                 :: s1, s2, s3, s4, s5, s6, s7, s8, s9, s10
+   integer(I4P)              :: b, i, j, k
+
+   s1 = 0._R8P ; s2 = 0._R8P ; s3 = 0._R8P ; s4 = 0._R8P ; s5 = 0._R8P
+   s6 = 0._R8P ; s7 = 0._R8P ; s8 = 0._R8P ; s9 = 0._R8P ; s10 = 0._R8P
+   !$acc parallel loop independent gang vector collapse(4) DEVICEVAR(dxyz_gpu,x_cell_gpu,y_cell_gpu,q_gpu) &
+   !$acc& firstprivate(nv,ni,nj,nk,blocks_number,x0,y0,inv_rmax2,cm,cdm,cs) &
+   !$acc& private(xc,yc,mc,mxc,myc,fc,dvol) reduction(+:s1,s2,s3,s4,s5,s6,s7,s8,s9,s10)
+   !$omp OMPLOOP collapse(4) DEVICEPTR(dxyz_gpu,x_cell_gpu,y_cell_gpu,q_gpu) &
+   !$omp& map(to:cm,cdm,cs) firstprivate(nv,ni,nj,nk,blocks_number,x0,y0,inv_rmax2) &
+   !$omp& private(xc,yc,mc,mxc,myc,fc,dvol) reduction(+:s1,s2,s3,s4,s5,s6,s7,s8,s9,s10)
+   do k=1, nk
+   do j=1, nj
+   do i=1, ni
+   do b=1, blocks_number
+      xc   = x_cell_gpu(b,i)
+      yc   = y_cell_gpu(b,j)
+      call planetary_metric_point(x=xc, y=yc, x0=x0, y0=y0, inv_rmax2=inv_rmax2, two_omega_sgn=0._R8P, &
+                                  is_conformal=.true., cm=cm, cdm=cdm, cs=cs, m_map=mc, mx=mxc, my=myc, f_cor=fc)
+      dvol = (dxyz_gpu(b,1) * dxyz_gpu(b,2) * dxyz_gpu(b,3)) / (mc * mc)
+      s1 = s1 + q_gpu(b,i,j,k,1) * dvol
+      s2 = s2 + q_gpu(b,i,j,k,2) * dvol
+      s3 = s3 + q_gpu(b,i,j,k,3) * dvol
+      s4 = s4 + q_gpu(b,i,j,k,4) * dvol
+      s5 = s5 + q_gpu(b,i,j,k,5) * dvol
+      if (nv >= 6_I4P)  s6  = s6  + q_gpu(b,i,j,k,6)  * dvol
+      if (nv >= 7_I4P)  s7  = s7  + q_gpu(b,i,j,k,7)  * dvol
+      if (nv >= 8_I4P)  s8  = s8  + q_gpu(b,i,j,k,8)  * dvol
+      if (nv >= 9_I4P)  s9  = s9  + q_gpu(b,i,j,k,9)  * dvol
+      if (nv >= 10_I4P) s10 = s10 + q_gpu(b,i,j,k,10) * dvol
+   enddo
+   enddo
+   enddo
+   enddo
+   integrals(1) = s1 ; integrals(2) = s2 ; integrals(3) = s3 ; integrals(4) = s4 ; integrals(5) = s5
+   if (nv >= 6_I4P)  integrals(6)  = s6
+   if (nv >= 7_I4P)  integrals(7)  = s7
+   if (nv >= 8_I4P)  integrals(8)  = s8
+   if (nv >= 9_I4P)  integrals(9)  = s9
+   if (nv >= 10_I4P) integrals(10) = s10
+   endsubroutine compute_conservation_conformal_dev
 endmodule adam_flume_fnl_kernels

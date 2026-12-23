@@ -5,7 +5,7 @@ FLUME solves the conservation laws of compressible flow in the form
 $$\frac{\partial \mathbf{q}}{\partial t} + \sum_{d=1}^{3} \frac{\partial \mathbf{F}_d(\mathbf{q})}{\partial x_d} = \mathbf{S}(\mathbf{q}),$$
 
 with $\mathbf{q}$ the conservative state, $\mathbf{F}_d$ the flux along direction $d$ and $\mathbf{S}$ the sources (GLM/EGLM
-damping, gravity and self-gravity, cooling, sinks, forcing). This page states the equations and the closures; their
+damping, gravity and self-gravity, planetary rotation and conformal curvature, cooling, sinks, forcing). This page states the equations and the closures; their
 discretisation is on the [numerical methods](./numerics) page and the keys are in the [input reference](./input).
 
 `[physics] physical_model` (`euler`, `euler-de`, `mhd-ideal`), `[physics] passive_scalars`, `[mhd] divergence_control`
@@ -502,6 +502,75 @@ the next. A collapse on runtime AMR needs `regrid_prolongation = conservative-st
 
 Discretisation (deposit, time stepping, backends): [numerics](./numerics#sink-particles).
 
+## Rotating polar stereographic frame
+
+`[planetary]` ([#186](https://github.com/szaghi/adam/issues/186); [input](./input#planetary-optional-rotating-polar-stereographic-frame))
+places any hydrodynamic model in a polar frame rotating at angular speed $\Omega$ (`omega_frame`, or
+`rotation_period` $= 2\pi/\Omega$), either on an **oblate conformal polar stereographic chart** (`metric = conformal`,
+the default) or on a flat polar tangent plane (`metric = f-plane`). Without the section nothing changes and every path
+runs untouched.
+
+**Oblate Snyder conformal metric.** On an oblate planet with equatorial 1-bar radius $a$ and polar radius $b$
+($e^2 = 1 - b^2/a^2$), planetographic latitude $\varphi_{\mathrm{pg}}$ has rotation-axis distance
+$s(\varphi_{\mathrm{pg}}) = a\cos\varphi_{\mathrm{pg}}/\sqrt{1 - e^2\sin^2\varphi_{\mathrm{pg}}}$. Snyder's conformal
+polar stereographic projection maps the polar cap $|\varphi_{\mathrm{pg}}| \ge \varphi_{\min}$ onto planar coordinates
+$(x, y)$ around the pole $(x_0, y_0)$ with radius $r = \sqrt{(x - x_0)^2 + (y - y_0)^2}$,
+
+$$r(\varphi_{\mathrm{pg}}) = \frac{2a^2}{b}\left(\frac{1 - e}{1 + e}\right)^{e/2}
+\tan\!\left(\frac{\pi}{4} - \frac{|\varphi_{\mathrm{pg}}|}{2}\right)
+\left(\frac{1 + e\sin|\varphi_{\mathrm{pg}}|}{1 - e\sin|\varphi_{\mathrm{pg}}|}\right)^{e/2},
+\qquad m_{\mathrm{map}}(r) = \frac{r}{s(\varphi_{\mathrm{pg}})},$$
+
+so $m_{\mathrm{map}}(0) = 1$ at the pole and the horizontal physical line element is conformal and isotropic,
+$\mathrm{d}s_{\mathrm{phys}}^2 = (\mathrm{d}x^2 + \mathrm{d}y^2)/m_{\mathrm{map}}^2$. At initialisation FLUME builds
+degree-14 Chebyshev expansions in $\xi = (r/r_{\max})^2 \in [0, 1]$ of $m_{\mathrm{map}}$,
+$r^{-1}\mathrm{d}m_{\mathrm{map}}/\mathrm{d}r$ (using the cancellation-free identity
+$1 - \sin|\varphi_{\mathrm{pg}}| = 2\sin^2(\pi/4 - |\varphi_{\mathrm{pg}}|/2)$ and the exact polar limit $b^2/(2a^4)$)
+and $\sin|\varphi_{\mathrm{pg}}|$; device and host kernels evaluate them by Clenshaw recurrence to relative error
+$\le 2\cdot 10^{-13}$ across $|\varphi_{\mathrm{pg}}| \ge 45^\circ$.
+
+![Oblate conformal polar stereographic map factor](/flume/conformal-map-factor.png)
+
+**Covariant conservation laws in physical orthonormal components.** Carrying physical orthonormal velocity components
+$(u, v, w)$ aligned with the stereographic $(x, y, z)$ triad keeps the acoustic and gravity-wave speed isotropic and
+lets the standard 1-D face fluxes and Riemann solvers act unchanged. Every scalar density
+$q_\alpha \in \{\rho, \rho w, E, \rho s, \rho s_1\dots\rho s_4\}$ obeys
+
+$$\frac{\partial q_\alpha}{\partial t}
++ m_{\mathrm{map}}^2\left[\frac{\partial}{\partial x}\!\left(\frac{F_x^{(q_\alpha)}}{m_{\mathrm{map}}}\right)
++ \frac{\partial}{\partial y}\!\left(\frac{F_y^{(q_\alpha)}}{m_{\mathrm{map}}}\right)\right]
++ \frac{\partial F_z^{(q_\alpha)}}{\partial z} = 0,$$
+
+so dividing the horizontal scalar face fluxes by $m_{\mathrm{map}}$ at each face before AMR seam flux accumulation and
+multiplying the cell divergence (and coarse reflux correction) by $m_{\mathrm{map}}^2$ conserves the physical area/volume
+integral $\int q_\alpha\,m_{\mathrm{map}}^{-2}\,\mathrm{d}x\,\mathrm{d}y\,\mathrm{d}z$ (reported by the conservation
+history) to round-off on uniform and 2:1 AMR grids. Horizontal momentum $(\rho u, \rho v)$ obeys
+
+$$\frac{\partial (\rho u)}{\partial t}
++ m_{\mathrm{map}}\!\left(\frac{\partial F_x^{(\rho u)}}{\partial x} + \frac{\partial F_y^{(\rho u)}}{\partial y}\right)
++ \frac{\partial F_z^{(\rho u)}}{\partial z}
+= (\rho u^2 - \rho v^2)\frac{\partial m_{\mathrm{map}}}{\partial x}
++ 2\rho u v\frac{\partial m_{\mathrm{map}}}{\partial y} + f_{\mathrm{cor}}\,\rho v,$$
+
+$$\frac{\partial (\rho v)}{\partial t}
++ m_{\mathrm{map}}\!\left(\frac{\partial F_x^{(\rho v)}}{\partial x} + \frac{\partial F_y^{(\rho v)}}{\partial y}\right)
++ \frac{\partial F_z^{(\rho v)}}{\partial z}
+= (\rho v^2 - \rho u^2)\frac{\partial m_{\mathrm{map}}}{\partial y}
++ 2\rho u v\frac{\partial m_{\mathrm{map}}}{\partial x} - f_{\mathrm{cor}}\,\rho u,$$
+
+with $f_{\mathrm{cor}} = \pm 2\Omega\sin|\varphi_{\mathrm{pg}}|$ (`+` for `hemisphere = north`, `-` for `south`).
+Because the thermodynamic pressure stays inside the unscaled momentum fluxes $F_x^{(\rho u)} = \rho u^2 + p$,
+$F_y^{(\rho v)} = \rho v^2 + p$ and drops out of the metric-curvature source, a uniform-pressure state at rest has an
+identically zero discrete residual, while an axisymmetric zonal jet reproduces exact oblate cyclogeostrophic balance
+$\partial_\ell p = \rho f_{\mathrm{cor}} U + \rho (\sin|\varphi_{\mathrm{pg}}|/s) U^2$ through the exact metric identity
+$m_{\mathrm{map}}/r - \mathrm{d}m_{\mathrm{map}}/\mathrm{d}r = \sin|\varphi_{\mathrm{pg}}|/s$.
+
+**Coriolis integration.** `coriolis_integrator = explicit` evaluates $(+f_{\mathrm{cor}}\rho v, -f_{\mathrm{cor}}\rho u)$
+inside each Runge–Kutta stage, avoiding operator-splitting error against steady pressure gradients.
+`coriolis_integrator = cayley` applies two Strang-split half-steps ($\Delta t/2$ before and after the flow step) of the
+exact orthogonal $2\times 2$ Cayley rotation $(\mathbf{I} - \tfrac{\Delta t}{4}\mathbf{F})^{-1}(\mathbf{I} + \tfrac{\Delta t}{4}\mathbf{F})$
+in cancellation-free incremental form, preserving $|\mathbf{u}_h|^2$ to machine precision for arbitrary $\Delta t$.
+
 ## Units and scaling
 
 The equations above carry no dimensionless number. Take three references, a density $\rho_0$, a length $L_0$ and a
@@ -552,7 +621,10 @@ The time step is the minimum over the realm of
 
 $$\Delta t = \frac{\mathrm{CFL}}{\max_{\text{cells}} \sum_d \dfrac{|u_d| + c_d}{\Delta x_d}},$$
 
-with $c_d = a$ (Euler) or the fast speed along $d$ (MHD), null directions excluded (`[time] CFL`). With GLM the cleaning
+with $c_d = a$ (Euler) or the fast speed along $d$ (MHD), null directions excluded (`[time] CFL`). With
+`[planetary] metric = conformal` the horizontal physical spacing is $\Delta x_d / m_{\mathrm{map}}$, so the hyperbolic
+rate scales by $\max m_{\mathrm{map}}$ on the chart, and `coriolis_integrator = explicit` adds $\max |f_{\mathrm{cor}}|$.
+With GLM the cleaning
 waves add the bound $\Delta t \le \mathrm{CFL} / (c_h \max \sum_d 1/\Delta x_d)$. With dissipative terms each cell
 sum gains the diffusive part $2\nu\sum_d 1/\Delta x_d^2$
 ([numerics](./numerics#dissipative-fluxes-navier–stokes)).
@@ -584,6 +656,7 @@ definitions are on the [input reference](./input#derived-output-fields) page.
 - Mikami H., Sato Y., Matsumoto T., Hanawa T. (2008), *Astrophys. J.* 683, 357, doi:10.1086/589759.
 - Mullen P. D., Hanawa T., Gammie C. F. (2021), An extension of the Athena++ framework for fully conservative
   self-gravitating hydrodynamics, *Astrophys. J. Suppl.* 252, 30, doi:10.3847/1538-4365/abcfbd.
+- Snyder J. P. (1987), *Map Projections — A Working Manual*, U.S. Geological Survey Professional Paper 1395.
 - Stone J. M. et al. (2008), Athena: a new code for astrophysical MHD, *ApJS* 178, 137–177.
 - Toro E. F. (2009), *Riemann Solvers and Numerical Methods for Fluid Dynamics*, 3rd ed., Springer.
 - Villasenor B., Robertson B., Madau P., Schneider E. (2021), Effects of photoionization and photoheating on
