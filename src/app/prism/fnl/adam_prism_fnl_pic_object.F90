@@ -11,6 +11,7 @@ use :: adam_common_library
 use :: adam_fnl_library
 ! PRISM common classes, libraries, parameters
 use :: adam_prism_common_library
+use :: adam_prism_pic_bc_object, only : wall_fold_mask
 ! third party modules
 use :: fundal
 use :: adam_prism_pic_wall_sampling, only : wall_thermal_velocity, wall_elastic_velocity
@@ -64,6 +65,16 @@ type :: prism_fnl_pic_object
    real(R8P)             :: domain_emin(3) = 0.0_R8P         !< Domain minimum coordinates (host pic%bc).
    real(R8P)             :: domain_emax(3) = 0.0_R8P         !< Domain maximum coordinates (host pic%bc).
    real(R8P)             :: domain_length(3) = 0.0_R8P       !< Domain lengths (host pic%bc).
+   integer(I4P)          :: fold_faces = 0_I4P               !< Faces whose wall can fold (host pic%bc, bit f-1).
+   integer(I4P)          :: gather_fold = 0_I4P              !< Faces whose wall folds the gather nodes (no ghost images).
+   integer(I4P)          :: wall_fold(9) = 0_I4P             !< Fold data: selector, faces and classes reflected, wall indices.
+   real(R8P)             :: wall_x(6) = 0.0_R8P              !< Coordinates of the reflecting walls (host pic%bc).
+   real(R8P)             :: wall_barrier(6) = 0.0_R8P        !< Potential barrier of each face, V (host pic%bc).
+   logical               :: may_reflect(6) = .false.         !< Some particle can be reflected by the face (host pic%bc).
+   integer(I4P)          :: species_model(3) = 0_I4P         !< Wall model of each class (host pic%bc).
+   integer(I4P)          :: barrier_model = 1_I4P            !< Wall model of the barrier reflections (host pic%bc).
+   real(R8P)             :: decide_distance(3) = 0.0_R8P     !< Barrier fate decision distance (host pic%bc).
+   real(R8P)             :: reset_distance(3) = 0.0_R8P      !< Barrier fate reset distance (host pic%bc).
    integer(I4P)          :: particle_number = 0_I4P          !< Total number of particles.
    integer(I4P)          :: n_ions         = 0_I4P           !< Total ions number.
    integer(I4P)          :: n_electrons    = 0_I4P           !< Total electrons number.
@@ -84,6 +95,7 @@ contains
    procedure, pass(self) :: particle_cartesian_grid_index_dev_impl
    procedure, pass(self) :: wrap_periodic_positions_dev
    procedure, pass(self) :: remove_absorbed_dev
+   procedure, pass(self) :: decide_fates_dev
    procedure, pass(self) :: reflect_particles_dev
    procedure, pass(self) :: NGP_charge_weighting_dev
    procedure, pass(self) :: CIC_charge_weighting_dev
@@ -328,6 +340,7 @@ contains
    logical,                     intent(in), optional :: migration_scratch !< The migration packs into a scratch.
    integer(I4P)                                :: ierr              !< Error status.
    integer(I4P)                                :: capacity          !< Particle arrays capacity of the rank.
+   integer(I4P)                                :: f                 !< Counter.
 
    call mpih%print_message('prism_fnl_pic_object%initialize start')
    call self%destroy()
@@ -354,6 +367,20 @@ contains
    self%wall_seed         = pic%bc%wall_seed
    self%domain_emin       = pic%bc%domain_emin
    self%domain_emax       = pic%bc%domain_emax
+   ! phase R6: per-particle walls (inner planes of the PML faces, species and barrier selectors)
+   self%fold_faces        = pic%bc%fold_faces
+   self%gather_fold       = 0_I4P
+   do f=1, 6
+      if (btest(pic%bc%fold_faces, f-1) .and. .not.pic%bc%images_in_ghosts(f)) self%gather_fold = ibset(self%gather_fold, f-1)
+   enddo
+   self%wall_fold         = [pic%bc%wall_selector, pic%bc%face_reflects, pic%bc%species_reflects, pic%bc%wall_index]
+   self%wall_x            = pic%bc%wall_x
+   self%wall_barrier      = pic%bc%wall_barrier
+   self%may_reflect       = pic%bc%may_reflect
+   self%species_model     = pic%bc%species_model
+   self%barrier_model     = pic%bc%barrier_model
+   self%decide_distance   = pic%bc%decide_distance
+   self%reset_distance    = pic%bc%reset_distance
    self%domain_length     = pic%bc%domain_length
 
    self%particle_cartesian_grid_index_dev => particle_cartesian_grid_index_dev_impl
@@ -894,51 +921,54 @@ contains
    endsubroutine remove_absorbed_dev
 
    subroutine reflect_particles_dev(self, step)
-   !< Mirror back the particles beyond a reflecting face (end of a step, after the end-of-step deposit and the sink
-   !< removal, before the periodic wrap and the migration), velocities by the wall model of the face. CPU twin, same
-   !< arithmetic and the same counter-based random numbers: prism_pic_bc_object%reflect_particles.
+   !< Mirror back the particles beyond a wall that reflects them (end of a step, after the end-of-step deposit and the sink
+   !< removal, before the periodic wrap and the migration), velocities by the wall model of the face or of their fate. The
+   !< walls are the reflecting PEC faces and the inner planes of the PML faces (wall_x), per particle (wall_fold_mask).
+   !< CPU twin, same arithmetic and the same counter-based random numbers: prism_pic_bc_object%reflect_particles.
    class(prism_fnl_pic_object), intent(inout) :: self           !< PIC object on device.
    integer(I4P),                intent(in)    :: step           !< Time step (counter of the random numbers).
    real(R8P), pointer                         :: q_pic_gpu(:,:) !< PIC variables on device.
-   integer(I4P)                               :: n, d, f, np, t1, t2, seed, ierr, errs, model
-   integer(I4P)                               :: wm1, wm2, wm3, wm4, wm5, wm6
+   integer(I4P)                               :: n, d, f, np, t1, t2, seed, ierr, errs, model, pm
+   integer(I4P)                               :: wm1, wm2, wm3, wm4, wm5, wm6, sm1, sm2, sm3, bm, wsel, ffaces, frefl, srefl
    integer(I8P)                               :: id
-   logical                                    :: rl1, rh1, rl2, rh2, rl3, rh3, rlo, rhi, hit_lo, hit_hi, resampled
-   real(R8P)                                  :: emin1, emin2, emin3, emax1, emax2, emax3, lo, hi, tw, dr1, dr2, dr3
+   logical                                    :: rlo, rhi, hit_lo, hit_hi, resampled
+   real(R8P)                                  :: wx1, wx2, wx3, wx4, wx5, wx6, lo, hi, tw, dr1, dr2, dr3
    real(R8P)                                  :: inward(3), drift(3), v_n, v_t1, v_t2, sgn, kbt
 
-   if (.not.any(self%is_reflecting) .or. self%particle_number == 0_I4P .or. .not.associated(self%q_pic_gpu)) return
+   if (self%fold_faces == 0_I4P .or. self%particle_number == 0_I4P .or. .not.associated(self%q_pic_gpu)) return
    q_pic_gpu => self%q_pic_gpu
    np = self%particle_number
-   rl1 = self%is_reflecting(1) ; rh1 = self%is_reflecting(2) ; rl2 = self%is_reflecting(3)
-   rh2 = self%is_reflecting(4) ; rl3 = self%is_reflecting(5) ; rh3 = self%is_reflecting(6)
    wm1 = self%wall_model(1) ; wm2 = self%wall_model(2) ; wm3 = self%wall_model(3)
    wm4 = self%wall_model(4) ; wm5 = self%wall_model(5) ; wm6 = self%wall_model(6)
-   emin1 = self%domain_emin(1) ; emin2 = self%domain_emin(2) ; emin3 = self%domain_emin(3)
-   emax1 = self%domain_emax(1) ; emax2 = self%domain_emax(2) ; emax3 = self%domain_emax(3)
+   sm1 = self%species_model(1) ; sm2 = self%species_model(2) ; sm3 = self%species_model(3) ; bm = self%barrier_model
+   wsel = self%wall_fold(1) ; frefl = self%wall_fold(2) ; srefl = self%wall_fold(3) ; ffaces = self%fold_faces
+   wx1 = self%wall_x(1) ; wx2 = self%wall_x(2) ; wx3 = self%wall_x(3)
+   wx4 = self%wall_x(4) ; wx5 = self%wall_x(5) ; wx6 = self%wall_x(6)
    dr1 = self%wall_drift(1) ; dr2 = self%wall_drift(2) ; dr3 = self%wall_drift(3)
    tw = self%wall_temperature ; seed = self%wall_seed ; kbt = K_B*tw
    errs = 0_I4P
    !$acc parallel loop independent DEVICEVAR(q_pic_gpu) &
-   !$acc& firstprivate(rl1,rh1,rl2,rh2,rl3,rh3,wm1,wm2,wm3,wm4,wm5,wm6,emin1,emin2,emin3,emax1,emax2,emax3) &
+   !$acc& firstprivate(wm1,wm2,wm3,wm4,wm5,wm6,sm1,sm2,sm3,bm,wsel,ffaces,frefl,srefl,wx1,wx2,wx3,wx4,wx5,wx6) &
    !$acc& firstprivate(dr1,dr2,dr3,seed,kbt,step) &
-   !$acc& private(d,f,t1,t2,ierr,model,id,rlo,rhi,hit_lo,hit_hi,resampled,lo,hi,inward,drift,v_n,v_t1,v_t2,sgn) &
+   !$acc& private(d,f,t1,t2,ierr,model,pm,id,rlo,rhi,hit_lo,hit_hi,resampled,lo,hi,inward,drift,v_n,v_t1,v_t2,sgn) &
    !$acc& reduction(+:errs)
    !$omp OMPLOOP DEVICEPTR(q_pic_gpu) &
-   !$omp& firstprivate(rl1,rh1,rl2,rh2,rl3,rh3,wm1,wm2,wm3,wm4,wm5,wm6,emin1,emin2,emin3,emax1,emax2,emax3) &
+   !$omp& firstprivate(wm1,wm2,wm3,wm4,wm5,wm6,sm1,sm2,sm3,bm,wsel,ffaces,frefl,srefl,wx1,wx2,wx3,wx4,wx5,wx6) &
    !$omp& firstprivate(dr1,dr2,dr3,seed,kbt,step) &
-   !$omp& private(d,f,t1,t2,ierr,model,id,rlo,rhi,hit_lo,hit_hi,resampled,lo,hi,inward,drift,v_n,v_t1,v_t2,sgn) &
+   !$omp& private(d,f,t1,t2,ierr,model,pm,id,rlo,rhi,hit_lo,hit_hi,resampled,lo,hi,inward,drift,v_n,v_t1,v_t2,sgn) &
    !$omp& reduction(+:errs)
    do n=1, np
       resampled = .false.
       inward(1) = 0._R8P ; inward(2) = 0._R8P ; inward(3) = 0._R8P
       drift(1) = dr1 ; drift(2) = dr2 ; drift(3) = dr3
+      pm = wall_fold_mask(wsel, q_pic_gpu(n,7), q_pic_gpu(n,PIC_VAR_WALL), ffaces, frefl, srefl)
       !$acc loop seq
       do d=1, 3
+         rlo = btest(pm, 2_I4P*d-2_I4P) ; rhi = btest(pm, 2_I4P*d-1_I4P)
          select case(d)
-         case(1) ; rlo = rl1 ; rhi = rh1 ; lo = emin1 ; hi = emax1
-         case(2) ; rlo = rl2 ; rhi = rh2 ; lo = emin2 ; hi = emax2
-         case default ; rlo = rl3 ; rhi = rh3 ; lo = emin3 ; hi = emax3
+         case(1) ; lo = wx1 ; hi = wx2
+         case(2) ; lo = wx3 ; hi = wx4
+         case default ; lo = wx5 ; hi = wx6
          endselect
          hit_lo = rlo .and. q_pic_gpu(n,d) <= lo
          hit_hi = (.not.hit_lo) .and. rhi .and. q_pic_gpu(n,d) > hi
@@ -952,14 +982,27 @@ contains
                f = 2_I4P*d ; sgn = -1._R8P
             endif
             inward(d) = sgn
-            select case(f)
-            case(1) ; model = wm1
-            case(2) ; model = wm2
-            case(3) ; model = wm3
-            case(4) ; model = wm4
-            case(5) ; model = wm5
-            case default ; model = wm6
-            endselect
+            ! the reflection model of the selector (prism_pic_bc_object%reflection_model)
+            if (wsel == 1_I4P) then
+               if (q_pic_gpu(n,7) < 0._R8P) then
+                  model = sm1
+               elseif (q_pic_gpu(n,7) > 0._R8P) then
+                  model = sm2
+               else
+                  model = sm3
+               endif
+            elseif (wsel == 2_I4P) then
+               model = bm
+            else
+               select case(f)
+               case(1) ; model = wm1
+               case(2) ; model = wm2
+               case(3) ; model = wm3
+               case(4) ; model = wm4
+               case(5) ; model = wm5
+               case default ; model = wm6
+               endselect
+            endif
             t1 = mod(d, 3_I4P) + 1_I4P ; t2 = mod(d+1_I4P, 3_I4P) + 1_I4P
             id = nint(q_pic_gpu(n,PIC_VAR_ID), I8P)
             if (model == 1_I4P) then       ! specular
@@ -992,6 +1035,68 @@ contains
                                                      'domain length in a step')
    if (errs > 0_I4P) call mpih%error_stop(msg=': diffuse wall: the drifting flux sampling did not accept')
    endsubroutine reflect_particles_dev
+
+   subroutine decide_fates_dev(self)
+   !< Barrier selector: decide (and reset) the wall fates of the particles (end of a step, after the reflections). CPU twin,
+   !< same arithmetic: prism_pic_bc_object%decide_fates.
+   class(prism_fnl_pic_object), intent(inout) :: self           !< PIC object on device.
+   real(R8P), pointer                         :: q_pic_gpu(:,:) !< PIC variables on device.
+   integer(I4P)                               :: n, f, d, m, np
+   logical                                    :: mr1, mr2, mr3, mr4, mr5, mr6, mr
+   real(R8P)                                  :: wx1, wx2, wx3, wx4, wx5, wx6, wb1, wb2, wb3, wb4, wb5, wb6
+   real(R8P)                                  :: dd1, dd2, dd3, rd1, rd2, rd3, wx, wb, dd, rd, dist, v_out
+
+   if (self%wall_fold(1) /= 2_I4P .or. self%particle_number == 0_I4P .or. .not.associated(self%q_pic_gpu)) return
+   q_pic_gpu => self%q_pic_gpu
+   np = self%particle_number
+   mr1 = self%may_reflect(1) ; mr2 = self%may_reflect(2) ; mr3 = self%may_reflect(3)
+   mr4 = self%may_reflect(4) ; mr5 = self%may_reflect(5) ; mr6 = self%may_reflect(6)
+   wx1 = self%wall_x(1) ; wx2 = self%wall_x(2) ; wx3 = self%wall_x(3)
+   wx4 = self%wall_x(4) ; wx5 = self%wall_x(5) ; wx6 = self%wall_x(6)
+   wb1 = self%wall_barrier(1) ; wb2 = self%wall_barrier(2) ; wb3 = self%wall_barrier(3)
+   wb4 = self%wall_barrier(4) ; wb5 = self%wall_barrier(5) ; wb6 = self%wall_barrier(6)
+   dd1 = self%decide_distance(1) ; dd2 = self%decide_distance(2) ; dd3 = self%decide_distance(3)
+   rd1 = self%reset_distance(1) ; rd2 = self%reset_distance(2) ; rd3 = self%reset_distance(3)
+   !$acc parallel loop independent DEVICEVAR(q_pic_gpu) &
+   !$acc& firstprivate(mr1,mr2,mr3,mr4,mr5,mr6,wx1,wx2,wx3,wx4,wx5,wx6,wb1,wb2,wb3,wb4,wb5,wb6,dd1,dd2,dd3,rd1,rd2,rd3) &
+   !$acc& private(f,d,m,mr,wx,wb,dd,rd,dist,v_out)
+   !$omp OMPLOOP DEVICEPTR(q_pic_gpu) &
+   !$omp& firstprivate(mr1,mr2,mr3,mr4,mr5,mr6,wx1,wx2,wx3,wx4,wx5,wx6,wb1,wb2,wb3,wb4,wb5,wb6,dd1,dd2,dd3,rd1,rd2,rd3) &
+   !$omp& private(f,d,m,mr,wx,wb,dd,rd,dist,v_out)
+   do n=1, np
+      m = nint(q_pic_gpu(n,PIC_VAR_WALL), I4P)
+      !$acc loop seq
+      do f=1, 6
+         select case(f)
+         case(1) ; mr = mr1 ; wx = wx1 ; wb = wb1
+         case(2) ; mr = mr2 ; wx = wx2 ; wb = wb2
+         case(3) ; mr = mr3 ; wx = wx3 ; wb = wb3
+         case(4) ; mr = mr4 ; wx = wx4 ; wb = wb4
+         case(5) ; mr = mr5 ; wx = wx5 ; wb = wb5
+         case default ; mr = mr6 ; wx = wx6 ; wb = wb6
+         endselect
+         if (.not.mr) cycle
+         d = (f + 1_I4P) / 2_I4P
+         select case(d)
+         case(1) ; dd = dd1 ; rd = rd1
+         case(2) ; dd = dd2 ; rd = rd2
+         case default ; dd = dd3 ; rd = rd3
+         endselect
+         if (mod(f, 2_I4P) == 1_I4P) then
+            dist = q_pic_gpu(n,d) - wx ; v_out = -q_pic_gpu(n,3+d)
+         else
+            dist = wx - q_pic_gpu(n,d) ; v_out = q_pic_gpu(n,3+d)
+         endif
+         if (btest(m, f-1_I4P)) then
+            if (dist > rd) m = ibclr(ibclr(m, f-1_I4P), 5_I4P+f)
+         elseif (dist <= dd) then
+            m = ibset(m, f-1_I4P)
+            if (q_pic_gpu(n,7)*wb > 0.5_R8P*q_pic_gpu(n,8)*max(v_out, 0._R8P)**2) m = ibset(m, 5_I4P+f)
+         endif
+      enddo
+      q_pic_gpu(n,PIC_VAR_WALL) = real(m, R8P)
+   enddo
+   endsubroutine decide_fates_dev
 
    subroutine wrap_periodic_positions_dev(self)
    !< Bring the particles that crossed a periodic face back in the domain (emin, emax], by one domain length. Particles
@@ -1947,6 +2052,11 @@ contains
    real(R8P)                                  :: f1, f2, f3, f4, f5, f6
    real(R8P),    pointer                      :: x_cell_gpu(:,:), y_cell_gpu(:,:), z_cell_gpu(:,:), dxyz_gpu(:,:)
    integer(I4P), pointer                      :: neighbour_list_gpu(:,:)
+   ! phase R6: a particle reflected by a wall whose gather ghosts hold no images (inner plane of a PML face, a PEC face that
+   ! also absorbs) reads the folded nodes with the vector parity (CPU twin: prism_pic_object%bspline_field_weighting)
+   integer(I4P)                               :: gf, pm, wsel, ffaces, frefl, srefl, wl1, wh1, wl2, wh2, wl3, wh3
+   integer(I4P)                               :: gi, gj, gk, fi, fj, fk, errs
+   real(R8P)                                  :: em1, em2, em3, sx(6), sy(6), sz(6)
 
    if (self%particle_number == 0) return
 
@@ -1956,12 +2066,22 @@ contains
    z_cell_gpu => field_fnl%z_cell_gpu
    dxyz_gpu   => field_fnl%dxyz_gpu
    neighbour_list_gpu => self%neighbour_list_gpu
+   gf = self%gather_fold
+   wsel = self%wall_fold(1) ; frefl = self%wall_fold(2) ; srefl = self%wall_fold(3) ; ffaces = self%fold_faces
+   wl1 = self%wall_fold(4) ; wh1 = self%wall_fold(5) ; wl2 = self%wall_fold(6)
+   wh2 = self%wall_fold(7) ; wl3 = self%wall_fold(8) ; wh3 = self%wall_fold(9)
+   em1 = self%domain_emin(1) ; em2 = self%domain_emin(2) ; em3 = self%domain_emin(3)
+   errs = 0_I4P
 
    !$acc parallel loop independent &
    !$acc& DEVICEVAR(pic_fields_gpu,q_gpu,q_pic_gpu,x_cell_gpu,y_cell_gpu,z_cell_gpu,dxyz_gpu,neighbour_list_gpu)&
-   !$acc& private(block_p,i_p,j_p,k_p,i_min,i_max,j_min,j_max,k_min,k_max, dx, dy, dz, wx, wy, wz, weight, f1, f2, f3, f4, f5, f6)
+   !$acc& private(block_p,i_p,j_p,k_p,i_min,i_max,j_min,j_max,k_min,k_max, dx, dy, dz, wx, wy, wz, weight, f1, f2, f3, f4, f5, f6)&
+   !$acc& private(pm,gi,gj,gk,fi,fj,fk,sx,sy,sz) &
+   !$acc& firstprivate(gf,wsel,ffaces,frefl,srefl,wl1,wh1,wl2,wh2,wl3,wh3,em1,em2,em3) reduction(+:errs)
    !$omp OMPLOOP DEVICEPTR(pic_fields_gpu, q_gpu, q_pic_gpu, x_cell_gpu, y_cell_gpu, z_cell_gpu, dxyz_gpu, neighbour_list_gpu) &
-   !$omp& private(block_p,i_p,j_p,k_p,i_min,i_max,j_min,j_max,k_min,k_max, dx, dy, dz, wx, wy, wz, weight, f1, f2, f3, f4, f5, f6)
+   !$omp& private(block_p,i_p,j_p,k_p,i_min,i_max,j_min,j_max,k_min,k_max, dx, dy, dz, wx, wy, wz, weight, f1, f2, f3, f4, f5, f6)&
+   !$omp& private(pm,gi,gj,gk,fi,fj,fk,sx,sy,sz) &
+   !$omp& firstprivate(gf,wsel,ffaces,frefl,srefl,wl1,wh1,wl2,wh2,wl3,wh3,em1,em2,em3) reduction(+:errs)
    do n = 1, self%particle_number
       block_p = neighbour_list_gpu(n,1)
       if (block_p <= 0_I4P) then
@@ -2005,6 +2125,50 @@ contains
       f1 = 0.0_R8P ; f2 = 0.0_R8P ; f3 = 0.0_R8P
       f4 = 0.0_R8P ; f5 = 0.0_R8P ; f6 = 0.0_R8P
 
+      pm = 0_I4P
+      if (gf /= 0_I4P) pm = iand(gf, wall_fold_mask(wsel, q_pic_gpu(n,7), q_pic_gpu(n,PIC_VAR_WALL), ffaces, frefl, srefl))
+      if (pm /= 0_I4P) then
+         !$acc loop seq
+         do k = k_min, k_max
+            wz = effective_bspline_weight_dev(order=order, r=(q_pic_gpu(n,3) - z_cell_gpu(block_p,k+ngc)) / dz, &
+                                              filter=self%filter_deposition)
+            gk = nint((z_cell_gpu(block_p,k+ngc) - em3)/dz + 0.5_R8P)
+            call fold_node_dev(gk, k, 3_I4P, btest(pm,4), btest(pm,5), wl3, wh3, fk, sz)
+            !$acc loop seq
+            do j = j_min, j_max
+               wy = effective_bspline_weight_dev(order=order, r=(q_pic_gpu(n,2) - y_cell_gpu(block_p,j+ngc)) / dy, &
+                                                 filter=self%filter_deposition)
+               gj = nint((y_cell_gpu(block_p,j+ngc) - em2)/dy + 0.5_R8P)
+               call fold_node_dev(gj, j, 2_I4P, btest(pm,2), btest(pm,3), wl2, wh2, fj, sy)
+               !$acc loop seq
+               do i = i_min, i_max
+                  wx = effective_bspline_weight_dev(order=order, r=(q_pic_gpu(n,1) - x_cell_gpu(block_p,i+ngc)) / dx, &
+                                                    filter=self%filter_deposition)
+                  gi = nint((x_cell_gpu(block_p,i+ngc) - em1)/dx + 0.5_R8P)
+                  call fold_node_dev(gi, i, 1_I4P, btest(pm,0), btest(pm,1), wl1, wh1, fi, sx)
+                  if (fi < 1-ngc .or. fi > ni+ngc .or. fj < 1-ngc .or. fj > nj+ngc .or. fk < 1-ngc .or. fk > nk+ngc) then
+                     errs = errs + 1_I4P
+                  else
+                     weight = wx * wy * wz
+                     f1 = f1 + weight * sx(1)*sy(1)*sz(1) * q_gpu(block_p,fi,fj,fk,1)
+                     f2 = f2 + weight * sx(2)*sy(2)*sz(2) * q_gpu(block_p,fi,fj,fk,2)
+                     f3 = f3 + weight * sx(3)*sy(3)*sz(3) * q_gpu(block_p,fi,fj,fk,3)
+                     f4 = f4 + weight * sx(4)*sy(4)*sz(4) * q_gpu(block_p,fi,fj,fk,4)
+                     f5 = f5 + weight * sx(5)*sy(5)*sz(5) * q_gpu(block_p,fi,fj,fk,5)
+                     f6 = f6 + weight * sx(6)*sy(6)*sz(6) * q_gpu(block_p,fi,fj,fk,6)
+                  endif
+               enddo
+            enddo
+         enddo
+         pic_fields_gpu(n,1) = f1
+         pic_fields_gpu(n,2) = f2
+         pic_fields_gpu(n,3) = f3
+         pic_fields_gpu(n,4) = f4
+         pic_fields_gpu(n,5) = f5
+         pic_fields_gpu(n,6) = f6
+         cycle
+      endif
+
       !$acc loop seq
       do k = k_min, k_max
          wz = effective_bspline_weight_dev(order=order, r=(q_pic_gpu(n,3) - z_cell_gpu(block_p,k+ngc)) / dz, &
@@ -2035,6 +2199,8 @@ contains
       pic_fields_gpu(n,5) = f5
       pic_fields_gpu(n,6) = f6
    enddo
+   if (errs > 0_I4P) call mpih%error_stop(msg=': a folded gather node of a reflected PIC particle is outside its block '// &
+                                            'and ghosts (more ghost cells needed)')
    endsubroutine gather_bspline_fields_dev
 
    subroutine gather_gaussian_fields_dev(self, field_fnl, grid, pic_fields_gpu, q_gpu, q_pic_gpu)
@@ -2420,4 +2586,31 @@ contains
       weight = 0.0_R8P
    endselect
    endfunction bspline_weight_dev
+   pure subroutine fold_node_dev(g, l, a, flo, fhi, plo, phi, lf, sg)
+   !< Fold a gather node (global index g, local l along axis a) about the walls of axis a that fold the particle (flo, fhi;
+   !< global face indices plo, phi): centers beyond p go to 2p+1-g; lf the folded local index, sg the vector parity of the
+   !< fold on (D, B): D_a odd, D_t even, B_a even, B_t odd (1 if not folded).
+   !$acc routine seq
+   !$omp declare target
+   integer(I4P), intent(in)  :: g, l, a, plo, phi
+   logical,      intent(in)  :: flo, fhi
+   integer(I4P), intent(out) :: lf
+   real(R8P),    intent(out) :: sg(6)
+   integer(I4P)              :: gf, c
+
+   gf = g
+   sg = 1._R8P
+   if (flo .and. gf <= plo) gf = 2_I4P*plo + 1_I4P - gf
+   if (fhi .and. gf > phi) gf = 2_I4P*phi + 1_I4P - gf
+   if (gf /= g) then
+      do c=1, 3
+         if (c == a) then
+            sg(c) = -1._R8P
+         else
+            sg(3+c) = -1._R8P
+         endif
+      enddo
+   endif
+   lf = l + (gf - g)
+   endsubroutine fold_node_dev
 endmodule adam_prism_fnl_pic_object

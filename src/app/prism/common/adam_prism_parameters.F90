@@ -17,6 +17,7 @@ public :: EPS0_SQ_I2
 public :: C0
 public :: E_CHARGE
 public :: PIC_VARIABLES
+public :: PIC_VAR_WALL
 public :: PIC_VAR_ID
 public :: E_MASS
 public :: ION_MASS
@@ -35,12 +36,14 @@ public :: IERL_D
 public :: IERL_B
 public :: IERL_D_B
 
-! the particle state q_pic(PIC_VARIABLES, capacity): x, y, z, vx, vy, vz, charge, mass of the macroparticle and its
-! identifier, the index of the particle in the injected set (unique over the ranks; exact in double up to 2**53);
-! the identifier has no time derivative: it travels with the particle through the stages, the sort, the migration,
-! the removal and the restart
-integer(I4P), parameter :: PIC_VARIABLES = 9_I4P !< Rows of q_pic.
-integer(I4P), parameter :: PIC_VAR_ID    = 9_I4P !< Row of the particle identifier.
+! the particle state q_pic(PIC_VARIABLES, capacity): x, y, z, vx, vy, vz, charge, mass of the macroparticle, its
+! identifier, the index of the particle in the injected set (unique over the ranks; exact in double up to 2**53), and its
+! wall marker, the fate decided at the walls by the barrier selector (prism_pic_bc_object: bit f-1 decided at face f, bit
+! 5+f reflected by face f; an integer, exact in double); identifier and marker have no time derivative: they travel with
+! the particle through the stages, the sort, the migration, the removal and the restart
+integer(I4P), parameter :: PIC_VARIABLES = 10_I4P !< Rows of q_pic.
+integer(I4P), parameter :: PIC_VAR_ID    = 9_I4P  !< Row of the particle identifier.
+integer(I4P), parameter :: PIC_VAR_WALL  = 10_I4P !< Row of the wall marker.
 integer(I4P), parameter :: NV_MAX     = 12_I4P                        !< Maximum number of variables for static arrays dimensioning.
                                                                       !< 12 = 6 (D, B) + 3 (J) + 2 (phi, psi) + 1 (rho), issue #57.
 real(R8P),    parameter :: MU0        = 1.256637e-6_R8P               !< Vacuum magnetic permeability.

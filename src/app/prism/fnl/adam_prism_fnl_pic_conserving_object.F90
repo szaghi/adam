@@ -47,6 +47,7 @@ use :: adam_common_library
 use :: adam_fnl_library
 ! PRISM common classes, libraries, parameters
 use :: adam_prism_common_library
+use :: adam_prism_pic_bc_object, only : wall_fold_mask
 ! PRISM FNL classes
 use :: adam_prism_fnl_pic_object
 ! third party modules
@@ -148,7 +149,10 @@ type :: prism_fnl_pic_conserving_object
    logical      :: is_absorbing(6) = .false. !< Wall (absorbing or reflecting) closure of each face (host pic%bc%is_wall):
                                            !< the filters close as at a PEC sink (a reflection is two sinks).
    logical      :: absorbing = .false.     !< Some face is a wall: the line sources carry boundary slots.
-   integer(I4P) :: reflect_mask = 0_I4P    !< Reflecting faces, bit f-1 for face f (the even fold of the raw deposit).
+   integer(I4P) :: reflect_mask = 0_I4P    !< Faces whose wall can fold the raw deposit, bit f-1 for face f (reflecting PEC
+                                           !< faces, inner planes of the PML faces; host pic%bc%fold_faces).
+   integer(I4P) :: wall_fold(9) = 0_I4P    !< Per-particle fold data (wall_fold_mask, reflect_fold_dev): selector, faces and
+                                           !< classes reflected, global face index of the walls (x-, x+, y-, y+, z-, z+).
    real(R8P)    :: mirror_sign(6,6) = 0._R8P !< Mirror signs (component, face) of D, B at the reflecting faces (gather).
    logical      :: box_current = .false.  !< Matched current and charge built per particle on its box (no tail cleanup).
    real(R8P)    :: sigma        = 0._R8P  !< Gaussian width.
@@ -641,10 +645,13 @@ contains
    ! cancel); only the raw deposit folds back (reflect_fold_dev) and the gather ghosts take the mirror images
    self%is_absorbing           = pic%bc%is_wall
    self%absorbing              = any(pic%bc%is_wall)
-   self%reflect_mask           = 0_I4P
+   ! the faces whose wall can fold and, per particle, those that reflect it (wall_fold_mask: by the face, its class or its
+   ! wall marker); the gather ghosts hold the mirror images only beyond a PEC face that reflects every particle
+   self%reflect_mask           = pic%bc%fold_faces
+   self%wall_fold              = [pic%bc%wall_selector, pic%bc%face_reflects, pic%bc%species_reflects, pic%bc%wall_index]
    do f=1, 6
-      if (pic%bc%is_reflecting(f)) self%reflect_mask = ibset(self%reflect_mask, f-1)
-      self%mirror_sign(:,f) = pic%bc%mirror_signs(f)
+      self%mirror_sign(:,f) = 0._R8P
+      if (pic%bc%images_in_ghosts(f)) self%mirror_sign(:,f) = pic%bc%mirror_signs(f)
    enddo
    self%sigma                  = pic%sigma
    self%cutoff_sigma           = pic%cutoff_sigma
@@ -961,11 +968,15 @@ contains
    integer(I4P)                                          :: part, d, m, li, lj, lk, perr, ierr, rad, radius, shp
    integer(I4P)                                          :: ni, nj, nk, nx, ny, nz, nbl, ngc, np, b, i, j, k, gi, gj, gk
    integer(I4P)                                          :: ii, jj, kk, ic(3), lo(3), rr(3), nn(3), rmask
+   integer(I4P)                                          :: pm, wsel, frefl, srefl, wl1, wh1, wl2, wh2, wl3, wh3
    logical                                               :: px, py, pz, per(3), keep
    logical                                               :: al1, al2, al3, ah1, ah2, ah3, lowo(3), higho(3)
    real(R8P)                                             :: sgn
 
    nx = self%ni ; ny = self%nj ; nz = self%nk ; np = self%particle_number ; rmask = self%reflect_mask
+   wsel = self%wall_fold(1) ; frefl = self%wall_fold(2) ; srefl = self%wall_fold(3)
+   wl1 = self%wall_fold(4) ; wh1 = self%wall_fold(5) ; wl2 = self%wall_fold(6)
+   wh2 = self%wall_fold(7) ; wl3 = self%wall_fold(8) ; wh3 = self%wall_fold(9)
    al1 = self%is_absorbing(1) ; ah1 = self%is_absorbing(2) ; al2 = self%is_absorbing(3)
    ah2 = self%is_absorbing(4) ; al3 = self%is_absorbing(5) ; ah3 = self%is_absorbing(6)
    ni = self%bni ; nj = self%bnj ; nk = self%bnk ; nbl = self%bblocks ; ngc = self%ngc
@@ -990,12 +1001,12 @@ contains
       q_pic => pic_fnl%q_pic_gpu
       !$acc parallel loop gang DEVICEVAR(q_pic,wa) &
       !$acc& firstprivate(nx,ny,nz,rad,radius,shp,sigma,cutoff_limit,e1,e2,e3,d1,d2,d3,s1,s2,s3,px,py,pz) &
-      !$acc& firstprivate(al1,al2,al3,ah1,ah2,ah3,rmask) &
-      !$acc& private(nn,per,w,xc,dxyz,x,emin,ic,lo,rr,perr,charge_density,lowo,higho) reduction(max:ierr)
+      !$acc& firstprivate(al1,al2,al3,ah1,ah2,ah3,rmask,wsel,frefl,srefl,wl1,wh1,wl2,wh2,wl3,wh3) &
+      !$acc& private(nn,per,w,xc,dxyz,x,emin,ic,lo,rr,perr,charge_density,lowo,higho,pm) reduction(max:ierr)
       !$omp OMPLOOP DEVICEPTR(q_pic,wa) &
       !$omp& firstprivate(nx,ny,nz,rad,radius,shp,sigma,cutoff_limit,e1,e2,e3,d1,d2,d3,s1,s2,s3,px,py,pz) &
-      !$omp& firstprivate(al1,al2,al3,ah1,ah2,ah3,rmask) &
-      !$omp& private(nn,per,w,xc,dxyz,x,emin,ic,lo,rr,perr,charge_density,lowo,higho) reduction(max:ierr)
+      !$omp& firstprivate(al1,al2,al3,ah1,ah2,ah3,rmask,wsel,frefl,srefl,wl1,wh1,wl2,wh2,wl3,wh3) &
+      !$omp& private(nn,per,w,xc,dxyz,x,emin,ic,lo,rr,perr,charge_density,lowo,higho,pm) reduction(max:ierr)
       do part=1, np
          perr = 0_I4P
          nn(1) = nx ; nn(2) = ny ; nn(3) = nz
@@ -1004,6 +1015,8 @@ contains
          dxyz(1) = d1 ; dxyz(2) = d2 ; dxyz(3) = d3
          emin(1) = e1 ; emin(2) = e2 ; emin(3) = e3
          x(1) = q_pic(part,1) - s1 ; x(2) = q_pic(part,2) - s2 ; x(3) = q_pic(part,3) - s3
+         pm = 0_I4P
+         if (rmask /= 0_I4P) pm = wall_fold_mask(wsel, q_pic(part,7), q_pic(part,PIC_VAR_WALL), rmask, frefl, srefl)
          !$acc loop seq
          do d=1, 3
             ic(d) = ceiling((x(d) - emin(d)) / dxyz(d), kind=I4P)
@@ -1039,11 +1052,11 @@ contains
                   ii = lo(1) + li - 1_I4P
                   jj = lo(2) + lj - 1_I4P
                   kk = lo(3) + lk - 1_I4P
-                  if (rmask /= 0_I4P) then ! reflecting faces: the even fold of the centers
+                  if (pm /= 0_I4P) then ! walls reflecting the particle: the even fold of the centers
                      sgn = 1._R8P ; keep = .true.
-                     call reflect_fold_dev(ii, nx, 1_I4P, 0_I4P, rmask, sgn, keep)
-                     call reflect_fold_dev(jj, ny, 2_I4P, 0_I4P, rmask, sgn, keep)
-                     call reflect_fold_dev(kk, nz, 3_I4P, 0_I4P, rmask, sgn, keep)
+                     call reflect_fold_dev(ii, 1_I4P, 0_I4P, pm, wl1, wh1, sgn, keep)
+                     call reflect_fold_dev(jj, 2_I4P, 0_I4P, pm, wl2, wh2, sgn, keep)
+                     call reflect_fold_dev(kk, 3_I4P, 0_I4P, pm, wl3, wh3, sgn, keep)
                   endif
                   if (px) ii = modulo(ii-1_I4P, nx) + 1_I4P
                   if (py) jj = modulo(jj-1_I4P, ny) + 1_I4P
@@ -1589,6 +1602,7 @@ contains
    integer(I4P)                                          :: part, d, a, b, m, li, lj, lk, perr, ierr
    integer(I4P)                                          :: rad, radius, qfirst, nq, shp, ni, nj, nk, nli, nlj, nlk
    integer(I4P)                                          :: ci, cj, ck, ii, jj, kk, st, kind, t1, t2, rmask
+   integer(I4P)                                          :: pm, wsel, frefl, srefl, wl1, wh1, wl2, wh2, wl3, wh3
    integer(I4P)                                          :: cr(3), ct(3), lo(3), hi(3), rr(3), nn(3), last(3)
    logical                                               :: px, py, pz, per(3), absorbing, keep
    logical                                               :: al1, al2, al3, ah1, ah2, ah3, lowo(3), higho(3)
@@ -1596,6 +1610,9 @@ contains
 
    lin = .false. ; if (present(linear)) lin = linear
    rmask = self%reflect_mask
+   wsel = self%wall_fold(1) ; frefl = self%wall_fold(2) ; srefl = self%wall_fold(3)
+   wl1 = self%wall_fold(4) ; wh1 = self%wall_fold(5) ; wl2 = self%wall_fold(6)
+   wh2 = self%wall_fold(7) ; wl3 = self%wall_fold(8) ; wh3 = self%wall_fold(9)
    call zero_h(self=self, h=h)
    absorbing = self%absorbing
    st = 1_I4P ; if (present(stage)) st = stage
@@ -1617,14 +1634,14 @@ contains
    ierr = 0_I4P ; res = 0._R8P
    !$acc parallel loop gang DEVICEVAR(q_ref,q_to,h,hb) &
    !$acc& firstprivate(ni,nj,nk,rad,radius,shp,sigma,cutoff_limit,e1,e2,e3,d1,d2,d3,s1,s2,s3,px,py,pz,dt) &
-   !$acc& firstprivate(al1,al2,al3,ah1,ah2,ah3,absorbing,st,lin,rmask) &
+   !$acc& firstprivate(al1,al2,al3,ah1,ah2,ah3,absorbing,st,lin,rmask,wsel,frefl,srefl,wl1,wh1,wl2,wh2,wl3,wh3) &
    !$acc& private(nn,per,wref,wto,xc,g,dxyz,xr,xt,emin,cr,ct,lo,hi,rr,last,perr,charge_density,lowo,higho,chg) &
-   !$acc& private(a,b,nli,nlj,nlk) reduction(max:ierr,res)
+   !$acc& private(a,b,nli,nlj,nlk,pm) reduction(max:ierr,res)
    !$omp OMPLOOP DEVICEPTR(q_ref,q_to,h,hb) &
    !$omp& firstprivate(ni,nj,nk,rad,radius,shp,sigma,cutoff_limit,e1,e2,e3,d1,d2,d3,s1,s2,s3,px,py,pz,dt) &
-   !$omp& firstprivate(al1,al2,al3,ah1,ah2,ah3,absorbing,st,lin,rmask) &
+   !$omp& firstprivate(al1,al2,al3,ah1,ah2,ah3,absorbing,st,lin,rmask,wsel,frefl,srefl,wl1,wh1,wl2,wh2,wl3,wh3) &
    !$omp& private(nn,per,wref,wto,xc,g,dxyz,xr,xt,emin,cr,ct,lo,hi,rr,last,perr,charge_density,lowo,higho,chg) &
-   !$omp& private(a,b,nli,nlj,nlk) reduction(max:ierr,res)
+   !$omp& private(a,b,nli,nlj,nlk,pm) reduction(max:ierr,res)
    do part=p_first, p_last
       perr = 0_I4P
       nn(1) = ni ; nn(2) = nj ; nn(3) = nk
@@ -1638,6 +1655,8 @@ contains
       if (lin) then
          xt(1) = xr(1) ; xt(2) = xr(2) ; xt(3) = xr(3)
       endif
+      pm = 0_I4P
+      if (rmask /= 0_I4P) pm = wall_fold_mask(wsel, q_ref(part,7), q_ref(part,PIC_VAR_WALL), rmask, frefl, srefl)
       !$acc loop seq
       do d=1, 3
          cr(d) = ceiling((xr(d) - emin(d)) / dxyz(d), kind=I4P)
@@ -1738,11 +1757,11 @@ contains
                   endif
                   ! reflecting faces: the even fold (centers even, the faces along d odd, the face on the wall dropped)
                   keep = .true.
-                  if (rmask /= 0_I4P) then
+                  if (pm /= 0_I4P) then
                      sgn = 1._R8P
-                     call reflect_fold_dev(ii, ni, 1_I4P, d, rmask, sgn, keep)
-                     call reflect_fold_dev(jj, nj, 2_I4P, d, rmask, sgn, keep)
-                     call reflect_fold_dev(kk, nk, 3_I4P, d, rmask, sgn, keep)
+                     call reflect_fold_dev(ii, 1_I4P, d, pm, wl1, wh1, sgn, keep)
+                     call reflect_fold_dev(jj, 2_I4P, d, pm, wl2, wh2, sgn, keep)
+                     call reflect_fold_dev(kk, 3_I4P, d, pm, wl3, wh3, sgn, keep)
                      value = sgn*value
                   endif
                   if (px) ii = modulo(ii-1_I4P, ni) + 1_I4P
@@ -4047,7 +4066,7 @@ contains
                                  vj=vj, rad=rad, radius=radius, shp=shp, sigma=sigma, cutoff_limit=cutoff_limit, &
                                  e1=e1, e2=e2, e3=e3, d1=d1, d2=d2, d3=d3, s1=s1, s2=s2, s3=s3, px=px, py=py, pz=pz, &
                                  al1=al1, al2=al2, al3=al3, ah1=ah1, ah2=ah2, ah3=ah3, absorbing=absorbing, &
-                                 rmask=self%reflect_mask, lin=lin, ierr=ierr, res=res)
+                                 rmask=self%reflect_mask, wf=self%wall_fold, lin=lin, ierr=ierr, res=res)
    call check_particle_error(ierr)
    self%residual_max = max(self%residual_max, res)
    ! the wall fluxes of all the ranks (a few planes), the ghosts onto their owners, then the filters
@@ -4057,7 +4076,7 @@ contains
    endsubroutine deposit_matched_current_blocks
    subroutine current_blocks_particles(ngc, qf, hb, off, q_ref, q_to, owner, p_first, p_last, dt, stage, ni, nj, nk, bni, &
                                        bnj, bnk, vj, rad, radius, shp, sigma, cutoff_limit, e1, e2, e3, d1, d2, d3, s1, s2, &
-                                       s3, px, py, pz, al1, al2, al3, ah1, ah2, ah3, absorbing, rmask, lin, ierr, res)
+                                       s3, px, py, pz, al1, al2, al3, ah1, ah2, ah3, absorbing, rmask, wf, lin, ierr, res)
    !< The particle kernel of deposit_matched_current_blocks (q dimensioned on an explicit ngc, as the device deposits are).
    !< lin: the t0 current limit (deposit_matched_current_box linear).
    integer(I4P),          intent(in)    :: ngc                                  !< Ghost cells.
@@ -4069,7 +4088,8 @@ contains
    integer(I4P),          intent(in)    :: p_first, p_last, stage, ni, nj, nk, bni, bnj, bnk, vj, rad, radius, shp
    real(R8P),             intent(in)    :: dt, sigma, cutoff_limit, e1, e2, e3, d1, d2, d3, s1, s2, s3
    logical,               intent(in)    :: px, py, pz, al1, al2, al3, ah1, ah2, ah3, absorbing
-   integer(I4P),          intent(in)    :: rmask                                !< Reflecting faces (bit f-1).
+   integer(I4P),          intent(in)    :: rmask                                !< Faces whose wall can fold (bit f-1).
+   integer(I4P),          intent(in)    :: wf(9)                                !< Fold data (wall_fold).
    logical,               intent(in)    :: lin                                  !< The instantaneous current of q_ref.
    integer(I4P),          intent(inout) :: ierr                                 !< Error code.
    real(R8P),             intent(inout) :: res                                  !< Prefix-sum closure residual.
@@ -4083,18 +4103,21 @@ contains
    integer(I4P)                         :: cr(3), ct(3), lo(3), hi(3), rr(3), nn(3), last(3), blo(3), bhi(3)
    logical                              :: per(3), lowo(3), higho(3), keep
    real(R8P)                            :: sgn
+   integer(I4P)                         :: pm, wsel, frefl, srefl, wl1, wh1, wl2, wh2, wl3, wh3
 
+   wsel = wf(1) ; frefl = wf(2) ; srefl = wf(3) ; wl1 = wf(4) ; wh1 = wf(5) ; wl2 = wf(6) ; wh2 = wf(7)
+   wl3 = wf(8) ; wh3 = wf(9)
    !$acc parallel loop gang vector DEVICEVAR(q_ref,q_to,owner,qf,hb,off) &
    !$acc& private(value,w0,dw,dwa,chg,ci,cj,ck,ii,jj,kk,wi,wj,wk,kind,t1,t2,l1,l2,l3,vv,bb,sgn,keep) &
    !$acc& firstprivate(ni,nj,nk,bni,bnj,bnk,ngc,vj,rad,radius,shp,sigma,cutoff_limit,e1,e2,e3,d1,d2,d3,s1,s2,s3,px,py,pz,dt) &
-   !$acc& firstprivate(al1,al2,al3,ah1,ah2,ah3,absorbing,stage,lin,rmask) &
+   !$acc& firstprivate(al1,al2,al3,ah1,ah2,ah3,absorbing,stage,lin,rmask,wsel,frefl,srefl,wl1,wh1,wl2,wh2,wl3,wh3) &
    !$acc& private(nn,per,wref,wto,xc,g,dxyz,xr,xt,emin,cr,ct,lo,hi,rr,last,perr,charge_density,lowo,higho,blk,blo,bhi) &
-   !$acc& private(a,b,nli,nlj,nlk,o1,o2,o3) reduction(max:ierr,res)
+   !$acc& private(a,b,nli,nlj,nlk,o1,o2,o3,pm) reduction(max:ierr,res)
    !$omp OMPLOOP DEVICEPTR(q_ref,q_to,owner,qf,hb,off) &
    !$omp& firstprivate(ni,nj,nk,bni,bnj,bnk,ngc,vj,rad,radius,shp,sigma,cutoff_limit,e1,e2,e3,d1,d2,d3,s1,s2,s3,px,py,pz,dt) &
-   !$omp& firstprivate(al1,al2,al3,ah1,ah2,ah3,absorbing,stage,lin,rmask) &
+   !$omp& firstprivate(al1,al2,al3,ah1,ah2,ah3,absorbing,stage,lin,rmask,wsel,frefl,srefl,wl1,wh1,wl2,wh2,wl3,wh3) &
    !$omp& private(nn,per,wref,wto,xc,g,dxyz,xr,xt,emin,cr,ct,lo,hi,rr,last,perr,charge_density,lowo,higho,blk,blo,bhi) &
-   !$omp& private(a,b,nli,nlj,nlk,o1,o2,o3,dwa,chg,sgn,keep) reduction(max:ierr,res)
+   !$omp& private(a,b,nli,nlj,nlk,o1,o2,o3,dwa,chg,sgn,keep,pm) reduction(max:ierr,res)
    do part=p_first, p_last
       perr = 0_I4P
       blk = owner(part,1)
@@ -4114,6 +4137,8 @@ contains
       if (lin) then
          xt(1) = xr(1) ; xt(2) = xr(2) ; xt(3) = xr(3)
       endif
+      pm = 0_I4P
+      if (rmask /= 0_I4P) pm = wall_fold_mask(wsel, q_ref(part,7), q_ref(part,PIC_VAR_WALL), rmask, frefl, srefl)
       !$acc loop seq
       do d=1, 3
          cr(d) = ceiling((xr(d) - emin(d)) / dxyz(d), kind=I4P)
@@ -4229,11 +4254,11 @@ contains
                   endif
                   ! reflecting faces: the even fold (centers even, the faces along d odd, the face on the wall dropped)
                   keep = .true.
-                  if (rmask /= 0_I4P) then
+                  if (pm /= 0_I4P) then
                      sgn = 1._R8P
-                     call reflect_fold_dev(ii, ni, 1_I4P, d, rmask, sgn, keep)
-                     call reflect_fold_dev(jj, nj, 2_I4P, d, rmask, sgn, keep)
-                     call reflect_fold_dev(kk, nk, 3_I4P, d, rmask, sgn, keep)
+                     call reflect_fold_dev(ii, 1_I4P, d, pm, wl1, wh1, sgn, keep)
+                     call reflect_fold_dev(jj, 2_I4P, d, pm, wl2, wh2, sgn, keep)
+                     call reflect_fold_dev(kk, 3_I4P, d, pm, wl3, wh3, sgn, keep)
                      value = sgn*value
                   endif
                   ! the domain test on the cells wrapped along the periodic axes; the block cell from the unwrapped ones
@@ -4464,7 +4489,7 @@ contains
                                    ni=self%ni, nj=self%nj, nk=self%nk, bni=self%bni, bnj=self%bnj, bnk=self%bnk,   &
                                    rad=rad, radius=radius, shp=shp, sigma=sigma, cutoff_limit=cutoff_limit,          &
                                    e1=e1, e2=e2, e3=e3, d1=d1, d2=d2, d3=d3, per=self%is_periodic,                  &
-                                   absorbing=self%is_absorbing, rmask=self%reflect_mask, ierr=ierr)
+                                   absorbing=self%is_absorbing, rmask=self%reflect_mask, wf=self%wall_fold, ierr=ierr)
    endif
    call check_particle_error(ierr)
    call self%block_fold(field_fnl=field_fnl, maps=maps, q=q, v_first=nv, v_last=nv)
@@ -4479,7 +4504,7 @@ contains
    endsubroutine deposit_matched_charge_blocks
 
    subroutine charge_blocks_particles(ngc, qf, off, q_pic, owner, np, nv, ni, nj, nk, bni, bnj, bnk, rad, radius, shp, &
-                                      sigma, cutoff_limit, e1, e2, e3, d1, d2, d3, per, absorbing, rmask, ierr)
+                                      sigma, cutoff_limit, e1, e2, e3, d1, d2, d3, per, absorbing, rmask, wf, ierr)
    !< The particle kernel of deposit_matched_charge_blocks (q 1-based here, its ghosts at 1..ngc).
    integer(I4P),          intent(in)    :: ngc                   !< Ghost cells.
    real(R8P),             intent(inout) :: qf(1:,1:,1:,1:,1:)    !< Field.
@@ -4489,7 +4514,8 @@ contains
    integer(I4P),          intent(in)    :: np, nv, ni, nj, nk, bni, bnj, bnk, rad, radius, shp
    real(R8P),             intent(in)    :: sigma, cutoff_limit, e1, e2, e3, d1, d2, d3
    logical,               intent(in)    :: per(3), absorbing(6)
-   integer(I4P),          intent(in)    :: rmask                 !< Reflecting faces (bit f-1).
+   integer(I4P),          intent(in)    :: rmask                 !< Faces whose wall can fold (bit f-1).
+   integer(I4P),          intent(in)    :: wf(9)                 !< Fold data (wall_fold).
    integer(I4P),          intent(inout) :: ierr                  !< Error code.
    real(R8P)                            :: w(MAX_SPAN,3), xc(MAX_SPAN), dxyz(3), x(3), emin(3), charge_density, value
    real(R8P)                            :: sgn
@@ -4497,20 +4523,23 @@ contains
    integer(I4P)                         :: part, d, m, li, lj, lk, perr, ii, jj, kk, wi, wj, wk, bb, l1, l2, l3
    integer(I4P)                         :: ic(3), lo(3), rr(3), nn(3), o(3), blo(3), bhi(3)
    logical                              :: px, py, pz, lowo(3), higho(3), per_(3), al1, al2, al3, ah1, ah2, ah3
+   integer(I4P)                         :: pm, wsel, frefl, srefl, wl1, wh1, wl2, wh2, wl3, wh3
 
+   wsel = wf(1) ; frefl = wf(2) ; srefl = wf(3) ; wl1 = wf(4) ; wh1 = wf(5) ; wl2 = wf(6) ; wh2 = wf(7)
+   wl3 = wf(8) ; wh3 = wf(9)
    px = per(1) ; py = per(2) ; pz = per(3)
    al1 = absorbing(1) ; ah1 = absorbing(2) ; al2 = absorbing(3) ; ah2 = absorbing(4)
    al3 = absorbing(5) ; ah3 = absorbing(6)
    !$acc parallel loop gang vector DEVICEVAR(qf,off,q_pic,owner) &
    !$acc& private(value,ii,jj,kk,wi,wj,wk,bb,l1,l2,l3,sgn,keep) &
    !$acc& firstprivate(ngc,np,nv,ni,nj,nk,bni,bnj,bnk,rad,radius,shp,sigma,cutoff_limit,e1,e2,e3,d1,d2,d3,px,py,pz) &
-   !$acc& firstprivate(al1,al2,al3,ah1,ah2,ah3,rmask) &
-   !$acc& private(w,xc,dxyz,x,emin,ic,lo,rr,nn,o,blo,bhi,lowo,higho,per_,perr,charge_density) &
+   !$acc& firstprivate(al1,al2,al3,ah1,ah2,ah3,rmask,wsel,frefl,srefl,wl1,wh1,wl2,wh2,wl3,wh3) &
+   !$acc& private(w,xc,dxyz,x,emin,ic,lo,rr,nn,o,blo,bhi,lowo,higho,per_,perr,charge_density,pm) &
    !$acc& reduction(max:ierr)
    !$omp OMPLOOP DEVICEPTR(qf,off,q_pic,owner) &
    !$omp& firstprivate(ngc,np,nv,ni,nj,nk,bni,bnj,bnk,rad,radius,shp,sigma,cutoff_limit,e1,e2,e3,d1,d2,d3,px,py,pz) &
-   !$omp& firstprivate(al1,al2,al3,ah1,ah2,ah3,rmask) &
-   !$omp& private(w,xc,dxyz,x,emin,ic,lo,rr,nn,o,blo,bhi,lowo,higho,per_,perr,charge_density,sgn,keep) &
+   !$omp& firstprivate(al1,al2,al3,ah1,ah2,ah3,rmask,wsel,frefl,srefl,wl1,wh1,wl2,wh2,wl3,wh3) &
+   !$omp& private(w,xc,dxyz,x,emin,ic,lo,rr,nn,o,blo,bhi,lowo,higho,per_,perr,charge_density,sgn,keep,pm) &
    !$omp& reduction(max:ierr)
    do part=1, np
       perr = 0_I4P
@@ -4520,6 +4549,8 @@ contains
       dxyz(1) = d1 ; dxyz(2) = d2 ; dxyz(3) = d3
       emin(1) = e1 ; emin(2) = e2 ; emin(3) = e3
       x(1) = q_pic(part,1) ; x(2) = q_pic(part,2) ; x(3) = q_pic(part,3)
+      pm = 0_I4P
+      if (rmask /= 0_I4P) pm = wall_fold_mask(wsel, q_pic(part,7), q_pic(part,PIC_VAR_WALL), rmask, frefl, srefl)
       o = 0_I4P
       if (owner(part,1) < 1_I4P) then
          perr = ERR_BLOCK
@@ -4569,11 +4600,11 @@ contains
             value = charge_density*w(li,1)*w(lj,2)*w(lk,3)
             if (value /= 0._R8P) then
                ii = lo(1) + li - 1_I4P ; jj = lo(2) + lj - 1_I4P ; kk = lo(3) + lk - 1_I4P
-               if (rmask /= 0_I4P) then ! reflecting faces: the even fold of the centers
+               if (pm /= 0_I4P) then ! walls reflecting the particle: the even fold of the centers
                   sgn = 1._R8P ; keep = .true.
-                  call reflect_fold_dev(ii, ni, 1_I4P, 0_I4P, rmask, sgn, keep)
-                  call reflect_fold_dev(jj, nj, 2_I4P, 0_I4P, rmask, sgn, keep)
-                  call reflect_fold_dev(kk, nk, 3_I4P, 0_I4P, rmask, sgn, keep)
+                  call reflect_fold_dev(ii, 1_I4P, 0_I4P, pm, wl1, wh1, sgn, keep)
+                  call reflect_fold_dev(jj, 2_I4P, 0_I4P, pm, wl2, wh2, sgn, keep)
+                  call reflect_fold_dev(kk, 3_I4P, 0_I4P, pm, wl3, wh3, sgn, keep)
                endif
                wi = ii ; wj = jj ; wk = kk
                if (px) wi = modulo(wi-1_I4P, ni) + 1_I4P
@@ -4708,7 +4739,7 @@ contains
       enddo
    enddo
    call self%store_block_ghosts(field_fnl=field_fnl, maps=maps, q=self%gq_gpu, v=1_I4P, v_last=6_I4P, shallow=.true.)
-   if (self%reflect_mask /= 0_I4P) call self%mirror_reflecting_ghosts(q=self%gq_gpu)
+   if (any(self%mirror_sign /= 0._R8P)) call self%mirror_reflecting_ghosts(q=self%gq_gpu)
    old_filter = pic_fnl%filter_deposition
    pic_fnl%filter_deposition = .false.
    call pic_fnl%field_weighting_dev(field_fnl=field_fnl, field=field, grid=grid, pic_fields_gpu=pic_fields_gpu, &
@@ -4732,7 +4763,7 @@ contains
    if (ngc > min(ni, nj, nk)) call mpih%error_stop(msg=': reflecting PIC walls need ngc interior cells per block side')
    off => self%off_gpu
    do f=1, 6
-      if (.not.btest(self%reflect_mask, f-1)) cycle
+      if (all(self%mirror_sign(:,f) == 0._R8P)) cycle ! faces whose ghosts hold the mirror images
       sg = self%mirror_sign(:,f) ; axis = (f+1)/2 ; high = mod(f, 2) == 0
       select case(axis)
       case(1)
@@ -4889,41 +4920,40 @@ contains
    endsubroutine wall_cells_active
 
    ! device helpers
-   pure subroutine reflect_fold_dev(c, n, axis, face_axis, rmask, sgn, keep)
-   !< The even fold of an unwrapped deposit index across the reflecting faces of axis (bits 2 axis - 2, 2 axis - 1 of
-   !< rmask): centers c <-> 1-c, c <-> 2n+1-c; faces along face_axis (face f between cells f and f+1) f <-> -f,
-   !< f <-> 2n-f with sgn negated, the face on the wall dropped (keep false: its folded flux is zero). CPU twin:
+   pure subroutine reflect_fold_dev(c, axis, face_axis, pm, plo, phi, sgn, keep)
+   !< The even fold of an unwrapped (global) deposit index across the walls of axis that fold the particle (bits 2 axis - 2,
+   !< 2 axis - 1 of pm, wall_fold_mask), at the global face indices plo, phi (0 and n at the PEC faces, the inner planes of
+   !< the PML faces): centers c beyond p go to 2p+1-c; faces along face_axis (face f between cells f and f+1) beyond p go
+   !< to 2p-f with sgn negated, the face on the wall dropped (keep false: its folded flux is zero). CPU twin:
    !< fold_matched_cell (prism_cpu_object).
    !$acc routine seq
    !$omp declare target
    integer(I4P), intent(inout) :: c         !< Cell (or face) index along axis.
-   integer(I4P), intent(in)    :: n         !< Cells along axis.
    integer(I4P), intent(in)    :: axis      !< Axis of c.
    integer(I4P), intent(in)    :: face_axis !< Axis of the face-centered component (0: centers only).
-   integer(I4P), intent(in)    :: rmask     !< Reflecting faces (bit f-1).
+   integer(I4P), intent(in)    :: pm        !< Faces folding the particle (bit f-1).
+   integer(I4P), intent(in)    :: plo, phi  !< Global face indices of the low and high walls of axis.
    real(R8P),    intent(inout) :: sgn       !< Sign of the folded value.
    logical,      intent(inout) :: keep      !< The value is kept.
 
    if (axis == face_axis) then
-      if (btest(rmask, 2_I4P*axis-2_I4P) .and. c <= 0_I4P) then
-         if (c == 0_I4P) then
+      if (btest(pm, 2_I4P*axis-2_I4P) .and. c <= plo) then
+         if (c == plo) then
             keep = .false.
          else
-            c = -c ; sgn = -sgn
+            c = 2_I4P*plo - c ; sgn = -sgn
          endif
-      elseif (btest(rmask, 2_I4P*axis-1_I4P) .and. c >= n) then
-         if (c == n) then
+      endif
+      if (btest(pm, 2_I4P*axis-1_I4P) .and. c >= phi) then
+         if (c == phi) then
             keep = .false.
          else
-            c = 2_I4P*n - c ; sgn = -sgn
+            c = 2_I4P*phi - c ; sgn = -sgn
          endif
       endif
    else
-      if (btest(rmask, 2_I4P*axis-2_I4P) .and. c < 1_I4P) then
-         c = 1_I4P - c
-      elseif (btest(rmask, 2_I4P*axis-1_I4P) .and. c > n) then
-         c = 2_I4P*n + 1_I4P - c
-      endif
+      if (btest(pm, 2_I4P*axis-2_I4P) .and. c <= plo) c = 2_I4P*plo + 1_I4P - c
+      if (btest(pm, 2_I4P*axis-1_I4P) .and. c > phi) c = 2_I4P*phi + 1_I4P - c
    endif
    endsubroutine reflect_fold_dev
 

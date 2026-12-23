@@ -5702,6 +5702,8 @@ contains
       call self%pic_fnl%particle_cartesian_grid_index_dev(field_fnl=self%field_fnl, field=self%adam%field, &
                                                           grid=self%adam%grid, q_pic_gpu=self%pic_fnl%q_pic_gpu)
    endif
+   ! the wall fates of the next contacts (barrier selector), before the next deposit (CPU twin)
+   call self%pic_fnl%decide_fates_dev
    ! periodic faces: positions wrapped after the end-of-step deposit, before the migration (as integrate_rk_ssp_pic)
    call self%pic_fnl%wrap_periodic_positions_dev
    ! hand the particles that left the blocks of this rank to their new owners
@@ -5856,6 +5858,7 @@ contains
       endif
       r(n,4) = fx / mass ; r(n,5) = fy / mass ; r(n,6) = fz / mass
       r(n,7) = 0._R8P ; r(n,8) = 0._R8P ; r(n,9) = 0._R8P ! charge, mass and identifier are constant
+      r(n,PIC_VAR_WALL) = 0._R8P                              ! and so is the wall marker
    enddo
    endsubroutine pic_residual
 

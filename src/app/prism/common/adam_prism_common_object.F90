@@ -733,6 +733,14 @@ contains
                             file_parameters=file_parameters, physics=self%physics)
    call self%pml%set_ballistic(domain_emin=self%adam%grid%domain_emin, domain_emax=self%adam%grid%domain_emax, &
                                dxyz=self%adam%field%dxyz(:,1))
+   ! the reflecting walls of the particles: a PML face reflects at a plane inside the domain (particle_outflow R6)
+   if (is_pic_model(self%physics%physical_model)) &
+      call self%pic%bc%set_walls(layer=self%pml%enabled .and. self%pml%layer, width=self%pml%width, &
+                                 dxyz=self%adam%field%dxyz(:,1), shape_cells=0.5_R8P*real(self%pic%shape_order()+1, R8P))
+   if (is_pic_model(self%physics%physical_model)) then
+      if (self%pic%bc%any_plane() .and. self%pic%gather_dual) &
+         call mpih%error_stop(msg=': the reflection planes of the PML faces need an even esirkepov_Q<N> or totorica')
+   endif
    if (self%pml%particle_ballistic .and. is_pic_model(self%physics%physical_model)) then
       if (trim(self%pic%current_weighting_model) /= CONSERVING_CURRENT_WEIGHTING_MODEL) &
          call mpih%error_stop(msg=': [PML].(particle_ballistic) needs the conserving current')
@@ -781,6 +789,8 @@ contains
    else
       call inject_and_distribute(q=self%q_pic)
    endif
+   ! the wall fates of the particles already near a wall (barrier selector), before the first deposit
+   call self%pic%bc%decide_fates(q_pic=self%q_pic, particle_number=self%pic%particle_number)
 
    if (trim(self%pic%current_weighting_model) == CONSERVING_CURRENT_WEIGHTING_MODEL) then
       ! The CPU backend deposits the conserving current from a centered virtual trajectory.
@@ -1226,12 +1236,11 @@ contains
    real(R8P),        intent(in) :: time
    integer(I4P),     intent(in) :: particle_number !< Particles owned by this rank.
    integer(I4P), optional, intent(in) :: absorbed  !< Particles absorbed by the faces (absorbing PEC closure).
-   integer(I4P)                 :: iu, ios, l, j
+   integer(I4P)                 :: iu, ios, j
    real(R8P)                    :: force_E(3)
    real(R8P)                    :: force_vxB(3)
-   real(R8P)                    :: sample(15), sample_all(15) !< q_pic(:,1), pic_fields(:,1), owner count.
+   real(R8P)                    :: sample(15), sample_all(15) !< q_pic(1:8,1), pic_fields(:,1), owner count.
 
-   l = size(q_pic, dim=1)
    sample = 0._R8P
    if (particle_number > 0_I4P) sample = [q_pic(1:8,1), pic_fields(1:6,1), 1._R8P]
    call MPI_ALLREDUCE(sample, sample_all, 15, MPI_REAL8, MPI_SUM, MPI_COMM_WORLD, mpih%error)
@@ -1255,7 +1264,7 @@ contains
       write(*,'(a,i0)') 'write_current_tab: errore open(), iostat=', ios
       error stop
    endif
-   write(iu,'(ES24.16,14(a,ES24.16))') time, (TAB, qp(j), j=1,l), &
+   write(iu,'(ES24.16,14(a,ES24.16))') time, (TAB, qp(j), j=1,8), & ! the 8 columns of the header
                                         (TAB, force_E(j), j=1,3), (TAB, force_vxB(j), j=1,3)
    flush(iu)
    close(iu)

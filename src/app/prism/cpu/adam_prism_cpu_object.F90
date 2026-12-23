@@ -3729,6 +3729,7 @@ contains
       depth = max(0._R8P, min(1._R8P, depth))
       gamma = self%pml%beta / distance_to_outer**self%pml%gamma_exponent
    case ('CFS')
+      if (self%pml%profile_center) error stop 'prism_cpu_object: [PML] profile_center (experimental) is FNL only'
       if (span > 0._R8P) then
          depth = 1._R8P - center_distance / span
       else
@@ -4581,6 +4582,8 @@ contains
                                          step=self%time%it)
       call self%pic%particle_cartesian_grid_index(field=self%adam%field, grid=self%adam%grid, q_pic=self%q_pic)
    endif
+   ! the wall fates of the next contacts (barrier selector), before the next deposit
+   call self%pic%bc%decide_fates(q_pic=self%q_pic, particle_number=self%pic%particle_number)
    ! periodic faces: positions wrapped after the end-of-step deposit (as integrate_rk_ssp_pic, single rank here)
    call self%pic%bc%wrap_periodic_positions(q_pic=self%q_pic, particle_number=self%pic%particle_number)
    ! the map of the wrapped positions (issue #129, R7)
@@ -5539,7 +5542,7 @@ contains
    enddo
    endsubroutine check_matched_support
 
-   function fold_matched_cell(self, idx, face_axis, sgn) result(kind)
+   function fold_matched_cell(self, idx, face_axis, sgn, fold, windex) result(kind)
    !< Fold an unwrapped cell into the block interior along the periodic axes. Across an absorbing face the cell is
    !< dropped (the charge gone to ground; its image is made by the odd/even mirrors of the filters), except the face 0
    !< of the low wall along face_axis (the axis of a face-centered current, 0 for the charge): the boundary slot of the
@@ -5549,13 +5552,21 @@ contains
    !< coming out of it, whose wall fluxes cancel; so the filters close as at an absorbing face (P odd, Q even, the PEC
    !< images of the field ghosts) and Gauss holds as for the sink. Along the other axes the cell must be inside. kind: 0
    !< dropped, 1 interior, 2 slot.
+   !< The walls that fold come per particle (prism_pic_bc_object%particle_folds: the faces that reflect it, phase R6) with
+   !< their global face index p along the normal (0 or n at a PEC face, the inner plane of a PML face, the block being
+   !< the domain): centers c beyond p go to 2p+1-c, faces f beyond p to 2p-f (odd), the face p itself dropped. At an
+   !< inner plane the filters stay open (no conductor, no field images): the fold of the raw weights alone keeps the
+   !< continuity, the folded raw current of a cell being minus the change of the folded raw charge.
    implicit none
    class(prism_cpu_object), intent(in)    :: self
    integer(I4P),            intent(inout) :: idx(3)
    integer(I4P),            intent(in)    :: face_axis
    real(R8P),               intent(out)   :: sgn       !< Sign of the folded value (-1: odd image of a normal flux).
+   logical,                 intent(in)    :: fold(6)   !< The wall of the face folds the particle.
+   integer(I4P),            intent(in)    :: windex(6) !< Global face index of the walls.
    integer(I4P)                           :: kind
-   integer(I4P)                           :: a, n(3)
+   integer(I4P)                           :: a, n(3), p
+   logical                                :: on_wall   !< The face lies on a folding wall (dropped).
 
    n = [self%ni, self%nj, self%nk]
    kind = 1_I4P
@@ -5563,29 +5574,42 @@ contains
    do a=1, 3
       if (self%pic%bc%is_periodic(a)) then
          idx(a) = modulo(idx(a)-1_I4P, n(a)) + 1_I4P
-      elseif (a == face_axis .and. idx(a) <= 0_I4P .and. self%pic%bc%is_reflecting(2*a-1)) then
-         if (idx(a) == 0_I4P) then
-            kind = 0_I4P
-         else
-            idx(a) = -idx(a) ; sgn = -sgn
+         cycle
+      endif
+      on_wall = .false.
+      if (fold(2*a-1)) then
+         p = windex(2*a-1)
+         if (a == face_axis) then
+            if (idx(a) == p) then
+               kind = 0_I4P ; on_wall = .true.
+            elseif (idx(a) < p) then
+               idx(a) = 2_I4P*p - idx(a) ; sgn = -sgn
+            endif
+         elseif (idx(a) <= p) then
+            idx(a) = 2_I4P*p + 1_I4P - idx(a)
          endif
-      elseif (a == face_axis .and. idx(a) >= n(a) .and. self%pic%bc%is_reflecting(2*a)) then
-         if (idx(a) == n(a)) then
-            kind = 0_I4P
-         else
-            idx(a) = 2_I4P*n(a) - idx(a) ; sgn = -sgn
+      endif
+      if (fold(2*a)) then
+         p = windex(2*a)
+         if (a == face_axis) then
+            if (idx(a) == p) then
+               kind = 0_I4P ; on_wall = .true.
+            elseif (idx(a) > p) then
+               idx(a) = 2_I4P*p - idx(a) ; sgn = -sgn
+            endif
+         elseif (idx(a) > p) then
+            idx(a) = 2_I4P*p + 1_I4P - idx(a)
          endif
-      elseif (a /= face_axis .and. idx(a) < 1_I4P .and. self%pic%bc%is_reflecting(2*a-1)) then
-         idx(a) = 1_I4P - idx(a)
-      elseif (a /= face_axis .and. idx(a) > n(a) .and. self%pic%bc%is_reflecting(2*a)) then
-         idx(a) = 2_I4P*n(a) + 1_I4P - idx(a)
-      elseif (idx(a) < 1_I4P .and. self%pic%bc%is_absorbing(2*a-1)) then
+      endif
+      if (on_wall) then
+         cycle
+      elseif (idx(a) < 1_I4P .and. self%pic%bc%is_absorbing(2*a-1) .and. .not.fold(2*a-1)) then
          if (a == face_axis .and. idx(a) == 0_I4P) then
             if (kind == 1_I4P) kind = 2_I4P
          else
             kind = 0_I4P
          endif
-      elseif (idx(a) > n(a) .and. self%pic%bc%is_absorbing(2*a)) then
+      elseif (idx(a) > n(a) .and. self%pic%bc%is_absorbing(2*a) .and. .not.fold(2*a)) then
          kind = 0_I4P
       elseif (idx(a) < 1_I4P .or. idx(a) > n(a)) then
          call mpih%error_stop(msg=': '//self%pic%conserving_solver_name()//' support leaves the block along a '// &
@@ -5630,8 +5654,8 @@ contains
    real(R8P), allocatable               :: slot_x(:,:), slot_y(:,:), slot_z(:,:) !< Flux through the low walls (face 0).
    real(R8P)                            :: p(-7:7), qw(0:9), shift(3), xr(3), xt(3), rho_q, value, s0, ds, sgn
    integer(I4P)                         :: radius, qfirst, nq, part, b, a, d, e1, e2, j, k, f, last
-   integer(I4P)                         :: r(3), icr(3), ict(3), lo(3), hi(3), idx(3)
-   logical                              :: absorbing
+   integer(I4P)                         :: r(3), icr(3), ict(3), lo(3), hi(3), idx(3), windex(6)
+   logical                              :: absorbing, fold(6)
 
    lin = .false. ; if (present(linear)) lin = linear
    call modified_kernels(self=self, p=p, qw=qw, radius=radius, qfirst=qfirst, nq=nq)
@@ -5649,6 +5673,7 @@ contains
       xr = q_ref(1:3,part) - shift
       xt = q_to(1:3,part) - shift
       if (lin) xt = xr
+      call self%pic%bc%particle_folds(qp=q_ref(:,part), fold=fold, index=windex)
       do a=1, 3
          icr(a) = ceiling((xr(a) - self%adam%field%emin(a,b)) / self%adam%field%dxyz(a,b))
          ict(a) = ceiling((xt(a) - self%adam%field%emin(a,b)) / self%adam%field%dxyz(a,b))
@@ -5700,7 +5725,7 @@ contains
                   value = g(f)*(w0(j,e1)*(s0 + 0.5_R8P*ds) + dt_(j,e1)*(0.5_R8P*s0 + ds/3._R8P))
                   if (value == 0._R8P) cycle
                   idx(d) = f ; idx(e1) = j ; idx(e2) = k
-                  select case(fold_matched_cell(self=self, idx=idx, face_axis=d, sgn=sgn))
+                  select case(fold_matched_cell(self=self, idx=idx, face_axis=d, sgn=sgn, fold=fold, windex=windex))
                   case(1)
                      jc(d,idx(1),idx(2),idx(3),b) = jc(d,idx(1),idx(2),idx(3),b) + sgn*value
                   case(2)
@@ -5793,7 +5818,8 @@ contains
    real(R8P), allocatable                 :: w(:,:), fa(:,:,:), fb(:,:,:)
    real(R8P)                              :: p(-7:7), qw(0:9), shift(3), x(3), rho_q, value, sgn
    integer(I4P)                           :: radius, qfirst, nq, part, b, a, i, j, k
-   integer(I4P)                           :: r(3), ic(3), lo(3), hi(3), idx(3)
+   integer(I4P)                           :: r(3), ic(3), lo(3), hi(3), idx(3), windex(6)
+   logical                                :: fold(6)
 
    call modified_kernels(self=self, p=p, qw=qw, radius=radius, qfirst=qfirst, nq=nq)
    shift = modified_position_shift(self)
@@ -5803,6 +5829,7 @@ contains
    allocate(w(0:2*maxval(r),3))
    do part=1, self%pic%particle_number
       x = self%q_pic(1:3,part) - shift
+      call self%pic%bc%particle_folds(qp=self%q_pic(:,part), fold=fold, index=windex)
       do a=1, 3
          ic(a) = ceiling((x(a) - self%adam%field%emin(a,b)) / self%adam%field%dxyz(a,b))
          lo(a) = ic(a) - r(a) ; hi(a) = ic(a) + r(a)
@@ -5818,7 +5845,7 @@ contains
                value = rho_q*w(i-lo(1),1)*w(j-lo(2),2)*w(k-lo(3),3)
                if (value == 0._R8P) cycle
                idx = [i, j, k]
-               if (fold_matched_cell(self=self, idx=idx, face_axis=0_I4P, sgn=sgn) /= 1_I4P) cycle
+               if (fold_matched_cell(self=self, idx=idx, face_axis=0_I4P, sgn=sgn, fold=fold, windex=windex) /= 1_I4P) cycle
                q(self%nv,idx(1),idx(2),idx(3),b) = q(self%nv,idx(1),idx(2),idx(3),b) + value
             enddo
          enddo

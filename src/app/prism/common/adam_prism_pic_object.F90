@@ -13,7 +13,8 @@ use :: mpi
 ! PRISM modules
 use :: adam_prism_parameters
 use :: adam_prism_pic_bc_object, only : prism_pic_bc_object, wall_model_from_name, FACE_NAMES, WALL_MODEL_ABSORB, &
-                                     WALL_MODEL_NAMES
+                                     WALL_MODEL_NAMES, WALL_SELECTOR_FACE, WALL_SELECTOR_SPECIES, WALL_SELECTOR_BARRIER, &
+                                     WALL_SELECTOR_NAMES, SPECIES_NAMES
 use :: adam_prism_physics_object, only : prism_physics_object, is_adim_model
 ! third party modules
 use :: finer, only : file_ini
@@ -1234,10 +1235,15 @@ contains
       !< Load the wall models of the PEC faces (particle_outflow plan, phase R): `wall_model` for every PEC face
       !< (absorb, default, specular, diffuse, diffuse_elastic), `wall_model_<face>` (face: x_min ... z_max) to override
       !< it on one face, `wall_temperature` (K, the diffuse walls), `wall_drift_{x,y,z}` (m/s, mean velocity of the
-      !< diffuse re-emission, default 0), `wall_seed` (counter-based random numbers of the diffuse walls).
+      !< diffuse re-emission, default 0), `wall_seed` (counter-based random numbers of the diffuse walls). Phase R6:
+      !< `wall_margin` (cells >= 0, default 0, integer: the reflection plane of a PML face, inwards from the interface),
+      !< `wall_selector` (face, default; species: `wall_model_{electrons,ions,neutrals}`, default absorb; barrier:
+      !< `wall_barrier` V for every PEC face, `wall_barrier_<face>` to override it, `wall_model_reflect` the model of the
+      !< reflected particles, default specular).
       character(99) :: model_buff !< Option value.
       integer(I4P)  :: model      !< Wall model.
       integer(I4P)  :: f          !< Counter.
+      real(R8P)     :: barrier    !< Barrier of every face, V.
 
       model_buff = ''
       call ini_get(file_parameters, INI_SECTION_NAME, 'wall_model', model_buff, default='absorb')
@@ -1267,6 +1273,54 @@ contains
       call ini_check()
       if (self%bc%wall_temperature < 0._R8P) &
          call mpih%error_stop(msg=': ['//INI_SECTION_NAME//'].(wall_temperature) must be >= 0 K')
+      call ini_get(file_parameters, INI_SECTION_NAME, 'wall_margin', self%bc%wall_margin, default=0._R8P)
+      call ini_check()
+      if (self%bc%wall_margin < 0._R8P .or. abs(self%bc%wall_margin - anint(self%bc%wall_margin)) > 1.e-12_R8P) &
+         call mpih%error_stop(msg=': ['//INI_SECTION_NAME//'].(wall_margin) must be a whole number of cells >= 0')
+      model_buff = ''
+      call ini_get(file_parameters, INI_SECTION_NAME, 'wall_selector', model_buff, default='face')
+      call ini_check()
+      self%bc%wall_selector = -1_I4P
+      do f=lbound(WALL_SELECTOR_NAMES,1), ubound(WALL_SELECTOR_NAMES,1)
+         if (trim(adjustl(model_buff)) == trim(WALL_SELECTOR_NAMES(f))) self%bc%wall_selector = f
+      enddo
+      if (self%bc%wall_selector < 0_I4P) &
+         call mpih%error_stop(msg=': ['//INI_SECTION_NAME//'].(wall_selector) unknown: "'//trim(model_buff)// &
+                                  '"; accepted: face, species, barrier')
+      select case(self%bc%wall_selector)
+      case(WALL_SELECTOR_SPECIES)
+         do f=1, 3
+            model_buff = ''
+            call ini_get(file_parameters, INI_SECTION_NAME, 'wall_model_'//trim(SPECIES_NAMES(f)), model_buff, &
+                         default='absorb')
+            call ini_check()
+            model = wall_model_from_name(model_buff)
+            if (model < 0_I4P) call mpih%error_stop(msg=': ['//INI_SECTION_NAME//'].(wall_model_'// &
+                                                        trim(SPECIES_NAMES(f))//') unknown: "'//trim(model_buff)//'"')
+            self%bc%species_model(f) = model
+         enddo
+      case(WALL_SELECTOR_BARRIER)
+         call ini_get(file_parameters, INI_SECTION_NAME, 'wall_barrier', barrier, default=0._R8P)
+         call ini_check()
+         self%bc%wall_barrier = barrier
+         do f=1, 6
+            barrier = huge(1._R8P)
+            call ini_get(file_parameters, INI_SECTION_NAME, 'wall_barrier_'//FACE_NAMES(f)(4:8), barrier, &
+                         default=huge(1._R8P))
+            call ini_check()
+            if (barrier /= huge(1._R8P)) self%bc%wall_barrier(f) = barrier
+         enddo
+         model_buff = ''
+         call ini_get(file_parameters, INI_SECTION_NAME, 'wall_model_reflect', model_buff, default='specular')
+         call ini_check()
+         model = wall_model_from_name(model_buff)
+         if (model <= WALL_MODEL_ABSORB) call mpih%error_stop(msg=': ['//INI_SECTION_NAME//'].(wall_model_reflect) '// &
+                                                              'must be a reflection: "'//trim(model_buff)//'"')
+         self%bc%barrier_model = model
+      endselect
+      if (self%bc%wall_selector /= WALL_SELECTOR_FACE .and. any(self%bc%wall_model_set) .and. mpih%myrank == 0) &
+         call mpih%print_message('WARNING: ['//INI_SECTION_NAME//'] wall_model_<face> ignored by the '// &
+                                 trim(WALL_SELECTOR_NAMES(self%bc%wall_selector))//' selector')
       if (any(self%bc%wall_model /= WALL_MODEL_ABSORB) .and. mpih%myrank == 0) &
          call mpih%print_message('PIC wall models of the PEC faces (x-, x+, y-, y+, z-, z+): '// &
                                  trim(WALL_MODEL_NAMES(self%bc%wall_model(1)))//' '// &
@@ -2699,9 +2753,26 @@ contains
    real(R8P)                              :: rx, ry, rz
    real(R8P)                              :: wx, wy, wz
    real(R8P)                              :: weight
+   logical                                :: fold(6)         !< Walls folding the gather of the particle (phase R6).
+   integer(I4P)                           :: windex(6)       !< Global face index of the walls.
+   integer(I4P)                           :: ii, jj, kk      !< Folded node.
+   real(R8P)                              :: sgn(6)          !< Vector parity of the folded node.
+   logical                                :: folding         !< Some wall folds the gather of the particle.
+   integer(I4P)                           :: f               !< Counter.
 
    associate(x_cell=>field%x_cell, y_cell=>field%y_cell, z_cell=>field%z_cell)
    do n = 1, self%particle_number
+      ! a reflected particle beyond its wall (unfolded within the step) reads the folded nodes with the vector parity, the
+      ! adjoint of its folded deposit; not where the ghosts already hold the mirror images (a PEC face reflecting every
+      ! particle, images_in_ghosts) nor for a particle no wall reflects
+      folding = .false.
+      if (self%bc%any_reflecting()) then
+         call self%bc%particle_folds(qp=q_pic(:,n), fold=fold, index=windex)
+         do f=1, 6
+            fold(f) = fold(f) .and. .not.self%bc%images_in_ghosts(f)
+         enddo
+         folding = any(fold)
+      endif
       ! Get particle grid indices.
       block_p = self%neighbour_list(1,n)
       i_p     = self%neighbour_list(2,n)
@@ -2752,13 +2823,43 @@ contains
                rx = (q_pic(1,n) - x_cell(i,block_p)) / dx
                wx = effective_bspline_weight(order=order, r=rx, filter=self%filter_deposition)
                weight = wx * wy * wz
-               pic_fields(1:6,n) = pic_fields(1:6,n) + weight * &
-                                   q(1:6,i,j,k,block_p)
+               if (folding) then
+                  sgn = 1._R8P
+                  ii = fold_node(i, 1_I4P) ; jj = fold_node(j, 2_I4P) ; kk = fold_node(k, 3_I4P)
+                  pic_fields(1:6,n) = pic_fields(1:6,n) + weight * sgn * q(1:6,ii,jj,kk,block_p)
+               else
+                  pic_fields(1:6,n) = pic_fields(1:6,n) + weight * &
+                                      q(1:6,i,j,k,block_p)
+               endif
             enddo
          enddo
       enddo
    enddo
    endassociate
+   contains
+      function fold_node(i_node, a) result(i_fold)
+      !< Node folded about the walls of axis a that fold the particle (global = local index, single block), the vector
+      !< parity of the fold multiplied into sgn: D_a odd, D_t even, B_a even, B_t odd.
+      integer(I4P), intent(in) :: i_node !< Node.
+      integer(I4P), intent(in) :: a      !< Axis.
+      integer(I4P)             :: i_fold !< Folded node.
+
+      i_fold = i_node
+      if (fold(2*a-1) .and. i_fold <= windex(2*a-1)) then
+         i_fold = 2_I4P*windex(2*a-1) + 1_I4P - i_fold ; call parity(a)
+      endif
+      if (fold(2*a) .and. i_fold > windex(2*a)) then
+         i_fold = 2_I4P*windex(2*a) + 1_I4P - i_fold ; call parity(a)
+      endif
+      endfunction fold_node
+
+      subroutine parity(a)
+      !< Vector parity of a fold about a wall of normal axis a.
+      integer(I4P), intent(in) :: a !< Axis.
+
+      sgn(a) = -sgn(a)                            ! D_a odd, D_t even
+      sgn(4:6) = -sgn(4:6) ; sgn(3+a) = -sgn(3+a) ! B_t odd, B_a even
+      endsubroutine parity
    endsubroutine bspline_field_weighting
 
    subroutine shape_field_weighting(self, field, grid, pic_fields, q, q_pic, nv, filter)
@@ -2888,7 +2989,7 @@ contains
       ! parity (E_n odd, E_t even, B_n even, B_t odd; prism_pic_bc_object%mirror_signs): a particle beyond the face
       ! (unfolded within the step) reads with its nodes there the force on its mirror image, mirrored
       do f=1, 6
-         if (.not.self%bc%is_reflecting(f)) cycle
+         if (.not.self%bc%images_in_ghosts(f)) cycle
          sgn6 = self%bc%mirror_signs(f)
          do n=1, ngc
             do c=1, 6

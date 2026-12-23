@@ -27,6 +27,19 @@ module adam_prism_pic_bc_object
 !<  end of the step the position is mirrored back (the deposited one) and the velocity is set by the
 !<  wall model: specular (v_n -> -v_n), diffuse (resampled from the flux-weighted Maxwellian of the wall at
 !<  wall_temperature, drift wall_drift) or diffuse_elastic (|v| kept, direction by the cosine law).
+!<+ a PEC face with a PML layer ([PML] layer flag of the face): the particles that the face reflects are reflected by a
+!<  plane INSIDE the domain, the layer interface moved inwards by [PIC] wall_margin cells (particle_outflow plan, phase
+!<  R6), so that they never enter the layer; the others go through the layer and are absorbed by the grounded PEC behind
+!<  it (PIC_BC_ABSORB, unchanged). The plane is no conductor: the fields ignore it, the filters stay open there (one buffer,
+!<  no images), only the raw weights of a reflected particle are folded about it (the same even fold as at a reflecting
+!<  PEC face) and its gather reads the folded nodes with the vector parity (the adjoint).
+!<+ which particles a wall reflects: `[PIC] wall_selector` = face (the wall_model of the face, the default), species (a
+!<  model per class: wall_model_electrons, wall_model_ions, wall_model_neutrals, by the sign of the charge) or barrier (a
+!<  fixed potential barrier per face, wall_barrier[_<face>] in V: the particle is reflected, with wall_model_reflect, if
+!<  q*barrier > m v_n^2 / 2 at the moment the fate is decided, else absorbed). The barrier fate is decided once, before the
+!<  raw shape of the particle reaches the wall (centre within decide_distance of it), and kept in the wall marker of the
+!<  particle (q_pic row PIC_VAR_WALL) until the particle is back beyond reset_distance: a fold switched on or off while the
+!<  shape crosses the wall would break the continuity of the deposits. Face and species fates are fixed by the input.
 !<+ every other kind -> PIC_BC_LEGACY, with a warning: no particle closure, a particle must stay far from the face (a
 !<  particle outside the domain stops the run, a conserving current whose support reaches the face stops the run, the
 !<  standard deposit drops what spills into the boundary ghosts).
@@ -38,7 +51,7 @@ use :: adam_parameters,       only : BC_PERIODIC
 use :: adam_mpih_global,      only : mpih
 ! PRISM modules
 use :: adam_prism_bc_object,  only : BC_EXTRAPOLATION, BC_NEUMANN, BC_DIRICHLET, BC_Silver_Muller, BC_radiative, BC_PEC
-use :: adam_prism_parameters, only : K_B, PIC_VAR_ID
+use :: adam_prism_parameters, only : K_B, PIC_VAR_ID, PIC_VAR_WALL
 use :: adam_prism_pic_wall_sampling, only : wall_thermal_velocity, wall_elastic_velocity, WALL_REJECTION_TRIES
 ! third party modules
 use :: penf,                  only : I4P, I8P, R8P, str
@@ -58,6 +71,12 @@ public :: wall_model_from_name
 public :: WALL_MODEL_NAMES
 public :: FACE_NAMES
 public :: pic_periodic_axes
+public :: WALL_SELECTOR_FACE
+public :: WALL_SELECTOR_SPECIES
+public :: WALL_SELECTOR_BARRIER
+public :: WALL_SELECTOR_NAMES
+public :: SPECIES_NAMES
+public :: wall_fold_mask
 
 integer(I4P), parameter :: PIC_BC_LEGACY   = 0_I4P !< No particle closure: particles must stay far from the face.
 integer(I4P), parameter :: PIC_BC_PERIODIC = 1_I4P !< Periodic particle closure.
@@ -68,6 +87,12 @@ integer(I4P), parameter :: WALL_MODEL_ABSORB          = 0_I4P !< The particle is
 integer(I4P), parameter :: WALL_MODEL_SPECULAR        = 1_I4P !< Specular reflection, v_n -> -v_n.
 integer(I4P), parameter :: WALL_MODEL_DIFFUSE         = 2_I4P !< Diffuse reflection, thermal at wall_temperature.
 integer(I4P), parameter :: WALL_MODEL_DIFFUSE_ELASTIC = 3_I4P !< Diffuse reflection, |v| kept, cosine-law direction.
+
+integer(I4P), parameter :: WALL_SELECTOR_FACE    = 0_I4P !< The wall model of the face reflects or absorbs every particle.
+integer(I4P), parameter :: WALL_SELECTOR_SPECIES = 1_I4P !< A wall model per class of species (sign of the charge).
+integer(I4P), parameter :: WALL_SELECTOR_BARRIER = 2_I4P !< A fixed potential barrier per face.
+character(len=7), parameter :: WALL_SELECTOR_NAMES(0:2) = ["face   ", "species", "barrier"] !< Input names of the selectors.
+character(len=9), parameter :: SPECIES_NAMES(3) = ["electrons", "ions     ", "neutrals "] !< Classes (q < 0, q > 0, q = 0).
 character(len=15), parameter :: WALL_MODEL_NAMES(0:3) = ["absorb         ", "specular       ", "diffuse        ", &
                                                          "diffuse_elastic"] !< Input names of the wall models.
 
@@ -85,6 +110,21 @@ type :: prism_pic_bc_object
    real(R8P)    :: wall_temperature = 0._R8P      !< Temperature of the diffuse walls, K.
    real(R8P)    :: wall_drift(3) = 0._R8P         !< Mean velocity of the diffuse re-emission, m/s.
    integer(I4P) :: wall_seed = 20261218_I4P       !< Seed of the counter-based random numbers of the diffuse walls.
+   integer(I4P) :: wall_selector = WALL_SELECTOR_FACE !< Which particles a wall reflects.
+   integer(I4P) :: species_model(3) = WALL_MODEL_ABSORB !< Wall model of each class of species (selector species).
+   real(R8P)    :: wall_barrier(6) = 0._R8P       !< Potential barrier of each face, V (selector barrier).
+   integer(I4P) :: barrier_model = WALL_MODEL_SPECULAR !< Wall model of the particles reflected by a barrier.
+   real(R8P)    :: wall_margin = 0._R8P           !< Cells from the PML interface inwards to the reflection plane.
+   logical      :: may_reflect(6) = .false.       !< Some particle can be reflected by the face.
+   logical      :: may_absorb(6) = .false.        !< Some particle can be absorbed by the wall of the face.
+   logical      :: has_plane(6) = .false.         !< The face reflects at a plane inside the domain (PML face).
+   integer(I4P) :: wall_index(6) = 0_I4P          !< Global face index (along the normal) of the reflecting wall.
+   real(R8P)    :: wall_x(6) = 0._R8P             !< Coordinate of the reflecting wall (domain face or inner plane).
+   integer(I4P) :: fold_faces = 0_I4P             !< Faces whose wall can fold (bit f-1): reflecting PEC faces, planes.
+   integer(I4P) :: face_reflects = 0_I4P          !< Faces whose wall model reflects (bit f-1, selector face).
+   integer(I4P) :: species_reflects = 0_I4P       !< Classes reflected (bit c-1, selector species).
+   real(R8P)    :: decide_distance(3) = 0._R8P    !< Distance from a wall within which a barrier fate is decided.
+   real(R8P)    :: reset_distance(3) = 0._R8P     !< Distance from a wall beyond which a barrier fate is reset.
    integer(I4P) :: reflected_number = 0_I4P       !< Reflections by the faces since the start of the run (or restart).
    real(R8P)    :: absorbed_charge = 0._R8P       !< Charge absorbed by the faces since the start of the run (or restart).
    integer(I4P) :: absorbed_number = 0_I4P        !< Particles absorbed by the faces since the start of the run (or restart).
@@ -102,6 +142,14 @@ type :: prism_pic_bc_object
       procedure, pass(self) :: any_wall                !< True if a face has the absorbing or the reflecting closure.
       procedure, pass(self) :: mirror_signs            !< Mirror signs of the D and B components at a reflecting face.
       procedure, pass(self) :: reflect_particles       !< Mirror the particles beyond a reflecting face back (end of step).
+      procedure, pass(self) :: set_walls               !< Reflecting walls: PEC faces and inner planes of the PML faces.
+      procedure, pass(self) :: set_masks               !< Bit masks of wall_fold_mask.
+      procedure, pass(self) :: particle_reflects       !< True if a particle is reflected by the wall of a face.
+      procedure, pass(self) :: particle_folds          !< Faces whose wall folds the deposit and gather of a particle.
+      procedure, pass(self) :: reflection_model        !< Wall model reflecting a particle at a face.
+      procedure, pass(self) :: decide_fates            !< Decide (barrier) and reset the wall fates of the particles.
+      procedure, pass(self) :: any_plane               !< True if a face reflects at an inner plane.
+      procedure, pass(self) :: images_in_ghosts        !< True if the gather ghosts of a face hold the mirror images.
       procedure, pass(self) :: wrap_periodic_positions !< Bring the particles that crossed a periodic face back in the domain.
 endtype prism_pic_bc_object
 
@@ -129,6 +177,48 @@ contains
       if (trim(adjustl(name)) == trim(WALL_MODEL_NAMES(m))) model = m
    enddo
    endfunction wall_model_from_name
+
+   pure function wall_fold_mask(selector, charge, marker, fold_faces, face_reflects, species_reflects) result(mask)
+   !< Faces (bit f-1) whose wall reflects a particle, so folds its raw deposit and its gather: among the faces whose wall
+   !< can fold (fold_faces: reflecting PEC faces and inner planes), those of its fate: by the face (face_reflects, wall
+   !< model not absorb), by its class (species_reflects, bit c-1, species_class), or by its wall marker (barrier, bits
+   !< 5+f). Host and device (one rule for the CPU and FNL deposits, gathers and reflections).
+   !$acc routine seq
+   !$omp declare target
+   integer(I4P), intent(in) :: selector         !< Wall selector.
+   real(R8P),    intent(in) :: charge           !< Charge of the particle.
+   real(R8P),    intent(in) :: marker           !< Wall marker of the particle (q_pic row PIC_VAR_WALL).
+   integer(I4P), intent(in) :: fold_faces       !< Faces whose wall can fold.
+   integer(I4P), intent(in) :: face_reflects    !< Faces whose wall model reflects (selector face).
+   integer(I4P), intent(in) :: species_reflects !< Classes reflected (selector species).
+   integer(I4P)             :: mask             !< Faces folding the particle.
+
+   select case(selector)
+   case(WALL_SELECTOR_SPECIES)
+      mask = 0_I4P
+      if (btest(species_reflects, species_class(charge)-1_I4P)) mask = fold_faces
+   case(WALL_SELECTOR_BARRIER)
+      mask = iand(fold_faces, ishft(nint(marker, I4P), -6))
+   case default
+      mask = iand(fold_faces, face_reflects)
+   endselect
+   endfunction wall_fold_mask
+
+   elemental function species_class(charge) result(class_)
+   !< Class of a species for the species selector: 1 electrons (q < 0), 2 ions (q > 0), 3 neutrals (q = 0).
+   !$acc routine seq
+   !$omp declare target
+   real(R8P), intent(in) :: charge !< Charge of the particle.
+   integer(I4P)          :: class_ !< Class.
+
+   if (charge < 0._R8P) then
+      class_ = 1_I4P
+   elseif (charge > 0._R8P) then
+      class_ = 2_I4P
+   else
+      class_ = 3_I4P
+   endif
+   endfunction species_class
 
    ! public methods
    pure function description(self, prefix) result(desc)
@@ -168,20 +258,40 @@ contains
    logical,                    intent(in)    :: absorb !< Absorbing closure available for the PEC faces.
    integer(I4P)                              :: f      !< Counter.
 
+   ! which particles each PEC face may reflect and absorb, by the selector
+   do f=1, 6
+      select case(self%wall_selector)
+      case(WALL_SELECTOR_SPECIES)
+         self%may_reflect(f) = any(self%species_model /= WALL_MODEL_ABSORB)
+         self%may_absorb(f) = any(self%species_model == WALL_MODEL_ABSORB)
+      case(WALL_SELECTOR_BARRIER)
+         self%may_reflect(f) = self%wall_barrier(f) /= 0._R8P
+         self%may_absorb(f) = .true.
+      case default
+         self%may_reflect(f) = self%wall_model(f) /= WALL_MODEL_ABSORB
+         self%may_absorb(f) = self%wall_model(f) == WALL_MODEL_ABSORB
+      endselect
+      if (grid%bc_type(f) /= BC_PEC) then
+         if (self%wall_selector == WALL_SELECTOR_BARRIER .and. self%wall_barrier(f) /= 0._R8P) &
+            call mpih%error_stop(msg=': ['//FACE_NAMES(f)//'] wall barrier set on a face that is not PEC')
+         self%may_reflect(f) = .false. ; self%may_absorb(f) = .false.
+      endif
+   enddo
    do f=1, 6
       select case(grid%bc_type(f))
       case(BC_PERIODIC)
          self%pic_bc_type(f) = PIC_BC_PERIODIC
       case(BC_PEC)
          if (absorb) then
-            if (self%wall_model(f) == WALL_MODEL_ABSORB) then
-               self%pic_bc_type(f) = PIC_BC_ABSORB
-            else
+            if (self%may_reflect(f)) then
                self%pic_bc_type(f) = PIC_BC_REFLECT
+            else
+               self%pic_bc_type(f) = PIC_BC_ABSORB
             endif
-         elseif (self%wall_model(f) /= WALL_MODEL_ABSORB) then
-            call mpih%error_stop(msg=': ['//FACE_NAMES(f)//'] wall model '//trim(WALL_MODEL_NAMES(self%wall_model(f)))// &
-                                     ' needs totorica or esirkepov_Q6/Q8/Q10 with a B-spline shape and no tail cleanup')
+         elseif (self%may_reflect(f)) then
+            call mpih%error_stop(msg=': ['//FACE_NAMES(f)//'] reflecting wall ('//trim(WALL_SELECTOR_NAMES(self%wall_selector))// &
+                                     ' selector) needs totorica or esirkepov_Q6/Q8/Q10 with a B-spline shape and no tail '// &
+                                     'cleanup')
          else
             self%pic_bc_type(f) = PIC_BC_LEGACY
             if (mpih%myrank == 0) &
@@ -203,12 +313,12 @@ contains
       endselect
    enddo
    self%is_periodic = pic_periodic_axes(grid%bc_type)
-   self%is_absorbing = self%pic_bc_type == PIC_BC_ABSORB
    self%is_reflecting = self%pic_bc_type == PIC_BC_REFLECT
+   self%is_absorbing = self%pic_bc_type == PIC_BC_ABSORB .or. (self%is_reflecting .and. self%may_absorb)
    self%is_wall = self%is_absorbing .or. self%is_reflecting
    do f=1, 6
       if (self%pic_bc_type(f) /= PIC_BC_REFLECT) cycle
-      if (self%wall_model(f) /= WALL_MODEL_DIFFUSE) cycle
+      if (.not.uses_model(WALL_MODEL_DIFFUSE)) cycle
       if (self%wall_temperature <= 0._R8P) &
          call mpih%error_stop(msg=': ['//FACE_NAMES(f)//'] diffuse wall needs [PIC].(wall_temperature) > 0 K')
       ! the mean re-emission velocity must not point out of the domain across the face
@@ -219,7 +329,90 @@ contains
    self%domain_emin = grid%domain_emin
    self%domain_emax = grid%domain_emax
    self%domain_length = grid%domain_emax - grid%domain_emin
+   ! the walls of the PEC faces (set_walls moves those of the PML faces inside the domain)
+   self%has_plane = .false.
+   do f=1, 6
+      if (mod(f, 2_I4P) == 1_I4P) then
+         self%wall_x(f) = self%domain_emin((f+1)/2)
+      else
+         self%wall_x(f) = self%domain_emax((f+1)/2)
+      endif
+      self%wall_index(f) = 0_I4P ! set_walls (the cells of the axis are not known here)
+   enddo
+   call self%set_masks
+   contains
+      pure function uses_model(model) result(uses)
+      !< True if the reflections of face f may use a wall model.
+      integer(I4P), intent(in) :: model !< Wall model.
+      logical                  :: uses  !< Used.
+
+      select case(self%wall_selector)
+      case(WALL_SELECTOR_SPECIES)
+         uses = any(self%species_model == model)
+      case(WALL_SELECTOR_BARRIER)
+         uses = self%barrier_model == model
+      case default
+         uses = self%wall_model(f) == model
+      endselect
+      endfunction uses_model
    endsubroutine initialize
+
+   subroutine set_walls(self, layer, width, dxyz, shape_cells)
+   !< The reflecting walls of the faces (after initialize and the PML input; again after every change of the block set): a
+   !< PEC face reflects at the face itself (global face index 0 or N along its normal); a PEC face with a PML layer that
+   !< may reflect gets a plane inside the domain, its interface (ceiling(width/dx) cells from the face, as the layer's own
+   !< range) moved inwards by wall_margin cells, and its outer PEC absorbs only the particles that go through the layer.
+   !< The fates of the barrier selector are decided within decide_distance of a wall, the raw shape (shape_cells half width)
+   !< plus one cell, a particle moving less than a cell per step, and reset beyond one more cell.
+   class(prism_pic_bc_object), intent(inout) :: self        !< PIC BC object.
+   logical,                    intent(in)    :: layer(6)    !< The face has a PML layer.
+   real(R8P),                  intent(in)    :: width       !< PML width.
+   real(R8P),                  intent(in)    :: dxyz(3)     !< Cell sizes (single refinement level).
+   real(R8P),                  intent(in)    :: shape_cells !< Half width of the raw particle shape, cells.
+   integer(I4P)                              :: f, d, n, w  !< Counters, cells.
+
+   do f=1, 6
+      d = (f + 1_I4P) / 2_I4P
+      n = nint(self%domain_length(d) / dxyz(d))
+      self%has_plane(f) = layer(f) .and. self%may_reflect(f) .and. self%pic_bc_type(f) /= PIC_BC_PERIODIC .and. &
+                          self%pic_bc_type(f) /= PIC_BC_LEGACY
+      if (self%has_plane(f)) then
+         w = ceiling(width/dxyz(d) - 1.e-9_R8P, I4P) + nint(self%wall_margin, I4P)
+         if (2_I4P*w >= n) call mpih%error_stop(msg=': ['//FACE_NAMES(f)//'] the reflection plane (PML width + '// &
+                                                    'wall_margin) is beyond the middle of the domain')
+         ! the outer PEC behind the layer absorbs the particles that go through it
+         self%pic_bc_type(f) = PIC_BC_ABSORB
+         self%is_reflecting(f) = .false. ; self%is_absorbing(f) = .true. ; self%is_wall(f) = .true.
+      else
+         w = 0_I4P
+      endif
+      if (mod(f, 2_I4P) == 1_I4P) then
+         self%wall_index(f) = w
+         self%wall_x(f) = self%domain_emin(d) + real(w, R8P)*dxyz(d)
+      else
+         self%wall_index(f) = n - w
+         self%wall_x(f) = self%domain_emax(d) - real(w, R8P)*dxyz(d)
+      endif
+   enddo
+   self%decide_distance = (shape_cells + 1._R8P)*dxyz
+   self%reset_distance = (shape_cells + 2._R8P)*dxyz
+   call self%set_masks
+   endsubroutine set_walls
+
+   subroutine set_masks(self)
+   !< The bit masks of wall_fold_mask from the closures and the input.
+   class(prism_pic_bc_object), intent(inout) :: self !< PIC BC object.
+   integer(I4P)                              :: f    !< Counter.
+
+   self%fold_faces = 0_I4P ; self%face_reflects = 0_I4P ; self%species_reflects = 0_I4P
+   do f=1, 6
+      if (self%is_reflecting(f) .or. self%has_plane(f)) self%fold_faces = ibset(self%fold_faces, f-1_I4P)
+      if (self%wall_model(f) /= WALL_MODEL_ABSORB) self%face_reflects = ibset(self%face_reflects, f-1_I4P)
+   enddo
+   do f=1, 3
+      if (self%species_model(f) /= WALL_MODEL_ABSORB) self%species_reflects = ibset(self%species_reflects, f-1_I4P)
+   enddo
+   endsubroutine set_masks
 
    pure function is_outside(self, x) result(outside)
    !< True if a position is outside the domain (emin, emax] across a face without particle closure (neither periodic nor
@@ -266,8 +459,110 @@ contains
    class(prism_pic_bc_object), intent(in) :: self       !< PIC BC object.
    logical                                :: reflecting !< Some face reflects.
 
-   reflecting = any(self%is_reflecting)
+   reflecting = any(self%is_reflecting) .or. any(self%has_plane)
    endfunction any_reflecting
+
+   pure function any_plane(self) result(plane)
+   !< True if a face reflects at a plane inside the domain (PML face).
+   class(prism_pic_bc_object), intent(in) :: self  !< PIC BC object.
+   logical                                :: plane !< Some face has an inner plane.
+
+   plane = any(self%has_plane)
+   endfunction any_plane
+
+   pure function images_in_ghosts(self, face) result(images)
+   !< True if the gather ghosts beyond a reflecting PEC face hold the mirror images of the interior (phase R): only when
+   !< every particle at the face is reflected; a face that also absorbs keeps zero ghosts (an absorbed particle beyond it
+   !< gathers only with its interior nodes) and its reflected particles fold their gather nodes (particle_folds).
+   class(prism_pic_bc_object), intent(in) :: self   !< PIC BC object.
+   integer(I4P),               intent(in) :: face   !< Face.
+   logical                                :: images !< Images in the ghosts.
+
+   images = self%is_reflecting(face) .and. .not.self%may_absorb(face)
+   endfunction images_in_ghosts
+
+   pure function particle_reflects(self, qp, face) result(reflects)
+   !< True if the wall of a face reflects a particle: by the wall model of the face, of the class of the particle, or by
+   !< the fate kept in its wall marker (barrier, decide_fates).
+   class(prism_pic_bc_object), intent(in) :: self     !< PIC BC object.
+   real(R8P),                  intent(in) :: qp(1:)   !< Particle state (q_pic column).
+   integer(I4P),               intent(in) :: face     !< Face.
+   logical                                :: reflects !< Reflected.
+
+   reflects = .false.
+   if (.not.self%may_reflect(face)) return
+   reflects = btest(wall_fold_mask(selector=self%wall_selector, charge=qp(7), marker=qp(PIC_VAR_WALL), &
+                                   fold_faces=ibset(0_I4P, face-1_I4P), face_reflects=self%face_reflects, &
+                                   species_reflects=self%species_reflects), face-1_I4P)
+   endfunction particle_reflects
+
+   pure subroutine particle_folds(self, qp, fold, index)
+   !< Faces whose wall folds the raw deposit and the gather of a particle (the particle is reflected there), and the global
+   !< face index of each wall along its normal (0 or N at a PEC face, the inner plane at a PML face).
+   class(prism_pic_bc_object), intent(in)  :: self     !< PIC BC object.
+   real(R8P),                  intent(in)  :: qp(1:)   !< Particle state (q_pic column).
+   logical,                    intent(out) :: fold(6)  !< The wall of the face folds the particle.
+   integer(I4P),               intent(out) :: index(6) !< Global face index of the walls.
+   integer(I4P)                            :: f, mask  !< Counter, faces folding the particle.
+
+   mask = wall_fold_mask(selector=self%wall_selector, charge=qp(7), marker=qp(PIC_VAR_WALL), fold_faces=self%fold_faces, &
+                         face_reflects=self%face_reflects, species_reflects=self%species_reflects)
+   do f=1, 6
+      fold(f) = btest(mask, f-1_I4P)
+   enddo
+   index = self%wall_index
+   endsubroutine particle_folds
+
+   pure function reflection_model(self, qp, face) result(model)
+   !< Wall model reflecting a particle at a face.
+   class(prism_pic_bc_object), intent(in) :: self   !< PIC BC object.
+   real(R8P),                  intent(in) :: qp(1:) !< Particle state (q_pic column).
+   integer(I4P),               intent(in) :: face   !< Face.
+   integer(I4P)                           :: model  !< Wall model.
+
+   select case(self%wall_selector)
+   case(WALL_SELECTOR_SPECIES)
+      model = self%species_model(species_class(qp(7)))
+   case(WALL_SELECTOR_BARRIER)
+      model = self%barrier_model
+   case default
+      model = self%wall_model(face)
+   endselect
+   endfunction reflection_model
+
+   subroutine decide_fates(self, q_pic, particle_number)
+   !< Barrier selector: decide the fate of a particle at a wall once, when its centre comes within decide_distance of it
+   !< (before its raw shape reaches the wall, the deposit then folds or not for the whole crossing), and reset it when the
+   !< particle is back beyond reset_distance (a later contact is a new collision). Reflected if q*barrier > m v_n^2/2,
+   !< v_n the velocity towards the wall (0 moving away). Marker bits: f-1 decided, 5+f reflected. Other selectors: nothing
+   !< to decide. At t0 (before the first deposit) and at the end of every step (after the reflections).
+   class(prism_pic_bc_object), intent(in)    :: self            !< PIC BC object.
+   real(R8P),                  intent(inout) :: q_pic(1:,1:)    !< PIC variables [variable, particle].
+   integer(I4P),               intent(in)    :: particle_number !< Number of particles.
+   integer(I4P)                              :: n, f, d, m      !< Counters, marker.
+   real(R8P)                                 :: dist, v_out     !< Distance inwards from the wall, velocity towards it.
+
+   if (self%wall_selector /= WALL_SELECTOR_BARRIER) return
+   do n=1, particle_number
+      m = nint(q_pic(PIC_VAR_WALL,n), I4P)
+      do f=1, 6
+         if (.not.self%may_reflect(f)) cycle
+         d = (f + 1_I4P) / 2_I4P
+         if (mod(f, 2_I4P) == 1_I4P) then
+            dist = q_pic(d,n) - self%wall_x(f) ; v_out = -q_pic(3+d,n)
+         else
+            dist = self%wall_x(f) - q_pic(d,n) ; v_out = q_pic(3+d,n)
+         endif
+         if (btest(m, f-1_I4P)) then
+            if (dist > self%reset_distance(d)) m = ibclr(ibclr(m, f-1_I4P), 5_I4P+f)
+         elseif (dist <= self%decide_distance(d)) then
+            m = ibset(m, f-1_I4P)
+            if (q_pic(7,n)*self%wall_barrier(f) > 0.5_R8P*q_pic(8,n)*max(v_out, 0._R8P)**2) m = ibset(m, 5_I4P+f)
+         endif
+      enddo
+      q_pic(PIC_VAR_WALL,n) = real(m, R8P)
+   enddo
+   endsubroutine decide_fates
 
    pure function any_wall(self) result(wall)
    !< True if a face has the absorbing or the reflecting closure.
@@ -316,24 +611,27 @@ contains
    logical                                   :: hit             !< The particle crossed a reflecting face.
    logical                                   :: resampled       !< A diffuse face resampled the velocity.
    real(R8P)                                 :: inward(3)       !< Inward sign of the crossed axes (0: not crossed).
+   logical                                   :: fold(6)         !< The wall of the face reflects the particle.
+   integer(I4P)                              :: index(6)        !< Global face index of the walls.
 
    if (.not.self%any_reflecting()) return
    do n=1, particle_number
       hit = .false. ; resampled = .false.
       inward = 0._R8P
+      call self%particle_folds(qp=q_pic(:,n), fold=fold, index=index)
       do d=1, 3
-         if (self%is_reflecting(2*d-1) .and. q_pic(d,n) <= self%domain_emin(d)) then
-            q_pic(d,n) = 2._R8P*self%domain_emin(d) - q_pic(d,n)
-            if (q_pic(d,n) <= self%domain_emin(d)) q_pic(d,n) = nearest(self%domain_emin(d), 1._R8P)
+         if (fold(2*d-1) .and. q_pic(d,n) <= self%wall_x(2*d-1)) then
+            q_pic(d,n) = 2._R8P*self%wall_x(2*d-1) - q_pic(d,n)
+            if (q_pic(d,n) <= self%wall_x(2*d-1)) q_pic(d,n) = nearest(self%wall_x(2*d-1), 1._R8P)
             inward(d) = 1._R8P
             call set_velocity(face=2_I4P*d-1_I4P, d=d)
-         elseif (self%is_reflecting(2*d) .and. q_pic(d,n) > self%domain_emax(d)) then
-            q_pic(d,n) = 2._R8P*self%domain_emax(d) - q_pic(d,n)
+         elseif (fold(2*d) .and. q_pic(d,n) > self%wall_x(2*d)) then
+            q_pic(d,n) = 2._R8P*self%wall_x(2*d) - q_pic(d,n)
             inward(d) = -1._R8P
             call set_velocity(face=2_I4P*d, d=d)
          endif
-         if (q_pic(d,n) <= self%domain_emin(d) .and. self%is_reflecting(2*d-1) .or. &
-             q_pic(d,n) >  self%domain_emax(d) .and. self%is_reflecting(2*d)) &
+         if (q_pic(d,n) <= self%wall_x(2*d-1) .and. fold(2*d-1) .or. &
+             q_pic(d,n) >  self%wall_x(2*d) .and. fold(2*d)) &
             call mpih%error_stop(msg=': PIC particle '//trim(str(n,.true.))//' beyond a reflecting face by more than the '// &
                                      'domain length in a step')
       enddo
@@ -359,7 +657,7 @@ contains
       t1 = mod(d, 3_I4P) + 1_I4P ; t2 = mod(d+1_I4P, 3_I4P) + 1_I4P
       sgn = merge(1._R8P, -1._R8P, mod(face, 2_I4P) == 1_I4P) ! inward normal: +1 at a low face
       id = nint(q_pic(PIC_VAR_ID,n), I8P)
-      select case(self%wall_model(face))
+      select case(self%reflection_model(q_pic(:,n), face))
       case(WALL_MODEL_SPECULAR)
          q_pic(3+d,n) = -q_pic(3+d,n)
       case(WALL_MODEL_DIFFUSE)
@@ -377,8 +675,8 @@ contains
          q_pic(3+d,n) = sgn*v_n ; q_pic(3+t1,n) = v_t1 ; q_pic(3+t2,n) = v_t2
          resampled = .true.
       case default
-         call mpih%error_stop(msg=': wall model '//trim(WALL_MODEL_NAMES(self%wall_model(face)))//' of ['// &
-                                  FACE_NAMES(face)//'] is not a reflection')
+         call mpih%error_stop(msg=': wall model '//trim(WALL_MODEL_NAMES(self%reflection_model(q_pic(:,n), face)))// &
+                                  ' of ['//FACE_NAMES(face)//'] is not a reflection')
       endselect
       endsubroutine set_velocity
    endsubroutine reflect_particles

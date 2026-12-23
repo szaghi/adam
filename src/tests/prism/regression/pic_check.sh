@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # Shared driver of the PIC regression cases (pic-periodic, pic-slab-pulse, pic-pec-absorb, pic-mix-absorb, the reflecting
-# pic-pec-specular, pic-pec-diffuse, pic-pec-diffuse-elastic), called by each
-# case's check.sh.
+# pic-pec-specular, pic-pec-diffuse, pic-pec-diffuse-elastic, the PML-face planes pic-pml-reflect-{face,species,barrier}),
+# called by each case's check.sh.
 #
 # The cases run the PIC path of the production runs: TSC, conserving current esirkepov_Q10 with the coherent gather, the
 # t0 ELISHA solves of D and B, FD6, RK SSP54, macroparticles (particle_weight, 2 per cell per species), fixed seed, no
@@ -25,6 +25,12 @@
 #   pic-pec-specular, pic-pec-diffuse, pic-pec-diffuse-elastic
 #                  the plasma of pic-pec-absorb with the PEC faces reflecting the particles (wall_model; diffuse at
 #                  wall_temperature 3e8 K): no particle leaves, same checks as pic-pec-absorb (PIC_CHECK_ABSORBING=1).
+#   pic-pml-reflect-face, pic-pml-reflect-species, pic-pml-reflect-barrier
+#                  that plasma in a box, a CFS PML of 4 cells on the x faces and reflection planes 2 cells inside the
+#                  layers (wall_margin, outflow phase R6), PEC y/z faces; one wall selector each: per face (x- plane
+#                  specular, x+ absorbing through the layer to the sink, the plasma reaching into it), per species
+#                  (electrons reflected, ions absorbed), barrier (-13 kV: slow electrons reflected, fast ones pass).
+#                  Same checks, Gauss's law off the 3 outer cells of the layers (PIC_CHECK_PML_FACES=x, see below).
 # Times of one run (pic-periodic / pic-slab-pulse, 2026-11-23): CPU np 1 ~15 / ~20 s, FNL np 1 ~20 s / ~3 min (RTX 4070
 # laptop), FNL np 2 ~1.2 / ~3 min (two A30, medooza); the restart legs about double them.
 #
@@ -121,9 +127,12 @@ if os.environ.get('PIC_CHECK_ABSORBING', '0') == '1':
     lv = int(g('iu_ref_levels'))
     vol = np.prod([(g(f'emax_{a}') - g(f'emin_{a}'))/(g(f'n{c}')*2**lv) for a, c in zip('xyz', 'ijk')])
     dt = float(re.search(r'time step:\s*([-+0-9.Ee]+)', log).group(1))
+    # PML faces (PIC_CHECK_PML_FACES): Gauss's law does not hold in the outer cells of the layer (the t0 open closure,
+    # see pic-pml-t0), so the whole-domain Gauss_Linf is left out here and checked on the checkpoints below, off them
+    pml = os.environ.get('PIC_CHECK_PML_FACES', '')
     err = max(np.abs(h[:, names.index('dQ_num_net')]).max(), h[:, names.index('R_cont_Linf')].max()*dt*vol,
-              h[:, names.index('Gauss_Linf')].max()*vol)
-    print(f'>> charge (absorbing): max |dQ_num_net|, R_cont_Linf dt V, Gauss_Linf V = {err:.3e} C = {err/q:.2e} of one species; '
+              0.0 if pml else h[:, names.index('Gauss_Linf')].max()*vol)
+    print(f'>> charge (absorbing): max |dQ_num_net|, R_cont_Linf dt V{"" if pml else ", Gauss_Linf V"} = {err:.3e} C = {err/q:.2e} of one species; '
           f'Q_particles {h[0, names.index("Q_particles")]:.4e} -> {h[-1, names.index("Q_particles")]:.4e} C')
 else:
     err = max(np.abs(h[:, names.index(c)]).max() for c in ('Q_deposition_error', 'dQ_num_net'))
@@ -132,35 +141,56 @@ sys.exit(0 if err <= 1e-12*q else 1)
 EOF
 
    # Gauss law at t0 after the ELISHA solve, on the step-0 checkpoint: div D = rho to round-off, up to the checkerboard
-   # chi = (-1)^(i+j+k) (out of reach of PRISM's centred div of any D), which the matched deposit leaves out of rho
-   "$PY" - "$wd" "$BASE" <<'EOF' || { echo "FAIL [$tag] Gauss law at t0"; fail=1; }
-import glob, re, sys
+   # chi = (-1)^(i+j+k) (out of reach of PRISM's centred div of any D), which the matched deposit leaves out of rho.
+   # PIC_CHECK_PML_FACES (axes, e.g. "x"): the PML faces of the case; the t0 solves take the open closure there and
+   # Gauss's law holds beyond PML_MARGIN = 3 cells of those faces only (pic-pml-t0), so those cells are left out, and the
+   # last checkpoint is checked as well, both to 1e-11 max|rho| (the CG tolerance of the open solves), in place of the
+   # whole-domain Gauss_Linf of the history
+   for step in 0 $( [[ -n "${PIC_CHECK_PML_FACES:-}" ]] && sed -nE 's/^it_max\s*=\s*([0-9]+).*/\1/p' "$wd/input.ini" ); do
+   "$PY" - "$wd" "$BASE" "$step" <<'EOF' || { echo "FAIL [$tag] Gauss law at step $step"; fail=1; }
+import glob, os, re, sys
 import h5py
 import numpy as np
 # the ghost layers saved with each block: the run's [grid] ngc
 NGC = int(re.search(r'^\s*ngc\s*=\s*(\d+)', open(f'{sys.argv[1]}/input.ini').read(), re.M).group(1))
-TOL = 1e-12
+STEP = int(sys.argv[3])
+PML_MARGIN = 3
+PML_AXES = ['xyz'.index(a) for a in os.environ.get('PIC_CHECK_PML_FACES', '')]
+TOL = 1e-12 if STEP == 0 and not PML_AXES else 1e-11      # the open-closure t0 solves end at the CG tolerance (pic-pml-t0)
 blocks = []
-for fn in sorted(glob.glob(f'{sys.argv[1]}/{sys.argv[2]}-000000000-proc*.h5')):
+for fn in sorted(glob.glob(f'{sys.argv[1]}/{sys.argv[2]}-{STEP:09d}-proc*.h5')):
     f = h5py.File(fn, 'r')
     for b in sorted({k.rsplit('-', 1)[0] for k in f if k.endswith('-origin')}):
         cut = lambda a: a[tuple(slice(NGC, n - NGC) for n in a.shape)]          # arrays (z, y, x): ghosts per axis
         h = f[f'{b}-dxdydz'][()][::-1]
         blocks.append((f[f'{b}-origin'][()][::-1] + NGC*h, h, cut(f[f'{b}-rho'][()]), cut(f[f'{b}-div_D'][()])))
+if not blocks: sys.exit(f'no checkpoint of step {STEP}')
 x0 = np.min([b[0] for b in blocks], axis=0)
+# the stored origin is (z, y, x), reversed above to (x, y, z) (the checkerboard parity needs only its sum): the offsets
+# are put back in the arrays' (z, y, x) order for the PML mask
+nglob = np.max([np.rint((b[0] - x0)/b[1]).astype(int)[::-1] + b[2].shape for b in blocks], axis=0)   # cells (z, y, x)
 num = den = 0.0
 chis = []
+keeps = []
 for start, h, rho, _ in blocks:
-    off = np.rint((start - x0)/h).astype(int).sum()
+    o = np.rint((start - x0)/h).astype(int)
     k, j, i = np.indices(rho.shape)
-    chis.append((-1.0)**(i + j + k + off))
+    chis.append((-1.0)**(i + j + k + o.sum()))
+    keep = np.ones(rho.shape, bool)
+    for a in PML_AXES:                                                           # a: x 0, y 1, z 2; arrays (z, y, x)
+        gidx = (k, j, i)[2 - a] + o[a]
+        keep &= (gidx >= PML_MARGIN) & (gidx < nglob[2 - a] - PML_MARGIN)
+    keeps.append(keep)
     num += (rho*chis[-1]).sum(); den += (chis[-1]**2).sum()
 c = num/den
 rmax = max(np.abs(b[2]).max() for b in blocks)
-res = max(np.abs(b[3] - b[2] + c*chi).max() for b, chi in zip(blocks, chis))/rmax if rmax > 0 else np.inf
-print(f'>> gauss t0: max|rho| {rmax:.4e}, checkerboard c/max|rho| {c/rmax:.2e}, max|div D - rho + c chi|/max|rho| {res:.2e}')
+res = max(np.abs((b[3] - b[2] + c*chi)[keep]).max() for b, chi, keep in zip(blocks, chis, keeps))/rmax if rmax > 0 else np.inf
+cut = f' beyond {PML_MARGIN} cells of the PML faces {os.environ["PIC_CHECK_PML_FACES"]}' if PML_AXES else ''
+print(f'>> gauss step {STEP}{cut}: max|rho| {rmax:.4e}, checkerboard c/max|rho| {c/rmax:.2e}, '
+      f'max|div D - rho + c chi|/max|rho| {res:.2e}')
 sys.exit(0 if res <= TOL else 1)
 EOF
+   done
 
    shopt -s nullglob; h5=("$wd/$BASE"-*-proc*.h5); shopt -u nullglob
    h5=($(printf '%s\n' "${h5[@]}" | grep -E -- "-[0-9]+-proc[0-9]+\.h5$"))
