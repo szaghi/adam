@@ -246,7 +246,7 @@ replaces `cp`, `cv` by `gamma` and the code temperature becomes $p/\rho$:
 | `[gravity]` `g_x`, `g_y`, `g_z` | $u_0^2 / L_0$ |
 | `[gravity]` `G` | $u_0^2 / (\rho_0 L_0^2)$ |
 | `[gravity]` `froude`, `G_star`; `[initial_conditions]` `polytropic_gamma` | — (dimensionless) |
-| `[planetary]` `a`, `b`, `x0`, `y0`, `topo_radius`, `topo_width` | $L_0$ |
+| `[planetary]` `a`, `b`, `x0`, `y0`, `topo_radius`, `topo_width`; `[initial_conditions]` `vortex_separation` | $L_0$ |
 | `[planetary]` `topo_amplitude`; `[initial_conditions]` `lake_pulse_amplitude`, `jet_h0`; `[eos]` `reference_density`, `densities` | $\rho_0$ |
 | `[planetary]` `reduced_gravity` | $u_0^2 / \rho_0$ |
 | `[planetary]` `deep_jet_velocity`; `[initial_conditions]` `jet_u0`, `npv_u0`, `pert_amp`; `[eos]` `sound_speed` | $u_0$ |
@@ -519,13 +519,13 @@ The force per unit volume goes to `<output_basename>-forcing_history.dat` on the
 
 | Key | Type | Req. | Accepted / invalid | Meaning |
 |-----|------|------|--------------------|---------|
-| `scheme_space` | string | yes | `weno`, `weno-riemann` or `hybrid-kep-weno` (Euler, `ngc >= 3`, no limiter, no immersed solid, all fatal otherwise). Other → fatal. | Spatial operator ([numerics](./numerics), [turbulence](./turbulence#hybrid-central-weno)). MHD at very low β (≲ 1e-3): use `weno-riemann` with `hlld` where symmetry or backend agreement matter ([#77](https://github.com/szaghi/adam/issues/77), [verification](./verification/runtime-amr/mhd-blast-symmetry)). |
+| `scheme_space` | string | yes | `weno`, `weno-riemann`, `hybrid-kep-weno` (Euler, `ngc >= 3`, no limiter, no immersed solid) or `rsw-ec6` (Euler with `[eos] type = barotropic, exponents = 2`, `ngc >= 3`, no limiter, no immersed solid; `[weno]` optional when `passive_scalars = 0`). Other → fatal. | Spatial operator ([numerics](./numerics), [turbulence](./turbulence#hybrid-central-weno)). MHD at very low β (≲ 1e-3): use `weno-riemann` with `hlld` where symmetry or backend agreement matter ([#77](https://github.com/szaghi/adam/issues/77), [verification](./verification/runtime-amr/mhd-blast-symmetry)). |
 | `hybrid_threshold` | real | no (0.2), only with `hybrid-kep-weno` | `> 0`, otherwise fatal | Ducros sensor above which a cell keeps WENO ([turbulence](./turbulence#hybrid-central-weno)). |
 | `hybrid_floor` | real | no ($10^{-8}$), only with `hybrid-kep-weno` | `> 0`, otherwise fatal | Floor of the sensor denominator over $(a/\Delta x_\min)^2$. Not calibrated. |
 | `hybrid_sensor_diagnostics` | logical | no (`.false.`), any `scheme_space` | `physical_model = euler` and `ngc >= 3`, otherwise fatal | Write the shock and smoothness sensors with every field output: SETH's stencil sensors `s_lcr`, `s_tau`, `s_teno`, `s_ren` (1 smooth, below 1 not; the minimum over the cell's faces, density and pressure, each normalised by its range over the realm) and the Ducros sensor `ducros` (with the hybrid's density-jump override) and `ducros0` (the ratio). A diagnostic: the flux does not read it ([hybrid scheme](./verification/turbulence/hybrid-scheme#the-sensors-on-adam-s-flows)). |
 | `hybrid_jump` | real | no (0.1), only with `hybrid-kep-weno` | `> 0`, otherwise fatal | Largest relative density jump of a central cell. Not calibrated. |
 | `hybrid_skin` | string | no (`weno`), only with `hybrid-kep-weno` | `weno`, `central-seams`, `central-bcs`, `central`, otherwise fatal | Which block faces keep WENO on their skin: all that are not same-level; all but resolution jumps; all but boundaries and forest seams; none. The relaxed values are for measurement ([verification](./verification/turbulence/hybrid-scheme#on-a-2-1-box-and-what-the-skin-costs)). With `central-bcs` the sensor ghost at a forest seam is computed locally: not tested. |
-| `reconstruction_variables` | string | yes | With `weno`: `characteristic` or `conservative`. With `weno-riemann`: `characteristic` or `primitive`. Other → fatal. | Variables reconstructed (or interpolated) at the faces. |
+| `reconstruction_variables` | string | yes (`no` with `rsw-ec6`, default `conservative`) | With `weno`: `characteristic` or `conservative`. With `weno-riemann`: `characteristic` or `primitive`. With `rsw-ec6`: optional (ignored by the two-point split flux). Other → fatal. | Variables reconstructed (or interpolated) at the faces. |
 | `riemann_solver` | string | `weno-riemann` | `llf`, `hll`, `hllc`, `hlld`. Other → fatal. By model: `euler` allows `llf`, `hll`, `hllc`; `mhd-ideal` allows `llf`, `hll`, `hlld` (fatal otherwise). Not read with `weno`. | Face Riemann solver. |
 | `flux_correction` | string | `weno-riemann` | `6th`, `4th`, `none` (2nd order). Other → fatal. | Face-flux correction `F^ = c1 F + c2 (f_i+f_i+1) + c3 (f_i-1+f_i+2)`. |
 | `flux_correction_sensor` | string | `weno-riemann` | `weno` or `none`. Other → fatal. | `weno`: the correction is switched off at faces where `min_k w_k/d_k < 0.2` (fixed threshold `FLUX_CORRECTION_SENSOR_TAU`). `none`: always on. |

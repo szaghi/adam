@@ -172,13 +172,13 @@ p = 0.7142857142857143 ; 1 / gamma
 
 ## `isentropic-vortex`
 
-*Reference:* Shu 1998, ICASE 97-65, §5.1, generalised to any free stream.
-*Model:* **Euler only**. Any other model stops the run with `requires [physics].(physical_model) = euler`.
-*Keys:* `x0, y0, radius, strength`, plus region 1 (`r,u,v,w,p`, the free stream).
-*Validation:* `radius <= 0` stops the run.
+*Reference:* Shu 1998, ICASE 97-65, §5.1, generalised to any free stream (and to quadratic shallow-water `[eos] type = barotropic, exponents = 2`, [#186](https://github.com/szaghi/adam/issues/186) 2.1).
+*Model:* **Euler** (`euler`, `euler-de`, `euler` + passive scalars, or `[eos] type = barotropic` with `exponents = 2`). Any other model stops the run.
+*Keys:* `x0, y0, radius, strength`, optional `vortex_separation` (real $\ge 0$, default `0`; places a symmetric co-rotating vortex pair at $(x_0 \pm d_0, y_0)$), optional `shock_x` (ideal-gas only), plus region 1 (`r,u,v,w,p`, the free stream; `p` optional/ignored for `barotropic`).
+*Validation:* `radius <= 0`, `vortex_separation < 0`, or non-positive core thickness $h \le 0$ stops the run.
 
 Let $\varepsilon$ be `strength`, $R_v$ be `radius`, $\tilde x = (x-x_0)/R_v$, $\tilde y = (y-y_0)/R_v$ and
-$e = \exp\!\big(\tfrac12(1-\tilde x^2-\tilde y^2)\big)$. With $T_0 = p_1/\rho_1$:
+$e = \exp\!\big(\tfrac12(1-\tilde x^2-\tilde y^2)\big)$. With $T_0 = p_1/\rho_1$ (or, for `[eos] type = barotropic, exponents = 2` with $P(h) = K_1 h^2$, the exact radial cyclostrophic balance $h = h_1 - \frac{\varepsilon^2}{16\pi^2 K_1} e^2$, identical to $\gamma = 2$):
 
 $$
 T = T_0 - \frac{\gamma-1}{\gamma}\,\frac{\varepsilon^2}{8\pi^2}\,e^2,\qquad

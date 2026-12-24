@@ -44,6 +44,7 @@ use :: adam_flume_diagnostics_object, only : flume_diagnostics_object
 use :: adam_flume_dissipation_library, only : temperature_law
 use :: adam_flume_kolmogorov_library,  only : kolmogorov_block_max
 use :: adam_flume_forcing_object,      only : flume_forcing_object
+use :: adam_flume_eos_tables_library, only : eos_tables_exponents, eos_tables_segments
 use :: adam_flume_euler_library,      only : conservative_to_auxiliary
 use :: adam_flume_euler_baro_library, only : conservative_to_auxiliary_baro=>conservative_to_auxiliary
 use :: adam_flume_euler_iso_library,  only : conservative_to_auxiliary_iso=>conservative_to_auxiliary
@@ -69,7 +70,7 @@ use :: adam_flume_parameters,         only : EOS_IDEAL, has_entropy, is_hydrodyn
                                              RECON_PRIMITIVE, RIEMANN_SOLVER_HLL,                                     &
                                              RIEMANN_SOLVER_HLLC, RIEMANN_SOLVER_HLLD, RIEMANN_SOLVER_LLF,            &
                                              REFLUX_POLICY_TROUBLED, SCHEME_SPACE_WENO_RIEMANN
-use :: adam_weno_object,              only : WENO_WEIGHTS_SI
+use :: adam_weno_object,              only : WENO_U_5, WENO_WEIGHTS_SI
 use :: adam_flume_physics_object,     only : flume_physics_object
 use :: adam_flume_reference_object,   only : flume_reference_object
 use :: adam_flume_sensor_library,     only : compute_sensor_fields, sensor_inverse_range, sensor_range, NV_SENSOR, SENSOR_NAME
@@ -293,6 +294,7 @@ type, extends(realm_object) :: flume_common_object
       procedure, pass(self), private :: check_ngc_number      !< Check the ghost cells number against the stencils.
       procedure, pass(self), private :: check_dissipation     !< Refuse the dissipative terms not implemented yet.
       procedure, pass(self), private :: check_hybrid          !< Refuse what the hybrid scheme does not handle.
+      procedure, pass(self), private :: check_rsw_ec6         !< Refuse what `scheme_space = rsw-ec6` does not handle (#186).
       procedure, pass(self) :: set_wall_model_faces !< Flag the block faces of the wall model.
       procedure, pass(self) :: set_hybrid_faces      !< Flag the block faces the central flux must not read across.
       procedure, pass(self), private :: check_runtime_amr     !< Check [amr] frequency, default the prolongation (#74).
@@ -1714,8 +1716,10 @@ contains
    endif
    if (verbose_) call mpih%print_message('flume_common_object%initialize fields_number: '//trim(str(fields_number_)))
    self%with_fdv = .not.is_hydrodynamic(self%physics%model) ! [fdv] only for MHD: its stencil measures div(B) (#80 P5)
+   self%with_weno = .not.(self%numerics%is_rsw_ec6 .and. .not.file_parameters%has_section(section_name='weno'))
    call self%realm_object%initialize(filename=filename, memory_avail=memory_avail, nv=self%physics%nv, &
                                      fields_number=fields_number_, verbose=verbose_)
+   if (.not.self%with_weno) call self%weno%initialize(scheme=WENO_U_5)
    if (.not.is_hydrodynamic(self%physics%model) .and. self%ib%solids_number > 0_I4P) &
       call mpih%error_stop(msg=': immersed solids are not supported with [physics].(physical_model) = '// &
                                self%physics%physical_model)
@@ -1752,6 +1756,7 @@ contains
    call self%check_positivity_limiter
    call self%check_dissipation
    call self%check_hybrid
+   call self%check_rsw_ec6
    call self%check_silw
    self%has_wall_model = any(self%bc%wall_modelled)
    ! the inviscid fluxes through a no-slip wall face are closed (only the pressure crosses): the mirrored ghost of an isothermal wall has another density,
@@ -4548,6 +4553,27 @@ contains
    if (self%numerics%positivity_limiter == POSITIVITY_LIMITER_CELL .or. self%ib%solids_number > 0_I4P) &
       call mpih%error_stop(msg=': [numerics].(scheme_space)=hybrid-kep-weno refuses the positivity limiter and immersed solids')
    endsubroutine check_hybrid
+
+   subroutine check_rsw_ec6(self)
+   !< Refuse what `scheme_space = rsw-ec6` does not handle (issue #186, 2.1): shallow-water barotropic Euler
+   !< (`[eos] type = barotropic, exponents = 2`) only, `ngc >= 3` (6-point stencil `-2..3`), no positivity limiter,
+   !< and no immersed solids.
+   class(flume_common_object), intent(in) :: self !< The equation.
+   integer(I4P)                           :: id   !< Barotropic EOS table id.
+
+   if (.not.self%numerics%is_rsw_ec6) return
+   if (self%physics%model /= MODEL_EULER_BARO) &
+      call mpih%error_stop(msg=': [numerics].(scheme_space)=rsw-ec6 requires [physics].(physical_model)=euler and '// &
+                               '[eos].(type)=barotropic with exponents = 2 (issue #186, 2.1)')
+   id = nint(self%physics%eos_arg, I4P)
+   if (eos_tables_segments(id) /= 1_I4P .or. abs(eos_tables_exponents(1,id) - 2._R8P) > 1.e-12_R8P) &
+      call mpih%error_stop(msg=': [numerics].(scheme_space)=rsw-ec6 requires single-segment quadratic shallow-water '// &
+                               '[eos].(exponents) = 2 (issue #186, 2.1)')
+   if (self%ngc < 3_I4P) &
+      call mpih%error_stop(msg=': [numerics].(scheme_space)=rsw-ec6 needs [grid].(ngc) >= 3 (issue #186, 2.1)')
+   if (self%numerics%positivity_limiter == POSITIVITY_LIMITER_CELL .or. self%ib%solids_number > 0_I4P) &
+      call mpih%error_stop(msg=': [numerics].(scheme_space)=rsw-ec6 refuses the positivity limiter and immersed solids')
+   endsubroutine check_rsw_ec6
 
    subroutine check_runtime_amr(self)
    !< Check `[amr] frequency`, the runtime regrid cadence (issue #74, M5): 0 disables runtime regridding (the AMR of the

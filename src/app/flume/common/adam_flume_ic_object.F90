@@ -164,7 +164,7 @@ use :: adam_field_object,         only : field_object
 use :: adam_ini_library, only : ini_check, ini_count_sections, ini_error, ini_get
 use :: adam_mpih_global,          only : mpih
 ! FLUME modules
-use :: adam_flume_eos_tables_library, only : barotropic_c2
+use :: adam_flume_eos_tables_library, only : barotropic_c2, eos_tables_exponents, eos_tables_k, eos_tables_segments
 use :: adam_flume_euler_library,  only : primitive_to_conservative
 use :: adam_flume_mhd_library,    only : mhd_conservative_to_auxiliary, mhd_eigenvectors, mhd_primitive_to_conservative
 use :: adam_flume_mhd_baro_library, only : baro_mhd_conservative_to_auxiliary=>mhd_conservative_to_auxiliary, &
@@ -316,6 +316,7 @@ type :: flume_ic_object
    real(R8P)                 :: hit(4)=0._R8P        !< Isotropic turbulence: density, u_rms, turbulent Mach number, k_0.
    integer(I4P)              :: hit_seed=1_I4P       !< Isotropic turbulence: seed of the random phases.
    real(R8P)                 :: vortex(4)=0._R8P     !< Isentropic vortex: x0, y0, radius, strength.
+   real(R8P)                 :: vortex_sep=0._R8P    !< Isentropic vortex: half-separation `d0` of a co-rotating pair (#186, 2.1).
    real(R8P)                 :: svortex(4)=0._R8P    !< Supersonic vortex: x0, y0, inner radius, inner Mach number.
    logical                   :: has_shock=.false.    !< Isentropic vortex: a stationary shock at `shock_x` (issue #119, T2.7).
    real(R8P)                 :: shock_x=0._R8P       !< Isentropic vortex: position of the stationary shock.
@@ -412,6 +413,7 @@ contains
    safe = any(self%ic_type == [character(15) :: IC_UNIFORM_STR, IC_RIEMANN_PROBLEM_STR, IC_ROTATED_RIEMANN_STR, &
                                                 IC_SINE_WAVE_STR, IC_LINEAR_STR, IC_POLYNOMIAL_STR, IC_SHU_OSHER_STR])
    if (self%model == MODEL_EULER_ISO) safe = safe .or. self%ic_type == IC_SIS_STR .or. self%ic_type == IC_BE_STR
+   if (self%model == MODEL_EULER_BARO) safe = safe .or. self%ic_type == IC_ISENTROPIC_VORTEX_STR
    safe = safe .or. self%ic_type == IC_BB_STR .or. self%ic_type == IC_LAKE_AT_REST_STR .or. &
           self%ic_type == IC_POLAR_JET_STR
    if (.not.is_hydrodynamic(self%model)) &
@@ -435,8 +437,10 @@ contains
    desc = desc//NL//mpih%myrankstr//'  isotropic-turbulence: '//trim(str(self%hit))//', seed '//trim(str(self%hit_seed))
    if (self%ic_type == IC_TAYLOR_GREEN_STR) &
    desc = desc//NL//mpih%myrankstr//'  taylor-green:   '//trim(str(self%tg))
-   if (self%ic_type == IC_ISENTROPIC_VORTEX_STR) &
-   desc = desc//NL//mpih%myrankstr//'  vortex:         '//trim(str(self%vortex))
+   if (self%ic_type == IC_ISENTROPIC_VORTEX_STR) then
+      desc = desc//NL//mpih%myrankstr//'  vortex:         '//trim(str(self%vortex))
+      if (self%vortex_sep > 0._R8P) desc = desc//', sep '//trim(str(self%vortex_sep))
+   endif
    if (self%ic_type == IC_SUPERSONIC_VORTEX_STR) &
    desc = desc//NL//mpih%myrankstr//'  supersonic vortex: '//trim(str(self%svortex))
    if (self%ic_type == IC_GLM_PULSE_STR) &
@@ -603,16 +607,28 @@ contains
       if (.not.is_hydrodynamic(self%model)) &
          call mpih%error_stop(msg=': ['//INI_SECTION_NAME//'].(type) = '//IC_ISENTROPIC_VORTEX_STR//' requires '// &
                                   '[physics].(physical_model) = euler or euler-de')
+      if (self%model == MODEL_EULER_BARO) then
+         if (eos_tables_segments(nint(self%eos_arg, I4P)) /= 1_I4P .or. &
+             abs(eos_tables_exponents(1,nint(self%eos_arg, I4P)) - 2._R8P) > 1.e-12_R8P) &
+            call mpih%error_stop(msg=': ['//INI_SECTION_NAME//'].(type) = '//IC_ISENTROPIC_VORTEX_STR// &
+                                     ' with [eos].(type)=barotropic requires exponents = 2 (issue #186, 2.1)')
+      endif
       self%regions_number = 1_I4P
       do k=1, 4
          call ini_get(file_parameters, INI_SECTION_NAME, trim(VORTEX_KEY(k)), self%vortex(k))
          call ini_check()
       enddo
       if (self%vortex(3) <= 0._R8P) call mpih%error_stop(msg=': ['//INI_SECTION_NAME//'].(radius) must be positive')
+      call ini_get(file_parameters, INI_SECTION_NAME, 'vortex_separation', self%vortex_sep, default=0._R8P)
+      call ini_check()
+      if (self%vortex_sep < 0._R8P) &
+         call mpih%error_stop(msg=': ['//INI_SECTION_NAME//'].(vortex_separation) must be non-negative')
       ! issue #119, T2.7: optional, a stationary shock normal to x; region 1 is its supersonic upstream state, the vortex meant to lie in it
       call file_parameters%get(section_name=INI_SECTION_NAME, option_name='shock_x', val=buff, error=error)
       self%has_shock = error == 0
       if (self%has_shock) then
+         if (has_inert_energy(self%model)) &
+            call mpih%error_stop(msg=': ['//INI_SECTION_NAME//'].(shock_x) requires an ideal-gas equation of state')
          ios = verify(trim(adjustl(buff)), '0123456789+-.eEdD')
          if (ios == 0) read(buff, *, iostat=ios) self%shock_x
          if (ios /= 0) call mpih%error_stop(msg=': ['//INI_SECTION_NAME//'].(shock_x) is not a number')
@@ -1552,21 +1568,47 @@ contains
          post_shock(2) = self%prim_1(2) * self%prim_1(1) / post_shock(1)
          post_shock(5) = self%prim_1(5) * (1._R8P + 2._R8P * self%gamma / (self%gamma + 1._R8P) * (s_ - 1._R8P))
       endif
-      do b=1, field%blocks_number
-         do k=1, field%nk
-            do j=1, field%nj
-               do i=1, field%ni
-                  call isentropic_vortex(gamma=self%gamma, prim=self%prim_1, vortex=self%vortex, x=field%x_cell(i,b), &
-                                         y=field%y_cell(j,b), q=q(:,i,j,k,b))
-                  if (self%has_shock) then
-                     if (field%x_cell(i,b) > self%shock_x) &
-                        call primitive_to_conservative(gamma=self%gamma, r=post_shock(1), u=post_shock(2), v=post_shock(3), &
-                                                       w=post_shock(4), p=post_shock(5), q=q(:,i,j,k,b))
-                  endif
+      if (self%model == MODEL_EULER_BARO) then
+         a2 = eos_tables_k(1, nint(self%eos_arg, I4P))
+         do b=1, field%blocks_number
+            do k=1, field%nk
+               do j=1, field%nj
+                  do i=1, field%ni
+                     q(:,i,j,k,b) = 0._R8P
+                     call rsw_vortex(k_rsw=a2, prim=self%prim_1(1:5), vortex=self%vortex, sep=self%vortex_sep, &
+                                     x=field%x_cell(i,b), y=field%y_cell(j,b), q=q(1:NV_EULER,i,j,k,b))
+                     if (.not.(q(IQ_R,i,j,k,b) > 0._R8P)) &
+                        call mpih%error_stop(msg=': ['//INI_SECTION_NAME//'].(type)=isentropic-vortex has '// &
+                                                 'non-positive thickness h <= 0 (reduce strength or increase sound_speed)')
+                  enddo
                enddo
             enddo
          enddo
-      enddo
+      else
+         do b=1, field%blocks_number
+            do k=1, field%nk
+               do j=1, field%nj
+                  do i=1, field%ni
+                     q(:,i,j,k,b) = 0._R8P
+                     if (self%vortex_sep > 0._R8P) then
+                        call isentropic_vortex_pair(gamma=self%gamma, prim=self%prim_1(1:5), vortex=self%vortex,     &
+                                                    sep=self%vortex_sep, x=field%x_cell(i,b), y=field%y_cell(j,b),   &
+                                                    q=q(1:NV_EULER,i,j,k,b))
+                     else
+                        call isentropic_vortex(gamma=self%gamma, prim=self%prim_1(1:5), vortex=self%vortex,          &
+                                               x=field%x_cell(i,b), y=field%y_cell(j,b), q=q(1:NV_EULER,i,j,k,b))
+                     endif
+                     if (self%has_shock) then
+                        if (field%x_cell(i,b) > self%shock_x) &
+                           call primitive_to_conservative(gamma=self%gamma, r=post_shock(1), u=post_shock(2), &
+                                                          v=post_shock(3), w=post_shock(4), p=post_shock(5),  &
+                                                          q=q(1:NV_EULER,i,j,k,b))
+                     endif
+                  enddo
+               enddo
+            enddo
+         enddo
+      endif
    case(IC_SUPERSONIC_VORTEX_STR)
       do b=1, field%blocks_number
          do k=1, field%nk
@@ -2321,6 +2363,64 @@ contains
    call primitive_to_conservative(gamma=gamma, r=rho, u=prim(2) - vortex(4) / (2._R8P * PI) * dy * e, &
                                   v=prim(3) + vortex(4) / (2._R8P * PI) * dx * e, w=prim(4), p=rho * T, q=q)
    endsubroutine isentropic_vortex
+
+   pure subroutine isentropic_vortex_pair(gamma, prim, vortex, sep, x, y, q)
+   !< Return the conservative state of a symmetric co-rotating pair of isentropic vortices at `(x0 +- sep, y0)` (#186, 2.1).
+   real(R8P), intent(in)  :: gamma       !< Specific heats ratio.
+   real(R8P), intent(in)  :: prim(5)     !< Free stream primitive state (r, u, v, w, p).
+   real(R8P), intent(in)  :: vortex(4)   !< Vortex x0, y0, radius, strength.
+   real(R8P), intent(in)  :: sep         !< Half-separation `d0 > 0` along x.
+   real(R8P), intent(in)  :: x, y        !< Point coordinates.
+   real(R8P), intent(out) :: q(NV_EULER) !< Conservative variables.
+   real(R8P)              :: dxm, dxp, dy, em, ep, T, T0, rho
+
+   dxm = ((x - vortex(1)) + sep) / vortex(3)
+   dxp = ((x - vortex(1)) - sep) / vortex(3)
+   dy  = (y - vortex(2)) / vortex(3)
+   em  = exp(0.5_R8P * (1._R8P - dxm * dxm - dy * dy))
+   ep  = exp(0.5_R8P * (1._R8P - dxp * dxp - dy * dy))
+   T0  = prim(5) / prim(1)
+   T   = T0 - (gamma - 1._R8P) / gamma * vortex(4)**2 / (8._R8P * PI**2) * (em * em + ep * ep)
+   rho = prim(1) * (T / T0)**(1._R8P / (gamma - 1._R8P))
+   call primitive_to_conservative(gamma=gamma, r=rho, u=prim(2) - vortex(4) / (2._R8P * PI) * dy * (em + ep),         &
+                                  v=prim(3) + vortex(4) / (2._R8P * PI) * (dxm * em + dxp * ep), w=prim(4), p=rho * T,&
+                                  q=q)
+   endsubroutine isentropic_vortex_pair
+
+   pure subroutine rsw_vortex(k_rsw, prim, vortex, sep, x, y, q)
+   !< Return the shallow-water conservative state `(h, h u, h v, h w, 0)` of a single exact steady Gaussian vortex
+   !< (`sep = 0`, exact `P(h) = k_rsw h^2` radial balance `dh/dr = v_theta^2 / (2 k_rsw r)`) or a symmetric
+   !< co-rotating merging pair at `(x0 +- sep, y0)` (`sep > 0`) (issue #186, 2.1).
+   real(R8P), intent(in)  :: k_rsw       !< Barotropic factor `K_1 = g' / 2 = c0^2 / H_0`.
+   real(R8P), intent(in)  :: prim(5)     !< Free stream primitive state (`h_0, u_0, v_0, w_0, _`).
+   real(R8P), intent(in)  :: vortex(4)   !< Vortex `x0, y0, radius, strength`.
+   real(R8P), intent(in)  :: sep         !< Half-separation `d0 >= 0` along x.
+   real(R8P), intent(in)  :: x, y        !< Point coordinates.
+   real(R8P), intent(out) :: q(NV_EULER) !< Conservative variables (`q(5) = 0`).
+   real(R8P)              :: dx, dxm, dxp, dy, e, em, ep, h, u, v
+
+   dy = (y - vortex(2)) / vortex(3)
+   if (sep > 0._R8P) then
+      dxm = ((x - vortex(1)) + sep) / vortex(3)
+      dxp = ((x - vortex(1)) - sep) / vortex(3)
+      em  = exp(0.5_R8P * (1._R8P - dxm * dxm - dy * dy))
+      ep  = exp(0.5_R8P * (1._R8P - dxp * dxp - dy * dy))
+      h   = prim(1) - vortex(4)**2 / (16._R8P * PI**2 * k_rsw) * (em * em + ep * ep)
+      u   = prim(2) - vortex(4) / (2._R8P * PI) * dy * (em + ep)
+      v   = prim(3) + vortex(4) / (2._R8P * PI) * (dxm * em + dxp * ep)
+   else
+      dx = (x - vortex(1)) / vortex(3)
+      e  = exp(0.5_R8P * (1._R8P - dx * dx - dy * dy))
+      h  = prim(1) - vortex(4)**2 / (16._R8P * PI**2 * k_rsw) * (e * e)
+      u  = prim(2) - vortex(4) / (2._R8P * PI) * dy * e
+      v  = prim(3) + vortex(4) / (2._R8P * PI) * dx * e
+   endif
+   q(1) = h
+   q(2) = h * u
+   q(3) = h * v
+   q(4) = h * prim(4)
+   q(5) = 0._R8P
+   endsubroutine rsw_vortex
 
    pure subroutine supersonic_vortex(gamma, prim, svortex, x, y, q)
    !< Return the conservative state of the supersonic vortex at `(x, y)` (formulas in the module documentation).

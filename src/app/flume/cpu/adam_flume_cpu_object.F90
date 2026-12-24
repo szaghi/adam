@@ -15,6 +15,8 @@ use :: adam_parameters,           only : BC_SEAM, FEC_1_6_ARRAY, FEC_TO_DELTA
 use :: adam_realm_object,         only : realm_object, realm_pointer
 use :: adam_flume_cpu_forcing_kernels, only : add_wall_mu_t, close_wall_fluxes, overwrite_wall_fluxes, add_uniform_momentum, sum_momentum
 use :: adam_flume_cpu_hybrid_kernels, only : compute_hybrid_sensor, mask_mu_t, overwrite_central_fluxes
+use :: adam_flume_cpu_rsw_kernels,    only : compute_rsw_ec6_face_fluxes
+use :: adam_flume_eos_tables_library, only : eos_tables_k
 use :: adam_flume_cpu_silw_kernels, only : silw_wall_budget, silw_close_wall_fluxes, silw_domain_outflow
 use :: adam_turbulence_kernels, only : compute_mu_t_sigma, compute_mu_t_vreman, compute_mu_t_wale
 use :: adam_turbulence_object,    only : SGS_SIGMA_MODEL, SGS_VREMAN_MODEL, SGS_WALE_MODEL
@@ -4442,19 +4444,34 @@ contains
                                                           nj=nj, nk=nk, ngc=ngc, blocks_number=nb, gamma=gamma,  &
                                                           ch=self%physics%mhd%glm_ch, is_characteristic=is_char, &
                                                           weno=self%weno, q=q, q_aux=self%q_aux, fl=self%flz_f)
-   case(MODEL_EULER_BARO) ! issue #100, P3
-      if (.not.is_null(1)) call compute_face_fluxes_euler_baro(d=1_I4P, di=1_I4P, dj=0_I4P, dk=0_I4P, ni=ni,          &
-                                                          nj=nj, nk=nk, ngc=ngc, blocks_number=nb, gamma=gamma,  &
-                                                          ch=self%physics%mhd%glm_ch, is_characteristic=is_char, &
-                                                          weno=self%weno, q=q, q_aux=self%q_aux, fl=self%flx_f)
-      if (.not.is_null(2)) call compute_face_fluxes_euler_baro(d=2_I4P, di=0_I4P, dj=1_I4P, dk=0_I4P, ni=ni,          &
-                                                          nj=nj, nk=nk, ngc=ngc, blocks_number=nb, gamma=gamma,  &
-                                                          ch=self%physics%mhd%glm_ch, is_characteristic=is_char, &
-                                                          weno=self%weno, q=q, q_aux=self%q_aux, fl=self%fly_f)
-      if (.not.is_null(3)) call compute_face_fluxes_euler_baro(d=3_I4P, di=0_I4P, dj=0_I4P, dk=1_I4P, ni=ni,          &
-                                                          nj=nj, nk=nk, ngc=ngc, blocks_number=nb, gamma=gamma,  &
-                                                          ch=self%physics%mhd%glm_ch, is_characteristic=is_char, &
-                                                          weno=self%weno, q=q, q_aux=self%q_aux, fl=self%flz_f)
+   case(MODEL_EULER_BARO) ! issue #100, P3; issue #186, 2.1 (`rsw-ec6`)
+      if (self%numerics%is_rsw_ec6) then
+         if (.not.is_null(1)) call compute_rsw_ec6_face_fluxes(d=1_I4P, di=1_I4P, dj=0_I4P, dk=0_I4P, ni=ni, nj=nj,   &
+                                                               nk=nk, ngc=ngc, blocks_number=nb,                      &
+                                                               k_rsw=eos_tables_k(1,nint(gamma, I4P)),                &
+                                                               q_aux=self%q_aux, fl=self%flx_f)
+         if (.not.is_null(2)) call compute_rsw_ec6_face_fluxes(d=2_I4P, di=0_I4P, dj=1_I4P, dk=0_I4P, ni=ni, nj=nj,   &
+                                                               nk=nk, ngc=ngc, blocks_number=nb,                      &
+                                                               k_rsw=eos_tables_k(1,nint(gamma, I4P)),                &
+                                                               q_aux=self%q_aux, fl=self%fly_f)
+         if (.not.is_null(3)) call compute_rsw_ec6_face_fluxes(d=3_I4P, di=0_I4P, dj=0_I4P, dk=1_I4P, ni=ni, nj=nj,   &
+                                                               nk=nk, ngc=ngc, blocks_number=nb,                      &
+                                                               k_rsw=eos_tables_k(1,nint(gamma, I4P)),                &
+                                                               q_aux=self%q_aux, fl=self%flz_f)
+      else
+         if (.not.is_null(1)) call compute_face_fluxes_euler_baro(d=1_I4P, di=1_I4P, dj=0_I4P, dk=0_I4P, ni=ni,       &
+                                                             nj=nj, nk=nk, ngc=ngc, blocks_number=nb, gamma=gamma,    &
+                                                             ch=self%physics%mhd%glm_ch, is_characteristic=is_char,   &
+                                                             weno=self%weno, q=q, q_aux=self%q_aux, fl=self%flx_f)
+         if (.not.is_null(2)) call compute_face_fluxes_euler_baro(d=2_I4P, di=0_I4P, dj=1_I4P, dk=0_I4P, ni=ni,       &
+                                                             nj=nj, nk=nk, ngc=ngc, blocks_number=nb, gamma=gamma,    &
+                                                             ch=self%physics%mhd%glm_ch, is_characteristic=is_char,   &
+                                                             weno=self%weno, q=q, q_aux=self%q_aux, fl=self%fly_f)
+         if (.not.is_null(3)) call compute_face_fluxes_euler_baro(d=3_I4P, di=0_I4P, dj=0_I4P, dk=1_I4P, ni=ni,       &
+                                                             nj=nj, nk=nk, ngc=ngc, blocks_number=nb, gamma=gamma,    &
+                                                             ch=self%physics%mhd%glm_ch, is_characteristic=is_char,   &
+                                                             weno=self%weno, q=q, q_aux=self%q_aux, fl=self%flz_f)
+      endif
    case(MODEL_EULER_PS)
       if (.not.is_null(1)) call compute_face_fluxes_euler_ps(d=1_I4P, di=1_I4P, dj=0_I4P, dk=0_I4P, ni=ni,          &
                                                           nj=nj, nk=nk, ngc=ngc, blocks_number=nb, gamma=gamma,  &

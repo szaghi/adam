@@ -33,7 +33,7 @@ use :: adam_flume_parameters, only : FLUX_CORRECTION_4TH, FLUX_CORRECTION_6TH, F
                                      RECON_CONSERVATIVE, RECON_PRIMITIVE, RIEMANN_SOLVER_HLL, RIEMANN_SOLVER_HLLC,         &
                                      RIEMANN_SOLVER_HLLD, RIEMANN_SOLVER_LLF, SCHEME_SPACE_WENO, REFLUX_POLICY_ALWAYS,     &
                                      REFLUX_POLICY_TROUBLED, REFLUX_CADENCE_STAGE, REFLUX_CADENCE_STEP,             &
-                                     SCHEME_SPACE_WENO_RIEMANN
+                                     SCHEME_SPACE_RSW_EC6, SCHEME_SPACE_WENO_RIEMANN
 ! third party modules
 use :: finer,                 only : file_ini
 use :: penf,                  only : I4P, R8P, str
@@ -58,6 +58,7 @@ type :: flume_numerics_object
    logical                   :: reflux_check=.false.     !< Cell-by-cell check of the reflux corrections (#172).
    integer(I4P)              :: dissipative_order=4_I4P  !< Order of the dissipative face fluxes, 2 or 4 (issue #65).
    logical                   :: is_hybrid=.false.        !< Hybrid central/WENO on the `weno` operator (issue #119, T2).
+   logical                   :: is_rsw_ec6=.false.       !< Sixth-order energy-conserving shallow-water split flux (#186, 2.1).
    real(R8P)                 :: hybrid_threshold=0.2_R8P !< Hybrid: Ducros sensor threshold.
    real(R8P)                 :: hybrid_floor=1.e-8_R8P   !< Hybrid: floor of the sensor denominator over (a / dx)^2.
    real(R8P)                 :: hybrid_jump=0.1_R8P      !< Hybrid: largest relative density jump of a central cell.
@@ -112,6 +113,8 @@ contains
 
    desc =       mpih%myrankstr//'Numerics main data'//NL
    desc = desc//mpih%myrankstr//'  scheme_space:             '//self%scheme_space//NL
+   if (self%is_rsw_ec6) desc = desc//mpih%myrankstr//'  rsw-ec6:                  '// &
+                               'sixth-order energy-conserving shallow-water split flux'//NL
    if (self%is_hybrid) desc = desc//mpih%myrankstr//'  hybrid-kep-weno, threshold, floor: '//trim(str(self%hybrid_threshold))//', '// &
                               trim(str(self%hybrid_floor))//NL
    desc = desc//mpih%myrankstr//'  reconstruction_variables: '//self%reconstruction_variables//NL
@@ -150,7 +153,11 @@ contains
    self%scheme_space = trim(adjustl(buff))
    ! issue #119, T2: the central flux overwrites the `weno` one, which every other path goes on seeing
    call ini_check()
-   if (self%scheme_space == 'hybrid-kep-weno') then
+   if (self%scheme_space == SCHEME_SPACE_RSW_EC6) then
+      ! issue #186, 2.1: sixth-order energy-conserving shallow-water two-point split flux on the `weno` pipeline
+      self%is_rsw_ec6 = .true.
+      self%scheme_space = SCHEME_SPACE_WENO
+   elseif (self%scheme_space == 'hybrid-kep-weno') then
       self%is_hybrid = .true.
       self%scheme_space = SCHEME_SPACE_WENO
       call ini_get(file_parameters, INI_SECTION_NAME, 'hybrid_threshold', self%hybrid_threshold, default=0.2_R8P)
@@ -179,13 +186,26 @@ contains
    case(SCHEME_SPACE_WENO, SCHEME_SPACE_WENO_RIEMANN)
    case default
       call mpih%error_stop(msg=': unknown ['//INI_SECTION_NAME//'].(scheme_space) "'//self%scheme_space// &
-                               '"; expected one of '//SCHEME_SPACE_WENO//', '//SCHEME_SPACE_WENO_RIEMANN//', hybrid-kep-weno')
+                               '"; expected one of '//SCHEME_SPACE_WENO//', '//SCHEME_SPACE_WENO_RIEMANN// &
+                               ', hybrid-kep-weno, '//SCHEME_SPACE_RSW_EC6)
    endselect
 
-   call ini_get(file_parameters, INI_SECTION_NAME, 'reconstruction_variables', buff)
+   if (self%is_rsw_ec6) then
+      call ini_get(file_parameters, INI_SECTION_NAME, 'reconstruction_variables', buff, default=RECON_CONSERVATIVE)
+   else
+      call ini_get(file_parameters, INI_SECTION_NAME, 'reconstruction_variables', buff)
+   endif
    self%reconstruction_variables = trim(adjustl(buff))
    call ini_check()
-   if (self%scheme_space == SCHEME_SPACE_WENO) then
+   if (self%is_rsw_ec6) then
+      select case(self%reconstruction_variables)
+      case(RECON_CHARACTERISTIC, RECON_CONSERVATIVE, RECON_PRIMITIVE)
+      case default
+         call mpih%error_stop(msg=': unknown ['//INI_SECTION_NAME//'].(reconstruction_variables) "'// &
+                                  self%reconstruction_variables//'"; expected one of '//RECON_CHARACTERISTIC//', '// &
+                                  RECON_CONSERVATIVE//', '//RECON_PRIMITIVE)
+      endselect
+   elseif (self%scheme_space == SCHEME_SPACE_WENO) then
       select case(self%reconstruction_variables)
       case(RECON_CHARACTERISTIC, RECON_CONSERVATIVE)
       case default

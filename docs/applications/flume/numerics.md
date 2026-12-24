@@ -9,7 +9,7 @@ $$\frac{d\mathbf{q}_i}{dt} = -\sum_{d} \frac{\hat{\mathbf{F}}_{d,i+1/2} - \hat{\
 integrated in time by an explicit Runge–Kutta scheme, [SELAH](https://github.com/szaghi/SELAH)'s: every update rule,
 coefficient and stage time is SELAH's, ADAM supplies the residuals ([#134](https://github.com/szaghi/adam/issues/134);
 the schemes and their theory: [SELAH documentation](https://szaghi.github.io/SELAH/)). The numerical flux $\hat{\mathbf{F}}_{i+1/2}$ is built so that the
-difference is a high-order approximation of $\partial\mathbf{F}/\partial x$ (Shu & Osher 1989). Three space operators are
+difference is a high-order approximation of $\partial\mathbf{F}/\partial x$ (Shu & Osher 1989). Four space operators are
 available, selected by `[numerics] scheme_space`:
 
 | `scheme_space` | Face flux | Models |
@@ -17,6 +17,7 @@ available, selected by `[numerics] scheme_space`:
 | `weno` | WENO reconstruction of the Lax–Friedrichs-split fluxes, per characteristic field | Euler, MHD |
 | `weno-riemann` | WENO interpolation of the face states, a Riemann solver and a high-order correction (Chen, Tóth & Gombosi 2016) | Euler (LLF, HLL, HLLC); MHD (LLF, HLL, HLLD) |
 | `hybrid-kep-weno` | `weno`, with a 6th-order kinetic-energy- and pressure-equilibrium-preserving central flux at the faces away from shocks ([turbulence](./turbulence#hybrid-central-weno)) | Euler |
+| `rsw-ec6` | 6th-order Pirozzoli combination of the two-point energy-conserving shallow-water split flux (Fjordholm, Mishra & Tadmor 2011; Wintermeyer et al. 2017) | Euler (`[eos] barotropic`, `exponents = 2`) |
 
 All operators store the face flux at the same place, so seams, AMR reflux and the flux difference are shared.
 
@@ -259,6 +260,44 @@ face kernel.
 | MHD linear waves, circularly polarised Alfvén wave | order 4.96–5.00 |
 | Brio–Wu, Ryu–Jones 4d | no floor and no HLLD fallback needed |
 | Orszag–Tang | symmetric, conserved to $10^{-16}$ |
+
+## `scheme_space = rsw-ec6`: sixth-order energy-conserving shallow-water split flux
+
+For rotating shallow-water runs (`[physics] physical_model = euler`, `[eos] type = barotropic, exponents = 2` so
+$P(h) = K_1 h^2 = \tfrac12 g' h^2$, [#186](https://github.com/szaghi/adam/issues/186) 2.1), long inviscid or
+biharmonically damped spin-ups ($10^2$ planetary rotations) cannot tolerate fifth-order upwind numerical dissipation on
+smooth geostrophic eddies. `[numerics] scheme_space = rsw-ec6` replaces the inviscid face flux with Pirozzoli's (2010)
+sixth-order locally conservative combination ($a_1 = 3/4,\ a_2 = -3/20,\ a_3 = 1/60$, evaluated through SETH's
+`seth_keep_pe6` with $f_E = 0$) of the Fjordholm–Mishra–Tadmor / Wintermeyer two-point entropy-conserving shallow-water
+flux between cells $c$ and $r$ ($\langle\phi\rangle = \tfrac12(\phi_c + \phi_r)$):
+
+$$
+f_h(c,r) = \langle h\rangle\langle u_d\rangle,\qquad
+f_{hu_n}(c,r) = f_h(c,r)\langle u_n\rangle + \delta_{dn}\,K_1\langle h^2\rangle,\qquad
+f_E(c,r) = 0,
+$$
+
+$$
+\hat{\mathbf{F}}_{d,i+1/2} = 2\sum_{l=1}^{3} a_l \sum_{m=0}^{l-1} \mathbf{f}(i - m,\, i - m + l).
+$$
+
+For shallow-water mechanical energy $\mathcal{E}(h, h\mathbf{u}) = \tfrac12 h|\mathbf{u}|^2 + K_1 h^2$, the entropy
+variables $\boldsymbol{\eta} = (\partial\mathcal{E}/\partial h,\,\partial\mathcal{E}/\partial(h\mathbf{u})) =
+(-\tfrac12|\mathbf{u}|^2 + 2K_1 h,\,\mathbf{u})$ satisfy the exact algebraic telescoping identity
+
+$$
+(\boldsymbol{\eta}_r - \boldsymbol{\eta}_c)\cdot\mathbf{f}(c,r) = K_1 h_r^2 u_{d,r} - K_1 h_c^2 u_{d,c}
+$$
+
+for every stencil separation $l \in \{1, 2, 3\}$, so $\sum_i \boldsymbol{\eta}_i\cdot(\hat{\mathbf{F}}_{i+1/2} -
+\hat{\mathbf{F}}_{i-1/2}) = 0$ to machine precision on periodic domains. Because `rsw-ec6` writes the standard face-flux
+arrays (`flx_f`, `fly_f`, `flz_f`), it composes without special cases with passive-scalar potential-vorticity upwind
+advection, Snyder's oblate conformal polar stereographic metric, Cayley/RK Coriolis integration, basal topography and
+`lake-at-rest` equilibrium subtraction, AMR Berger–Colella reflux, and `[physics] hyperviscosity` (which supplies
+scale-selective enstrophy dissipation at grid cutoff without damping resolved vortices). Requires `[grid] ngc >= 3` and
+refuses `positivity_limiter = cell` and immersed solids.
+
+![Sixth-order shallow-water energy conservation and vortex convergence](/flume/rsw-ec6-energy-convergence.png)
 
 ## Positivity limiter
 
@@ -1047,6 +1086,8 @@ one residual evaluation of the committed state. The derived output fields are de
 - Don W. S., Li R., Wang B.-S., Wang Y. H. (2022), A novel and robust scale-invariant WENO scheme for hyperbolic
   conservation laws, *J. Comput. Phys.* 448, 110724.
 - Einfeldt B. et al. (1991), On Godunov-type methods near low densities, *J. Comput. Phys.* 92, 273–295.
+- Fjordholm U. S., Mishra S., Tadmor E. (2011), Well-balanced and energy stable schemes for the shallow water
+  equations with discontinuous topography, *J. Comput. Phys.* 230, 5587–5609, doi:10.1016/j.jcp.2011.03.042.
 - Federrath C., Banerjee R., Clark P. C., Klessen R. S. (2010), Modeling collapse and accretion in turbulent gas
   clouds: implementation and comparison of sink particles in AMR and SPH, *ApJ* 713, 269–290,
   doi:10.1088/0004-637X/713/1/269.
@@ -1072,6 +1113,9 @@ one residual evaluation of the committed state. The derived output fields are de
   *J. Comput. Phys.* 180, 736–750.
 - van Leer B. (1977), Towards the ultimate conservative difference scheme. IV. A new approach to numerical
   convection, *J. Comput. Phys.* 23, 276–299.
+- Wintermeyer N., Winters A. R., Gassner G. J., Kopriva D. A. (2017), An entropy stable nodal discontinuous Galerkin
+  method for the two dimensional shallow water equations on unstructured curvilinear meshes with discontinuous
+  bathymetry, *J. Comput. Phys.* 340, 200–242, doi:10.1016/j.jcp.2017.03.036.
 - Wu K. (2018), doi:10.1137/18M1168017; Wu K., Shu C.-W. (2018), doi:10.1137/18M1168042: positivity of the first-order
   and high-order schemes for ideal MHD with the Godunov–Powell source.
 - Xu Z. (2014), Parametrized maximum principle preserving flux limiters for high order schemes solving hyperbolic

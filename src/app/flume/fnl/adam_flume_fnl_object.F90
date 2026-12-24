@@ -24,6 +24,7 @@ use :: adam_realm_object,         only : realm_object, realm_pointer
 use :: adam_flume_fnl_forcing_kernels, only : add_wall_mu_t_dev, close_wall_fluxes_dev, overwrite_wall_fluxes_dev, add_uniform_momentum_dev, sum_momentum_dev, &
                                               zero_mu_t_dev
 use :: adam_flume_fnl_hybrid_kernels, only : compute_hybrid_sensor_dev, mask_mu_t_dev, overwrite_central_fluxes_dev
+use :: adam_flume_fnl_rsw_kernels,    only : compute_rsw_ec6_face_fluxes_dev
 use :: adam_fnl_turbulence_kernels, only : compute_mu_t_sigma_dev, compute_mu_t_vreman_dev, compute_mu_t_wale_dev
 use :: adam_turbulence_object,    only : SGS_SIGMA_MODEL, SGS_VREMAN_MODEL, SGS_WALE_MODEL
 use :: adam_seam_exchange,        only : seam_fill_all
@@ -4378,25 +4379,40 @@ contains
                                                               ch=self%physics%mhd%glm_ch, is_characteristic=is_char,   &
                                                               weno_zeps=zeps, weno_sigma=sigma, q_gpu=q_gpu,           &
                                                               q_aux_gpu=self%q_aux_gpu, fl_gpu=self%flz_f_gpu)
-   case(MODEL_EULER_BARO) ! issue #100, P3
-      if (.not.is_null(1)) call compute_face_fluxes_euler_baro_dev(d=1_I4P, di=1_I4P, dj=0_I4P, dk=0_I4P, ni=ni,       &
-                                                              nj=nj, nk=nk, ngc=ngc, blocks_number=nb, S=weno_s,       &
-                                                              gamma=gamma, ch=self%physics%mhd%glm_ch,                 &
-                                                              is_characteristic=is_char, weno_zeps=zeps,               &
-                                                              weno_sigma=sigma, q_gpu=q_gpu, q_aux_gpu=self%q_aux_gpu, &
-                                                              fl_gpu=self%flx_f_gpu)
-      if (.not.is_null(2)) call compute_face_fluxes_euler_baro_dev(d=2_I4P, di=0_I4P, dj=1_I4P, dk=0_I4P, ni=ni,       &
-                                                              nj=nj, nk=nk, ngc=ngc, blocks_number=nb, S=weno_s,       &
-                                                              gamma=gamma, ch=self%physics%mhd%glm_ch,                 &
-                                                              is_characteristic=is_char, weno_zeps=zeps,               &
-                                                              weno_sigma=sigma, q_gpu=q_gpu, q_aux_gpu=self%q_aux_gpu, &
-                                                              fl_gpu=self%fly_f_gpu)
-      if (.not.is_null(3)) call compute_face_fluxes_euler_baro_dev(d=3_I4P, di=0_I4P, dj=0_I4P, dk=1_I4P, ni=ni,       &
-                                                              nj=nj, nk=nk, ngc=ngc, blocks_number=nb, S=weno_s,       &
-                                                              gamma=gamma, ch=self%physics%mhd%glm_ch,                 &
-                                                              is_characteristic=is_char, weno_zeps=zeps,               &
-                                                              weno_sigma=sigma, q_gpu=q_gpu, q_aux_gpu=self%q_aux_gpu, &
-                                                              fl_gpu=self%flz_f_gpu)
+   case(MODEL_EULER_BARO) ! issue #100, P3; issue #186, 2.1 (`rsw-ec6`)
+      if (self%numerics%is_rsw_ec6) then
+         if (.not.is_null(1)) call compute_rsw_ec6_face_fluxes_dev(d=1_I4P, di=1_I4P, dj=0_I4P, dk=0_I4P, ni=ni,      &
+                                                                   nj=nj, nk=nk, ngc=ngc, blocks_number=nb,           &
+                                                                   k_rsw=eos_tables_k(1,nint(gamma, I4P)),            &
+                                                                   q_aux_gpu=self%q_aux_gpu, fl_gpu=self%flx_f_gpu)
+         if (.not.is_null(2)) call compute_rsw_ec6_face_fluxes_dev(d=2_I4P, di=0_I4P, dj=1_I4P, dk=0_I4P, ni=ni,      &
+                                                                   nj=nj, nk=nk, ngc=ngc, blocks_number=nb,           &
+                                                                   k_rsw=eos_tables_k(1,nint(gamma, I4P)),            &
+                                                                   q_aux_gpu=self%q_aux_gpu, fl_gpu=self%fly_f_gpu)
+         if (.not.is_null(3)) call compute_rsw_ec6_face_fluxes_dev(d=3_I4P, di=0_I4P, dj=0_I4P, dk=1_I4P, ni=ni,      &
+                                                                   nj=nj, nk=nk, ngc=ngc, blocks_number=nb,           &
+                                                                   k_rsw=eos_tables_k(1,nint(gamma, I4P)),            &
+                                                                   q_aux_gpu=self%q_aux_gpu, fl_gpu=self%flz_f_gpu)
+      else
+         if (.not.is_null(1)) call compute_face_fluxes_euler_baro_dev(d=1_I4P, di=1_I4P, dj=0_I4P, dk=0_I4P, ni=ni,   &
+                                                                 nj=nj, nk=nk, ngc=ngc, blocks_number=nb, S=weno_s,   &
+                                                                 gamma=gamma, ch=self%physics%mhd%glm_ch,             &
+                                                                 is_characteristic=is_char, weno_zeps=zeps,           &
+                                                                 weno_sigma=sigma, q_gpu=q_gpu,                       &
+                                                                 q_aux_gpu=self%q_aux_gpu, fl_gpu=self%flx_f_gpu)
+         if (.not.is_null(2)) call compute_face_fluxes_euler_baro_dev(d=2_I4P, di=0_I4P, dj=1_I4P, dk=0_I4P, ni=ni,   &
+                                                                 nj=nj, nk=nk, ngc=ngc, blocks_number=nb, S=weno_s,   &
+                                                                 gamma=gamma, ch=self%physics%mhd%glm_ch,             &
+                                                                 is_characteristic=is_char, weno_zeps=zeps,           &
+                                                                 weno_sigma=sigma, q_gpu=q_gpu,                       &
+                                                                 q_aux_gpu=self%q_aux_gpu, fl_gpu=self%fly_f_gpu)
+         if (.not.is_null(3)) call compute_face_fluxes_euler_baro_dev(d=3_I4P, di=0_I4P, dj=0_I4P, dk=1_I4P, ni=ni,   &
+                                                                 nj=nj, nk=nk, ngc=ngc, blocks_number=nb, S=weno_s,   &
+                                                                 gamma=gamma, ch=self%physics%mhd%glm_ch,             &
+                                                                 is_characteristic=is_char, weno_zeps=zeps,           &
+                                                                 weno_sigma=sigma, q_gpu=q_gpu,                       &
+                                                                 q_aux_gpu=self%q_aux_gpu, fl_gpu=self%flz_f_gpu)
+      endif
    case(MODEL_EULER)
       if (skip_central) then
          ! the hybrid scheme (#175, 3.3): the sensor is computed above, the WENO flux is skipped on the faces that

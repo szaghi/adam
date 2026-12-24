@@ -75,6 +75,7 @@ public :: GLM_CH_CHECK_ERROR
 public :: GLM_DAMPING_LENGTH_MIN_CELL
 public :: SCHEME_SPACE_WENO
 public :: SCHEME_SPACE_WENO_RIEMANN
+public :: SCHEME_SPACE_RSW_EC6
 public :: RECON_CHARACTERISTIC
 public :: RECON_CONSERVATIVE
 public :: RECON_PRIMITIVE
@@ -182,6 +183,8 @@ character(len=14), parameter :: RECON_CHARACTERISTIC="characteristic" !< [numeri
 character(len=12), parameter :: RECON_CONSERVATIVE="conservative"     !< [numerics].(reconstruction_variables).
 character(len=12), parameter :: SCHEME_SPACE_WENO_RIEMANN="weno-riemann" !< [numerics].(scheme_space): WENO
                                                                          !< interpolation + Riemann flux + correction.
+character(len=7),  parameter :: SCHEME_SPACE_RSW_EC6="rsw-ec6"           !< [numerics].(scheme_space): sixth-order
+                                                                         !< energy-conserving shallow-water split flux (#186).
 character(len=9),  parameter :: RECON_PRIMITIVE="primitive"           !< [numerics].(reconstruction_variables).
 character(len=3),  parameter :: RIEMANN_SOLVER_LLF="llf"              !< [numerics].(riemann_solver): local Lax-Friedrichs.
 character(len=3),  parameter :: RIEMANN_SOLVER_HLL="hll"              !< [numerics].(riemann_solver): HLL (Einfeldt).
