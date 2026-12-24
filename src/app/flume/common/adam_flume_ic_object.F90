@@ -370,6 +370,7 @@ type :: flume_ic_object
    real(R8P)                 :: jet_fwhm_m=1._R8P    !< Polar-jet meridional FWHM.
    logical                   :: init_pv_tracer=.true.!< Initialize `s1 = (f + zeta) / H` when `passive_scalars >= 1`.
    integer(I4P)              :: pert_m=0_I4P         !< Azimuthal perturbation wavenumber (`0`: unperturbed).
+   integer(I4P)              :: pert_m_max=0_I4P     !< Upper wavenumber of broad-spectrum seed (`0`: single `pert_m`, #186 G2).
    real(R8P)                 :: pert_amp=0._R8P      !< Azimuthal perturbation velocity amplitude.
    real(R8P)                 :: pj_rmax=1._R8P       !< Radial extent of `polar-jet` 1-D balance table.
    real(R8P)                 :: pj_inv_rmax2=1._R8P  !< `1 / pj_rmax^2` for `f-plane` or conformal evaluation.
@@ -1250,7 +1251,7 @@ contains
                                                   dvth_dr_tab=self%pj_dvth_dr, absvort_tab=self%pj_absvort,              &
                                                   pert_m=self%pert_m, pert_amp=self%pert_amp, r_pert=self%pj_r_pert,     &
                                                   m_pert=self%pj_m_pert, w_pert=self%pj_w_pert, h_out=hj, u_out=uj,      &
-                                                  v_out=vj, hq_out=hqj, r_sponge=r_sp_arg)
+                                                  v_out=vj, hq_out=hqj, r_sponge=r_sp_arg, pert_m_max=self%pert_m_max)
                         prim    = 0._R8P
                         prim(1) = hj
                         prim(2) = uj
@@ -2590,6 +2591,7 @@ contains
    call ini_get(file_parameters, INI_SECTION_NAME, 'npv_beta',             npv_beta,            default=def_beta)
    call ini_get(file_parameters, INI_SECTION_NAME, 'npv_core_m',           npv_core_m,          default=def_core_m)
    call ini_get(file_parameters, INI_SECTION_NAME, 'pert_m',               self%pert_m,         default=0_I4P)
+   call ini_get(file_parameters, INI_SECTION_NAME, 'pert_m_max',           self%pert_m_max,     default=0_I4P)
    call ini_get(file_parameters, INI_SECTION_NAME, 'pert_amp',             self%pert_amp,       default=0._R8P)
    call ini_get(file_parameters, INI_SECTION_NAME, 'pert_lat_deg',         pert_lat,            default=self%jet_lat_deg)
    call ini_get(file_parameters, INI_SECTION_NAME, 'init_pv_tracer',       self%init_pv_tracer, default=.true.)
@@ -2694,6 +2696,9 @@ contains
 
    if (self%pert_m < 0_I4P) &
       call mpih%error_stop(msg=': [initial_conditions].(pert_m) must be >= 0')
+   if (self%pert_m_max < 0_I4P .or. self%pert_m_max > 64_I4P .or. &
+       (self%pert_m_max > 0_I4P .and. self%pert_m_max < max(1_I4P, self%pert_m))) &
+      call mpih%error_stop(msg=': [initial_conditions].(pert_m_max) must be 0 or in [max(1, pert_m), 64]')
    if (self%planetary%is_conformal .and. .not.is_rost) then
       phi_p          = abs(pert_lat) * PI / 180._R8P
       self%pj_r_pert = snyder_stereographic_radius(a=self%planetary%a, b=self%planetary%b, phi_abs=phi_p)

@@ -271,11 +271,13 @@ The boundaries a shock/boundary-layer interaction needs, a non-reflecting outflo
 
 ## Rotating planetary atmospheres
 
-Oblate conformal polar stereographic metric, Coriolis integrators, 1.5-layer barotropic shallow-water balance, and rotational frame covariance on Saturn's polar hexagon.
+Oblate conformal polar stereographic metric, Coriolis integrators, 1.5-layer barotropic shallow-water balance, rotational frame covariance, T2 linear-stability benchmarks, and 100-rotation polygonal vortex selection across Saturn's polar jets.
 
 <div class="adam-gallery adam-catalog">
 
 [![Rotating conformal polar frame](/flume/polar-frame.png)<strong>Rotating conformal polar frame: balance and covariance</strong><span>Saturn's $78.3^\circ\mathrm{N}$ jet + North Polar Vortex over 20 rotations in $\Omega_{\mathrm{hex}}$ and $\Omega_{\mathrm{int}}$: growth-rate and vertex-drift covariance, bitwise rotational symmetry, CPU against FNL</span><em>physics + contract</em>](./polar-frame)
+
+[![Saturn polar polygons: M0 shallow-water verification](/flume/saturn-m0-polygons.png)<strong>Saturn polar polygons: M0 shallow-water verification</strong><span>linear growth against the T2 spectral Chebyshev solver ($\le 2\%$), 100-rotation broad-spectrum coarsening across $78.3^\circ\mathrm{N}$, $60.5^\circ\mathrm{S}$ and $73.9^\circ\mathrm{S}$, and two-scheme cross-verification (`rsw-ec6` against `TENO6 + HLLC`)</span><em>physics + contract</em>](./saturn-m0-rsw)
 
 </div>
 
@@ -327,6 +329,7 @@ order they were implemented.
 | [#178](https://github.com/szaghi/adam/issues/178) | The sharp immersed boundary | [Supersonic vortex between immersed walls: the wall order](./euler/annulus-vortex), [the rotated channel](./euler/ib-slip-channel), [the Mach 3 cylinder](./euler/ib-slip-cylinder), [the double Mach reflection on a wedge](./euler/ib-slip-dmr), [the vortex on a 3-D octree](./euler/ib-slip-octree) |
 | [#121](https://github.com/szaghi/adam/issues/121) | Boundaries and shock interaction for supersonic boundary layers (the STREAmS roadmap) | [Non-reflecting boundary](./streams/non-reflecting), [Shock generator and regular reflection](./streams/shock-generator), [Shock/boundary-layer interaction](./streams/sbli) |
 | [#186](https://github.com/szaghi/adam/issues/186) | Rotating oblate polar stereographic RSW & polar-jet balance (Phase 1, G1) | [Rotating conformal polar frame: balance and covariance](./polar-frame) |
+| [#186](https://github.com/szaghi/adam/issues/186) | Low-dissipation RSW-EC6, stratified hybrid skip, TENO5/6 + low-Mach HLLC, Saturn M0 polygons (Phase 2, G2) | [Saturn polar polygons: M0 shallow-water verification](./saturn-m0-rsw) |
 
 ## Running a case
 

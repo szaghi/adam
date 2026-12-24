@@ -377,6 +377,7 @@ export default withMermaid({
                         collapsed: true,
                         items: [
                           { text: 'Rotating conformal polar frame', link: '/applications/flume/verification/polar-frame' },
+                          { text: 'Saturn polar polygons: M0 shallow-water verification', link: '/applications/flume/verification/saturn-m0-rsw' },
                         ],
                       },
                       {

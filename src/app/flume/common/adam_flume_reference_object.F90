@@ -603,7 +603,8 @@ contains
            'normal_x', 'normal_y', 'wave_mode', 'mach', 'polytropic_gamma', &
            'star_pressure_factor', 'ch_mach', 'ch_pert', &
            'jet_preset', 'jet_lat_deg', 'jet_fwhm_deg', 'jet_href_lat_deg', 'include_polar_vortex', &
-           'npv_fwhm_deg', 'npv_alpha', 'npv_beta', 'pert_m', 'pert_lat_deg', 'pert_width_deg', 'init_pv_tracer')
+           'npv_fwhm_deg', 'npv_alpha', 'npv_beta', 'pert_m', 'pert_m_max', 'pert_lat_deg', 'pert_width_deg', &
+           'init_pv_tracer')
          kind = KIND_NONE
       case('x0', 'y0', 'radius', 'r0', 'r1', 'pulse_center', 'pulse_width', 'peak_x0', 'peak_y0', 'peak_radius', &
            'wavelength', 'loop_radius', 'interface_1', 'interface_2', 'period', 'interface_2_width', 'interface', &

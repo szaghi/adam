@@ -738,9 +738,11 @@ contains
 
    pure subroutine eval_polar_jet_point(x, y, x0, y0, r_max, inv_rmax2, is_conformal, cm, cdm, cs, &
                                         h_tab, dh_dr_tab, vth_tab, dvth_dr_tab, absvort_tab,       &
-                                        pert_m, pert_amp, r_pert, m_pert, w_pert, h_out, u_out, v_out, hq_out, r_sponge)
+                                        pert_m, pert_amp, r_pert, m_pert, w_pert, h_out, u_out,    &
+                                        v_out, hq_out, r_sponge, pert_m_max)
    !< Evaluate balanced polar-jet state `(H, u, v)` and conservative PV density `HQ = f_cor + zeta` at `(x, y)` (#186, 1.3),
-   !< optionally superposing an exact non-divergent streamfunction mode-`m` seed `delta u = m_map (-dpsi/dy, +dpsi/dx)`.
+   !< optionally superposing an exact non-divergent streamfunction single-mode (`pert_m`) or broad-spectrum (`pert_m..pert_m_max`)
+   !< seed `delta u = m_map (-dpsi/dy, +dpsi/dx)` (#186, G2).
    real(R8P),    intent(in)           :: x, y, x0, y0, r_max, inv_rmax2
    logical,      intent(in)           :: is_conformal
    real(R8P),    intent(in)           :: cm(PLANETARY_NCOEF), cdm(PLANETARY_NCOEF), cs(PLANETARY_NCOEF)
@@ -750,11 +752,13 @@ contains
    real(R8P),    intent(in)           :: pert_amp, r_pert, m_pert, w_pert
    real(R8P),    intent(out)          :: h_out, u_out, v_out, hq_out
    real(R8P),    intent(in), optional :: r_sponge
+   integer(I4P), intent(in), optional :: pert_m_max
    real(R8P)                          :: dx, dy, r2, r, dr, pos, t, h00, h10, h01, h11, vth, absv
    real(R8P)                          :: mc, mxc, myc, fc, ct, st, rc2, g_env, dg_dr, d2g_dr2
    real(R8P)                          :: a_psi, cm_th, sm_th, c_next, dpsi_dx, dpsi_dy, lap_psi
    real(R8P)                          :: r_sp, r_a, dr_t, xi_t, chi, dchi, d2chi, g_raw, dg_raw
-   integer(I4P)                       :: idx, km
+   real(R8P)                          :: amp_mode, phi_m, c_phi, s_phi, cm_ph, sm_ph
+   integer(I4P)                       :: idx, km, m_hi, m_lo
 
    dx = x - x0
    dy = y - y0
@@ -787,12 +791,12 @@ contains
    endif
    hq_out = absv
 
-   r_sp = 0._R8P ; if (present(r_sponge)) r_sp = r_sponge
-   if (pert_m >= 1_I4P .and. pert_amp /= 0._R8P .and. r > 1.e-12_R8P * w_pert .and. (r_sp <= 0._R8P .or. r < r_sp)) then
+   r_sp = 0._R8P  ; if (present(r_sponge))   r_sp = r_sponge
+   m_hi = 0_I4P   ; if (present(pert_m_max)) m_hi = pert_m_max
+   if ((pert_m >= 1_I4P .or. m_hi >= 1_I4P) .and. pert_amp /= 0._R8P .and. &
+       r > 1.e-12_R8P * w_pert .and. (r_sp <= 0._R8P .or. r < r_sp)) then
       call planetary_metric_point(x=x, y=y, x0=x0, y0=y0, inv_rmax2=inv_rmax2, two_omega_sgn=0._R8P, &
                                   is_conformal=is_conformal, cm=cm, cdm=cdm, cs=cs, m_map=mc, mx=mxc, my=myc, f_cor=fc)
-      a_psi = pert_amp / max(m_pert * real(pert_m, R8P) / max(r_pert, 1.e-12_R8P * w_pert), &
-                             m_pert * sqrt(2._R8P / exp(1._R8P)) / w_pert)
       rc2   = (0.15_R8P * w_pert)**2
       g_env = (r2 / (r2 + rc2)) * exp(-((r - r_pert) / w_pert)**2)
       dg_dr = g_env * (2._R8P * r * rc2 / (r2 * (r2 + rc2)) - 2._R8P * (r - r_pert) / (w_pert * w_pert))
@@ -814,20 +818,48 @@ contains
          endif
       endif
       ! Exact complex-power recurrence (cos(m theta), sin(m theta)) from (ct, st) = (dx/r, dy/r):
-      ! zero atan2/cos/sin calls, and bit-for-bit invariant under (dx, dy) -> (-dx, -dy) for even m.
-      cm_th = 1._R8P
-      sm_th = 0._R8P
-      do km=1, pert_m
-         c_next = cm_th * ct - sm_th * st
-         sm_th  = sm_th * ct + cm_th * st
-         cm_th  = c_next
-      enddo
-      dpsi_dx = a_psi * (dg_dr * ct * cm_th + g_env * (real(pert_m, R8P) / r) * st * sm_th)
-      dpsi_dy = a_psi * (dg_dr * st * cm_th - g_env * (real(pert_m, R8P) / r) * ct * sm_th)
-      u_out   = u_out - mc * dpsi_dy
-      v_out   = v_out + mc * dpsi_dx
-      lap_psi = a_psi * (d2g_dr2 + dg_dr / r - (real(pert_m * pert_m, R8P) / r2) * g_env) * cm_th
-      hq_out  = hq_out + (mc * mc) * lap_psi
+      ! zero atan2(y, x) calls, and bit-for-bit invariant under (dx, dy) -> (-dx, -dy) for single even m.
+      if (m_hi <= 0_I4P) then
+         a_psi = pert_amp / max(m_pert * real(pert_m, R8P) / max(r_pert, 1.e-12_R8P * w_pert), &
+                                m_pert * sqrt(2._R8P / exp(1._R8P)) / w_pert)
+         cm_th = 1._R8P
+         sm_th = 0._R8P
+         do km=1, pert_m
+            c_next = cm_th * ct - sm_th * st
+            sm_th  = sm_th * ct + cm_th * st
+            cm_th  = c_next
+         enddo
+         dpsi_dx = a_psi * (dg_dr * ct * cm_th + g_env * (real(pert_m, R8P) / r) * st * sm_th)
+         dpsi_dy = a_psi * (dg_dr * st * cm_th - g_env * (real(pert_m, R8P) / r) * ct * sm_th)
+         u_out   = u_out - mc * dpsi_dy
+         v_out   = v_out + mc * dpsi_dx
+         lap_psi = a_psi * (d2g_dr2 + dg_dr / r - (real(pert_m * pert_m, R8P) / r2) * g_env) * cm_th
+         hq_out  = hq_out + (mc * mc) * lap_psi
+      else
+         m_lo     = max(1_I4P, pert_m)
+         amp_mode = pert_amp / sqrt(real(max(1_I4P, m_hi - m_lo + 1_I4P), R8P))
+         cm_th    = 1._R8P
+         sm_th    = 0._R8P
+         do km=1, m_hi
+            c_next = cm_th * ct - sm_th * st
+            sm_th  = sm_th * ct + cm_th * st
+            cm_th  = c_next
+            if (km < m_lo) cycle
+            phi_m   = real(mod(km * km * 137_I4P + 53_I4P * km, 360_I4P), R8P) * (PI / 180._R8P)
+            c_phi   = cos(phi_m)
+            s_phi   = sin(phi_m)
+            cm_ph   = cm_th * c_phi - sm_th * s_phi
+            sm_ph   = sm_th * c_phi + cm_th * s_phi
+            a_psi   = amp_mode / max(m_pert * real(km, R8P) / max(r_pert, 1.e-12_R8P * w_pert), &
+                                     m_pert * sqrt(2._R8P / exp(1._R8P)) / w_pert)
+            dpsi_dx = a_psi * (dg_dr * ct * cm_ph + g_env * (real(km, R8P) / r) * st * sm_ph)
+            dpsi_dy = a_psi * (dg_dr * st * cm_ph - g_env * (real(km, R8P) / r) * ct * sm_ph)
+            u_out   = u_out - mc * dpsi_dy
+            v_out   = v_out + mc * dpsi_dx
+            lap_psi = a_psi * (d2g_dr2 + dg_dr / r - (real(km * km, R8P) / r2) * g_env) * cm_ph
+            hq_out  = hq_out + (mc * mc) * lap_psi
+         enddo
+      endif
    endif
    endsubroutine eval_polar_jet_point
 

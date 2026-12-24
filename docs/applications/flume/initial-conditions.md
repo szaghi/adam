@@ -1164,18 +1164,24 @@ $v_{\theta,\mathrm{deep}} = \pm(\Omega_{\mathrm{deep}} - \Omega_{\mathrm{frame}}
 geopotential $h_B(r)$ and the initial balance ODE above, rendering $H(\ell)$ and the shallow-water potential vorticity
 $Q(\ell)$ invariant to the choice of rotating coordinate frame.
 
-**Non-divergent azimuthal mode-$m$ seed and PV tracer.** Setting `pert_m` $m \ge 1$ and `pert_amp` $A_\psi \neq 0$ adds
-an exact solenoidal streamfunction perturbation localised around `pert_lat_deg` (default `jet_lat_deg`) with radial
-width `pert_width_m` or `pert_width_deg` (default $0.6\,\mathrm{FWHM}$),
+**Non-divergent azimuthal mode-$m$ or broad-spectrum seed and PV tracer.** Setting `pert_m` $m \ge 1$ and `pert_amp`
+$A_\psi \neq 0$ (with `pert_m_max = 0`, the default) adds an exact solenoidal streamfunction perturbation localised
+around `pert_lat_deg` (default `jet_lat_deg`) with radial width `pert_width_m` or `pert_width_deg` (default
+$0.6\,\mathrm{FWHM}$),
 
 $$\psi'(r, \theta) = \Psi_0\,\frac{r^2}{r^2 + (0.15\,w_p)^2}\,\exp\!\left(-\frac{(r - r_p)^2}{w_p^2}\right)\cos(m\theta),
 \qquad
 \delta\mathbf{u} = m_{\mathrm{map}}\left(-\frac{\partial\psi'}{\partial y},\;+\frac{\partial\psi'}{\partial x}\right),$$
 
 keeping $H$ balanced so the perturbation excites barotropic/Rossby normal modes without launching an initial acoustic /
-gravity-wave burst. When `[physics] passive_scalars >= 1` and `init_pv_tracer = .true.` (the default), slot `rs1` is
-initialised to the conservative potential-vorticity density $H Q = f_{\mathrm{cor}} + \zeta$, so specific scalar `s1` is
-the shallow-water potential vorticity $Q = (f_{\mathrm{cor}} + \zeta)/H$.
+gravity-wave burst. Setting `pert_m_max` $m_{\max} \in [\max(1, m), 64]$ superposes all azimuthal modes
+$k \in \{\max(1, m), \dots, m_{\max}\}$ with equal per-mode velocity amplitude $A_\psi / \sqrt{m_{\max} - m_{\min} + 1}$
+and deterministic quadratic phases $\phi_k = \big((137\,k^2 + 53\,k) \bmod 360\big)\,\pi / 180$ evaluated via
+complex-power $(\cos k\theta, \sin k\theta)$ recurrence (zero `atan2` calls), providing a rank- and resolution-invariant
+broad-spectrum seed for unseeded nonlinear coarsening runs. When `[physics] passive_scalars >= 1` and
+`init_pv_tracer = .true.` (the default), slot `rs1` is initialised to the conservative potential-vorticity density
+$H Q = f_{\mathrm{cor}} + \zeta$, so specific scalar `s1` is the shallow-water potential vorticity
+$Q = (f_{\mathrm{cor}} + \zeta)/H$.
 
 ![Oblate 1.5-layer cyclogeostrophic polar-jet balance and 10-rotation holding](/flume/polar-jet-ic-balance.png)
 
