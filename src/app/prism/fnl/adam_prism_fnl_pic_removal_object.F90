@@ -1,9 +1,9 @@
 !< PRISM FNL: the removal of the particles at the planes in front of the PML faces (outflow phase R1s, experimental).
 !<
-!< The device part (count on the device, removal through the host, correction of the fields on the blocks); the separable
+!< The device part (removal of the particles, correction of the fields on the blocks); the separable
 !< solve is prism_pic_removal_slab_object, shared with the CPU backend. Per step with removals:
-!<+ the particles beyond a plane are counted on the device; only then they go through the host (pic%remove_at_planes,
-!<  the fates included) and back, as remove_absorbed_dev;
+!<+ the particles absorbed at the planes are counted on the device, their fates included; only their indexes and charges
+!<  go to the host (ascending order, the compaction of the CPU backend), the particles are moved on the device;
 !<+ the removed charge is the end-of-step charge minus that of the particles left (deposited again by the caller);
 !<+ it is solved in slabs (the slab object), and D and the auxiliary fields fed by D are corrected on the blocks.
 !< Timings (MPI_WTIME after device synchronization) are accumulated for the report.
@@ -16,6 +16,7 @@ use :: adam_fnl_library
 use :: adam_prism_common_library
 use :: adam_prism_fnl_pic_object
 use :: adam_prism_fnl_pml_object
+use :: adam_prism_pic_bc_object, only : wall_fold_mask
 use :: adam_prism_pic_removal_slab_object, only : prism_pic_removal_slab_object
 use :: fundal
 use :: mpi
@@ -27,45 +28,93 @@ public :: prism_fnl_pic_removal_object
 
 type, extends(prism_pic_removal_slab_object) :: prism_fnl_pic_removal_object
    !< Removal at the PML planes on the device.
+   integer(I4P), pointer, contiguous :: index_gpu(:) => null()  !< Indexes of the removed particles, then the moves.
+   real(R8P),    pointer, contiguous :: charge_gpu(:) => null() !< Charges of the removed particles.
+   integer(I4P)                      :: capacity = 0_I4P        !< Removed particles the two arrays hold.
+   integer(I4P)                      :: removing = 0_I4P        !< Particles of this rank removed in this step.
    contains
-      procedure, pass(self) :: count_candidates
+      procedure, pass(self) :: count_removed
       procedure, pass(self) :: save_charge
       procedure, pass(self) :: remove_particles
       procedure, pass(self) :: solve_and_correct
 endtype prism_fnl_pic_removal_object
 
 contains
-   function count_candidates(self, pic_fnl, pic) result(candidates)
-   !< Particles on or beyond the plane of a face with a plane (all ranks): a superset of the removed ones (the fates are
-   !< read on the host), zero on the steps without removals, so the particles stay on the device then.
-   class(prism_fnl_pic_removal_object), intent(in) :: self
-   type(prism_fnl_pic_object),          intent(in) :: pic_fnl
-   type(prism_pic_object),              intent(in) :: pic
-   integer(I4P)                                    :: candidates
+   function count_removed(self, pic_fnl, pic) result(removed_all)
+   !< Particles absorbed at the planes of the PML faces (all ranks): prism_pic_bc_object%removed_at_plane on the device.
+   class(prism_fnl_pic_removal_object), intent(inout) :: self
+   type(prism_fnl_pic_object),          intent(in)    :: pic_fnl
+   type(prism_pic_object),              intent(in)    :: pic
+   integer(I4P)                                       :: removed_all
    real(R8P), pointer :: q_pic_gpu(:,:)
    real(R8P)          :: wl1, wl2, wl3, wh1, wh2, wh3
-   logical            :: pl1, pl2, pl3, ph1, ph2, ph3
-   integer(I4P)       :: p, np, local
+   integer(I4P)       :: p, np, local, planes, folds, wsel, frefl, srefl
 
    local = 0_I4P
    np = pic_fnl%particle_number
-   if (np > 0_I4P) then
+   if (np > 0_I4P .and. pic%bc%absorb_at_plane) then
       q_pic_gpu => pic_fnl%q_pic_gpu
-      pl1 = pic%bc%has_plane(1) ; ph1 = pic%bc%has_plane(2) ; pl2 = pic%bc%has_plane(3)
-      ph2 = pic%bc%has_plane(4) ; pl3 = pic%bc%has_plane(5) ; ph3 = pic%bc%has_plane(6)
-      wl1 = pic%bc%wall_x(1) ; wh1 = pic%bc%wall_x(2) ; wl2 = pic%bc%wall_x(3)
-      wh2 = pic%bc%wall_x(4) ; wl3 = pic%bc%wall_x(5) ; wh3 = pic%bc%wall_x(6)
-      !$acc parallel loop independent DEVICEVAR(q_pic_gpu) firstprivate(wl1,wl2,wl3,wh1,wh2,wh3,pl1,pl2,pl3,ph1,ph2,ph3) &
-      !$acc& reduction(+:local)
-      !$omp OMPLOOP DEVICEPTR(q_pic_gpu) firstprivate(wl1,wl2,wl3,wh1,wh2,wh3,pl1,pl2,pl3,ph1,ph2,ph3) reduction(+:local)
+      call plane_data(pic=pic, planes=planes, folds=folds, wsel=wsel, frefl=frefl, srefl=srefl, wl1=wl1, wh1=wh1, &
+                      wl2=wl2, wh2=wh2, wl3=wl3, wh3=wh3)
+      !$acc parallel loop independent DEVICEVAR(q_pic_gpu) reduction(+:local) &
+      !$acc& firstprivate(planes,folds,wsel,frefl,srefl,wl1,wl2,wl3,wh1,wh2,wh3)
+      !$omp OMPLOOP DEVICEPTR(q_pic_gpu) reduction(+:local) &
+      !$omp& firstprivate(planes,folds,wsel,frefl,srefl,wl1,wl2,wl3,wh1,wh2,wh3)
       do p=1, np
-         if ((pl1 .and. q_pic_gpu(p,1) <= wl1) .or. (ph1 .and. q_pic_gpu(p,1) >= wh1) .or. &
-             (pl2 .and. q_pic_gpu(p,2) <= wl2) .or. (ph2 .and. q_pic_gpu(p,2) >= wh2) .or. &
-             (pl3 .and. q_pic_gpu(p,3) <= wl3) .or. (ph3 .and. q_pic_gpu(p,3) >= wh3)) local = local + 1_I4P
+         local = local + removed_at_plane_dev(q_pic_gpu(p,1), q_pic_gpu(p,2), q_pic_gpu(p,3), q_pic_gpu(p,7), &
+                                              q_pic_gpu(p,PIC_VAR_WALL), planes, folds, wsel, frefl, srefl,   &
+                                              wl1, wh1, wl2, wh2, wl3, wh3)
       enddo
    endif
-   call MPI_ALLREDUCE(local, candidates, 1, MPI_INTEGER, MPI_SUM, MPI_COMM_WORLD, mpih%error)
-   endfunction count_candidates
+   self%removing = local
+   call MPI_ALLREDUCE(local, removed_all, 1, MPI_INTEGER, MPI_SUM, MPI_COMM_WORLD, mpih%error)
+   endfunction count_removed
+
+   subroutine plane_data(pic, planes, folds, wsel, frefl, srefl, wl1, wh1, wl2, wh2, wl3, wh3)
+   !< The planes and the wall data of removed_at_plane_dev as scalars.
+   type(prism_pic_object), intent(in)  :: pic
+   integer(I4P),           intent(out) :: planes !< Faces with a plane (bit f-1).
+   integer(I4P),           intent(out) :: folds  !< Those whose wall may reflect.
+   integer(I4P),           intent(out) :: wsel, frefl, srefl
+   real(R8P),              intent(out) :: wl1, wh1, wl2, wh2, wl3, wh3
+   integer(I4P)                        :: f
+
+   planes = 0_I4P ; folds = 0_I4P
+   do f=1, 6
+      if (.not.pic%bc%has_plane(f)) cycle
+      planes = ibset(planes, f-1_I4P)
+      if (pic%bc%may_reflect(f)) folds = ibset(folds, f-1_I4P)
+   enddo
+   wsel = pic%bc%wall_selector ; frefl = pic%bc%face_reflects ; srefl = pic%bc%species_reflects
+   wl1 = pic%bc%wall_x(1) ; wh1 = pic%bc%wall_x(2) ; wl2 = pic%bc%wall_x(3)
+   wh2 = pic%bc%wall_x(4) ; wl3 = pic%bc%wall_x(5) ; wh3 = pic%bc%wall_x(6)
+   endsubroutine plane_data
+
+   pure function removed_at_plane_dev(x1, x2, x3, charge, marker, planes, folds, wsel, frefl, srefl, &
+                                      wl1, wh1, wl2, wh2, wl3, wh3) result(removed)
+   !< 1 if a particle is on or beyond the plane of a PML face that does not reflect it, else 0 (host rule:
+   !< prism_pic_bc_object%removed_at_plane).
+   !$acc routine seq
+   !$omp declare target
+   real(R8P),    intent(in), value :: x1, x2, x3, charge, marker
+   integer(I4P), intent(in), value :: planes, folds, wsel, frefl, srefl
+   real(R8P),    intent(in), value :: wl1, wh1, wl2, wh2, wl3, wh3
+   integer(I4P)                    :: removed
+   integer(I4P)                    :: beyond
+
+   removed = 0_I4P
+   beyond = 0_I4P
+   if (x1 <= wl1) beyond = ibset(beyond, 0)
+   if (x1 >= wh1) beyond = ibset(beyond, 1)
+   if (x2 <= wl2) beyond = ibset(beyond, 2)
+   if (x2 >= wh2) beyond = ibset(beyond, 3)
+   if (x3 <= wl3) beyond = ibset(beyond, 4)
+   if (x3 >= wh3) beyond = ibset(beyond, 5)
+   beyond = iand(beyond, planes)
+   if (beyond == 0_I4P) return
+   if (folds /= 0_I4P) beyond = iand(beyond, not(wall_fold_mask(wsel, charge, marker, folds, frefl, srefl)))
+   if (beyond /= 0_I4P) removed = 1_I4P
+   endfunction removed_at_plane_dev
 
    subroutine save_charge(self, q_gpu, ngc, nv, ni, nj, nk)
    !< Keep the end-of-step charge (interior cells) before the removal.
@@ -89,35 +138,127 @@ contains
    enddo
    endsubroutine save_charge
 
-   subroutine remove_particles(self, pic_fnl, pic, q_pic, field_fnl, field, grid, removed_all)
-   !< The particles removed at the planes (host predicate, fates included), through the host and back (as
-   !< remove_absorbed_dev); the caller deposits the charge again.
-   class(prism_fnl_pic_removal_object), intent(inout)         :: self
-   type(prism_fnl_pic_object),          intent(inout)         :: pic_fnl
-   type(prism_pic_object),              intent(inout)         :: pic
-   real(R8P),                           intent(inout), target :: q_pic(1:,1:)
-   type(field_fnl_object),              intent(in)            :: field_fnl
-   type(field_object),                  intent(in)            :: field
-   type(grid_object),                   intent(in)            :: grid
-   integer(I4P),                        intent(out)           :: removed_all
-   integer(I4P)                                               :: removed
+   subroutine remove_particles(self, pic_fnl, pic, removed_all)
+   !< Remove the particles counted by count_removed: their indexes (sorted) and charges go to the host, the holes are
+   !< filled on the device by the moves of the CPU backend (compaction_moves, the same order of the particles left), the
+   !< free slots are zeroed. The caller deposits the charge again.
+   class(prism_fnl_pic_removal_object), intent(inout) :: self
+   type(prism_fnl_pic_object),          intent(inout) :: pic_fnl
+   type(prism_pic_object),              intent(inout) :: pic
+   integer(I4P),                        intent(in)    :: removed_all
+   integer(I4P), allocatable                          :: departed(:), moves(:,:)
+   real(R8P),    allocatable                          :: charge(:)
+   real(R8P),    pointer                              :: q_pic_gpu(:,:), charge_gpu(:)
+   integer(I4P), pointer                              :: index_gpu(:)
+   real(R8P)                                          :: wl1, wl2, wl3, wh1, wh2, wh3
+   integer(I4P)                                       :: p, k, v, np, m, last, n_moves, ierr
+   integer(I4P)                                       :: planes, folds, wsel, frefl, srefl
 
-   removed = 0_I4P
-   if (pic_fnl%particle_number > 0_I4P) then
-      call pic_fnl%copy_q_pic_gpu_cpu(q_pic=q_pic)
-      pic%particle_number = pic_fnl%particle_number
-      call pic%remove_at_planes(q_pic=q_pic, removed=removed)
-      if (removed > 0_I4P) then
-         call dev_memcpy_to_device(bb=pic_fnl%db2_q_pic, tb=pic_fnl%hb2_q_pic, dst=pic_fnl%q_pic_gpu, src=q_pic, &
-                                   buf=pic_fnl%buf_q_pic_R8P)
-         pic_fnl%particle_number = pic%particle_number
+   np = pic_fnl%particle_number ; m = self%removing
+   if (m > 0_I4P) then
+      if (m > self%capacity) then
+         if (associated(self%index_gpu))  call dev_free(self%index_gpu, mydev)
+         if (associated(self%charge_gpu)) call dev_free(self%charge_gpu, mydev)
+         nullify(self%index_gpu, self%charge_gpu)
+         self%capacity = max(1024_I4P, 2_I4P*m)
+         call dev_alloc(fptr_dev=self%index_gpu, ubounds=[2*self%capacity], lbounds=[1], ierr=ierr)
+         if (ierr /= 0_I4P) call mpih%error_stop(msg=': pic removal: index allocation failed')
+         call dev_alloc(fptr_dev=self%charge_gpu, ubounds=[self%capacity], lbounds=[1], ierr=ierr)
+         if (ierr /= 0_I4P) call mpih%error_stop(msg=': pic removal: charge allocation failed')
       endif
+      q_pic_gpu => pic_fnl%q_pic_gpu ; index_gpu => self%index_gpu ; charge_gpu => self%charge_gpu
+      call plane_data(pic=pic, planes=planes, folds=folds, wsel=wsel, frefl=frefl, srefl=srefl, wl1=wl1, wh1=wh1, &
+                      wl2=wl2, wh2=wh2, wl3=wl3, wh3=wh3)
+      ! the indexes, in any order (sorted on the host)
+      last = 0_I4P
+      !$acc parallel loop independent DEVICEVAR(q_pic_gpu, index_gpu) copy(last) private(k) &
+      !$acc& firstprivate(planes,folds,wsel,frefl,srefl,wl1,wl2,wl3,wh1,wh2,wh3)
+      !$omp OMPLOOP DEVICEPTR(q_pic_gpu, index_gpu) map(tofrom:last) private(k) &
+      !$omp& firstprivate(planes,folds,wsel,frefl,srefl,wl1,wl2,wl3,wh1,wh2,wh3)
+      do p=1, np
+         if (removed_at_plane_dev(q_pic_gpu(p,1), q_pic_gpu(p,2), q_pic_gpu(p,3), q_pic_gpu(p,7), &
+                                  q_pic_gpu(p,PIC_VAR_WALL), planes, folds, wsel, frefl, srefl,   &
+                                  wl1, wh1, wl2, wh2, wl3, wh3) == 1_I4P) then
+            !$acc atomic capture
+            !$omp atomic capture
+            last = last + 1_I4P
+            k = last
+            !$acc end atomic
+            !$omp end atomic
+            index_gpu(k) = p
+         endif
+      enddo
+      if (last /= m) call mpih%error_stop(msg=': pic removal: the removed particles changed since their count')
+      allocate(departed(m), charge(m))
+      call dev_memcpy_from_device(dst=departed, src=self%index_gpu(1:m))
+      call sort_ascending(departed)
+      call dev_memcpy_to_device(dst=self%index_gpu(1:m), src=departed)
+      !$acc parallel loop independent DEVICEVAR(q_pic_gpu, index_gpu, charge_gpu)
+      !$omp OMPLOOP DEVICEPTR(q_pic_gpu, index_gpu, charge_gpu)
+      do k=1, m
+         charge_gpu(k) = q_pic_gpu(index_gpu(k),7)
+      enddo
+      call dev_memcpy_from_device(dst=charge, src=self%charge_gpu(1:m))
+      do k=1, m
+         pic%bc%absorbed_charge = pic%bc%absorbed_charge + charge(k)
+      enddo
+      pic%bc%absorbed_number = pic%bc%absorbed_number + m
+      ! the holes filled with the last particles left, the free slots zeroed
+      call compaction_moves(particle_number=np, departed=departed, moves=moves, n_moves=n_moves)
+      if (n_moves > 0_I4P) then
+         call dev_memcpy_to_device(dst=self%index_gpu(1:2*n_moves), src=reshape(moves(:,1:n_moves), [2*n_moves]))
+         !$acc parallel loop independent collapse(2) DEVICEVAR(index_gpu, q_pic_gpu)
+         !$omp OMPLOOP collapse(2) DEVICEPTR(index_gpu, q_pic_gpu)
+         do v=1, PIC_VARIABLES_NUMBER
+            do k=1, n_moves
+               q_pic_gpu(index_gpu(2*k),v) = q_pic_gpu(index_gpu(2*k-1),v)
+            enddo
+         enddo
+      endif
+      !$acc parallel loop independent collapse(2) DEVICEVAR(q_pic_gpu)
+      !$omp OMPLOOP collapse(2) DEVICEPTR(q_pic_gpu)
+      do v=1, PIC_VARIABLES_NUMBER
+         do p=np-m+1, np
+            q_pic_gpu(p,v) = 0._R8P
+         enddo
+      enddo
+      pic_fnl%particle_number = np - m
    endif
-   call MPI_ALLREDUCE(removed, removed_all, 1, MPI_INTEGER, MPI_SUM, MPI_COMM_WORLD, mpih%error)
-   if (removed_all > 0_I4P) &
-      call pic_fnl%particle_cartesian_grid_index_dev(field_fnl=field_fnl, field=field, grid=grid, q_pic_gpu=pic_fnl%q_pic_gpu)
+   pic%particle_number = pic_fnl%particle_number
    self%removed = self%removed + removed_all
    endsubroutine remove_particles
+
+   pure subroutine sort_ascending(a)
+   !< Ascending heapsort.
+   integer(I4P), intent(inout) :: a(:)
+   integer(I4P)                :: n, i, x
+
+   n = size(a)
+   do i=n/2, 1, -1
+      call sift(i, n)
+   enddo
+   do i=n, 2, -1
+      x = a(1) ; a(1) = a(i) ; a(i) = x
+      call sift(1, i-1)
+   enddo
+   contains
+      pure subroutine sift(first, last)
+      integer(I4P), intent(in) :: first, last
+      integer(I4P)             :: root, child, y
+
+      root = first ; y = a(root)
+      do
+         child = 2*root
+         if (child > last) exit
+         if (child < last) then
+            if (a(child+1) > a(child)) child = child + 1
+         endif
+         if (y >= a(child)) exit
+         a(root) = a(child) ; root = child
+      enddo
+      a(root) = y
+      endsubroutine sift
+   endsubroutine sort_ascending
 
    subroutine solve_and_correct(self, q_gpu, ngc, nv, ni, nj, nk, pml_fnl, inv_eps_scale, t_solve, gauss_rho)
    !< The removed charge (rho_old - q(nv)) solved in slabs (see the module header), D -= D_c (D_c,d = -h_d D_d phi) and the

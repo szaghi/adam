@@ -5781,18 +5781,19 @@ contains
    real(R8P), allocatable :: hh(:,:), cc(:,:)
    integer(I4P), allocatable :: off(:,:)
    integer(I4P) :: n(3), f, d, w, i, ig, b, removed_all
-   real(R8P)    :: ds(3), dist, span, depth, gam, alp, kap, inv_eps_scale, t_start, t_dep, t_solve, rmax
+   real(R8P)    :: ds(3), dist, span, depth, gam, alp, kap, inv_eps_scale, t_start, t_rem, t_dep, t_solve, rmax
 
    t_start = MPI_WTIME()
-   if (self%removal_fnl%count_candidates(pic_fnl=self%pic_fnl, pic=self%pic) == 0_I4P) return
+   removed_all = self%removal_fnl%count_removed(pic_fnl=self%pic_fnl, pic=self%pic)
+   if (removed_all == 0_I4P) return
    ds = self%adam%field%dxyz(:,1)
    n = nint((self%adam%grid%domain_emax - self%adam%grid%domain_emin) / ds)
    if (.not.self%removal_fnl%active) call build_removal_solver_dev(self)
    call self%removal_fnl%save_charge(q_gpu=self%q_gpu, ngc=self%ngc, nv=self%nv, ni=self%ni, nj=self%nj, nk=self%nk)
-   call self%removal_fnl%remove_particles(pic_fnl=self%pic_fnl, pic=self%pic, q_pic=self%q_pic, field_fnl=self%field_fnl, &
-                                          field=self%adam%field, grid=self%adam%grid, removed_all=removed_all)
-   if (removed_all == 0_I4P) return
+   call self%removal_fnl%remove_particles(pic_fnl=self%pic_fnl, pic=self%pic, removed_all=removed_all)
    call self%sync_particle_number
+   !$acc wait
+   t_rem = MPI_WTIME()
    call deposit_end_of_step_charge_dev(self)
    !$acc wait
    t_dep = MPI_WTIME()
@@ -5809,9 +5810,10 @@ contains
    if (mpih%myrank == 0) call mpih%print_message('PIC removed at the PML planes (FNL): '//trim(str(removed_all,.true.))// &
                                                  ' particles, max|rho| '//trim(str(rmax))//', in all '// &
                                                  trim(str(self%removal_fnl%removed,.true.))//'; time s: total '// &
-                                                 trim(str(MPI_WTIME()-t_start))//' (removal + charge deposit '// &
-                                                 trim(str(t_dep-t_start))//', solve '//trim(str(t_solve))// &
-                                                 ' of which exchanges '//trim(str(self%removal_fnl%t_comm))//')')
+                                                 trim(str(MPI_WTIME()-t_start))//' (removal '//trim(str(t_rem-t_start))// &
+                                                 ', charge deposit '//trim(str(t_dep-t_rem))//', solve '// &
+                                                 trim(str(t_solve))//' of which exchanges '// &
+                                                 trim(str(self%removal_fnl%t_comm))//')')
    endsubroutine remove_at_planes_with_correction_dev
 
    subroutine initialize_pic_conserving_current_time_zero(self)
