@@ -35,9 +35,10 @@ are links into `figures/`.
 | `album3d_geometry.py` | figs. 257–261: the bodies' profiles, with or without their bases, and the photographs' windows |
 | `album3d_render.py` | figs. 257–261: the plate, the flow figure, the split view (`--panels`: the field panels too) |
 | `album3d_volume.py` | figs. 257–261: the 3-D views: $|\nabla\rho|$ of the last checkpoint and of the meridian slices pooled on a uniform grid (`extract`, `slices`: where the data are), rendered as volumes (`render`, with `album3d_volume_render.py`: pyvista, ffmpeg): the front and rear stills, the orbit, the transient of the revolved slices |
+| `sphere_reference.py` | fig. 266: the body-fitted axisymmetric Euler solution of a sphere (`run`, a grid; `check`, the grids' convergence and the trace) the runs are checked against |
 | `publish_outputs.py` | after a renderer: every PNG of a figure's outputs as a JPEG (quality 92), the PNG masters and the other outputs copied to IRIS-src's `cases/fig-NNN/` (a different file there is kept unless `--force`), the companion, the documentation page and its links naming the JPEG; `--check` (Pillow) |
 | `make_fig256.py`, `fig256_oracle.py`, `fig256_render.py` | fig. 256: the inputs; the checks (`--history`: the standoff against time); the plate, the flow figure, the frames (`--dump` where the run is, numpy only) |
-| `measure_trace.py` | a body's shape measured on a raster of the llm-wiki's trace (fig. 261, decision D7) |
+| `measure_trace.py` | a body's shape or its bow wave measured on a raster of the llm-wiki's trace (figs. 256, 261, 266) |
 
 The Python scripts need numpy; the readers h5py; the renderers matplotlib (`exe/.regression-venv` has all three).
 
@@ -52,3 +53,4 @@ The Python scripts need numpy; the readers h5py; the renderers matplotlib (`exe/
 | [259](figures/fig-259/fig-259.md) | a cone-cylinder at Mach 1.84 (3-D) | with its base and wake; oracle passed; plate and a 240-frame animation |
 | [260](figures/fig-260/fig-260.md) | a concave-nosed body (shock-free forebody) at Mach 2.1 (3-D) | contour measured; oracle passed; plate and a 240-frame animation |
 | [261](figures/fig-261/fig-261.md) | an ogive-cylinder at Mach 1.7 (3-D) | with its base and wake; oracle passed; plate and a 240-frame animation |
+| [266](figures/fig-266/fig-266.md) | a sphere at Mach 1.53 (3-D, shadowgraph) | in preparation: the trace measured, the inviscid reference computed, no FLUME run yet |
