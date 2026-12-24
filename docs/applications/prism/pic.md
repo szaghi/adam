@@ -135,6 +135,14 @@ layer absorbs the particles that go through it. `wall_selector` chooses which pa
 `wall_model_reflect`). The fate of a particle is decided once its shape comes within reach of a wall, before its
 deposit touches it, and kept in the wall marker of its state until it moves away again.
 
+With `wall_barrier_model = net_charge` the barrier is that of an isolated plasma in open space (cf. Li et al. 2019,
+Iannarelli et al. 2026, whose capacitor at infinity is here 4πε₀r). The particles that have left are taken to be at
+infinity, so the net charge Q of the particles in the domain acts as a point charge at the centre of the positive ones: a
+particle at distance r is reflected if ½mv² + qQ/(4πε₀r) < 0, v its whole velocity (a magnetic nozzle turns the
+perpendicular energy into parallel). Q grows as the electrons leave and the barrier with it, so the loss limits itself.
+Limits: the point charge is poor when the plasma is as long as its distance from the face; the barrier is overestimated
+while the charge that left is still near; a particle that would come back along a closed field line is lost.
+
 ### Removal at the planes
 
 EXPERIMENTAL. With `[PIC] wall_absorb = plane` a particle that a PEC face with a CFS layer absorbs is removed when it

@@ -11,7 +11,7 @@ use :: adam_common_library
 use :: adam_fnl_library
 ! PRISM common classes, libraries, parameters
 use :: adam_prism_common_library
-use :: adam_prism_pic_bc_object, only : wall_fold_mask
+use :: adam_prism_pic_bc_object, only : bound_by_charge, wall_fold_mask
 ! third party modules
 use :: fundal
 use :: adam_prism_pic_wall_sampling, only : wall_thermal_velocity, wall_elastic_velocity
@@ -1036,19 +1036,43 @@ contains
    if (errs > 0_I4P) call mpih%error_stop(msg=': diffuse wall: the drifting flux sampling did not accept')
    endsubroutine reflect_particles_dev
 
-   subroutine decide_fates_dev(self)
+   subroutine decide_fates_dev(self, pic)
    !< Barrier selector: decide (and reset) the wall fates of the particles (end of a step, after the reflections). CPU twin,
    !< same arithmetic: prism_pic_bc_object%decide_fates.
    class(prism_fnl_pic_object), intent(inout) :: self           !< PIC object on device.
+   type(prism_pic_object),      intent(inout) :: pic            !< PIC object on host.
    real(R8P), pointer                         :: q_pic_gpu(:,:) !< PIC variables on device.
    integer(I4P)                               :: n, f, d, m, np
+   logical                                    :: net, refl
+   real(R8P)                                  :: s1, s2, s3, s4, s5, strength, c1, c2, c3
    logical                                    :: mr1, mr2, mr3, mr4, mr5, mr6, mr
    real(R8P)                                  :: wx1, wx2, wx3, wx4, wx5, wx6, wb1, wb2, wb3, wb4, wb5, wb6
    real(R8P)                                  :: dd1, dd2, dd3, rd1, rd2, rd3, wx, wb, dd, rd, dist, v_out
 
-   if (self%wall_fold(1) /= 2_I4P .or. self%particle_number == 0_I4P .or. .not.associated(self%q_pic_gpu)) return
+   if (self%wall_fold(1) /= 2_I4P) return
+   net = pic%bc%barrier_net_charge
+   np = 0_I4P ; if (associated(self%q_pic_gpu)) np = self%particle_number
    q_pic_gpu => self%q_pic_gpu
-   np = self%particle_number
+   if (net) then
+      s1 = 0._R8P ; s2 = 0._R8P ; s3 = 0._R8P ; s4 = 0._R8P ; s5 = 0._R8P
+      if (np > 0_I4P) then
+         !$acc parallel loop independent DEVICEVAR(q_pic_gpu) reduction(+:s1,s2,s3,s4,s5)
+         !$omp OMPLOOP DEVICEPTR(q_pic_gpu) reduction(+:s1,s2,s3,s4,s5)
+         do n=1, np
+            s1 = s1 + q_pic_gpu(n,7)
+            if (q_pic_gpu(n,7) > 0._R8P) then
+               s2 = s2 + q_pic_gpu(n,7)
+               s3 = s3 + q_pic_gpu(n,7)*q_pic_gpu(n,1)
+               s4 = s4 + q_pic_gpu(n,7)*q_pic_gpu(n,2)
+               s5 = s5 + q_pic_gpu(n,7)*q_pic_gpu(n,3)
+            endif
+         enddo
+      endif
+      call pic%bc%set_net_charge(sums=[s1, s2, s3, s4, s5]) ! every rank, also without particles
+   endif
+   if (np == 0_I4P) return
+   strength = pic%bc%barrier_strength
+   c1 = pic%bc%barrier_center(1) ; c2 = pic%bc%barrier_center(2) ; c3 = pic%bc%barrier_center(3)
    mr1 = self%may_reflect(1) ; mr2 = self%may_reflect(2) ; mr3 = self%may_reflect(3)
    mr4 = self%may_reflect(4) ; mr5 = self%may_reflect(5) ; mr6 = self%may_reflect(6)
    wx1 = self%wall_x(1) ; wx2 = self%wall_x(2) ; wx3 = self%wall_x(3)
@@ -1059,10 +1083,10 @@ contains
    rd1 = self%reset_distance(1) ; rd2 = self%reset_distance(2) ; rd3 = self%reset_distance(3)
    !$acc parallel loop independent DEVICEVAR(q_pic_gpu) &
    !$acc& firstprivate(mr1,mr2,mr3,mr4,mr5,mr6,wx1,wx2,wx3,wx4,wx5,wx6,wb1,wb2,wb3,wb4,wb5,wb6,dd1,dd2,dd3,rd1,rd2,rd3) &
-   !$acc& private(f,d,m,mr,wx,wb,dd,rd,dist,v_out)
+   !$acc& firstprivate(net,strength,c1,c2,c3) private(f,d,m,mr,wx,wb,dd,rd,dist,v_out,refl)
    !$omp OMPLOOP DEVICEPTR(q_pic_gpu) &
    !$omp& firstprivate(mr1,mr2,mr3,mr4,mr5,mr6,wx1,wx2,wx3,wx4,wx5,wx6,wb1,wb2,wb3,wb4,wb5,wb6,dd1,dd2,dd3,rd1,rd2,rd3) &
-   !$omp& private(f,d,m,mr,wx,wb,dd,rd,dist,v_out)
+   !$omp& firstprivate(net,strength,c1,c2,c3) private(f,d,m,mr,wx,wb,dd,rd,dist,v_out,refl)
    do n=1, np
       m = nint(q_pic_gpu(n,PIC_VAR_WALL), I4P)
       !$acc loop seq
@@ -1091,7 +1115,13 @@ contains
             if (dist > rd) m = ibclr(ibclr(m, f-1_I4P), 5_I4P+f)
          elseif (dist <= dd) then
             m = ibset(m, f-1_I4P)
-            if (q_pic_gpu(n,7)*wb > 0.5_R8P*q_pic_gpu(n,8)*max(v_out, 0._R8P)**2) m = ibset(m, 5_I4P+f)
+            if (net) then
+               refl = bound_by_charge(q_pic_gpu(n,1), q_pic_gpu(n,2), q_pic_gpu(n,3), q_pic_gpu(n,4), q_pic_gpu(n,5), &
+                                      q_pic_gpu(n,6), q_pic_gpu(n,7), q_pic_gpu(n,8), strength, c1, c2, c3)
+            else
+               refl = q_pic_gpu(n,7)*wb > 0.5_R8P*q_pic_gpu(n,8)*max(v_out, 0._R8P)**2
+            endif
+            if (refl) m = ibset(m, 5_I4P+f)
          endif
       enddo
       q_pic_gpu(n,PIC_VAR_WALL) = real(m, R8P)

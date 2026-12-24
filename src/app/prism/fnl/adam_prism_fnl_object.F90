@@ -5694,7 +5694,7 @@ contains
                                                           grid=self%adam%grid, q_pic_gpu=self%pic_fnl%q_pic_gpu)
    endif
    ! the wall fates of the next contacts (barrier selector), before the next deposit (CPU twin)
-   call self%pic_fnl%decide_fates_dev
+   call self%pic_fnl%decide_fates_dev(pic=self%pic)
    ! periodic faces: positions wrapped after the end-of-step deposit, before the migration (as integrate_rk_ssp_pic)
    call self%pic_fnl%wrap_periodic_positions_dev
    ! hand the particles that left the blocks of this rank to their new owners

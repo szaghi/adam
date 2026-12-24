@@ -40,6 +40,11 @@ module adam_prism_pic_bc_object
 !<  raw shape of the particle reaches the wall (centre within decide_distance of it), and kept in the wall marker of the
 !<  particle (q_pic row PIC_VAR_WALL) until the particle is back beyond reset_distance: a fold switched on or off while the
 !<  shape crosses the wall would break the continuity of the deposits. Face and species fates are fixed by the input.
+!<  With `[PIC] wall_barrier_model` = net_charge the barrier is not an input: the net charge Q of the particles in the
+!<  domain, seen as a point charge at the centre of the positive ones, gives the potential Q/(4 pi eps0 r) at the particle
+!<  (0 at infinity, where the charge that has left is taken to be), and the particle is reflected if its total energy
+!<  m v^2/2 + q Q/(4 pi eps0 r) is negative: it could not reach infinity (cf. Li et al. 2019, Iannarelli et al. 2026, whose
+!<  capacitor at infinity is here 4 pi eps0 r). Q and the centre are sums over the particles, nothing to restart.
 !<+ every other kind -> PIC_BC_LEGACY, with a warning: no particle closure, a particle must stay far from the face (a
 !<  particle outside the domain stops the run, a conserving current whose support reaches the face stops the run, the
 !<  standard deposit drops what spills into the boundary ghosts).
@@ -51,9 +56,10 @@ use :: adam_parameters,       only : BC_PERIODIC
 use :: adam_mpih_global,      only : mpih
 ! PRISM modules
 use :: adam_prism_bc_object,  only : BC_EXTRAPOLATION, BC_NEUMANN, BC_DIRICHLET, BC_Silver_Muller, BC_radiative, BC_PEC
-use :: adam_prism_parameters, only : K_B, PIC_VAR_ID, PIC_VAR_WALL
+use :: adam_prism_parameters, only : EPS0, K_B, PIC_VAR_ID, PIC_VAR_WALL
 use :: adam_prism_pic_wall_sampling, only : wall_thermal_velocity, wall_elastic_velocity, WALL_REJECTION_TRIES
 ! third party modules
+use :: mpi
 use :: penf,                  only : I4P, I8P, R8P, str
 
 implicit none
@@ -77,6 +83,7 @@ public :: WALL_SELECTOR_BARRIER
 public :: WALL_SELECTOR_NAMES
 public :: SPECIES_NAMES
 public :: wall_fold_mask
+public :: bound_by_charge
 
 integer(I4P), parameter :: PIC_BC_LEGACY   = 0_I4P !< No particle closure: particles must stay far from the face.
 integer(I4P), parameter :: PIC_BC_PERIODIC = 1_I4P !< Periodic particle closure.
@@ -114,6 +121,9 @@ type :: prism_pic_bc_object
    integer(I4P) :: species_model(3) = WALL_MODEL_ABSORB !< Wall model of each class of species (selector species).
    real(R8P)    :: wall_barrier(6) = 0._R8P       !< Potential barrier of each face, V (selector barrier).
    integer(I4P) :: barrier_model = WALL_MODEL_SPECULAR !< Wall model of the particles reflected by a barrier.
+   logical      :: barrier_net_charge = .false.   !< Barrier from the net charge of the particles (else wall_barrier).
+   real(R8P)    :: barrier_strength = 0._R8P      !< Q/(4 pi eps0) of the net charge Q, V m (update_net_charge).
+   real(R8P)    :: barrier_center(3) = 0._R8P     !< Centre of the positive charge.
    real(R8P)    :: wall_margin = 0._R8P           !< Cells from the PML interface inwards to the reflection plane.
    logical      :: absorb_at_plane = .false.      !< EXPERIMENTAL ([PIC] wall_absorb = plane, outflow R1s): the particles
                                                   !< a PML face absorbs are removed at its plane, with the static correction.
@@ -149,6 +159,7 @@ type :: prism_pic_bc_object
       procedure, pass(self) :: particle_reflects       !< True if a particle is reflected by the wall of a face.
       procedure, pass(self) :: particle_folds          !< Faces whose wall folds the deposit and gather of a particle.
       procedure, pass(self) :: reflection_model        !< Wall model reflecting a particle at a face.
+      procedure, pass(self) :: set_net_charge          !< Barrier of the net charge from the sums over the particles.
       procedure, pass(self) :: decide_fates            !< Decide (barrier) and reset the wall fates of the particles.
       procedure, pass(self) :: any_plane               !< True if a face reflects at an inner plane.
       procedure, pass(self) :: removed_at_plane        !< True if a particle is removed at the plane of a PML face.
@@ -207,6 +218,21 @@ contains
       mask = iand(fold_faces, face_reflects)
    endselect
    endfunction wall_fold_mask
+
+   pure function bound_by_charge(x1, x2, x3, v1, v2, v3, charge, mass, strength, c1, c2, c3) result(bound)
+   !< True if a particle cannot reach infinity against the net charge of the plasma, a point charge at (c1, c2, c3):
+   !< m v^2/2 + q strength/r < 0, strength = Q/(4 pi eps0). Host and device.
+   !$acc routine seq
+   !$omp declare target
+   real(R8P), intent(in) :: x1, x2, x3   !< Position.
+   real(R8P), intent(in) :: v1, v2, v3   !< Velocity.
+   real(R8P), intent(in) :: charge, mass !< Charge and mass of the (macro)particle.
+   real(R8P), intent(in) :: strength     !< Q/(4 pi eps0), V m.
+   real(R8P), intent(in) :: c1, c2, c3   !< Centre.
+   logical               :: bound        !< Bound.
+
+   bound = 0.5_R8P*mass*(v1*v1 + v2*v2 + v3*v3)*sqrt((x1-c1)**2 + (x2-c2)**2 + (x3-c3)**2) + charge*strength < 0._R8P
+   endfunction bound_by_charge
 
    elemental function species_class(charge) result(class_)
    !< Class of a species for the species selector: 1 electrons (q < 0), 2 ions (q > 0), 3 neutrals (q = 0).
@@ -269,7 +295,7 @@ contains
          self%may_reflect(f) = any(self%species_model /= WALL_MODEL_ABSORB)
          self%may_absorb(f) = any(self%species_model == WALL_MODEL_ABSORB)
       case(WALL_SELECTOR_BARRIER)
-         self%may_reflect(f) = self%wall_barrier(f) /= 0._R8P
+         self%may_reflect(f) = self%wall_barrier(f) /= 0._R8P .or. self%barrier_net_charge
          self%may_absorb(f) = .true.
       case default
          self%may_reflect(f) = self%wall_model(f) /= WALL_MODEL_ABSORB
@@ -578,19 +604,44 @@ contains
    endselect
    endfunction reflection_model
 
+   subroutine set_net_charge(self, sums)
+   !< The barrier of the net charge (wall_barrier_model net_charge) from the sums over the particles of this rank: charge,
+   !< positive charge, positive charge times position. Collective. Without positive charge there is no barrier.
+   class(prism_pic_bc_object), intent(inout) :: self    !< PIC BC object.
+   real(R8P),                  intent(in)    :: sums(5) !< Sums of this rank: q, q+, q+ x, q+ y, q+ z.
+   real(R8P)                                 :: all_(5) !< Sums of all ranks.
+
+   call MPI_ALLREDUCE(sums, all_, 5, MPI_REAL8, MPI_SUM, MPI_COMM_WORLD, mpih%error)
+   self%barrier_strength = 0._R8P
+   if (all_(2) <= 0._R8P) return
+   self%barrier_strength = all_(1) / (4._R8P*acos(-1._R8P)*EPS0)
+   self%barrier_center = all_(3:5) / all_(2)
+   endsubroutine set_net_charge
+
    subroutine decide_fates(self, q_pic, particle_number)
    !< Barrier selector: decide the fate of a particle at a wall once, when its centre comes within decide_distance of it
    !< (before its raw shape reaches the wall, the deposit then folds or not for the whole crossing), and reset it when the
    !< particle is back beyond reset_distance (a later contact is a new collision). Reflected if q*barrier > m v_n^2/2,
    !< v_n the velocity towards the wall (0 moving away). Marker bits: f-1 decided, 5+f reflected. Other selectors: nothing
    !< to decide. At t0 (before the first deposit) and at the end of every step (after the reflections).
-   class(prism_pic_bc_object), intent(in)    :: self            !< PIC BC object.
+   !< wall_barrier_model net_charge: reflected if bound_by_charge (total energy), the charge summed here. Collective then.
+   class(prism_pic_bc_object), intent(inout) :: self            !< PIC BC object.
    real(R8P),                  intent(inout) :: q_pic(1:,1:)    !< PIC variables [variable, particle].
    integer(I4P),               intent(in)    :: particle_number !< Number of particles.
    integer(I4P)                              :: n, f, d, m      !< Counters, marker.
    real(R8P)                                 :: dist, v_out     !< Distance inwards from the wall, velocity towards it.
+   real(R8P)                                 :: sums(5)         !< Sums of set_net_charge.
+   logical                                   :: reflected       !< Fate.
 
    if (self%wall_selector /= WALL_SELECTOR_BARRIER) return
+   if (self%barrier_net_charge) then
+      sums = 0._R8P
+      do n=1, particle_number
+         sums(1) = sums(1) + q_pic(7,n)
+         if (q_pic(7,n) > 0._R8P) sums(2:5) = sums(2:5) + q_pic(7,n)*[1._R8P, q_pic(1,n), q_pic(2,n), q_pic(3,n)]
+      enddo
+      call self%set_net_charge(sums=sums)
+   endif
    do n=1, particle_number
       m = nint(q_pic(PIC_VAR_WALL,n), I4P)
       do f=1, 6
@@ -605,7 +656,14 @@ contains
             if (dist > self%reset_distance(d)) m = ibclr(ibclr(m, f-1_I4P), 5_I4P+f)
          elseif (dist <= self%decide_distance(d)) then
             m = ibset(m, f-1_I4P)
-            if (q_pic(7,n)*self%wall_barrier(f) > 0.5_R8P*q_pic(8,n)*max(v_out, 0._R8P)**2) m = ibset(m, 5_I4P+f)
+            if (self%barrier_net_charge) then
+               reflected = bound_by_charge(q_pic(1,n), q_pic(2,n), q_pic(3,n), q_pic(4,n), q_pic(5,n), q_pic(6,n),  &
+                                           q_pic(7,n), q_pic(8,n), self%barrier_strength, self%barrier_center(1), &
+                                           self%barrier_center(2), self%barrier_center(3))
+            else
+               reflected = q_pic(7,n)*self%wall_barrier(f) > 0.5_R8P*q_pic(8,n)*max(v_out, 0._R8P)**2
+            endif
+            if (reflected) m = ibset(m, 5_I4P+f)
          endif
       enddo
       q_pic(PIC_VAR_WALL,n) = real(m, R8P)

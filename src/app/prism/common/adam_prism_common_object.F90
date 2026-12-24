@@ -743,6 +743,12 @@ contains
       call self%pic%bc%set_walls(layer=self%pml%enabled .and. self%pml%layer, width=self%pml%width, &
                                  dxyz=self%adam%field%dxyz(:,1), shape_cells=0.5_R8P*real(self%pic%shape_order()+1, R8P))
    if (is_pic_model(self%physics%physical_model)) then
+      if (self%pic%bc%barrier_net_charge) then
+         if (is_adim_model(self%physics%physical_model)) &
+            call mpih%error_stop(msg=': [PIC].(wall_barrier_model) net_charge needs a dimensional model')
+         if (any(self%pic%bc%is_periodic)) &
+            call mpih%error_stop(msg=': [PIC].(wall_barrier_model) net_charge: no potential at infinity with periodic faces')
+      endif
       if (self%pic%bc%any_plane() .and. self%pic%gather_dual) &
          call mpih%error_stop(msg=': the reflection planes of the PML faces need an even esirkepov_Q<N> or totorica')
    endif

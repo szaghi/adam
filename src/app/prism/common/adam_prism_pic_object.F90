@@ -1240,7 +1240,8 @@ contains
       !< `wall_margin` (cells >= 0, default 0, integer: the reflection plane of a PML face, inwards from the interface),
       !< `wall_selector` (face, default; species: `wall_model_{electrons,ions,neutrals}`, default absorb; barrier:
       !< `wall_barrier` V for every PEC face, `wall_barrier_<face>` to override it, `wall_model_reflect` the model of the
-      !< reflected particles, default specular). EXPERIMENTAL (outflow R1s): `wall_absorb` (layer, default: the absorbed
+      !< reflected particles, default specular; `wall_barrier_model` fixed, default, or net_charge: the potential of the net
+      !< charge of the particles instead of wall_barrier). EXPERIMENTAL (outflow R1s): `wall_absorb` (layer, default: the absorbed
       !< particles go through the PML to its PEC; plane: removed at the plane of the PML face, with the static correction).
       character(99) :: model_buff !< Option value.
       integer(I4P)  :: model      !< Wall model.
@@ -1314,6 +1315,18 @@ contains
             self%bc%species_model(f) = model
          enddo
       case(WALL_SELECTOR_BARRIER)
+         model_buff = ''
+         call ini_get(file_parameters, INI_SECTION_NAME, 'wall_barrier_model', model_buff, default='fixed')
+         call ini_check()
+         select case(trim(adjustl(model_buff)))
+         case('fixed')
+            self%bc%barrier_net_charge = .false.
+         case('net_charge')
+            self%bc%barrier_net_charge = .true.
+         case default
+            call mpih%error_stop(msg=': ['//INI_SECTION_NAME//'].(wall_barrier_model) unknown: "'//trim(model_buff)// &
+                                     '"; accepted: fixed, net_charge')
+         endselect
          call ini_get(file_parameters, INI_SECTION_NAME, 'wall_barrier', barrier, default=0._R8P)
          call ini_check()
          self%bc%wall_barrier = barrier
@@ -1331,6 +1344,9 @@ contains
          if (model <= WALL_MODEL_ABSORB) call mpih%error_stop(msg=': ['//INI_SECTION_NAME//'].(wall_model_reflect) '// &
                                                               'must be a reflection: "'//trim(model_buff)//'"')
          self%bc%barrier_model = model
+         if (self%bc%barrier_net_charge .and. any(self%bc%wall_barrier /= 0._R8P)) &
+            call mpih%error_stop(msg=': ['//INI_SECTION_NAME//'].(wall_barrier) is not read with wall_barrier_model '// &
+                                     'net_charge: remove it')
       endselect
       if (self%bc%wall_selector /= WALL_SELECTOR_FACE .and. any(self%bc%wall_model_set) .and. mpih%myrank == 0) &
          call mpih%print_message('WARNING: ['//INI_SECTION_NAME//'] wall_model_<face> ignored by the '// &

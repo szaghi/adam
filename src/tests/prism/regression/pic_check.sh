@@ -34,6 +34,9 @@
 #   pic-pml-plane-absorb
 #                  the same box with every wall absorbing and wall_absorb = plane: the particles are removed at the x planes
 #                  with the static CFS correction (outflow R1s), PEC y/z sinks. Same checks.
+#   pic-pml-barrier-charge
+#                  that box, six times denser, with the escape criterion of an isolated plasma (wall_barrier_model =
+#                  net_charge): the particles that cannot reach infinity are reflected, the others removed. Same checks.
 # Times of one run (pic-periodic / pic-slab-pulse, 2026-11-23): CPU np 1 ~15 / ~20 s, FNL np 1 ~20 s / ~3 min (RTX 4070
 # laptop), FNL np 2 ~1.2 / ~3 min (two A30, medooza); the restart legs about double them.
 #
