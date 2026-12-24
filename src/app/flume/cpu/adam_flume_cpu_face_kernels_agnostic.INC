@@ -48,6 +48,82 @@
    endselect
    endsubroutine compute_face_fluxes
 
+#ifdef CPU_FACE_HYBRID
+   subroutine compute_face_fluxes_hybrid(d, di, dj, dk, ni, nj, nk, ngc, blocks_number, gamma, ch, is_characteristic, &
+                                         weno, threshold, faces, psi, q, q_aux, fl)
+   !< `compute_face_fluxes` of the hybrid scheme (issue #186, 2.2): skips the central faces that
+   !< `overwrite_central_fluxes` writes afterwards. Host dispatcher by `weno%S`.
+   integer(I4P),      intent(in)    :: d                                     !< Direction, 1=x, 2=y, 3=z.
+   integer(I4P),      intent(in)    :: di, dj, dk                            !< Unit step along `d`.
+   integer(I4P),      intent(in)    :: ni, nj, nk, ngc                       !< Grid dimensions.
+   integer(I4P),      intent(in)    :: blocks_number                         !< Actual blocks number.
+   real(R8P),         intent(in)    :: gamma                                 !< Specific heats ratio.
+   real(R8P),         intent(in)    :: ch                                    !< GLM cleaning speed (models with GLM only).
+   logical,           intent(in)    :: is_characteristic                     !< Characteristic (or conservative) variables.
+   type(weno_object), intent(in)    :: weno                                  !< WENO coefficients.
+   real(R8P),         intent(in)    :: threshold                             !< Hybrid sensor threshold.
+   integer(I4P),      intent(in)    :: faces(1:,1:)                          !< Block faces not to read across [nb, 6].
+   real(R8P),         intent(in)    :: psi(1:,1-ngc:,1-ngc:,1-ngc:,1:)       !< Hybrid sensor [1, ...].
+   real(R8P),         intent(in)    :: q(1:,1-ngc:,1-ngc:,1-ngc:,1:)         !< Conservative variables.
+   real(R8P),         intent(in)    :: q_aux(1:,1-ngc:,1-ngc:,1-ngc:,1:)     !< Auxiliary variables.
+   real(R8P),         intent(inout) :: fl(1:,1-di:,1-dj:,1-dk:,1:)           !< Face fluxes of direction `d`.
+
+   select case(weno%S)
+   case(1) ; call compute_face_fluxes_hybrid_s1(d, di, dj, dk, ni, nj, nk, ngc, blocks_number, gamma, ch, &
+                                                is_characteristic, weno, threshold, faces, psi, q, q_aux, fl)
+   case(2) ; call compute_face_fluxes_hybrid_s2(d, di, dj, dk, ni, nj, nk, ngc, blocks_number, gamma, ch, &
+                                                is_characteristic, weno, threshold, faces, psi, q, q_aux, fl)
+   case(3) ; call compute_face_fluxes_hybrid_s3(d, di, dj, dk, ni, nj, nk, ngc, blocks_number, gamma, ch, &
+                                                is_characteristic, weno, threshold, faces, psi, q, q_aux, fl)
+   case(4) ; call compute_face_fluxes_hybrid_s4(d, di, dj, dk, ni, nj, nk, ngc, blocks_number, gamma, ch, &
+                                                is_characteristic, weno, threshold, faces, psi, q, q_aux, fl)
+   case(5) ; call compute_face_fluxes_hybrid_s5(d, di, dj, dk, ni, nj, nk, ngc, blocks_number, gamma, ch, &
+                                                is_characteristic, weno, threshold, faces, psi, q, q_aux, fl)
+   case default ; error stop 'compute_face_fluxes_hybrid: the WENO half-width S must be 1 to 5'
+   endselect
+   endsubroutine compute_face_fluxes_hybrid
+
+   subroutine compute_face_fluxes_hybrid_s1(d, di, dj, dk, ni, nj, nk, ngc, blocks_number, gamma, ch, &
+                                            is_characteristic, weno, threshold, faces, psi, q, q_aux, fl)
+   !< `compute_face_fluxes_hybrid` for WENO-1 (S = 1).
+   use :: seth, only : weno_width => seth_weno1_js
+   integer(I4P), parameter :: S = 1_I4P !< WENO stencil half-width.
+#include "adam_flume_cpu_face_fluxes_hybrid_body.INC"
+   endsubroutine compute_face_fluxes_hybrid_s1
+
+   subroutine compute_face_fluxes_hybrid_s2(d, di, dj, dk, ni, nj, nk, ngc, blocks_number, gamma, ch, &
+                                            is_characteristic, weno, threshold, faces, psi, q, q_aux, fl)
+   !< `compute_face_fluxes_hybrid` for WENO-3 (S = 2).
+   use :: seth, only : weno_width => seth_weno3_js
+   integer(I4P), parameter :: S = 2_I4P !< WENO stencil half-width.
+#include "adam_flume_cpu_face_fluxes_hybrid_body.INC"
+   endsubroutine compute_face_fluxes_hybrid_s2
+
+   subroutine compute_face_fluxes_hybrid_s3(d, di, dj, dk, ni, nj, nk, ngc, blocks_number, gamma, ch, &
+                                            is_characteristic, weno, threshold, faces, psi, q, q_aux, fl)
+   !< `compute_face_fluxes_hybrid` for WENO-5 (S = 3).
+   use :: seth, only : weno_width => seth_weno5_js
+   integer(I4P), parameter :: S = 3_I4P !< WENO stencil half-width.
+#include "adam_flume_cpu_face_fluxes_hybrid_body.INC"
+   endsubroutine compute_face_fluxes_hybrid_s3
+
+   subroutine compute_face_fluxes_hybrid_s4(d, di, dj, dk, ni, nj, nk, ngc, blocks_number, gamma, ch, &
+                                            is_characteristic, weno, threshold, faces, psi, q, q_aux, fl)
+   !< `compute_face_fluxes_hybrid` for WENO-7 (S = 4).
+   use :: seth, only : weno_width => seth_weno7_js
+   integer(I4P), parameter :: S = 4_I4P !< WENO stencil half-width.
+#include "adam_flume_cpu_face_fluxes_hybrid_body.INC"
+   endsubroutine compute_face_fluxes_hybrid_s4
+
+   subroutine compute_face_fluxes_hybrid_s5(d, di, dj, dk, ni, nj, nk, ngc, blocks_number, gamma, ch, &
+                                            is_characteristic, weno, threshold, faces, psi, q, q_aux, fl)
+   !< `compute_face_fluxes_hybrid` for WENO-9 (S = 5).
+   use :: seth, only : weno_width => seth_weno9_js
+   integer(I4P), parameter :: S = 5_I4P !< WENO stencil half-width.
+#include "adam_flume_cpu_face_fluxes_hybrid_body.INC"
+   endsubroutine compute_face_fluxes_hybrid_s5
+#endif
+
    subroutine compute_face_fluxes_s1(d, di, dj, dk, ni, nj, nk, ngc, blocks_number, gamma, ch, is_characteristic, weno, &
                                      q, q_aux, fl)
    !< `compute_face_fluxes` for WENO-1: the stencil half-width S = 1 is a compile-time constant.
@@ -165,3 +241,86 @@
    integer(I4P), parameter :: S = 5_I4P !< WENO stencil half-width.
 #include "adam_flume_cpu_gravity_edge_body.INC"
    endsubroutine add_gravity_edge_correction_s5
+
+#ifdef CPU_FACE_HYBRID
+   subroutine add_gravity_edge_correction_hybrid(d, di, dj, dk, ni, nj, nk, ngc, blocks_number, gamma, ch,             &
+                                                 is_characteristic, weno, threshold, faces, psi, ir, gd, q, q_aux, gc)
+   !< `add_gravity_edge_correction` of the hybrid scheme (issue #186, 2.2): uses `central_face_mass_flux` on central
+   !< edge faces `fd = -1, nd + 1` and WENO otherwise. Host dispatcher by `weno%S`.
+   integer(I4P),      intent(in)    :: d                                     !< Direction, 1=x, 2=y, 3=z.
+   integer(I4P),      intent(in)    :: di, dj, dk                            !< Unit step along `d`.
+   integer(I4P),      intent(in)    :: ni, nj, nk, ngc                       !< Grid dimensions.
+   integer(I4P),      intent(in)    :: blocks_number                         !< Actual blocks number.
+   real(R8P),         intent(in)    :: gamma                                 !< Specific heats ratio.
+   real(R8P),         intent(in)    :: ch                                    !< GLM cleaning speed (models with GLM only).
+   logical,           intent(in)    :: is_characteristic                     !< Characteristic (or conservative) variables.
+   type(weno_object), intent(in)    :: weno                                  !< WENO coefficients.
+   real(R8P),         intent(in)    :: threshold                             !< Hybrid sensor threshold.
+   integer(I4P),      intent(in)    :: faces(1:,1:)                          !< Block faces not to read across [nb, 6].
+   real(R8P),         intent(in)    :: psi(1:,1-ngc:,1-ngc:,1-ngc:,1:)       !< Hybrid sensor [1, ...].
+   integer(I4P),      intent(in)    :: ir                                    !< Index of the density (mass) variable.
+   real(R8P),         intent(in)    :: gd                                    !< Gravity along `d`.
+   real(R8P),         intent(in)    :: q(1:,1-ngc:,1-ngc:,1-ngc:,1:)         !< Conservative variables.
+   real(R8P),         intent(in)    :: q_aux(1:,1-ngc:,1-ngc:,1-ngc:,1:)     !< Auxiliary variables.
+   real(R8P),         intent(inout) :: gc(1:,1-ngc:,1-ngc:,1-ngc:,1:)        !< Gravity energy correction [1, ...].
+
+   select case(weno%S)
+   case(1) ; call add_gravity_edge_correction_hybrid_s1(d, di, dj, dk, ni, nj, nk, ngc, blocks_number, gamma, ch, &
+                                                        is_characteristic, weno, threshold, faces, psi, ir, gd,   &
+                                                        q, q_aux, gc)
+   case(2) ; call add_gravity_edge_correction_hybrid_s2(d, di, dj, dk, ni, nj, nk, ngc, blocks_number, gamma, ch, &
+                                                        is_characteristic, weno, threshold, faces, psi, ir, gd,   &
+                                                        q, q_aux, gc)
+   case(3) ; call add_gravity_edge_correction_hybrid_s3(d, di, dj, dk, ni, nj, nk, ngc, blocks_number, gamma, ch, &
+                                                        is_characteristic, weno, threshold, faces, psi, ir, gd,   &
+                                                        q, q_aux, gc)
+   case(4) ; call add_gravity_edge_correction_hybrid_s4(d, di, dj, dk, ni, nj, nk, ngc, blocks_number, gamma, ch, &
+                                                        is_characteristic, weno, threshold, faces, psi, ir, gd,   &
+                                                        q, q_aux, gc)
+   case(5) ; call add_gravity_edge_correction_hybrid_s5(d, di, dj, dk, ni, nj, nk, ngc, blocks_number, gamma, ch, &
+                                                        is_characteristic, weno, threshold, faces, psi, ir, gd,   &
+                                                        q, q_aux, gc)
+   case default ; error stop 'add_gravity_edge_correction_hybrid: the WENO half-width S must be 1 to 5'
+   endselect
+   endsubroutine add_gravity_edge_correction_hybrid
+
+   subroutine add_gravity_edge_correction_hybrid_s1(d, di, dj, dk, ni, nj, nk, ngc, blocks_number, gamma, ch,          &
+                                                    is_characteristic, weno, threshold, faces, psi, ir, gd, q, q_aux, gc)
+   !< `add_gravity_edge_correction_hybrid` for WENO-1 (S = 1).
+   use :: seth, only : weno_width => seth_weno1_js
+   integer(I4P), parameter :: S = 1_I4P !< WENO stencil half-width.
+#include "adam_flume_cpu_gravity_edge_hybrid_body.INC"
+   endsubroutine add_gravity_edge_correction_hybrid_s1
+
+   subroutine add_gravity_edge_correction_hybrid_s2(d, di, dj, dk, ni, nj, nk, ngc, blocks_number, gamma, ch,          &
+                                                    is_characteristic, weno, threshold, faces, psi, ir, gd, q, q_aux, gc)
+   !< `add_gravity_edge_correction_hybrid` for WENO-3 (S = 2).
+   use :: seth, only : weno_width => seth_weno3_js
+   integer(I4P), parameter :: S = 2_I4P !< WENO stencil half-width.
+#include "adam_flume_cpu_gravity_edge_hybrid_body.INC"
+   endsubroutine add_gravity_edge_correction_hybrid_s2
+
+   subroutine add_gravity_edge_correction_hybrid_s3(d, di, dj, dk, ni, nj, nk, ngc, blocks_number, gamma, ch,          &
+                                                    is_characteristic, weno, threshold, faces, psi, ir, gd, q, q_aux, gc)
+   !< `add_gravity_edge_correction_hybrid` for WENO-5 (S = 3).
+   use :: seth, only : weno_width => seth_weno5_js
+   integer(I4P), parameter :: S = 3_I4P !< WENO stencil half-width.
+#include "adam_flume_cpu_gravity_edge_hybrid_body.INC"
+   endsubroutine add_gravity_edge_correction_hybrid_s3
+
+   subroutine add_gravity_edge_correction_hybrid_s4(d, di, dj, dk, ni, nj, nk, ngc, blocks_number, gamma, ch,          &
+                                                    is_characteristic, weno, threshold, faces, psi, ir, gd, q, q_aux, gc)
+   !< `add_gravity_edge_correction_hybrid` for WENO-7 (S = 4).
+   use :: seth, only : weno_width => seth_weno7_js
+   integer(I4P), parameter :: S = 4_I4P !< WENO stencil half-width.
+#include "adam_flume_cpu_gravity_edge_hybrid_body.INC"
+   endsubroutine add_gravity_edge_correction_hybrid_s4
+
+   subroutine add_gravity_edge_correction_hybrid_s5(d, di, dj, dk, ni, nj, nk, ngc, blocks_number, gamma, ch,          &
+                                                    is_characteristic, weno, threshold, faces, psi, ir, gd, q, q_aux, gc)
+   !< `add_gravity_edge_correction_hybrid` for WENO-9 (S = 5).
+   use :: seth, only : weno_width => seth_weno9_js
+   integer(I4P), parameter :: S = 5_I4P !< WENO stencil half-width.
+#include "adam_flume_cpu_gravity_edge_hybrid_body.INC"
+   endsubroutine add_gravity_edge_correction_hybrid_s5
+#endif

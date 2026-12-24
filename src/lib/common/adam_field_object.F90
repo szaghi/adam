@@ -1432,6 +1432,7 @@ contains
    logical,             intent(in), optional :: seam_guard                         !< Apply the seam fill guard (default):
                                                                                    !< .false. for a field that is not the state.
    integer(I4P)                              :: density_var                        !< The guard's density index (0: off).
+   integer(I4P)                              :: vc                                 !< Variables present in q (<= state nv).
    type(seam_guard_t)                        :: guard                              !< The ghost's part of the guard.
    integer(I4P)                              :: guard_key(1:5)                     !< Donor cell and meta of a row.
    integer(I4P)                              :: guard_last(1:5)                    !< Those of the prepared guard.
@@ -1451,6 +1452,7 @@ contains
    integer(I4P)                              :: c_send                             !< Counter.
 
    density_var = maps%seam_density_var
+   vc = size(q, dim=1)
    if (present(seam_guard)) then
       if (.not.seam_guard) density_var = 0_I4P
    endif
@@ -1480,6 +1482,7 @@ contains
             j_send       = maps%comm_map_send_ghost_cell(sf,3)
             k_send       = maps%comm_map_send_ghost_cell(sf,4)
             v_send       = maps%comm_map_send_ghost_cell(sf,5)
+            if (v_send > vc) cycle
             c_recv       = maps%comm_map_send_ghost_cell(sf,6)
             one_or_eight = maps%comm_map_send_ghost_cell(sf,7)
             if (one_or_eight==1) then
@@ -1565,6 +1568,7 @@ contains
             j_recv = maps%comm_map_recv_ghost_cell(rf,4)
             k_recv = maps%comm_map_recv_ghost_cell(rf,5)
             v_recv = maps%comm_map_recv_ghost_cell(rf,6)
+            if (v_recv > vc) cycle
             q(v_recv,i_recv,j_recv,k_recv,b_recv) = recv_buffer_ghost(c_send)
          enddo
       endif

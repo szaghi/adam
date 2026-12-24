@@ -54,8 +54,21 @@ replaces the flux with a non-dissipative one at the faces away from shocks.
 **Sensor.** Ducros et al. (1999), per cell from 2nd-order central velocity gradients:
 $\Psi = \theta^2 / (\theta^2 + |\boldsymbol\omega|^2 + \varepsilon)$, $\varepsilon = 10^{-8}(a/\Delta x_\min)^2$
 (`hybrid_floor`, not calibrated). A cell is also flagged where the relative density jump across it exceeds
-`hybrid_jump` (0.1, not calibrated), because the Ducros ratio is zero at a contact. A face takes the central flux when
-$\Psi <$ `hybrid_threshold` (0.2) in the 4 cells $-1\ldots2$ along its direction.
+`hybrid_jump` (0.1, not calibrated), because the Ducros ratio is zero at a contact. Under hydrostatic balance
+(`[gravity] equilibrium = atmosphere`, [#186](https://github.com/szaghi/adam/issues/186) 2.2), the background density
+stratification can exceed `hybrid_jump` across a single vertical cell even at rest; the jump override therefore measures
+the perturbation difference against the denominator of the full density,
+
+$$
+\frac{|(\rho_{i+1} - \rho_{\mathrm{eq},i+1}) - (\rho_{i-1} - \rho_{\mathrm{eq},i-1})|}{\rho_{i+1} + \rho_{i-1}} > \texttt{hybrid\_jump},
+$$
+
+where $\rho_{\mathrm{eq}}$ is captured directly from the ghost-filled equilibrium state during
+`refresh_equilibrium_residual` (`rho_eq`, `rho_eq_gpu`, one field slot). A resting isothermal or polytropic atmosphere
+spanning 5+ pressure decades then evaluates to $\rho - \rho_{\mathrm{eq}} = 0$ on interior, `hydrostatic`-BC, and 2:1 AMR
+seam ghost cells alike ($100\,\%$ non-skin central faces, $100$-step hydrostatic residual $0.0$), while sharp density or
+pressure perturbations remain locally flagged. A face takes the central flux when $\Psi <$ `hybrid_threshold` (0.2) in
+the 4 cells $-1\ldots2$ along its direction.
 
 **Central flux.** 6th-order, kinetic-energy- and pressure-equilibrium-preserving, in the conservative form of Pirozzoli
 (2011) with the two-point flux of Shima et al. (2021), $\langle a\rangle = (a_l+a_r)/2$:
@@ -71,15 +84,25 @@ The flux and the Ducros ratio are [SETH](https://github.com/szaghi/SETH)'s `seth
 ([#139](https://github.com/szaghi/adam/issues/139) S3c, bitwise the former FLUME routines); the density-jump override is
 FLUME's, applied after the ratio.
 
-Each face holds one flux, so conservation holds whichever kernel set it. Cost: on the FNL backend the sensor is
-computed before the face kernels and, for the Euler model without gravity, the WENO kernel skips the faces the
-overwrite writes afterwards (the predicate is one device function shared by both kernels, `is_central_face_dev`;
-[#175](https://github.com/szaghi/adam/issues/175) 3.3): the scheme then costs the WENO flux of the shocked faces plus
-the central flux and the sensor of the others. With gravity (its energy correction reads every WENO mass flux before
-the overwrite), on the other models and on the CPU backend, WENO is computed everywhere and the scheme costs what
-`weno` costs plus the overwrite. Measured on one MI355X on a smooth flow where every face is central (the Couette
-profile of `src/tests/flume/speedup/profile-couette3d` on `hybrid-kep-weno`): the WENO face kernels 13 → 2.3 ms per
-step, the overwrite 28.7 ms, the sensor 1.7 ms.
+Each face holds one flux, so conservation holds whichever kernel set it. Cost: on both the CPU and FNL backends the
+1-component sensor (`psi`, `psi_gpu`, `fields_number` overhead $+1$) is computed before the face kernels and, for the
+Euler model (`MODEL_EULER`, with or without external gravity), the WENO face kernel skips every face that the central
+overwrite writes afterwards through the shared predicate `is_central_face` / `is_central_face_dev`
+([#175](https://github.com/szaghi/adam/issues/175) 3.3, [#186](https://github.com/szaghi/adam/issues/186) 2.2). The
+central overwrite runs before `close_noslip_fluxes` and `compute_gravity_correction`, so the fourth-order gravity energy
+correction reads the final hybrid face mass fluxes on $0\ldots n_d$ while its hybrid edge kernel
+(`add_gravity_edge_correction_hybrid`, `add_gravity_edge_correction_hybrid_dev`, requiring `ngc >= max(S, 3) + 1` so the
+sensor reaches 3 ghost layers) evaluates `central_face_mass_flux` on central edge faces $-1$ and $n_d + 1$, conserving
+the discrete total energy $W$ to $2.1\cdot 10^{-16}$ across multi-block interfaces. Measured on one MI355X on the
+unstratified Couette profile: WENO face kernels $13 \to 2.3\ \text{ms/step}$ (overwrite $28.7\ \text{ms}$, sensor
+step, the overwrite $28.7\ \text{ms}$, the sensor $1.7\ \text{ms}$). Measured with `nsys` on a $128\times 128\times 128$
+3-D stratified column spanning $6.3$ pressure decades: on NVIDIA A30 (`--varset iac_nvf`) WENO face kernels drop
+$10.5\times$ ($50.54 \to 4.81\ \text{ms/step}$, $10.2\times$ vs pure `weno` at $49.03\ \text{ms/step}$, total GPU time
+$1.78\times$, $70.59 \to 39.71\ \text{ms/step}$), and on RTX 4070 (`--varset local_nvf`) WENO face kernels drop
+$27.7\times$ ($263.89 \to 9.52\ \text{ms/step}$, $26.8\times$ vs pure `weno` at $255.55\ \text{ms/step}$) and total GPU
+kernel time drops $4.39\times$ ($299.64 \to 68.18\ \text{ms/step}$).
+
+![Stratified hybrid density-jump sensor and GPU kernel speedup](/flume/hybrid-stratified-speedup.png)
 
 **Seams and boundaries.** The central stencil must not read ghost cells that are not a same-level copy. A face along
 $d$ whose stencil reaches the ghost cells of a 2:1 face, a physical face or a forest seam normal to $d$ keeps the WENO

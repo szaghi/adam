@@ -147,6 +147,50 @@
    case default ; error stop 'compute_face_fluxes_hybrid_dev: the WENO half-width S must be 1 to 5'
    endselect
    endsubroutine compute_face_fluxes_hybrid_dev
+
+   subroutine add_gravity_edge_correction_hybrid_dev(d, di, dj, dk, ni, nj, nk, ngc, blocks_number, S, gamma, ch,      &
+                                                     is_characteristic, weno_zeps, weno_sigma, threshold, faces_gpu,   &
+                                                     psi_gpu, ir, gd, q_gpu, q_aux_gpu, gc_gpu)
+   !< `add_gravity_edge_correction_dev` of the hybrid scheme (szaghi/adam#186, 2.2): evaluates `central_face_mass_flux_dev`
+   !< on central edge faces `fd = -1, nd + 1` (where `is_central_face_dev` holds) and WENO mass flux otherwise.
+   integer(I4P), intent(in)    :: d                                       !< Direction, 1=x, 2=y, 3=z.
+   integer(I4P), intent(in)    :: di, dj, dk                              !< Unit step along `d`.
+   integer(I4P), intent(in)    :: ni, nj, nk, ngc                         !< Grid dimensions.
+   integer(I4P), intent(in)    :: blocks_number                           !< Actual blocks number.
+   integer(I4P), intent(in)    :: S                                       !< WENO stencil half-width.
+   real(R8P),    intent(in)    :: gamma                                   !< Specific heats ratio.
+   real(R8P),    intent(in)    :: ch                                      !< GLM cleaning speed (models with GLM only).
+   logical,      intent(in)    :: is_characteristic                       !< Characteristic (or conservative) variables.
+   real(R8P),    intent(in)    :: weno_zeps                               !< WENO parameter avoiding division by zero.
+   real(R8P),    intent(in)    :: weno_sigma                              !< WENO descaler switch (0 Jiang-Shu, 1 SI).
+   real(R8P),    intent(in)    :: threshold                               !< Hybrid sensor threshold.
+   integer(I4P), intent(in)    :: faces_gpu(1:,1:)                        !< Block faces not to read across [nb, 6].
+   real(R8P),    intent(in)    :: psi_gpu(1:,1-ngc:,1-ngc:,1-ngc:,1:)     !< Hybrid sensor, [nb, i, j, k, 1].
+   integer(I4P), intent(in)    :: ir                                      !< Index of the density (mass) variable.
+   real(R8P),    intent(in)    :: gd                                      !< Gravity along `d`.
+   real(R8P),    intent(in)    :: q_gpu(1:,1-ngc:,1-ngc:,1-ngc:,1:)       !< Conservative variables.
+   real(R8P),    intent(in)    :: q_aux_gpu(1:,1-ngc:,1-ngc:,1-ngc:,1:)   !< Auxiliary variables.
+   real(R8P),    intent(inout) :: gc_gpu(1:,1-ngc:,1-ngc:,1-ngc:,1:)      !< Gravity energy correction [..., 1].
+
+   select case(S)
+   case(1) ; call add_gravity_edge_correction_hybrid_s1_dev(d, di, dj, dk, ni, nj, nk, ngc, blocks_number, gamma, ch,  &
+                                                            is_characteristic, weno_zeps, weno_sigma, threshold,       &
+                                                            faces_gpu, psi_gpu, ir, gd, q_gpu, q_aux_gpu, gc_gpu)
+   case(2) ; call add_gravity_edge_correction_hybrid_s2_dev(d, di, dj, dk, ni, nj, nk, ngc, blocks_number, gamma, ch,  &
+                                                            is_characteristic, weno_zeps, weno_sigma, threshold,       &
+                                                            faces_gpu, psi_gpu, ir, gd, q_gpu, q_aux_gpu, gc_gpu)
+   case(3) ; call add_gravity_edge_correction_hybrid_s3_dev(d, di, dj, dk, ni, nj, nk, ngc, blocks_number, gamma, ch,  &
+                                                            is_characteristic, weno_zeps, weno_sigma, threshold,       &
+                                                            faces_gpu, psi_gpu, ir, gd, q_gpu, q_aux_gpu, gc_gpu)
+   case(4) ; call add_gravity_edge_correction_hybrid_s4_dev(d, di, dj, dk, ni, nj, nk, ngc, blocks_number, gamma, ch,  &
+                                                            is_characteristic, weno_zeps, weno_sigma, threshold,       &
+                                                            faces_gpu, psi_gpu, ir, gd, q_gpu, q_aux_gpu, gc_gpu)
+   case(5) ; call add_gravity_edge_correction_hybrid_s5_dev(d, di, dj, dk, ni, nj, nk, ngc, blocks_number, gamma, ch,  &
+                                                            is_characteristic, weno_zeps, weno_sigma, threshold,       &
+                                                            faces_gpu, psi_gpu, ir, gd, q_gpu, q_aux_gpu, gc_gpu)
+   case default ; error stop 'add_gravity_edge_correction_hybrid_dev: the WENO half-width S must be 1 to 5'
+   endselect
+   endsubroutine add_gravity_edge_correction_hybrid_dev
 #endif
 
 #define FACE_FLUX_POINT face_flux_point_s1
@@ -172,6 +216,13 @@
    !< `compute_face_fluxes_hybrid_dev` for WENO-1: the kernel skipping the central faces, calling the device routine of S = 1.
 #include "adam_flume_fnl_face_fluxes_hybrid_kernel_body.INC"
    endsubroutine compute_face_fluxes_hybrid_s1_dev
+
+   subroutine add_gravity_edge_correction_hybrid_s1_dev(d, di, dj, dk, ni, nj, nk, ngc, blocks_number, gamma, ch,      &
+                                                        is_characteristic, weno_zeps, weno_sigma, threshold,           &
+                                                        faces_gpu, psi_gpu, ir, gd, q_gpu, q_aux_gpu, gc_gpu)
+   !< `add_gravity_edge_correction_hybrid_dev` for WENO-1.
+#include "adam_flume_fnl_gravity_edge_hybrid_kernel_body.INC"
+   endsubroutine add_gravity_edge_correction_hybrid_s1_dev
 #endif
 
    pure subroutine FACE_FLUX_POINT(d, di, dj, dk, ngc, b, i, j, k, gamma, ch, is_characteristic, with_mu, weno_zeps,   &
@@ -220,6 +271,13 @@
    !< `compute_face_fluxes_hybrid_dev` for WENO-3: the kernel skipping the central faces, calling the device routine of S = 2.
 #include "adam_flume_fnl_face_fluxes_hybrid_kernel_body.INC"
    endsubroutine compute_face_fluxes_hybrid_s2_dev
+
+   subroutine add_gravity_edge_correction_hybrid_s2_dev(d, di, dj, dk, ni, nj, nk, ngc, blocks_number, gamma, ch,      &
+                                                        is_characteristic, weno_zeps, weno_sigma, threshold,           &
+                                                        faces_gpu, psi_gpu, ir, gd, q_gpu, q_aux_gpu, gc_gpu)
+   !< `add_gravity_edge_correction_hybrid_dev` for WENO-3.
+#include "adam_flume_fnl_gravity_edge_hybrid_kernel_body.INC"
+   endsubroutine add_gravity_edge_correction_hybrid_s2_dev
 #endif
 
    pure subroutine FACE_FLUX_POINT(d, di, dj, dk, ngc, b, i, j, k, gamma, ch, is_characteristic, with_mu, weno_zeps,   &
@@ -268,6 +326,13 @@
    !< `compute_face_fluxes_hybrid_dev` for WENO-5: the kernel skipping the central faces, calling the device routine of S = 3.
 #include "adam_flume_fnl_face_fluxes_hybrid_kernel_body.INC"
    endsubroutine compute_face_fluxes_hybrid_s3_dev
+
+   subroutine add_gravity_edge_correction_hybrid_s3_dev(d, di, dj, dk, ni, nj, nk, ngc, blocks_number, gamma, ch,      &
+                                                        is_characteristic, weno_zeps, weno_sigma, threshold,           &
+                                                        faces_gpu, psi_gpu, ir, gd, q_gpu, q_aux_gpu, gc_gpu)
+   !< `add_gravity_edge_correction_hybrid_dev` for WENO-5.
+#include "adam_flume_fnl_gravity_edge_hybrid_kernel_body.INC"
+   endsubroutine add_gravity_edge_correction_hybrid_s3_dev
 #endif
 
    pure subroutine FACE_FLUX_POINT(d, di, dj, dk, ngc, b, i, j, k, gamma, ch, is_characteristic, with_mu, weno_zeps,   &
@@ -316,6 +381,13 @@
    !< `compute_face_fluxes_hybrid_dev` for WENO-7: the kernel skipping the central faces, calling the device routine of S = 4.
 #include "adam_flume_fnl_face_fluxes_hybrid_kernel_body.INC"
    endsubroutine compute_face_fluxes_hybrid_s4_dev
+
+   subroutine add_gravity_edge_correction_hybrid_s4_dev(d, di, dj, dk, ni, nj, nk, ngc, blocks_number, gamma, ch,      &
+                                                        is_characteristic, weno_zeps, weno_sigma, threshold,           &
+                                                        faces_gpu, psi_gpu, ir, gd, q_gpu, q_aux_gpu, gc_gpu)
+   !< `add_gravity_edge_correction_hybrid_dev` for WENO-7.
+#include "adam_flume_fnl_gravity_edge_hybrid_kernel_body.INC"
+   endsubroutine add_gravity_edge_correction_hybrid_s4_dev
 #endif
 
    pure subroutine FACE_FLUX_POINT(d, di, dj, dk, ngc, b, i, j, k, gamma, ch, is_characteristic, with_mu, weno_zeps,   &
@@ -364,6 +436,13 @@
    !< `compute_face_fluxes_hybrid_dev` for WENO-9: the kernel skipping the central faces, calling the device routine of S = 5.
 #include "adam_flume_fnl_face_fluxes_hybrid_kernel_body.INC"
    endsubroutine compute_face_fluxes_hybrid_s5_dev
+
+   subroutine add_gravity_edge_correction_hybrid_s5_dev(d, di, dj, dk, ni, nj, nk, ngc, blocks_number, gamma, ch,      &
+                                                        is_characteristic, weno_zeps, weno_sigma, threshold,           &
+                                                        faces_gpu, psi_gpu, ir, gd, q_gpu, q_aux_gpu, gc_gpu)
+   !< `add_gravity_edge_correction_hybrid_dev` for WENO-9.
+#include "adam_flume_fnl_gravity_edge_hybrid_kernel_body.INC"
+   endsubroutine add_gravity_edge_correction_hybrid_s5_dev
 #endif
 
    pure subroutine FACE_FLUX_POINT(d, di, dj, dk, ngc, b, i, j, k, gamma, ch, is_characteristic, with_mu, weno_zeps,   &

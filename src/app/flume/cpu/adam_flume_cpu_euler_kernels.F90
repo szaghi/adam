@@ -11,6 +11,7 @@ module adam_flume_cpu_euler_kernels
 use :: adam_weno_object,         only : weno_object
 ! FLUME modules
 use :: adam_flume_dissipation_library, only : dissipative_diffusivity
+use :: adam_flume_cpu_hybrid_kernels,  only : central_face_mass_flux, is_central_face ! hybrid face & edge kernels (#186, 2.2)
 use :: adam_flume_euler_library, only : compute_face_flux_back_projection, compute_face_split_fluxes,                   &
                                         compute_riemann_llf, conservative_to_auxiliary
 use :: adam_flume_parameters,    only : IA_A, IA_R, IA_T, IA_U, IQ_R, IQ_RE, IQ_RU, IQ_RV, IQ_RW, NV_AUX_K=>NV_AUX, &
@@ -23,7 +24,9 @@ private
 public :: blend_inadmissible_ghosts
 public :: blend_positivity_fluxes
 public :: add_gravity_edge_correction
+public :: add_gravity_edge_correction_hybrid
 public :: compute_face_fluxes
+public :: compute_face_fluxes_hybrid
 public :: compute_lambda_max
 public :: compute_lambda_max_dissipative
 public :: compute_backbone_fluxes
@@ -34,7 +37,9 @@ public :: count_nonfinite
 
 contains
    ! public procedures
+#define CPU_FACE_HYBRID
 #include "adam_flume_cpu_face_kernels_agnostic.INC"
+#undef CPU_FACE_HYBRID
 
 #include "adam_flume_cpu_aux_kernels_agnostic.INC"
 

@@ -28,7 +28,8 @@ ordering. Each block carries `ngc` ghost cells per side, filled before every res
 blocks (MPI exchange across ranks), from the physical [boundary conditions](./boundary-conditions), or by the coarse–fine
 interpolation at an AMR seam. A direction flagged `null_x/y/z = .true.` is inactive: its fluxes are not computed and the
 solution is constant along it (1-D and 2-D problems are 3-D runs with null directions). The ghost width must cover the
-stencil: `ngc ≥ S` for WENO of order $2S-1$ (`ngc = 3` for WENO5), and `ngc ≥ 2` for `weno-riemann`.
+stencil: `ngc ≥ S` for WENO of order $2S-1$ (`ngc = 3` for WENO5; `ngc ≥ max(S, 3) + 1` when `hybrid-kep-weno` runs with
+the fourth-order constant-gravity energy correction), and `ngc ≥ 2` for `weno-riemann`.
 
 ## WENO reconstruction
 

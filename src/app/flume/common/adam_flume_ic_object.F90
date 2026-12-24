@@ -390,8 +390,8 @@ type :: flume_ic_object
       procedure, pass(self) :: set_equilibrium        !< Set the hydrostatic equilibrium on the blocks interior.
       procedure, pass(self) :: build_planetary_sponge !< Build outer axisymmetric sponge Chebyshev tables (#186, G1).
       procedure, pass(self) :: is_barotropic_safe     !< True if the IC type builds its density without gamma (#100).
+      procedure, pass(self) :: atmosphere_state       !< Primitive state of the atmosphere at a point (#73, #186 2.2).
       ! private methods
-      procedure, pass(self), private :: atmosphere_state        !< Primitive state of the atmosphere at a point.
       procedure, pass(self), private :: load_polar_jet_from_file!< Load `polar-jet` config and build 1-D balance table.
       procedure, pass(self), private :: set_isotropic_turbulence!< Set the isotropic turbulence field (#119).
 endtype flume_ic_object

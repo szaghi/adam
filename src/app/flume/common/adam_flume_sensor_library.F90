@@ -54,20 +54,23 @@ contains
    hi(2) = max(hi(2), maxval(qa(IA_P,1:ni,1:nj,1:nk)))
    endsubroutine sensor_range
 
-   pure subroutine compute_sensor_fields(ni, nj, nk, ngc, dxyz, is_null, floor, jump_max, rmu, qa, s)
+   pure subroutine compute_sensor_fields(ni, nj, nk, ngc, dxyz, is_null, floor, jump_max, rmu, qa, s, rho_eq)
    !< Compute the sensor fields of one block on its interior cells (its ghost cells: 1 the stencil sensors, 0 Ducros).
-   integer(I4P), intent(in)  :: ni, nj, nk, ngc            !< Block dimensions, `ngc >= 3`.
-   real(R8P),    intent(in)  :: dxyz(3)                    !< Space steps.
-   logical,      intent(in)  :: is_null(3)                 !< Null directions.
-   real(R8P),    intent(in)  :: floor                      !< Floor of the Ducros denominator over `(a / dx_min)^2`.
-   real(R8P),    intent(in)  :: jump_max                   !< Density jump beyond which the hybrid flags a cell.
-   real(R8P),    intent(in)  :: rmu(2)                     !< Inverse range of the density and of the pressure.
-   real(R8P),    intent(in)  :: qa(1:,1-ngc:,1-ngc:,1-ngc:) !< Auxiliary variables of the block.
-   real(R8P),    intent(out) :: s(1:,1-ngc:,1-ngc:,1-ngc:) !< Sensor fields [NV_SENSOR].
-   integer(I4P), parameter   :: IV(2)=[IA_R, IA_P]         !< Fields the stencil sensors read.
-   real(R8P)                 :: g(3,3)                     !< Velocity gradient.
-   real(R8P)                 :: rdx(3)                     !< Inverse steps, 0 along null directions.
-   real(R8P)                 :: jump                       !< Relative density jump.
+   !< When `rho_eq` is present (`[gravity] equilibrium = atmosphere`, issue #186, 2.2), the density-jump contact
+   !< override evaluates perturbation density `rho' = rho - rho_eq` normalized by `rho_+ + rho_-`.
+   integer(I4P), intent(in)           :: ni, nj, nk, ngc              !< Block dimensions, `ngc >= 3`.
+   real(R8P),    intent(in)           :: dxyz(3)                      !< Space steps.
+   logical,      intent(in)           :: is_null(3)                   !< Null directions.
+   real(R8P),    intent(in)           :: floor                        !< Floor of the Ducros denominator over `(a / dx_min)^2`.
+   real(R8P),    intent(in)           :: jump_max                     !< Density jump beyond which the hybrid flags a cell.
+   real(R8P),    intent(in)           :: rmu(2)                       !< Inverse range of the density and of the pressure.
+   real(R8P),    intent(in)           :: qa(1:,1-ngc:,1-ngc:,1-ngc:)  !< Auxiliary variables of the block.
+   real(R8P),    intent(out)          :: s(1:,1-ngc:,1-ngc:,1-ngc:)   !< Sensor fields [NV_SENSOR].
+   real(R8P),    intent(in), optional :: rho_eq(1-ngc:,1-ngc:,1-ngc:) !< Hydrostatic equilibrium density of the block.
+   integer(I4P), parameter            :: IV(2)=[IA_R, IA_P]           !< Fields the stencil sensors read.
+   real(R8P)                          :: g(3,3)                       !< Velocity gradient.
+   real(R8P)                          :: rdx(3)                       !< Inverse steps, 0 along null directions.
+   real(R8P)                          :: jump, dr                     !< Relative density jump, numerator difference.
    real(R8P)                 :: v(-2:3)                    !< Values around a face.
    real(R8P)                 :: w(4)                       !< Stencil sensors of a face.
    integer(I4P)              :: e(3)                       !< Unit step along a direction, 0 if null.
@@ -87,8 +90,9 @@ contains
                do a=1, 3
                   g(a,d) = 0.5_R8P * rdx(d) * (qa(IA_U+a-1,i+e(1),j+e(2),k+e(3)) - qa(IA_U+a-1,i-e(1),j-e(2),k-e(3)))
                enddo
-               jump = max(jump, abs(qa(IA_R,i+e(1),j+e(2),k+e(3)) - qa(IA_R,i-e(1),j-e(2),k-e(3))) / &
-                                (qa(IA_R,i+e(1),j+e(2),k+e(3)) + qa(IA_R,i-e(1),j-e(2),k-e(3))))
+               dr = qa(IA_R,i+e(1),j+e(2),k+e(3)) - qa(IA_R,i-e(1),j-e(2),k-e(3))
+               if (present(rho_eq)) dr = dr - (rho_eq(i+e(1),j+e(2),k+e(3)) - rho_eq(i-e(1),j-e(2),k-e(3)))
+               jump = max(jump, abs(dr) / (qa(IA_R,i+e(1),j+e(2),k+e(3)) + qa(IA_R,i-e(1),j-e(2),k-e(3))))
                do f=-1, 0 ! the faces i-1/2 and i+1/2 of the cell
                   do c=1, 2
                      do m=-2, 3

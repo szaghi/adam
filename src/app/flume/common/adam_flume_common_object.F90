@@ -182,6 +182,8 @@ type, extends(realm_object) :: flume_common_object
    integer(I4P)                   :: wm_filter_it=-1_I4P !< The iteration whose sample the averages hold.
    integer(I4P),      allocatable :: hybrid_faces(:,:)   !< Hybrid scheme: block faces it must not read across [nb, 6].
    logical                        :: hybrid_has_faces=.false. !< Hybrid scheme: some block of the realm has such a face.
+   real(R8P),         allocatable :: rho_eq(:,:,:,:)     !< Hydrostatic equilibrium density [1-ngc:ni+ngc, ..., nb] (#186, 2.2).
+   logical                        :: rho_eq_valid=.false. !< `rho_eq` holds the current grid's ghost-filled equilibrium density.
    real(R8P)                      :: sgs_lambda=0._R8P   !< Local time step limit of the eddy viscosity.
    real(R8P),         allocatable :: phi_grav(:,:,:,:)   !< Gravitational potential [1-ngc:ni+ngc, ..., nb] (issue #81);
                                                          !< a one-cell placeholder without a potential.
@@ -1299,6 +1301,12 @@ contains
    if (alloc_stat /= 0_I4P) call mpih%error_stop(msg=': failed to allocate dq: '//trim(alloc_msg))
    allocate(self%q_aux(1:nv_aux,1-ngc:ni+ngc,1-ngc:nj+ngc,1-ngc:nk+ngc,1:nb), stat=alloc_stat, errmsg=alloc_msg)
    if (alloc_stat /= 0_I4P) call mpih%error_stop(msg=': failed to allocate q_aux: '//trim(alloc_msg))
+   if (self%physics%gravity%is_balanced .and. (self%numerics%is_hybrid .or. self%numerics%hybrid_sensor_diagnostics)) then
+      allocate(self%rho_eq(1-ngc:ni+ngc,1-ngc:nj+ngc,1-ngc:nk+ngc,1:nb), stat=alloc_stat, errmsg=alloc_msg)
+      if (alloc_stat /= 0_I4P) call mpih%error_stop(msg=': failed to allocate rho_eq: '//trim(alloc_msg))
+      self%rho_eq = 0._R8P
+   endif
+   self%rho_eq_valid = .false.
    endassociate
    self%q     = 0._R8P
    self%dq    = 0._R8P
@@ -1604,7 +1612,9 @@ contains
       if (error == 0) has_ev = has_ev .or. ev
    enddo
    if (self%turbulence%is_active .or. has_ev) fields_number = fields_number + 1_I4P
-   if (self%numerics%is_hybrid) fields_number = fields_number + self%physics%nv ! the sensor, q-shaped for the ghost exchange (#119, T2)
+   if (self%numerics%is_hybrid) fields_number = fields_number + 1_I4P ! the sensor, 1 component (#175 3.2, #186 2.2)
+   if (self%physics%gravity%is_balanced .and. (self%numerics%is_hybrid .or. self%numerics%hybrid_sensor_diagnostics)) &
+      fields_number = fields_number + 1_I4P ! hydrostatic equilibrium density rho_eq (#186, 2.2)
    ! the immersed solids' distance function `ib%phi` (solids + 1 fields, `ib_fnl%phi_gpu` on the device), read as
    ! ib_object%load_from_file reads it (the IB is initialized after the budget): out of the budget, a large node's
    ! capacity overcommitted the host by these fields (issue #118)
@@ -1628,6 +1638,8 @@ contains
    if (allocated(self%dq))         deallocate(self%dq)
    call self%ts%destroy
    if (allocated(self%q_aux))      deallocate(self%q_aux)
+   if (allocated(self%rho_eq))     deallocate(self%rho_eq)
+   self%rho_eq_valid = .false.
    if (allocated(self%phi_grav))   deallocate(self%phi_grav)
    call self%elliptic%destroy
    if (allocated(self%q_name))     deallocate(self%q_name)
@@ -2565,6 +2577,7 @@ contains
    real(R8P),    allocatable                        :: factor_aux(:)    !< Output factors of q_aux.
    real(R8P),    allocatable                        :: factor_derived(:) !< Output factors of the MHD derived fields.
    real(R8P),    allocatable                        :: sensor(:,:,:,:)  !< Sensor fields of one block (issue #165).
+   real(R8P),    allocatable                        :: rho_eq_b(:,:,:)  !< Analytic equilibrium density of one block at t=0 (#186, 2.2).
    type(string)                                     :: sensor_name_(NV_SENSOR) !< Sensor fields names.
    real(R8P)                                        :: factor_sensor(NV_SENSOR) !< Output factors of the sensor fields, 1: no dimension.
    real(R8P)                                        :: rmu(2)           !< Inverse range of density and pressure over the realm.
@@ -2620,9 +2633,24 @@ contains
          call save_block(q=derived, q_name=derived_name, factor=factor_derived)
       endif
       if (self%numerics%hybrid_sensor_diagnostics) then
-         call compute_sensor_fields(ni=self%ni, nj=self%nj, nk=self%nk, ngc=self%ngc, dxyz=self%adam%field%dxyz(:,b),     &
-                                    is_null=self%adam%grid%null_xyz, floor=self%numerics%hybrid_floor,                    &
-                                    jump_max=self%numerics%hybrid_jump, rmu=rmu, qa=self%q_aux(:,:,:,:,b), s=sensor)
+         if (self%physics%gravity%is_balanced) then
+            if (allocated(self%rho_eq) .and. self%rho_eq_valid) then
+               call compute_sensor_fields(ni=self%ni, nj=self%nj, nk=self%nk, ngc=self%ngc,                             &
+                                          dxyz=self%adam%field%dxyz(:,b), is_null=self%adam%grid%null_xyz,              &
+                                          floor=self%numerics%hybrid_floor, jump_max=self%numerics%hybrid_jump,         &
+                                          rmu=rmu, qa=self%q_aux(:,:,:,:,b), s=sensor, rho_eq=self%rho_eq(:,:,:,b))
+            else
+               call fill_analytic_rho_eq(b_=b)
+               call compute_sensor_fields(ni=self%ni, nj=self%nj, nk=self%nk, ngc=self%ngc,                             &
+                                          dxyz=self%adam%field%dxyz(:,b), is_null=self%adam%grid%null_xyz,              &
+                                          floor=self%numerics%hybrid_floor, jump_max=self%numerics%hybrid_jump,         &
+                                          rmu=rmu, qa=self%q_aux(:,:,:,:,b), s=sensor, rho_eq=rho_eq_b)
+            endif
+         else
+            call compute_sensor_fields(ni=self%ni, nj=self%nj, nk=self%nk, ngc=self%ngc, dxyz=self%adam%field%dxyz(:,b), &
+                                       is_null=self%adam%grid%null_xyz, floor=self%numerics%hybrid_floor,                &
+                                       jump_max=self%numerics%hybrid_jump, rmu=rmu, qa=self%q_aux(:,:,:,:,b), s=sensor)
+         endif
          call save_block(q=sensor, q_name=sensor_name_, factor=factor_sensor)
       endif
       call self%close_block_xh5f(xh5f=xh5f)
@@ -2651,7 +2679,30 @@ contains
       enddo
       factor_sensor = 1._R8P
       allocate(sensor(NV_SENSOR,1-self%ngc:self%ni+self%ngc,1-self%ngc:self%nj+self%ngc,1-self%ngc:self%nk+self%ngc))
+      if (self%physics%gravity%is_balanced .and. .not.(allocated(self%rho_eq) .and. self%rho_eq_valid)) &
+         allocate(rho_eq_b(1-self%ngc:self%ni+self%ngc,1-self%ngc:self%nj+self%ngc,1-self%ngc:self%nk+self%ngc))
       endsubroutine prepare_sensors
+
+      subroutine fill_analytic_rho_eq(b_)
+      !< Evaluate the analytic hydrostatic equilibrium density of block `b_` before the first step's refresh (#186, 2.2).
+      integer(I4P), intent(in) :: b_      !< Block index.
+      real(R8P)                :: prim(8) !< Primitive equilibrium state.
+      integer(I4P)             :: i_, j_, k_ !< Counters.
+
+      rho_eq_b = 0._R8P
+      do k_=1-self%ngc, self%nk+self%ngc
+         do j_=1-self%ngc, self%nj+self%ngc
+            do i_=1-self%ngc, self%ni+self%ngc
+               if ((self%adam%grid%null_xyz(1) .and. (i_ < 1 .or. i_ > self%ni)) .or. &
+                   (self%adam%grid%null_xyz(2) .and. (j_ < 1 .or. j_ > self%nj)) .or. &
+                   (self%adam%grid%null_xyz(3) .and. (k_ < 1 .or. k_ > self%nk))) cycle
+               call self%ic%atmosphere_state(center=[self%adam%field%x_cell(i_,b_), self%adam%field%y_cell(j_,b_), &
+                                                     self%adam%field%z_cell(k_,b_)], prim=prim)
+               rho_eq_b(i_,j_,k_) = prim(1)
+            enddo
+         enddo
+      enddo
+      endsubroutine fill_analytic_rho_eq
 
       subroutine save_block(q, q_name, factor)
       !< Save the variables of one block, multiplied by their output factors (as they are with code output units).
@@ -4096,6 +4147,8 @@ contains
    if (self%physics%gravity%is_active .and. .not.has_inert_energy(self%physics%model)) then
       if (self%numerics%scheme_space == SCHEME_SPACE_WENO_RIEMANN) then
          ns = max(self%weno%S, 2_I4P) + 1_I4P
+      elseif (self%numerics%is_hybrid) then
+         ns = max(self%weno%S, 3_I4P) + 1_I4P
       else
          ns = self%weno%S + 1_I4P
       endif

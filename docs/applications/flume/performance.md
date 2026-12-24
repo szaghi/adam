@@ -655,6 +655,17 @@ on `hybrid-kep-weno` (a smooth flow, every face central) the WENO face kernels g
 step) to 2.3 ms per step, the overwrite 28.7 ms and the sensor 1.7 ms stay; tgv-hybrid and the other 71 regression
 cases bitwise against the base on the no-FMA suite; the non-hybrid profiles and windows unchanged.
 
+**Stratified hybrid central skip and CPU 1-component sensor** ([#186](https://github.com/szaghi/adam/issues/186) 2.2):
+the CPU `psi` buffer is shrunk from `nv` components to `1` (`update_ghost_mpi` bounded by `size(q, 1)`, `fields_number`
+overhead $+1$ instead of $+5$); under `[gravity] equilibrium = atmosphere` the density-jump sensor evaluates
+$\rho' = \rho - \rho_{\mathrm{eq}}$ against the ghost-filled equilibrium density rather than raw vertical stratification;
+and `overwrite_central_fluxes` is ordered before `close_noslip_fluxes` and `compute_gravity_correction` with hybrid edge
+kernels (`add_gravity_edge_correction_hybrid{,_dev}`) so `skip_central` runs on both CPU and FNL with external gravity
+active (`tgv-hybrid` and `strat2d-amr-balanced` bitwise; $10.5\times$ WENO face-kernel / $1.78\times$ total GPU speedup
+on NVIDIA A30 `--varset iac_nvf`, and $27.7\times$ WENO face-kernel / $4.39\times$ total GPU speedup on RTX 4070
+`--varset local_nvf`, measured by `nsys` on a $128\times 128\times 128$ 3-D stratified column spanning $6.3$ pressure
+decades).
+
 **Why the stack of the kernel is not the whole story on AMD.** The base image keeps `compute_face_split_fluxes`,
 `compute_face_interpolation_fields`, RUTH's solvers and SETH's WENO kernels as separate device functions: the Euler
 WENO-5 face kernel is 936 instructions with one call, and the split routine alone holds 198 scratch instructions, HLLC

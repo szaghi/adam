@@ -23,7 +23,8 @@ use :: adam_parameters,           only : BC_SEAM, FEC_TO_DELTA
 use :: adam_realm_object,         only : realm_object, realm_pointer
 use :: adam_flume_fnl_forcing_kernels, only : add_wall_mu_t_dev, close_wall_fluxes_dev, overwrite_wall_fluxes_dev, add_uniform_momentum_dev, sum_momentum_dev, &
                                               zero_mu_t_dev
-use :: adam_flume_fnl_hybrid_kernels, only : compute_hybrid_sensor_dev, mask_mu_t_dev, overwrite_central_fluxes_dev
+use :: adam_flume_fnl_hybrid_kernels, only : compute_hybrid_sensor_dev, compute_hybrid_sensor_perturbation_dev, &
+                                             copy_equilibrium_density_dev, mask_mu_t_dev, overwrite_central_fluxes_dev
 use :: adam_flume_fnl_rsw_kernels,    only : compute_rsw_ec6_face_fluxes_dev
 use :: adam_fnl_turbulence_kernels, only : compute_mu_t_sigma_dev, compute_mu_t_vreman_dev, compute_mu_t_wale_dev
 use :: adam_turbulence_object,    only : SGS_SIGMA_MODEL, SGS_VREMAN_MODEL, SGS_WALE_MODEL
@@ -209,6 +210,8 @@ use :: adam_flume_fnl_euler_kernels,   only : blend_inadmissible_ghosts_euler_de
                                               compute_face_fluxes_euler_dev=>compute_face_fluxes_dev,                  &
                                               compute_face_fluxes_hybrid_euler_dev=>compute_face_fluxes_hybrid_dev,    &
                                               add_gravity_edge_correction_euler_dev=>add_gravity_edge_correction_dev,  &
+                                              add_gravity_edge_correction_hybrid_euler_dev=>                           &
+                                                 add_gravity_edge_correction_hybrid_dev,                               &
                                               compute_lambda_max_euler_dev=>compute_lambda_max_dev,                    &
                                               compute_lambda_max_dissipative_euler_dev=>                               &
                                                  compute_lambda_max_dissipative_dev,                                   &
@@ -413,6 +416,7 @@ type, extends(flume_common_object) :: flume_fnl_object
    real(R8P), pointer     :: wm_avg_y_gpu(:,:,:,:,:)=>null() !< The same, y faces [nb, ni, 2, nk, 6].
    real(R8P), pointer     :: wm_avg_z_gpu(:,:,:,:,:)=>null() !< The same, z faces [nb, ni, nj, 2, 6].
    real(R8P), pointer     :: psi_gpu(:,:,:,:,:)=>null()   !< Hybrid sensor [nb, i, j, k, 1] (one component, #175 3.2).
+   real(R8P), pointer     :: rho_eq_gpu(:,:,:,:,:)=>null() !< Hydrostatic equilibrium density [nb, i, j, k, 1] (#186, 2.2).
    real(R8P), pointer     :: mu_t_gpu(:,:,:,:,:)=>null()  !< Eddy viscosity [nb, i, j, k, 1], with a subgrid-scale model.
    real(R8P), pointer     :: flx_f_gpu(:,:,:,:,:)=>null() !< X-face fluxes [nb, 0:ni, 1:nj, 1:nk, nv].
    real(R8P), pointer     :: fly_f_gpu(:,:,:,:,:)=>null() !< Y-face fluxes [nb, 1:ni, 0:nj, 1:nk, nv].
@@ -914,6 +918,11 @@ contains
       call dev_alloc(fptr_dev=self%psi_gpu, ubounds=[nb,ni+ngc,nj+ngc,nk+ngc,1], lbounds=[1,1-ngc,1-ngc,1-ngc,1], &
                      init_value=0._R8P, ierr=ierr)
       if (ierr /= 0_I4P) call mpih%error_stop(msg=': failed to allocate psi_gpu in flume_fnl_object%allocate_gpu')
+      if (self%physics%gravity%is_balanced) then
+         call dev_alloc(fptr_dev=self%rho_eq_gpu, ubounds=[nb,ni+ngc,nj+ngc,nk+ngc,1], lbounds=[1,1-ngc,1-ngc,1-ngc,1], &
+                        init_value=0._R8P, ierr=ierr)
+         if (ierr /= 0_I4P) call mpih%error_stop(msg=': failed to allocate rho_eq_gpu in flume_fnl_object%allocate_gpu')
+      endif
    endif
    if (self%turbulence%is_active .or. self%has_wm_viscosity) then
       call dev_alloc(fptr_dev=self%mu_t_gpu, ubounds=[nb,ni+ngc,nj+ngc,nk+ngc,1], lbounds=[1,1-ngc,1-ngc,1-ngc,1], &
@@ -1190,9 +1199,21 @@ contains
    !< rows of the other variables (`v_count = 1`; the buffers keep the state's layout until the maps are built per field).
    class(flume_fnl_object), intent(inout) :: self !< The equation.
 
-   call compute_hybrid_sensor_dev(ni=self%ni, nj=self%nj, nk=self%nk, ngc=self%ngc, blocks_number=self%blocks_number, floor=self%numerics%hybrid_floor, &
-                                  jump_max=self%numerics%hybrid_jump, dxyz_gpu=self%field_fnl%dxyz_gpu, is_null=self%adam%grid%null_xyz, &
-                                  q_aux_gpu=self%q_aux_gpu, psi_gpu=self%psi_gpu)
+   if (self%physics%gravity%is_balanced) then
+      call compute_hybrid_sensor_perturbation_dev(ni=self%ni, nj=self%nj, nk=self%nk, ngc=self%ngc,                &
+                                                  blocks_number=self%blocks_number,                                &
+                                                  floor=self%numerics%hybrid_floor,                                &
+                                                  jump_max=self%numerics%hybrid_jump,                              &
+                                                  dxyz_gpu=self%field_fnl%dxyz_gpu,                                &
+                                                  is_null=self%adam%grid%null_xyz, rho_eq_gpu=self%rho_eq_gpu,     &
+                                                  q_aux_gpu=self%q_aux_gpu, psi_gpu=self%psi_gpu)
+   else
+      call compute_hybrid_sensor_dev(ni=self%ni, nj=self%nj, nk=self%nk, ngc=self%ngc,                             &
+                                     blocks_number=self%blocks_number, floor=self%numerics%hybrid_floor,           &
+                                     jump_max=self%numerics%hybrid_jump, dxyz_gpu=self%field_fnl%dxyz_gpu,         &
+                                     is_null=self%adam%grid%null_xyz, q_aux_gpu=self%q_aux_gpu,                    &
+                                     psi_gpu=self%psi_gpu)
+   endif
    if (self%hybrid_has_faces) then
       call self%field_fnl%update_ghost_local_gpu(q_gpu=self%psi_gpu, seam_guard=.false.)
       call self%field_fnl%update_ghost_mpi_gpu(comm_map_send_ptr_ghost=self%adam%maps%comm_map_send_ptr_ghost, &
@@ -1948,6 +1969,7 @@ contains
    call free_gpu(self%q_aux_gpu)
    call free_gpu(self%mu_t_gpu)
    call free_gpu(self%psi_gpu)
+   call free_gpu(self%rho_eq_gpu)
    call free_gpu(self%wm_avg_x_gpu)
    call free_gpu(self%wm_avg_y_gpu)
    call free_gpu(self%wm_avg_z_gpu)
@@ -4060,6 +4082,7 @@ contains
    regridded = self%regrid_phase%sweeps > 0_I4P
    if (.not.regridded) return
    self%equilibrium_stale = .true. ! the equilibrium residual of the new grid (M7-G2b), at the next step
+   self%rho_eq_valid = .false.
    self%wm_filter_fresh = .true. ! the blocks moved: the wall-model averages restart from the next sample (#119)
    blocks = [self%regrid_phase%blocks, self%blocks_number]
    call MPI_ALLREDUCE(MPI_IN_PLACE, blocks, 2, MPI_INTEGER, MPI_SUM, MPI_COMM_WORLD, mpih%error)
@@ -4169,6 +4192,12 @@ contains
    endif
    self%equilibrium_computing = .false.
    self%equilibrium_stale = .false.
+   if (self%physics%gravity%is_balanced .and. allocated(self%rho_eq)) then
+      call copy_blocks_transposed(blocks_number=nb, ni=ni, nj=nj, nk=nk, ngc=ngc, nv=nv, a=qe, a_gpu=qe_gpu, &
+                                  to_device=.false.)
+      self%rho_eq(:,:,:,1:nb) = qe(IQ_R,:,:,:,1:nb)
+      self%rho_eq_valid = .true.
+   endif
    call dev_free(qe_gpu, mydev)
    endassociate
    endsubroutine refresh_equilibrium_residual
@@ -4277,6 +4306,18 @@ contains
                                                tau=tau, ir=IQ_R, gd=g(d), q_gpu=q_gpu, q_aux_gpu=self%q_aux_gpu,       &
                                                gc_gpu=self%gcor_gpu)
       enddo
+   elseif (self%numerics%is_hybrid) then
+      do d=1, 3
+         if (g(d) /= 0._R8P)                                                                                          &
+            call add_gravity_edge_correction_hybrid_euler_dev(d=d, di=ids(1,d), dj=ids(2,d), dk=ids(3,d), ni=ni,      &
+                                                              nj=nj, nk=nk, ngc=ngc, blocks_number=nb, S=weno_s,      &
+                                                              gamma=gamma, ch=ch, is_characteristic=is_char,          &
+                                                              weno_zeps=zeps, weno_sigma=sigma,                       &
+                                                              threshold=self%numerics%hybrid_threshold,               &
+                                                              faces_gpu=self%hybrid_faces_gpu, psi_gpu=self%psi_gpu,  &
+                                                              ir=IQ_R, gd=g(d), q_gpu=q_gpu, q_aux_gpu=self%q_aux_gpu,&
+                                                              gc_gpu=self%gcor_gpu)
+      enddo
    else
       select case(self%physics%model)
       case(MODEL_EULER)    ; edge_split => add_gravity_edge_correction_euler_dev
@@ -4348,19 +4389,22 @@ contains
    endif
    call self%apply_floors(q_gpu=q_gpu)
    call self%update_ghost(q_gpu=q_gpu)
+   if (self%equilibrium_computing .and. self%physics%gravity%is_balanced .and. associated(self%rho_eq_gpu)) &
+      call copy_equilibrium_density_dev(ni=self%ni, nj=self%nj, nk=self%nk, ngc=self%ngc,                   &
+                                        blocks_number=self%blocks_number, ir=IQ_R, q_gpu=q_gpu,             &
+                                        rho_eq_gpu=self%rho_eq_gpu)
    if (self%physics%gravity%self_gravity) call self%solve_potential_gpu(q_gpu=q_gpu) ! Phi of this stage (issue #81)
    call self%compute_q_aux(q_gpu=q_gpu)
    is_char = self%numerics%reconstruction_variables == RECON_CHARACTERISTIC
    associate(ni=>self%ni, nj=>self%nj, nk=>self%nk, ngc=>self%ngc, nb=>self%blocks_number,                             &
              gamma=>self%physics%eos_arg, is_null=>self%adam%grid%null_xyz, weno_s=>self%weno%S, zeps=>self%weno%eps,  &
              sigma=>self%weno%sigma)
-   ! the hybrid sensor before the face kernels (#175, 3.3): the hybrid Euler kernels skip the central faces, which
-   ! overwrite_hybrid_fluxes writes afterwards; with gravity the WENO flux of every face stays (its correction reads
-   ! the mass fluxes before the overwrite) and the sensor only selects the faces to overwrite
+   ! the hybrid sensor before the face kernels (#175, 3.3; #186, 2.2): the hybrid Euler kernels skip the central faces,
+   ! which overwrite_hybrid_fluxes writes before compute_gravity_correction so gravity consumes the final face mass fluxes
    skip_central = .false.
    if (self%numerics%is_hybrid) then
       call self%update_hybrid_sensor
-      skip_central = self%physics%model == MODEL_EULER .and. .not.self%physics%gravity%is_active
+      skip_central = self%physics%model == MODEL_EULER
    endif
    select case(self%physics%model)
    case(MODEL_EULER_ISO) ! issue #100
@@ -4630,11 +4674,10 @@ contains
    case default
       call mpih%error_stop(msg=': no FNL kernels for physical model "'//self%physics%physical_model//'"')
    endselect
+   if (self%numerics%is_hybrid) call self%overwrite_hybrid_fluxes
    if (self%has_noslip) call self%close_noslip_fluxes ! before the gravity correction, which reads the face mass fluxes
    if (self%physics%gravity%is_active .and. .not.has_inert_energy(self%physics%model)) &
       call self%compute_gravity_correction(q_gpu=q_gpu)
-   if (self%numerics%is_hybrid) call self%overwrite_hybrid_fluxes
-   if (self%has_noslip) call self%close_noslip_fluxes
    if (self%physics%dissipation%is_active) call self%add_dissipative_fluxes_dev
    if (self%numerics%positivity_limiter == POSITIVITY_LIMITER_CELL) call self%limit_positivity_dev(q_gpu=q_gpu, &
                                                                                              flux_register=flux_register, s=s)

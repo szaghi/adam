@@ -14,7 +14,8 @@ use :: adam_maps_object,          only : CADENCE_END_OF_STEP, face_axis_sign
 use :: adam_parameters,           only : BC_SEAM, FEC_1_6_ARRAY, FEC_TO_DELTA
 use :: adam_realm_object,         only : realm_object, realm_pointer
 use :: adam_flume_cpu_forcing_kernels, only : add_wall_mu_t, close_wall_fluxes, overwrite_wall_fluxes, add_uniform_momentum, sum_momentum
-use :: adam_flume_cpu_hybrid_kernels, only : compute_hybrid_sensor, mask_mu_t, overwrite_central_fluxes
+use :: adam_flume_cpu_hybrid_kernels, only : compute_hybrid_sensor, compute_hybrid_sensor_perturbation, mask_mu_t, &
+                                             overwrite_central_fluxes
 use :: adam_flume_cpu_rsw_kernels,    only : compute_rsw_ec6_face_fluxes
 use :: adam_flume_eos_tables_library, only : eos_tables_k
 use :: adam_flume_cpu_silw_kernels, only : silw_wall_budget, silw_close_wall_fluxes, silw_domain_outflow
@@ -139,7 +140,10 @@ use :: adam_flume_cpu_euler_kernels,   only : blend_inadmissible_ghosts_euler=>b
                                               compute_backbone_fluxes_euler=>compute_backbone_fluxes,                &
                                               compute_seam_positivity_factors_euler=>compute_seam_positivity_factors,&
                                               compute_face_fluxes_euler=>compute_face_fluxes,                        &
+                                              compute_face_fluxes_hybrid_euler=>compute_face_fluxes_hybrid,          &
                                               add_gravity_edge_correction_euler=>add_gravity_edge_correction,        &
+                                              add_gravity_edge_correction_hybrid_euler=>                             &
+                                                 add_gravity_edge_correction_hybrid,                                 &
                                               compute_positivity_factors_euler=>compute_positivity_factors,          &
                                               compute_lambda_max_euler=>compute_lambda_max,                          &
                                               compute_lambda_max_dissipative_euler=>compute_lambda_max_dissipative,  &
@@ -306,7 +310,7 @@ endtype equilibrium_seam_face
 type, extends(flume_common_object) :: flume_cpu_object
    !< FLUME CPU backend object.
    ! fluxes data
-   real(R8P), allocatable :: psi(:,:,:,:,:)   !< Hybrid sensor [nv, 1-ngc:ni+ngc, ..., nb], component 1, q-shaped for the ghost exchange.
+   real(R8P), allocatable :: psi(:,:,:,:,:)   !< Hybrid sensor [1, 1-ngc:ni+ngc, ..., nb], one component (#186, 2.2).
    real(R8P), allocatable :: mu_t(:,:,:,:)    !< Eddy viscosity [1-ngc:ni+ngc, ..., nb], with a subgrid-scale model.
    real(R8P), allocatable :: flx_f(:,:,:,:,:) !< X-face fluxes [nv, 0:ni, 1:nj, 1:nk, nb], face i = i+1/2.
    real(R8P), allocatable :: fly_f(:,:,:,:,:) !< Y-face fluxes [nv, 1:ni, 0:nj, 1:nk, nb], face j = j+1/2.
@@ -913,11 +917,23 @@ contains
    endsubroutine apply_forcing
 
    subroutine update_hybrid_sensor(self)
-   !< Compute the sensor; exchanged where the realm has flagged faces, its ghost cells then exact copies.
+   !< Compute the sensor; exchanged where the realm has flagged faces, its ghost cells then exact copies. With balanced
+   !< atmospheric gravity (`[gravity] equilibrium = atmosphere`, issue #186, 2.2), evaluates the contact jump on
+   !< perturbation density `rho - rho_eq`.
    class(flume_cpu_object), intent(inout) :: self !< The equation.
 
-   call compute_hybrid_sensor(ni=self%ni, nj=self%nj, nk=self%nk, ngc=self%ngc, blocks_number=self%blocks_number, floor=self%numerics%hybrid_floor, &
-                              jump_max=self%numerics%hybrid_jump, dxyz=self%adam%field%dxyz, is_null=self%adam%grid%null_xyz, q_aux=self%q_aux, psi=self%psi)
+   if (self%physics%gravity%is_balanced) then
+      call compute_hybrid_sensor_perturbation(ni=self%ni, nj=self%nj, nk=self%nk, ngc=self%ngc,                      &
+                                              blocks_number=self%blocks_number, floor=self%numerics%hybrid_floor,    &
+                                              jump_max=self%numerics%hybrid_jump, dxyz=self%adam%field%dxyz,         &
+                                              is_null=self%adam%grid%null_xyz, rho_eq=self%rho_eq, q_aux=self%q_aux, &
+                                              psi=self%psi)
+   else
+      call compute_hybrid_sensor(ni=self%ni, nj=self%nj, nk=self%nk, ngc=self%ngc, blocks_number=self%blocks_number, &
+                                 floor=self%numerics%hybrid_floor, jump_max=self%numerics%hybrid_jump,               &
+                                 dxyz=self%adam%field%dxyz, is_null=self%adam%grid%null_xyz, q_aux=self%q_aux,       &
+                                 psi=self%psi)
+   endif
    if (self%hybrid_has_faces) then
       call self%adam%field%update_ghost_local(grid=self%adam%grid, maps=self%adam%maps, q=self%psi, seam_guard=.false.)
       call self%adam%field%update_ghost_mpi(grid=self%adam%grid, maps=self%adam%maps, q=self%psi, seam_guard=.false.)
@@ -925,10 +941,10 @@ contains
    endsubroutine update_hybrid_sensor
 
    subroutine overwrite_hybrid_fluxes(self)
-   !< Compute the sensor and replace the WENO flux by the central one where it allows it (issue #119, T2).
+   !< Replace the WENO flux by the central one where the sensor allows it (issue #119, T2); the sensor was computed
+   !< before the face kernels of the stage (`update_hybrid_sensor` in `compute_residuals_weno`, issue #186, 2.2).
    class(flume_cpu_object), intent(inout) :: self !< The equation.
 
-   call self%update_hybrid_sensor
    associate(ni=>self%ni, nj=>self%nj, nk=>self%nk, ngc=>self%ngc, nb=>self%blocks_number, gamma=>self%physics%gamma, &
              thr=>self%numerics%hybrid_threshold, is_null=>self%adam%grid%null_xyz)
    if (.not.is_null(1)) call overwrite_central_fluxes(d=1_I4P, di=1_I4P, dj=0_I4P, dk=0_I4P, ni=ni, nj=nj, nk=nk, ngc=ngc, &
@@ -1439,7 +1455,7 @@ contains
    call self%flume_common_object%initialize(filename=filename, memory_avail=host_memory_avail()*self%memory_share, &
                                             verbose=.true.)
    if (self%numerics%is_hybrid) then
-      allocate(self%psi(1:self%physics%nv,1-self%ngc:self%ni+self%ngc,1-self%ngc:self%nj+self%ngc,1-self%ngc:self%nk+self%ngc,1:self%nb))
+      allocate(self%psi(1:1,1-self%ngc:self%ni+self%ngc,1-self%ngc:self%nj+self%ngc,1-self%ngc:self%nk+self%ngc,1:self%nb))
       self%psi = 0._R8P
    endif
    if (self%turbulence%is_active .or. self%has_wm_viscosity) then
@@ -3404,6 +3420,7 @@ contains
    regridded = self%regrid_phase%sweeps > 0_I4P
    if (.not.regridded) return
    self%equilibrium_stale = .true. ! the equilibrium residual of the new grid (M7-G2b), at the next step
+   self%rho_eq_valid = .false.
    self%wm_filter_fresh = .true. ! the blocks moved: the wall-model averages restart from the next sample (#119)
    blocks = [self%regrid_phase%blocks, self%blocks_number]
    call MPI_ALLREDUCE(MPI_IN_PLACE, blocks, 2, MPI_INTEGER, MPI_SUM, MPI_COMM_WORLD, mpih%error)
@@ -4229,6 +4246,10 @@ contains
    endif
    self%equilibrium_computing = .false.
    self%equilibrium_stale = .false.
+   if (self%physics%gravity%is_balanced .and. allocated(self%rho_eq)) then
+      self%rho_eq(:,:,:,1:nb) = q_e(IQ_R,:,:,:,1:nb)
+      self%rho_eq_valid = .true.
+   endif
    endassociate
    endsubroutine refresh_equilibrium_residual
 
@@ -4336,6 +4357,16 @@ contains
                                                is_characteristic=is_char, weno=self%weno, cc=cc, tau=tau, ir=IQ_R, &
                                                gd=g(d), q=q, q_aux=self%q_aux, gc=self%gcor)
       enddo
+   elseif (self%numerics%is_hybrid) then
+      do d=1, 3
+         if (g(d) /= 0._R8P)                                                                                         &
+            call add_gravity_edge_correction_hybrid_euler(d=d, di=ids(1,d), dj=ids(2,d), dk=ids(3,d), ni=ni, nj=nj,  &
+                                                          nk=nk, ngc=ngc, blocks_number=nb, gamma=gamma, ch=ch,      &
+                                                          is_characteristic=is_char, weno=self%weno,                 &
+                                                          threshold=self%numerics%hybrid_threshold,                  &
+                                                          faces=self%hybrid_faces, psi=self%psi, ir=IQ_R, gd=g(d),   &
+                                                          q=q, q_aux=self%q_aux, gc=self%gcor)
+      enddo
    else
       select case(self%physics%model)
       case(MODEL_EULER)    ; edge_split => add_gravity_edge_correction_euler
@@ -4383,6 +4414,7 @@ contains
    integer(I4P),                intent(in),    optional :: s             !< Runge-Kutta stage.
    class(flux_register_object), intent(inout), optional :: flux_register !< Forest's flux register for reflux.
    logical                                              :: is_char       !< Characteristic reconstruction flag.
+   logical                                              :: skip_central  !< Hybrid: skip WENO on central faces (#186, 2.2).
    integer(I4P)                                         :: e             !< Eikonal iterations counter.
 
    ! the time of the ghosts of time-dependent faces (double Mach, issue #178 3.7): the stage's
@@ -4410,6 +4442,10 @@ contains
    endif
    call self%apply_floors(q=q)
    call self%update_ghost(q=q)
+   if (self%equilibrium_computing .and. self%physics%gravity%is_balanced .and. allocated(self%rho_eq)) then
+      self%rho_eq(:,:,:,1:self%blocks_number) = q(IQ_R,:,:,:,1:self%blocks_number)
+      self%rho_eq_valid = .true.
+   endif
    if (self%physics%gravity%self_gravity) call self%solve_potential(q=q) ! Phi of this stage (issue #81)
    call self%compute_q_aux(q=q)
    is_char = self%numerics%reconstruction_variables == RECON_CHARACTERISTIC
@@ -4417,20 +4453,43 @@ contains
    associate(ni=>self%ni, nj=>self%nj, nk=>self%nk, ngc=>self%ngc, nb=>self%blocks_number,                    &
              gamma=>self%physics%eos_arg,        &
              is_null=>self%adam%grid%null_xyz)
+   skip_central = .false.
+   if (self%numerics%is_hybrid) then
+      call self%update_hybrid_sensor
+      skip_central = self%physics%model == MODEL_EULER
+   endif
    select case(self%physics%model)
    case(MODEL_EULER)
-      if (.not.is_null(1)) call compute_face_fluxes_euler(d=1_I4P, di=1_I4P, dj=0_I4P, dk=0_I4P, ni=ni,          &
-                                                          nj=nj, nk=nk, ngc=ngc, blocks_number=nb, gamma=gamma,  &
-                                                          ch=self%physics%mhd%glm_ch, is_characteristic=is_char, &
-                                                          weno=self%weno, q=q, q_aux=self%q_aux, fl=self%flx_f)
-      if (.not.is_null(2)) call compute_face_fluxes_euler(d=2_I4P, di=0_I4P, dj=1_I4P, dk=0_I4P, ni=ni,          &
-                                                          nj=nj, nk=nk, ngc=ngc, blocks_number=nb, gamma=gamma,  &
-                                                          ch=self%physics%mhd%glm_ch, is_characteristic=is_char, &
-                                                          weno=self%weno, q=q, q_aux=self%q_aux, fl=self%fly_f)
-      if (.not.is_null(3)) call compute_face_fluxes_euler(d=3_I4P, di=0_I4P, dj=0_I4P, dk=1_I4P, ni=ni,          &
-                                                          nj=nj, nk=nk, ngc=ngc, blocks_number=nb, gamma=gamma,  &
-                                                          ch=self%physics%mhd%glm_ch, is_characteristic=is_char, &
-                                                          weno=self%weno, q=q, q_aux=self%q_aux, fl=self%flz_f)
+      if (skip_central) then
+         if (.not.is_null(1)) call compute_face_fluxes_hybrid_euler(d=1_I4P, di=1_I4P, dj=0_I4P, dk=0_I4P, ni=ni,   &
+                                     nj=nj, nk=nk, ngc=ngc, blocks_number=nb, gamma=gamma,                           &
+                                     ch=self%physics%mhd%glm_ch, is_characteristic=is_char, weno=self%weno,          &
+                                     threshold=self%numerics%hybrid_threshold, faces=self%hybrid_faces,              &
+                                     psi=self%psi, q=q, q_aux=self%q_aux, fl=self%flx_f)
+         if (.not.is_null(2)) call compute_face_fluxes_hybrid_euler(d=2_I4P, di=0_I4P, dj=1_I4P, dk=0_I4P, ni=ni,   &
+                                     nj=nj, nk=nk, ngc=ngc, blocks_number=nb, gamma=gamma,                           &
+                                     ch=self%physics%mhd%glm_ch, is_characteristic=is_char, weno=self%weno,          &
+                                     threshold=self%numerics%hybrid_threshold, faces=self%hybrid_faces,              &
+                                     psi=self%psi, q=q, q_aux=self%q_aux, fl=self%fly_f)
+         if (.not.is_null(3)) call compute_face_fluxes_hybrid_euler(d=3_I4P, di=0_I4P, dj=0_I4P, dk=1_I4P, ni=ni,   &
+                                     nj=nj, nk=nk, ngc=ngc, blocks_number=nb, gamma=gamma,                           &
+                                     ch=self%physics%mhd%glm_ch, is_characteristic=is_char, weno=self%weno,          &
+                                     threshold=self%numerics%hybrid_threshold, faces=self%hybrid_faces,              &
+                                     psi=self%psi, q=q, q_aux=self%q_aux, fl=self%flz_f)
+      else
+         if (.not.is_null(1)) call compute_face_fluxes_euler(d=1_I4P, di=1_I4P, dj=0_I4P, dk=0_I4P, ni=ni,          &
+                                                             nj=nj, nk=nk, ngc=ngc, blocks_number=nb, gamma=gamma,  &
+                                                             ch=self%physics%mhd%glm_ch, is_characteristic=is_char, &
+                                                             weno=self%weno, q=q, q_aux=self%q_aux, fl=self%flx_f)
+         if (.not.is_null(2)) call compute_face_fluxes_euler(d=2_I4P, di=0_I4P, dj=1_I4P, dk=0_I4P, ni=ni,          &
+                                                             nj=nj, nk=nk, ngc=ngc, blocks_number=nb, gamma=gamma,  &
+                                                             ch=self%physics%mhd%glm_ch, is_characteristic=is_char, &
+                                                             weno=self%weno, q=q, q_aux=self%q_aux, fl=self%fly_f)
+         if (.not.is_null(3)) call compute_face_fluxes_euler(d=3_I4P, di=0_I4P, dj=0_I4P, dk=1_I4P, ni=ni,          &
+                                                             nj=nj, nk=nk, ngc=ngc, blocks_number=nb, gamma=gamma,  &
+                                                             ch=self%physics%mhd%glm_ch, is_characteristic=is_char, &
+                                                             weno=self%weno, q=q, q_aux=self%q_aux, fl=self%flz_f)
+      endif
    case(MODEL_EULER_ISO)
       if (.not.is_null(1)) call compute_face_fluxes_euler_iso(d=1_I4P, di=1_I4P, dj=0_I4P, dk=0_I4P, ni=ni,          &
                                                           nj=nj, nk=nk, ngc=ngc, blocks_number=nb, gamma=gamma,  &
@@ -4605,11 +4664,10 @@ contains
    case default
       call mpih%error_stop(msg=': no CPU kernels for physical model "'//self%physics%physical_model//'"')
    endselect
+   if (self%numerics%is_hybrid) call self%overwrite_hybrid_fluxes
    if (self%has_noslip) call self%close_noslip_fluxes ! before the gravity correction, which reads the face mass fluxes
    if (self%physics%gravity%is_active .and. .not.has_inert_energy(self%physics%model)) &
       call self%compute_gravity_correction(q=q)
-   if (self%numerics%is_hybrid) call self%overwrite_hybrid_fluxes
-   if (self%has_noslip) call self%close_noslip_fluxes
    if (self%physics%dissipation%is_active) call self%add_dissipative_fluxes
    ! the sharp closure's conservative wall fluxes (#178 3.6): before the positivity limiter, which keeps the stage
    ! admissible (scaling the mass and energy fluxes of a face apart after it emptied wall cells of the Mach 3 cylinder)
