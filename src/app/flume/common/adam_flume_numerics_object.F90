@@ -31,6 +31,7 @@ use :: adam_flume_parameters, only : FLUX_CORRECTION_4TH, FLUX_CORRECTION_6TH, F
                                      FLUX_CORRECTION_SENSOR_NONE, FLUX_CORRECTION_SENSOR_TAU, FLUX_CORRECTION_SENSOR_WENO, &
                                      POSITIVITY_LIMITER_CELL, POSITIVITY_LIMITER_NONE, RECON_CHARACTERISTIC,               &
                                      RECON_CONSERVATIVE, RECON_PRIMITIVE, RIEMANN_SOLVER_HLL, RIEMANN_SOLVER_HLLC,         &
+                                     RIEMANN_SOLVER_HLLC_APC, RIEMANN_SOLVER_HLLC_THORNBER,                                &
                                      RIEMANN_SOLVER_HLLD, RIEMANN_SOLVER_LLF, SCHEME_SPACE_WENO, REFLUX_POLICY_ALWAYS,     &
                                      REFLUX_POLICY_TROUBLED, REFLUX_CADENCE_STAGE, REFLUX_CADENCE_STEP,             &
                                      SCHEME_SPACE_RSW_EC6, SCHEME_SPACE_WENO_RIEMANN
@@ -221,8 +222,9 @@ contains
                                   self%reconstruction_variables//'" with scheme_space = '//SCHEME_SPACE_WENO_RIEMANN// &
                                   '; expected one of '//RECON_CHARACTERISTIC//', '//RECON_PRIMITIVE)
       endselect
-      call load_choice(key='riemann_solver', val=self%riemann_solver, accepted=[character(4) :: RIEMANN_SOLVER_LLF, &
-                       RIEMANN_SOLVER_HLL, RIEMANN_SOLVER_HLLC, RIEMANN_SOLVER_HLLD])
+      call load_choice(key='riemann_solver', val=self%riemann_solver, accepted=[character(13) :: RIEMANN_SOLVER_LLF, &
+                       RIEMANN_SOLVER_HLL, RIEMANN_SOLVER_HLLC, RIEMANN_SOLVER_HLLC_THORNBER,                        &
+                       RIEMANN_SOLVER_HLLC_APC, RIEMANN_SOLVER_HLLD])
       call load_choice(key='flux_correction', val=self%flux_correction, accepted=[character(4) :: FLUX_CORRECTION_6TH, &
                        FLUX_CORRECTION_4TH, FLUX_CORRECTION_NONE])
       call load_choice(key='flux_correction_sensor', val=self%flux_correction_sensor,                        &

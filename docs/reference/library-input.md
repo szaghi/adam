@@ -291,7 +291,8 @@ $\varepsilon = 10^{-6}$ absolute, `SETH_WENO_JS_EPS`).
 
 | Name | S | Order | Kind |
 |------|---|-------|------|
-| `weno-u-1`, `weno-u-3`, `weno-u-5`, `weno-u-7`, `weno-u-9` | 1–5 | 1, 3, 5, 7, 9 | upwind |
+| `weno-u-1`, `weno-u-3`, `weno-u-5`, `weno-u-7`, `weno-u-9` | 1–5 | 1, 3, 5, 7, 9 | upwind WENO-JS (`seth_weno<2S-1>_js*`, $\varepsilon = 10^{-6}$) |
+| `teno-5` (`teno5`), `teno-6` (`teno6`) | 3 | 5, 6 | targeted ENO (Fu, Hu & Adams 2016; `seth_teno{5,6}` and `seth_teno{5,6}_interp`, $\varepsilon = 10^{-40}$, $C_T = 10^{-5}$ / $10^{-7}$; [#186](https://github.com/szaghi/adam/issues/186) 2.3): FLUME only (`weno-riemann` on every model; `weno` and `hybrid-kep-weno` on hydrodynamic Euler models); refused at initialization by PRISM and RIPPLE |
 | `weno-c-2`, `weno-c-4`, `weno-c-6`, `weno-c-8` | 1–4 | 2, 4, 6, 8 | centred: refused at initialization in every application ([#139](https://github.com/szaghi/adam/issues/139) D6, until an application calls SETH's centred kernels) |
 
 ---

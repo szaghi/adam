@@ -68,9 +68,10 @@ use :: adam_flume_parameters,         only : EOS_IDEAL, has_entropy, is_hydrodyn
                                              MODEL_MHD_ISO, MODEL_MHD_GLM_ISO, MODEL_MHD_BARO, MODEL_MHD_GLM_BARO, S_MAX, &
                                              IQ_PSI, POSITIVITY_LIMITER_CELL, POSITIVITY_LIMITER_KAPPA,               &
                                              RECON_PRIMITIVE, RIEMANN_SOLVER_HLL,                                     &
-                                             RIEMANN_SOLVER_HLLC, RIEMANN_SOLVER_HLLD, RIEMANN_SOLVER_LLF,            &
-                                             REFLUX_POLICY_TROUBLED, SCHEME_SPACE_WENO_RIEMANN
-use :: adam_weno_object,              only : WENO_U_5, WENO_WEIGHTS_SI
+                                             RIEMANN_SOLVER_HLLC, RIEMANN_SOLVER_HLLC_APC,                            &
+                                             RIEMANN_SOLVER_HLLC_THORNBER, RIEMANN_SOLVER_HLLD, RIEMANN_SOLVER_LLF,   &
+                                             REFLUX_POLICY_TROUBLED, SCHEME_SPACE_WENO, SCHEME_SPACE_WENO_RIEMANN
+use :: adam_weno_object,              only : WENO_TENO_5, WENO_TENO_6, WENO_U_5, WENO_WEIGHTS_SI
 use :: adam_flume_physics_object,     only : flume_physics_object
 use :: adam_flume_reference_object,   only : flume_reference_object
 use :: adam_flume_sensor_library,     only : compute_sensor_fields, sensor_inverse_range, sensor_range, NV_SENSOR, SENSOR_NAME
@@ -4788,31 +4789,47 @@ contains
    !< itself, issue #139 D6; the flux splitting calls the upwind kernels only, issue #47): their
    !< descaler is the magnitude of each field, and a velocity or a magnetic field component crossing zero has none of
    !< its own, so the weights would lose accuracy on smooth data (issue #49; the characteristic and conservative variables
-   !< take the magnitude of the projected state).
+   !< take the magnitude of the projected state). Also refuse `teno-6` flux splitting on MHD models (whose split-flux
+   !< helpers populate 5 points; MHD `weno-riemann` supports both `teno-5` and `teno-6`, issue #186, 2.3).
    class(flume_common_object), intent(in) :: self !< The equation.
 
    if (self%weno%weights == WENO_WEIGHTS_SI .and. self%numerics%scheme_space == SCHEME_SPACE_WENO_RIEMANN .and. &
        self%numerics%reconstruction_variables == RECON_PRIMITIVE)                                                &
       call mpih%error_stop(msg=': [weno].(weights)=si is not available with [numerics].(reconstruction_variables)='// &
                                'primitive: use characteristic variables, or the default weights js')
+   if ((self%weno%scheme == WENO_TENO_5 .or. self%weno%scheme == WENO_TENO_6) .and. &
+       self%numerics%scheme_space == SCHEME_SPACE_WENO .and. .not.is_hydrodynamic(self%physics%model)) &
+      call mpih%error_stop(msg=': [weno].(scheme)=teno-5/teno-6 with [numerics].(scheme_space)=weno is '// &
+                               'implemented for hydrodynamic Euler models only (issue #186, 2.3); use '//  &
+                               'scheme_space = weno-riemann')
    endsubroutine check_weno_scheme
 
    subroutine initialize_riemann_scheme(self)
-   !< Check the Riemann solver against the physical model (`weno-riemann` only, issue #47): the Euler model takes `llf`,
-   !< `hll`, `hllc`; the MHD models `llf`, `hll`, `hlld`. The WENO interpolation is SETH's (`seth_weno<2S-1>_js_interp_wr`,
-   !< compile-time coefficients: no table to build, #139).
+   !< Check the Riemann solver against the physical model (`weno-riemann` only, issue #47; low-Mach HLLC variants added
+   !< in issue #186, 2.3): the Euler models take `llf`, `hll`, `hllc`, `hllc-thornber`, `hllc-apc`; the MHD models
+   !< `llf`, `hll`, `hlld`. Low-Mach `hllc-thornber` and `hllc-apc` scale down HLLC's `O(rho a Delta u)` normal-momentum
+   !< dissipation by `z = O(Ma)` and therefore require `reconstruction_variables = primitive` (characteristic projection
+   !< couples `O(Ma)` velocity stencil switches into `O(Ma^2)` pressure jumps that standard HLLC cancels acoustically).
    class(flume_common_object), intent(inout) :: self !< The equation.
    logical                                   :: ok   !< Model/solver pair accepted.
 
    if (self%numerics%scheme_space /= SCHEME_SPACE_WENO_RIEMANN) return
    select case(self%physics%model)
    case(MODEL_EULER, MODEL_EULER_DE, MODEL_EULER_PS, MODEL_EULER_DE_PS, MODEL_EULER_ISO, MODEL_EULER_BARO)
-      ok = any(self%numerics%riemann_solver == [character(4) :: RIEMANN_SOLVER_LLF, RIEMANN_SOLVER_HLL, RIEMANN_SOLVER_HLLC])
+      ok = any(self%numerics%riemann_solver == [character(13) :: RIEMANN_SOLVER_LLF, RIEMANN_SOLVER_HLL,           &
+                                                                 RIEMANN_SOLVER_HLLC, RIEMANN_SOLVER_HLLC_THORNBER, &
+                                                                 RIEMANN_SOLVER_HLLC_APC])
    case default
       ok = any(self%numerics%riemann_solver == [character(4) :: RIEMANN_SOLVER_LLF, RIEMANN_SOLVER_HLL, RIEMANN_SOLVER_HLLD])
    endselect
    if (.not.ok) call mpih%error_stop(msg=': [numerics].(riemann_solver)='//self%numerics%riemann_solver//' is not '// &
                                          'available for [physics].(physical_model)='//self%physics%physical_model)
+   if ((self%numerics%riemann_solver == RIEMANN_SOLVER_HLLC_THORNBER .or. &
+        self%numerics%riemann_solver == RIEMANN_SOLVER_HLLC_APC) .and.    &
+       self%numerics%reconstruction_variables /= RECON_PRIMITIVE)         &
+      call mpih%error_stop(msg=': [numerics].(riemann_solver)='//self%numerics%riemann_solver//' requires '// &
+                               '[numerics].(reconstruction_variables)=primitive (characteristic projection '// &
+                               'couples O(Ma) velocity jumps into O(Ma^2) pressure, issue #186, 2.3)')
    endsubroutine initialize_riemann_scheme
 
    subroutine io_initialize(self)

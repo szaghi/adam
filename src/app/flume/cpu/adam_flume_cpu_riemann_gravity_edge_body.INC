@@ -6,6 +6,7 @@
    integer(I4P),      intent(in)    :: di, dj, dk                        !< Unit step along `d`.
    integer(I4P),      intent(in)    :: ni, nj, nk, ngc                   !< Grid dimensions.
    integer(I4P),      intent(in)    :: blocks_number                     !< Actual blocks number.
+   integer(I4P),      intent(in)    :: solver                            !< Riemann solver id (`RIEMANN_SOLVER_*`).
    real(R8P),         intent(in)    :: gamma                             !< Specific heats ratio.
    real(R8P),         intent(in)    :: ch                                !< GLM cleaning speed (models with GLM only).
    logical,           intent(in)    :: is_characteristic                 !< Characteristic (or primitive) variables.
@@ -37,13 +38,14 @@
    logical                          :: fallback                          !< Riemann solver fallback flag of a face.
    integer(I4P)                     :: nd, n1, n2                        !< Cells along `d` and across it.
    integer(I4P)                     :: fd, cd                            !< Face and cell index along `d`.
+   integer(I4P)                     :: weno_kind                         !< WENO/TENO kernel selector (`weno%kernel_id`).
    integer(I4P)                     :: b, i, j, k, m, f, t1, t2, side    !< Counters.
 
    nd = di * ni + dj * nj + dk * nk
    n1 = merge(nj, ni, di == 1_I4P)
    n2 = merge(nj, nk, dk == 1_I4P)
-   vp(S) = 0._R8P ; vm(1-S) = 0._R8P ! not read by the kernel (SETH's stencil convention)
    with_mu = weno%sigma /= 0._R8P
+   weno_kind = weno%kernel_id
    !$omp parallel do collapse(3) default(firstprivate) shared(weno, q, q_aux, gc)
    do b=1, blocks_number
       do t2=1, n2
@@ -66,15 +68,35 @@
                      vp(m)   = fint(2,m,f)
                      vm(m+1) = fint(1,m,f)
                   enddo
+                  vp(S)   = fint(1,S-1,f)
+                  vm(1-S) = fint(2,1-S,f)
                   rmu = 1._R8P
                   if (with_mu) rmu = weno%sigma / mu(f) + (1._R8P - weno%sigma)
+#ifdef RIEMANN_S3_TENO
+                  select case(weno_kind)
+                  case(6_I4P)
+                     call weno_teno5_interp_wr(vp=vp, vm=vm, eps=weno%eps, rmu=rmu, &
+                                               rp=vr(2,f), rm=vr(1,f), wrp=wr(2), wrm=wr(1))
+                  case(7_I4P)
+                     call weno_teno6_interp_wr(vp=vp, vm=vm, eps=weno%eps, rmu=rmu, &
+                                               rp=vr(2,f), rm=vr(1,f), wrp=wr(2), wrm=wr(1))
+                  case default
+                     call weno_width(vp=vp, vm=vm, eps=weno%eps, rmu=rmu, &
+                                     rp=vr(2,f), rm=vr(1,f), wrp=wr(2), wrm=wr(1))
+                  endselect
+#else
                   call weno_width(vp=vp, vm=vm, eps=weno%eps, rmu=rmu, &
                                   rp=vr(2,f), rm=vr(1,f), wrp=wr(2), wrm=wr(1))
+#endif
                   wmin = min(wmin, wr(1), wr(2))
                enddo
                call face_states(gamma=gamma, ch=ch, is_characteristic=is_characteristic, er=er, vr=vr, q0=qs(:,0), &
                                 q1=qs(:,1), qL=qL, qR=qR)
+#ifdef RIEMANN_HLLC_LOWMACH
+               call riemann_flux_hllc(solver=solver, gamma=gamma, d=d, qL=qL, qR=qR, f=fr, fallback=fallback)
+#else
                call riemann_flux(gamma=gamma, ch=ch, d=d, qL=qL, qR=qR, f=fr, fallback=fallback)
+#endif
                do m=-1, 2
                   call cell_flux(gamma=gamma, ch=ch, d=d, q=qs(:,m), qa=qas(:,m), f=fc(:,m))
                enddo

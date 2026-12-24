@@ -4,6 +4,8 @@
    integer(I4P), intent(in)  :: di, dj, dk                              !< Unit step along `d`.
    integer(I4P), intent(in)  :: ngc                                     !< Ghost cells.
    integer(I4P), intent(in)  :: b, i, j, k                              !< Block and face.
+   integer(I4P), intent(in)  :: weno_kind                               !< WENO/TENO `kernel_id` (`1..7`).
+   integer(I4P), intent(in)  :: solver                                  !< Riemann solver id (`RIEMANN_SOLVER_*`).
    real(R8P),    intent(in)  :: gamma                                   !< Specific heats ratio.
    real(R8P),    intent(in)  :: ch                                      !< GLM cleaning speed (models with GLM only).
    logical,      intent(in)  :: is_characteristic                       !< Characteristic (or primitive) variables.
@@ -21,7 +23,8 @@
    !$acc routine seq
    !$omp declare target
 
-   call RIEMANN_FACE_POINT(d=d, di=di, dj=dj, dk=dk, ngc=ngc, b=b, i=i, j=j, k=k, gamma=gamma, ch=ch,                      &
-                           is_characteristic=is_characteristic, with_mu=with_mu, weno_zeps=weno_zeps, weno_sigma=weno_sigma, &
-                           cc=cc, tau=tau, q_gpu=q_gpu, q_aux_gpu=q_aux_gpu, fl=fl, fallback=fallback)
+   call RIEMANN_FACE_POINT(d=d, di=di, dj=dj, dk=dk, ngc=ngc, b=b, i=i, j=j, k=k, weno_kind=weno_kind, solver=solver, &
+                           gamma=gamma, ch=ch, is_characteristic=is_characteristic, with_mu=with_mu,                  &
+                           weno_zeps=weno_zeps, weno_sigma=weno_sigma, cc=cc, tau=tau, q_gpu=q_gpu,                   &
+                           q_aux_gpu=q_aux_gpu, fl=fl, fallback=fallback)
    fm = fl(ir)

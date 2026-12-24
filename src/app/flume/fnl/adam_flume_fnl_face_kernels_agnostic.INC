@@ -56,7 +56,13 @@
                                              is_characteristic, weno_zeps, weno_sigma, q_gpu, q_aux_gpu, fl_gpu)
    case(5) ; call compute_face_fluxes_s5_dev(d, di, dj, dk, ni, nj, nk, ngc, blocks_number, gamma, ch,                 &
                                              is_characteristic, weno_zeps, weno_sigma, q_gpu, q_aux_gpu, fl_gpu)
-   case default ; error stop 'compute_face_fluxes_dev: the WENO half-width S must be 1 to 5'
+#ifdef FNL_FACE_TENO6
+   case(6) ; call compute_face_fluxes_teno5_dev(d, di, dj, dk, ni, nj, nk, ngc, blocks_number, gamma, ch,              &
+                                                is_characteristic, weno_zeps, weno_sigma, q_gpu, q_aux_gpu, fl_gpu)
+   case(7) ; call compute_face_fluxes_teno6_dev(d, di, dj, dk, ni, nj, nk, ngc, blocks_number, gamma, ch,              &
+                                                is_characteristic, weno_zeps, weno_sigma, q_gpu, q_aux_gpu, fl_gpu)
+#endif
+   case default ; error stop 'compute_face_fluxes_dev: unsupported WENO/TENO kernel_id for this model'
    endselect
    endsubroutine compute_face_fluxes_dev
 
@@ -99,7 +105,15 @@
    case(5) ; call add_gravity_edge_correction_s5_dev(d, di, dj, dk, ni, nj, nk, ngc, blocks_number, gamma, ch,         &
                                                      is_characteristic, weno_zeps, weno_sigma, ir, gd, q_gpu,          &
                                                      q_aux_gpu, gc_gpu)
-   case default ; error stop 'add_gravity_edge_correction_dev: the WENO half-width S must be 1 to 5'
+#ifdef FNL_FACE_TENO6
+   case(6) ; call add_gravity_edge_correction_teno5_dev(d, di, dj, dk, ni, nj, nk, ngc, blocks_number, gamma, ch,      &
+                                                        is_characteristic, weno_zeps, weno_sigma, ir, gd, q_gpu,       &
+                                                        q_aux_gpu, gc_gpu)
+   case(7) ; call add_gravity_edge_correction_teno6_dev(d, di, dj, dk, ni, nj, nk, ngc, blocks_number, gamma, ch,      &
+                                                        is_characteristic, weno_zeps, weno_sigma, ir, gd, q_gpu,       &
+                                                        q_aux_gpu, gc_gpu)
+#endif
+   case default ; error stop 'add_gravity_edge_correction_dev: unsupported WENO/TENO kernel_id for this model'
    endselect
    endsubroutine add_gravity_edge_correction_dev
 
@@ -144,7 +158,15 @@
    case(5) ; call compute_face_fluxes_hybrid_s5_dev(d, di, dj, dk, ni, nj, nk, ngc, blocks_number, gamma, ch,          &
                                                     is_characteristic, weno_zeps, weno_sigma, threshold, faces_gpu,    &
                                                     psi_gpu, q_gpu, q_aux_gpu, fl_gpu)
-   case default ; error stop 'compute_face_fluxes_hybrid_dev: the WENO half-width S must be 1 to 5'
+#ifdef FNL_FACE_TENO6
+   case(6) ; call compute_face_fluxes_hybrid_teno5_dev(d, di, dj, dk, ni, nj, nk, ngc, blocks_number, gamma, ch,       &
+                                                       is_characteristic, weno_zeps, weno_sigma, threshold, faces_gpu, &
+                                                       psi_gpu, q_gpu, q_aux_gpu, fl_gpu)
+   case(7) ; call compute_face_fluxes_hybrid_teno6_dev(d, di, dj, dk, ni, nj, nk, ngc, blocks_number, gamma, ch,       &
+                                                       is_characteristic, weno_zeps, weno_sigma, threshold, faces_gpu, &
+                                                       psi_gpu, q_gpu, q_aux_gpu, fl_gpu)
+#endif
+   case default ; error stop 'compute_face_fluxes_hybrid_dev: unsupported WENO/TENO kernel_id'
    endselect
    endsubroutine compute_face_fluxes_hybrid_dev
 
@@ -188,7 +210,17 @@
    case(5) ; call add_gravity_edge_correction_hybrid_s5_dev(d, di, dj, dk, ni, nj, nk, ngc, blocks_number, gamma, ch,  &
                                                             is_characteristic, weno_zeps, weno_sigma, threshold,       &
                                                             faces_gpu, psi_gpu, ir, gd, q_gpu, q_aux_gpu, gc_gpu)
-   case default ; error stop 'add_gravity_edge_correction_hybrid_dev: the WENO half-width S must be 1 to 5'
+#ifdef FNL_FACE_TENO6
+   case(6) ; call add_gravity_edge_correction_hybrid_teno5_dev(d, di, dj, dk, ni, nj, nk, ngc, blocks_number, gamma,   &
+                                                               ch, is_characteristic, weno_zeps, weno_sigma,           &
+                                                               threshold, faces_gpu, psi_gpu, ir, gd, q_gpu,           &
+                                                               q_aux_gpu, gc_gpu)
+   case(7) ; call add_gravity_edge_correction_hybrid_teno6_dev(d, di, dj, dk, ni, nj, nk, ngc, blocks_number, gamma,   &
+                                                               ch, is_characteristic, weno_zeps, weno_sigma,           &
+                                                               threshold, faces_gpu, psi_gpu, ir, gd, q_gpu,           &
+                                                               q_aux_gpu, gc_gpu)
+#endif
+   case default ; error stop 'add_gravity_edge_correction_hybrid_dev: unsupported WENO/TENO kernel_id'
    endselect
    endsubroutine add_gravity_edge_correction_hybrid_dev
 #endif
@@ -467,3 +499,114 @@
 #undef FACE_FLUX_POINT
 #undef FACE_FLUX_STORE
 #undef FACE_FLUX_MASS
+
+#ifdef FNL_FACE_TENO6
+#define FACE_FLUX_POINT face_flux_point_teno5
+#define FACE_FLUX_STORE face_flux_store_teno5
+#define FACE_FLUX_MASS face_flux_mass_teno5
+   subroutine compute_face_fluxes_teno5_dev(d, di, dj, dk, ni, nj, nk, ngc, blocks_number, gamma, ch,                  &
+                                            is_characteristic, weno_zeps, weno_sigma, q_gpu, q_aux_gpu, fl_gpu)
+   !< `compute_face_fluxes_dev` for TENO-5 (`S = 3`, issue #186, 2.3).
+#include "adam_flume_fnl_face_fluxes_kernel_body.INC"
+   endsubroutine compute_face_fluxes_teno5_dev
+
+   subroutine add_gravity_edge_correction_teno5_dev(d, di, dj, dk, ni, nj, nk, ngc, blocks_number, gamma, ch,          &
+                                                    is_characteristic, weno_zeps, weno_sigma, ir, gd, q_gpu,           &
+                                                    q_aux_gpu, gc_gpu)
+   !< `add_gravity_edge_correction_dev` for TENO-5 (`S = 3`, issue #186, 2.3).
+#include "adam_flume_fnl_gravity_edge_kernel_body.INC"
+   endsubroutine add_gravity_edge_correction_teno5_dev
+
+#ifdef FNL_FACE_HYBRID
+   subroutine compute_face_fluxes_hybrid_teno5_dev(d, di, dj, dk, ni, nj, nk, ngc, blocks_number, gamma, ch,           &
+                                                   is_characteristic, weno_zeps, weno_sigma, threshold, faces_gpu,     &
+                                                   psi_gpu, q_gpu, q_aux_gpu, fl_gpu)
+   !< `compute_face_fluxes_hybrid_dev` for TENO-5 (`S = 3`, issue #186, 2.3).
+#include "adam_flume_fnl_face_fluxes_hybrid_kernel_body.INC"
+   endsubroutine compute_face_fluxes_hybrid_teno5_dev
+
+   subroutine add_gravity_edge_correction_hybrid_teno5_dev(d, di, dj, dk, ni, nj, nk, ngc, blocks_number, gamma, ch,   &
+                                                           is_characteristic, weno_zeps, weno_sigma, threshold,        &
+                                                           faces_gpu, psi_gpu, ir, gd, q_gpu, q_aux_gpu, gc_gpu)
+   !< `add_gravity_edge_correction_hybrid_dev` for TENO-5 (`S = 3`, issue #186, 2.3).
+#include "adam_flume_fnl_gravity_edge_hybrid_kernel_body.INC"
+   endsubroutine add_gravity_edge_correction_hybrid_teno5_dev
+#endif
+
+   pure subroutine FACE_FLUX_POINT(d, di, dj, dk, ngc, b, i, j, k, gamma, ch, is_characteristic, with_mu, weno_zeps,   &
+                                   weno_sigma, q_gpu, q_aux_gpu, flux)
+   !< The TENO-5 flux of one face (`S = 3` a named constant, issue #186, 2.3).
+   use :: adam_weno_object, only : weno_width => weno_teno5_split
+   integer(I4P), parameter :: S = 3_I4P !< TENO stencil half-width.
+#include "adam_flume_fnl_face_flux_point_body.INC"
+   endsubroutine FACE_FLUX_POINT
+
+   pure subroutine FACE_FLUX_STORE(d, di, dj, dk, ngc, b, i, j, k, gamma, ch, is_characteristic, with_mu, weno_zeps,   &
+                                   weno_sigma, q_gpu, q_aux_gpu, fl_gpu)
+   !< The TENO-5 flux of one face written into the face array.
+#include "adam_flume_fnl_face_flux_store_body.INC"
+   endsubroutine FACE_FLUX_STORE
+
+   pure function FACE_FLUX_MASS(d, di, dj, dk, ngc, b, i, j, k, gamma, ch, is_characteristic, with_mu, weno_zeps,     &
+                                weno_sigma, ir, q_gpu, q_aux_gpu) result(fm)
+   !< The mass component of the TENO-5 flux of one face (the gravity edge correction).
+#include "adam_flume_fnl_face_flux_mass_body.INC"
+   endfunction FACE_FLUX_MASS
+#undef FACE_FLUX_POINT
+#undef FACE_FLUX_STORE
+#undef FACE_FLUX_MASS
+
+#define FACE_FLUX_POINT face_flux_point_teno6
+#define FACE_FLUX_STORE face_flux_store_teno6
+#define FACE_FLUX_MASS face_flux_mass_teno6
+   subroutine compute_face_fluxes_teno6_dev(d, di, dj, dk, ni, nj, nk, ngc, blocks_number, gamma, ch,                  &
+                                            is_characteristic, weno_zeps, weno_sigma, q_gpu, q_aux_gpu, fl_gpu)
+   !< `compute_face_fluxes_dev` for TENO-6 (`S = 3`, 6-point `-2..3`, issue #186, 2.3).
+#include "adam_flume_fnl_face_fluxes_kernel_body.INC"
+   endsubroutine compute_face_fluxes_teno6_dev
+
+   subroutine add_gravity_edge_correction_teno6_dev(d, di, dj, dk, ni, nj, nk, ngc, blocks_number, gamma, ch,          &
+                                                    is_characteristic, weno_zeps, weno_sigma, ir, gd, q_gpu,           &
+                                                    q_aux_gpu, gc_gpu)
+   !< `add_gravity_edge_correction_dev` for TENO-6 (`S = 3`, 6-point `-2..3`, issue #186, 2.3).
+#include "adam_flume_fnl_gravity_edge_kernel_body.INC"
+   endsubroutine add_gravity_edge_correction_teno6_dev
+
+#ifdef FNL_FACE_HYBRID
+   subroutine compute_face_fluxes_hybrid_teno6_dev(d, di, dj, dk, ni, nj, nk, ngc, blocks_number, gamma, ch,           &
+                                                   is_characteristic, weno_zeps, weno_sigma, threshold, faces_gpu,     &
+                                                   psi_gpu, q_gpu, q_aux_gpu, fl_gpu)
+   !< `compute_face_fluxes_hybrid_dev` for TENO-6 (`S = 3`, 6-point `-2..3`, issue #186, 2.3).
+#include "adam_flume_fnl_face_fluxes_hybrid_kernel_body.INC"
+   endsubroutine compute_face_fluxes_hybrid_teno6_dev
+
+   subroutine add_gravity_edge_correction_hybrid_teno6_dev(d, di, dj, dk, ni, nj, nk, ngc, blocks_number, gamma, ch,   &
+                                                           is_characteristic, weno_zeps, weno_sigma, threshold,        &
+                                                           faces_gpu, psi_gpu, ir, gd, q_gpu, q_aux_gpu, gc_gpu)
+   !< `add_gravity_edge_correction_hybrid_dev` for TENO-6 (`S = 3`, 6-point `-2..3`, issue #186, 2.3).
+#include "adam_flume_fnl_gravity_edge_hybrid_kernel_body.INC"
+   endsubroutine add_gravity_edge_correction_hybrid_teno6_dev
+#endif
+
+   pure subroutine FACE_FLUX_POINT(d, di, dj, dk, ngc, b, i, j, k, gamma, ch, is_characteristic, with_mu, weno_zeps,   &
+                                   weno_sigma, q_gpu, q_aux_gpu, flux)
+   !< The TENO-6 flux of one face (`S = 3`, 6-point `-2..3`, issue #186, 2.3).
+   use :: adam_weno_object, only : weno_width => weno_teno6_split
+#include "adam_flume_fnl_face_flux_point_teno6_body.INC"
+   endsubroutine FACE_FLUX_POINT
+
+   pure subroutine FACE_FLUX_STORE(d, di, dj, dk, ngc, b, i, j, k, gamma, ch, is_characteristic, with_mu, weno_zeps,   &
+                                   weno_sigma, q_gpu, q_aux_gpu, fl_gpu)
+   !< The TENO-6 flux of one face written into the face array.
+#include "adam_flume_fnl_face_flux_store_body.INC"
+   endsubroutine FACE_FLUX_STORE
+
+   pure function FACE_FLUX_MASS(d, di, dj, dk, ngc, b, i, j, k, gamma, ch, is_characteristic, with_mu, weno_zeps,     &
+                                weno_sigma, ir, q_gpu, q_aux_gpu) result(fm)
+   !< The mass component of the TENO-6 flux of one face (the gravity edge correction).
+#include "adam_flume_fnl_face_flux_mass_body.INC"
+   endfunction FACE_FLUX_MASS
+#undef FACE_FLUX_POINT
+#undef FACE_FLUX_STORE
+#undef FACE_FLUX_MASS
+#endif

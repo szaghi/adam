@@ -6,6 +6,8 @@
    integer(I4P), intent(in)    :: di, dj, dk                              !< Unit step along `d`.
    integer(I4P), intent(in)    :: ni, nj, nk, ngc                         !< Grid dimensions.
    integer(I4P), intent(in)    :: blocks_number                           !< Actual blocks number.
+   integer(I4P), intent(in)    :: weno_kind                               !< WENO/TENO `kernel_id` (`1..7`).
+   integer(I4P), intent(in)    :: solver                                  !< Riemann solver id (`RIEMANN_SOLVER_*`).
    real(R8P),    intent(in)    :: gamma                                   !< Specific heats ratio.
    real(R8P),    intent(in)    :: ch                                      !< GLM cleaning speed (models with GLM only).
    logical,      intent(in)    :: is_characteristic                       !< Characteristic (or primitive) variables.
@@ -30,12 +32,12 @@
    with_mu = weno_sigma /= 0._R8P
    !$acc parallel loop independent gang vector collapse(3)                                                        &
    !$acc& DEVICEVAR(q_gpu,q_aux_gpu,gc_gpu)                                                                        &
-   !$acc& firstprivate(d,di,dj,dk,ngc,nd,n1,n2,blocks_number,gamma,ch,is_characteristic,weno_zeps,weno_sigma,with_mu,cc,tau, &
-   !$acc& ir,gd) private(fm,fd,cd,i,j,k)
+   !$acc& firstprivate(d,di,dj,dk,ngc,nd,n1,n2,blocks_number,weno_kind,solver,gamma,ch,is_characteristic,weno_zeps, &
+   !$acc& weno_sigma,with_mu,cc,tau,ir,gd) private(fm,fd,cd,i,j,k)
    !$omp OMPLOOP collapse(3) DEVICEPTR(q_gpu,q_aux_gpu,gc_gpu)                                  &
    !$omp& map(to:cc) &
-   !$omp& firstprivate(d,di,dj,dk,ngc,nd,n1,n2,blocks_number,gamma,ch,is_characteristic,weno_zeps,weno_sigma,with_mu,tau,ir,gd) &
-   !$omp& private(fm,fd,cd,i,j,k)
+   !$omp& firstprivate(d,di,dj,dk,ngc,nd,n1,n2,blocks_number,weno_kind,solver,gamma,ch,is_characteristic,weno_zeps, &
+   !$omp& weno_sigma,with_mu,tau,ir,gd) private(fm,fd,cd,i,j,k)
    do t2=1, n2
    do t1=1, n1
    do b=1, blocks_number
@@ -50,9 +52,9 @@
          i = di * fd + (1 - di) * t1
          j = dj * fd + di * t1 + dk * t2
          k = dk * fd + (1 - dk) * t2
-         fm = RIEMANN_FACE_MASS(d=d, di=di, dj=dj, dk=dk, ngc=ngc, b=b, i=i, j=j, k=k, gamma=gamma, ch=ch,                       &
-                                is_characteristic=is_characteristic, with_mu=with_mu, weno_zeps=weno_zeps, weno_sigma=weno_sigma, &
-                                cc=cc, tau=tau, ir=ir, q_gpu=q_gpu, q_aux_gpu=q_aux_gpu)
+         fm = RIEMANN_FACE_MASS(d=d, di=di, dj=dj, dk=dk, ngc=ngc, b=b, i=i, j=j, k=k, weno_kind=weno_kind, solver=solver,       &
+                                gamma=gamma, ch=ch, is_characteristic=is_characteristic, with_mu=with_mu, weno_zeps=weno_zeps,   &
+                                weno_sigma=weno_sigma, cc=cc, tau=tau, ir=ir, q_gpu=q_gpu, q_aux_gpu=q_aux_gpu)
          i = di * cd + (1 - di) * t1
          j = dj * cd + di * t1 + dk * t2
          k = dk * cd + (1 - dk) * t2

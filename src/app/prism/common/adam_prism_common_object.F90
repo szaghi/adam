@@ -630,6 +630,8 @@ contains
       !< the simulation is stop.
 
       if (self%numerics%scheme_space==NUM_SCHEME_SPACE_WENO) then
+         if (self%weno%kernel_id > 5_I4P) &
+            call mpih%error_stop(msg=': [weno].(scheme)="'//self%weno%scheme//'" is supported in FLUME only')
          if (self%weno%S > self%adam%grid%ngc) &
             call mpih%error_stop(msg=': ghost cells number (ngc) must be >= of weno stencil number (weno%S):'//&
                                       ' ngc='//trim(str(self%adam%grid%ngc))//' weno%S='//trim(str(self%weno%S)))

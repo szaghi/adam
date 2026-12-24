@@ -38,7 +38,8 @@ use :: ruth,                  only : compute_eigenvalues=>ruth_euler_eigenvalues
                                      compute_riemann_llf=>ruth_euler_llf_nv6,                             &
                                      compute_roe_average=>ruth_euler_roe_average_nv6,                     &
                                      conservative_to_auxiliary=>ruth_euler_conservative_to_auxiliary_nv6, &
-                                     primitive_to_conservative=>ruth_euler_primitive_to_conservative_nv6
+                                     primitive_to_conservative=>ruth_euler_primitive_to_conservative_nv6, &
+                                     ruth_euler_hllc_apc, ruth_euler_hllc_thornber
 
 implicit none
 private
@@ -47,10 +48,13 @@ public :: compute_eigenvectors
 public :: compute_face_flux_back_projection
 public :: compute_face_interpolation_fields
 public :: compute_face_split_fluxes
+public :: compute_face_split_fluxes_6
 public :: compute_face_states
 public :: compute_flux
 public :: compute_riemann_hll
 public :: compute_riemann_hllc
+public :: compute_riemann_hllc_apc
+public :: compute_riemann_hllc_thornber
 public :: compute_riemann_llf
 public :: compute_roe_average
 public :: conservative_to_auxiliary

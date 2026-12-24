@@ -14,8 +14,8 @@ available, selected by `[numerics] scheme_space`:
 
 | `scheme_space` | Face flux | Models |
 |---|---|---|
-| `weno` | WENO reconstruction of the Lax–Friedrichs-split fluxes, per characteristic field | Euler, MHD |
-| `weno-riemann` | WENO interpolation of the face states, a Riemann solver and a high-order correction (Chen, Tóth & Gombosi 2016) | Euler (LLF, HLL, HLLC); MHD (LLF, HLL, HLLD) |
+| `weno` | WENO / TENO reconstruction of the Lax–Friedrichs-split fluxes, per characteristic field | Euler (`weno-u-*`, `teno-5`, `teno-6`), MHD (`weno-u-*`) |
+| `weno-riemann` | WENO / TENO interpolation of the face states, a Riemann solver and a high-order correction (Chen, Tóth & Gombosi 2016) | Euler (LLF, HLL, HLLC, HLLC-Thornber, HLLC-APC); MHD (LLF, HLL, HLLD) |
 | `hybrid-kep-weno` | `weno`, with a 6th-order kinetic-energy- and pressure-equilibrium-preserving central flux at the faces away from shocks ([turbulence](./turbulence#hybrid-central-weno)) | Euler |
 | `rsw-ec6` | 6th-order Pirozzoli combination of the two-point energy-conserving shallow-water split flux (Fjordholm, Mishra & Tadmor 2011; Wintermeyer et al. 2017) | Euler (`[eos] barotropic`, `exponents = 2`) |
 
@@ -169,6 +169,19 @@ The WENO kernel takes its coefficient tables as arguments, so one kernel serves 
   (for WENO5: candidates exact to degree 2, combination $(3, -20, 90, 60, -5)/128$, linear weights $1/16, 10/16, 5/16$)
   are generated with exact rational arithmetic by `riemann-flux/weno_interpolation_tables.py`.
 
+**Targeted ENO (`teno-5`, `teno-6`).** `[weno] scheme = teno-5` and `teno-6` (`S = 3`, so `ngc = 3` as for `weno-u-5`;
+[#186](https://github.com/szaghi/adam/issues/186) 2.3) bind SETH's targeted ENO operators of Fu, Hu & Adams (2016),
+`seth_teno5` / `seth_teno6` for flux splitting and `seth_teno5_interp` / `seth_teno6_interp` for point-value face
+interpolation, with SETH's compile-time scale-separation parameters ($\varepsilon = 10^{-40}$, $q = 6$, cutoff
+$C_T = 10^{-5}$ for `teno-5` and $C_T = 10^{-7}$ for `teno-6`). Rather than continuously distorting the candidate weights
+on smooth shear and vortex cores, TENO assigns binary ENO-like stencil indicator flags $b_k \in \{0, 1\}$ from
+$\gamma_k = (1 + \tau_K/(\beta_k + \varepsilon))^6$: wherever all candidate stencils are smooth ($b_k = 1$), `teno-5`
+recovers the exact fifth-order upwind linear stencil and `teno-6` recovers the exact symmetric sixth-order six-point
+stencil across cells $i-2 \ldots i+3$ (giving sixth-order dispersion/dissipation accuracy inside the `ngc = 3` halo of
+WENO-5), while dropping any candidate stencil that crosses a discontinuity ($b_k = 0$). Companion passive-scalar WENO-5
+advection on barotropic/isothermal models keeps `SETH_WENO_JS_EPS` ($10^{-6}$). Host-only dispatch via `weno%kernel_id`
+keeps every inner loop branch-free on both CPU and OpenACC/FNL.
+
 ## `scheme_space = weno`: flux splitting
 
 At each face $i+1/2$ of direction $d$, over the stencil of cells $i-S+1 \ldots i+S$:
@@ -215,7 +228,28 @@ $s \in \{0, 1\}$ a per-face sensor:
      the upwind physical flux otherwise;
    - `hllc` (Toro, Spruce & Speares 1994) with the same outer speeds and the contact speed of Batten et al. (1997),
      $S_M = \dfrac{p_R - p_L + \rho_L u_{n,L}(S_L - u_{n,L}) - \rho_R u_{n,R}(S_R - u_{n,R})}{\rho_L(S_L - u_{n,L}) - \rho_R(S_R - u_{n,R})}$;
-     it resolves an isolated contact exactly.
+     it resolves an isolated contact exactly;
+   - `hllc-thornber` (Thornber et al. 2008; RUTH `ruth_euler_hllc_thornber`, [#186](https://github.com/szaghi/adam/issues/186) 2.3):
+     scales the reconstructed interface velocity jump by the local Mach/Froude factor
+     $z = \min\!\big(1,\,\max(|\mathbf{v}_L|/a_L,\,|\mathbf{v}_R|/a_R)\big)$ into $\mathbf{v}_{L,R}^* =
+     \tfrac12(\mathbf{v}_L + \mathbf{v}_R) \mp \tfrac{z}{2}(\mathbf{v}_R - \mathbf{v}_L)$ (at constant $p_{L,R}, \rho_{L,R}$)
+     before evaluating standard HLLC, cutting normal-momentum acoustic jump dissipation from
+     $O(\rho a\,\Delta u_n)$ to $O(z\,\rho a\,\Delta u_n) = O(\rho |\mathbf{v}|\,\Delta u_n)$ in the low-Mach / low-Froude
+     regime while reducing identically to `hllc` for $z = 1$. Because Thornber's modification also averages tangential
+     velocity jumps across the contact wave as $z \to 0$, pair it with upwind `weno-u-*` or with `flux_correction = none`
+     (finite-volume mode) rather than zero-jump central `teno-6` + `flux_correction = 6th`;
+   - `hllc-apc` (Chen et al. 2022 anti-dissipation pressure correction; RUTH `ruth_euler_hllc_apc`,
+     [#186](https://github.com/szaghi/adam/issues/186) 2.3): adds $(z - 1)p_{\mathrm{apc}}$ directly to the subsonic
+     ($S_L < 0 < S_R$) HLLC normal-momentum flux (and $(z - 1)p_{\mathrm{apc}} S_M$ to the energy flux), cancelling
+     $(1 - z)$ of HLLC's acoustic jump term while keeping upwind contact/shear advection intact. Available on all six
+     hydrodynamic Euler models (`euler`, `euler-de`, with or without passive scalars, plus `isothermal` and `barotropic`
+     Euler). Both `hllc-thornber` and `hllc-apc` require `reconstruction_variables = primitive` (fatal otherwise):
+     in a balanced low-Mach flow ($\Delta u \sim \mathrm{Ma}\,a_0$, $\Delta p \sim \mathrm{Ma}^2\,p_0$), nonlinear
+     stencil switching on the acoustic characteristic amplitudes $w_\pm \propto \delta p \mp \rho_0 a_0\,\delta u$
+     injects $O(h^r \rho_0 a_0\,\Delta u) = O(h^r \mathrm{Ma})$ interface pressure jumps that standard HLLC cancels
+     against $-\tfrac12 \rho_0 a_0 (u_R - u_L)$ but a $z$-scaled low-Mach flux leaves unbalanced by $1/\mathrm{Ma}$;
+     interpolating primitive variables $(\rho, \mathbf{v}, p)$ independently keeps $p_R - p_L = O(h^r \mathrm{Ma}^2)$
+     matched to $z\,\rho_0 a_0 (u_R - u_L)$.
 
    For the ideal-gas Euler models (`euler`, `euler-de`, with or without passive scalars) the three solvers, and the
    conversions, physical flux, Roe average and eigensystem the projection uses, are
@@ -237,8 +271,10 @@ $s \in \{0, 1\}$ a per-face sensor:
    | `none` | $1$ | $0$ | $0$ | 2 |
 
 4. **Sensor** (`flux_correction_sensor`): with `weno`, $s = 1$ where every interpolated field keeps its nonlinear
-   weights close to the linear ones, $\min_k \omega_k/d_k \ge 0.2$ on both sides of the face, and $s = 0$ elsewhere: the
-   correction, which amplifies jumps by $64/45$, is switched off at discontinuities. `none` keeps it everywhere.
+   weights close to the linear ones ($\min_k \omega_k/d_k \ge 0.2$ on both sides of the face for `weno-u-*`, or Fu's
+   2019 six-point `seth_sensor_teno` smoothness flag evaluated mirror-symmetrically on both biases for `teno-5` and
+   `teno-6`), and $s = 0$ elsewhere: the correction, which amplifies jumps by $64/45$, is switched off at
+   discontinuities. `none` keeps it everywhere.
 
 For MHD (`riemann_solver = llf | hll | hlld`) the solvers (RUTH's, imported by `adam_flume_mhd_riemann_library`) work in the frame of the
 direction, so the x, y and z runs of a rotated problem stay bitwise equal. HLLD (Miyoshi & Kusano 2005) handles its
@@ -261,6 +297,8 @@ face kernel.
 | MHD linear waves, circularly polarised Alfvén wave | order 4.96–5.00 |
 | Brio–Wu, Ryu–Jones 4d | no floor and no HLLD fallback needed |
 | Orszag–Tang | symmetric, conserved to $10^{-16}$ |
+
+![Low-Mach isentropic vortex kinetic-energy retention and velocity-peak dissipation](/flume/lowmach-vortex-compare.png)
 
 ## `scheme_space = rsw-ec6`: sixth-order energy-conserving shallow-water split flux
 
@@ -1081,6 +1119,8 @@ one residual evaluation of the committed state. The derived output fields are de
 - Berger M. J., Colella P. (1989), Local adaptive mesh refinement for shock hydrodynamics, *J. Comput. Phys.* 82, 64–84.
 - Chen Y., Tóth G., Gombosi T. I. (2016), A fifth-order finite difference scheme for hyperbolic equations on
   block-adaptive curvilinear grids, *J. Comput. Phys.* 305, 604–621.
+- Chen Z., Huang X., Ren Y.-X., Zhou M. (2022), General low-dissipation shock-capturing schemes using the
+  anti-dissipation pressure correction, *AIAA J.* 60, 1460–1474.
 - Christlieb A. J., Liu Y., Tang Q., Xu Z. (2015), Positivity-preserving finite difference weighted ENO schemes with
   constrained transport for ideal magnetohydrodynamic equations, *SIAM J. Sci. Comput.* 37, A1825–A1845,
   doi:10.1137/140971208.
@@ -1092,6 +1132,10 @@ one residual evaluation of the committed state. The derived output fields are de
 - Federrath C., Banerjee R., Clark P. C., Klessen R. S. (2010), Modeling collapse and accretion in turbulent gas
   clouds: implementation and comparison of sink particles in AMR and SPH, *ApJ* 713, 269–290,
   doi:10.1088/0004-637X/713/1/269.
+- Fu L., Hu X. Y., Adams N. A. (2016), A family of high-order targeted ENO schemes for compressible-fluid simulations,
+  *J. Comput. Phys.* 305, 333–359, doi:10.1016/j.jcp.2015.10.037.
+- Fu L. (2019), A hybrid method with TENO based discontinuity indicator for hyperbolic conservation laws,
+  *Commun. Comput. Phys.* 26, 973–1007.
 - Hockney R. W., Eastwood J. W. (1988), *Computer Simulation Using Particles*, Adam Hilger, Bristol.
 - Jiang G.-S., Shu C.-W. (1996), Efficient implementation of weighted ENO schemes, *J. Comput. Phys.* 126, 202–228.
 - Liu S., Jiang Y., Shu C.-W., Zhang M., Zhang S. (2023), A high order moving boundary treatment for
@@ -1103,6 +1147,8 @@ one residual evaluation of the committed state. The derived output fields are de
 - Miyoshi T., Kusano K. (2005), A multi-state HLL approximate Riemann solver for ideal MHD, *J. Comput. Phys.* 208, 315–344.
 - Shu C.-W., Osher S. (1989), Efficient implementation of essentially non-oscillatory shock-capturing schemes II,
   *J. Comput. Phys.* 83, 32–78.
+- Thornber B., Mosedale A., Drikakis D., Youngs D., Williams R. J. R. (2008), An improved reconstruction method for
+  compressible flows with low Mach number features, *J. Comput. Phys.* 227, 4873–4894.
 - Toro E. F., Spruce M., Speares W. (1994), Restoration of the contact surface in the HLL-Riemann solver,
   *Shock Waves* 4, 25–34.
 - Townsend R. H. D. (2009), An exact integration scheme for radiative cooling in hydrodynamical simulations, *ApJS*

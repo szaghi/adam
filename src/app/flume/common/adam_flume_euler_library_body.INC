@@ -256,6 +256,144 @@
    endif
    endsubroutine compute_face_split_fluxes_d
 
+   pure subroutine compute_face_split_fluxes_6(gamma, d, is_characteristic, with_mu, qs, qas, fsplit, er, mu)
+   !< Six-point Lax-Friedrichs split of cells `-2 ... 3` around face `i+1/2` (`S = 3`, issue #186, 2.3): both `f+`
+   !< (`fsplit(2,-2:3,k)`) and `f-` (`fsplit(1,-2:3,k)`) are populated at all six cells so SETH's 6-point `seth_teno6`
+   !< reconstructs both biases without shifting.
+   real(R8P),    intent(in)  :: gamma                  !< Specific heats ratio.
+   integer(I4P), intent(in)  :: d                      !< Direction, 1=x, 2=y, 3=z.
+   logical,      intent(in)  :: is_characteristic      !< Characteristic (or conservative) variables.
+   logical,      intent(in)  :: with_mu                !< Descaler wanted (false: `mu` = 1).
+   real(R8P),    intent(in)  :: qs(NV_K,-2:3)          !< Stencil conservative variables.
+   real(R8P),    intent(in)  :: qas(NV_AUX_K,-2:3)     !< Stencil auxiliary variables.
+   real(R8P),    intent(out) :: fsplit(2,-2:3,NV_K)    !< Split fields at all six stencil cells (`2`: `f+`, `1`: `f-`).
+   real(R8P),    intent(out) :: er(NV_K,NV_K)          !< Right eigenvectors (identity if conservative).
+   real(R8P),    intent(out) :: mu(NV_K)               !< Magnitude of each field (WENO/TENO descaler).
+   !$acc routine seq
+   !$omp declare target
+
+   select case(d)
+   case(1)      ; call compute_face_split_fluxes_6_d(gamma=gamma, d=1_I4P, is_characteristic=is_characteristic, &
+                                                     with_mu=with_mu, qs=qs, qas=qas, fsplit=fsplit, er=er, mu=mu)
+   case(2)      ; call compute_face_split_fluxes_6_d(gamma=gamma, d=2_I4P, is_characteristic=is_characteristic, &
+                                                     with_mu=with_mu, qs=qs, qas=qas, fsplit=fsplit, er=er, mu=mu)
+   case default ; call compute_face_split_fluxes_6_d(gamma=gamma, d=3_I4P, is_characteristic=is_characteristic, &
+                                                     with_mu=with_mu, qs=qs, qas=qas, fsplit=fsplit, er=er, mu=mu)
+   endselect
+   endsubroutine compute_face_split_fluxes_6
+
+   pure subroutine compute_face_split_fluxes_6_d(gamma, d, is_characteristic, with_mu, qs, qas, fsplit, er, mu)
+   !< Direction-specialised body of `compute_face_split_fluxes_6` (`S = 3`, cells `-2 ... 3`; issue #186, 2.3).
+   real(R8P),    intent(in)  :: gamma                  !< Specific heats ratio.
+   integer(I4P), intent(in)  :: d                      !< Direction, 1=x, 2=y, 3=z.
+   logical,      intent(in)  :: is_characteristic      !< Characteristic (or conservative) variables.
+   logical,      intent(in)  :: with_mu                !< Descaler wanted (false: `mu` = 1).
+   real(R8P),    intent(in)  :: qs(NV_K,-2:3)          !< Stencil conservative variables.
+   real(R8P),    intent(in)  :: qas(NV_AUX_K,-2:3)     !< Stencil auxiliary variables.
+   real(R8P),    intent(out) :: fsplit(2,-2:3,NV_K)    !< Split fields at all six stencil cells.
+   real(R8P),    intent(out) :: er(NV_K,NV_K)          !< Right eigenvectors (identity if conservative).
+   real(R8P),    intent(out) :: mu(NV_K)               !< Magnitude of each field (WENO/TENO descaler).
+   real(R8P)                 :: el(NV_K,NV_K)          !< Left eigenvectors.
+   real(R8P)                 :: roe(NV_AUX_K)          !< Roe average of cells 0 and 1.
+   real(R8P)                 :: lambda(NV_K)           !< Eigenvalues of one cell.
+   real(R8P)                 :: alpha(NV_K)            !< Lax-Friedrichs speeds.
+   real(R8P)                 :: a1                     !< Largest Lax-Friedrichs speed of the stencil.
+   real(R8P)                 :: f(NV_K)                !< Physical flux of one cell.
+   real(R8P)                 :: w, g, fp               !< Projected state, projected flux, split flux.
+   real(R8P)                 :: a                      !< Absolute projection of one cell (descaler).
+   real(R8P)                 :: qm(NV_K)               !< Reference magnitudes of one cell (descaler).
+   real(R8P)                 :: amax                   !< Largest speed of the stencil (descaler).
+   real(R8P)                 :: mu_c(NV_K)             !< Descaler contribution of one cell.
+   real(R8P)                 :: mu_p(NV_K)             !< Contribution of a mirror pair's first cell.
+   integer(I4P)              :: k, m, v, ip, ih        !< Counters.
+   !$acc routine seq
+   !$omp declare target
+
+   if (is_characteristic) then
+      call compute_roe_average(gamma=gamma, qaL=qas(:,0), qaR=qas(:,1), roe=roe)
+      call compute_eigenvectors(gamma=gamma, d=d, qa=roe, el=el, er=er)
+      alpha = 0._R8P
+      do m=-2, 3
+         call compute_eigenvalues(d=d, qa=qas(:,m), lambda=lambda)
+         do k=1, NV_K
+            alpha(k) = max(alpha(k), abs(lambda(k)))
+         enddo
+      enddo
+   else
+      el = 0._R8P
+      er = 0._R8P
+      do k=1, NV_K
+         el(k,k) = 1._R8P
+         er(k,k) = 1._R8P
+      enddo
+      a1 = 0._R8P
+      do m=-2, 3
+         a1 = max(a1, abs(qas(IA_U+d-1,m)) + qas(IA_A,m))
+      enddo
+      alpha = a1
+   endif
+   amax = maxval(alpha)
+   mu = 0._R8P
+   do ip=1, 3
+   do ih=0, 1
+      m = ip + ih*(1 - 2*ip)
+      mu_c = 0._R8P
+      call compute_flux(d=d, q=qs(:,m), qa=qas(:,m), f=f)
+      if (with_mu) call compute_state_magnitudes(q=qs(:,m), qa=qas(:,m), qm=qm)
+      do k=1, NV_K
+         w = 0._R8P
+         g = 0._R8P
+         a = 0._R8P
+         do v=1, NV_K
+            w = w + el(k,v) * qs(v,m)
+            g = g + el(k,v) * f(v)
+            if (with_mu) a = a + abs(el(k,v)) * (abs(f(v)) + amax * qm(v))
+         enddo
+         fp = 0.5_R8P * (g + alpha(k) * w)
+         fsplit(2,m,k) = fp
+         fsplit(1,m,k) = g - fp
+         mu_c(k) = 0.5_R8P * a
+      enddo
+      if (ih == 0) then
+         mu_p = mu_c
+      else
+         mu = mu + (mu_p + mu_c)
+      endif
+   enddo
+   enddo
+   if (with_mu) then
+      mu = max(mu / 6._R8P, tiny(1._R8P))
+   else
+      mu = 1._R8P
+   endif
+   endsubroutine compute_face_split_fluxes_6_d
+
+   pure subroutine compute_riemann_hllc_thornber(gamma, d, qL, qR, f)
+   !< Low-Mach HLLC flux with Thornber et al. (2008) velocity-jump scaling (RUTH `ruth_euler_hllc_thornber`; #186, 2.3).
+   real(R8P),    intent(in)  :: gamma    !< Specific heats ratio.
+   integer(I4P), intent(in)  :: d        !< Direction, 1=x, 2=y, 3=z.
+   real(R8P),    intent(in)  :: qL(NV_K) !< Left state.
+   real(R8P),    intent(in)  :: qR(NV_K) !< Right state.
+   real(R8P),    intent(out) :: f(NV_K)  !< Flux.
+   !$acc routine seq
+   !$omp declare target
+
+   call ruth_euler_hllc_thornber(nv=NV_K, gamma=gamma, d=d, qL=qL, qR=qR, f=f)
+   endsubroutine compute_riemann_hllc_thornber
+
+   pure subroutine compute_riemann_hllc_apc(gamma, d, qL, qR, f)
+   !< Low-Mach HLLC flux with Chen et al. (2022) anti-dissipation pressure correction (RUTH `ruth_euler_hllc_apc`; #186, 2.3).
+   real(R8P),    intent(in)  :: gamma    !< Specific heats ratio.
+   integer(I4P), intent(in)  :: d        !< Direction, 1=x, 2=y, 3=z.
+   real(R8P),    intent(in)  :: qL(NV_K) !< Left state.
+   real(R8P),    intent(in)  :: qR(NV_K) !< Right state.
+   real(R8P),    intent(out) :: f(NV_K)  !< Flux.
+   !$acc routine seq
+   !$omp declare target
+
+   call ruth_euler_hllc_apc(nv=NV_K, gamma=gamma, d=d, qL=qL, qR=qR, f=f)
+   endsubroutine compute_riemann_hllc_apc
+
    pure subroutine compute_face_states(gamma, is_characteristic, er, vr, q0, q1, qL, qR)
    !< Return the conservative left and right states of face `i+1/2` from the WENO-interpolated fields.
    !<

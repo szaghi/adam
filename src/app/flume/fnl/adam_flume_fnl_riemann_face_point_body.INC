@@ -7,6 +7,8 @@
    integer(I4P), intent(in)  :: di, dj, dk                              !< Unit step along `d`.
    integer(I4P), intent(in)  :: ngc                                     !< Ghost cells.
    integer(I4P), intent(in)  :: b, i, j, k                              !< Block and face.
+   integer(I4P), intent(in)  :: weno_kind                               !< WENO/TENO `kernel_id` (`1..7`).
+   integer(I4P), intent(in)  :: solver                                  !< Riemann solver id (`RIEMANN_SOLVER_*`).
    real(R8P),    intent(in)  :: gamma                                   !< Specific heats ratio.
    real(R8P),    intent(in)  :: ch                                      !< GLM cleaning speed (models with GLM only).
    logical,      intent(in)  :: is_characteristic                       !< Characteristic (or primitive) variables.
@@ -54,14 +56,31 @@
          vm(m+1) = fint(1,m,f)
          vp(m)   = fint(2,m,f)
       enddo
+      vp(S)   = fint(1,S-1,f)
+      vm(1-S) = fint(2,1-S,f)
       rmu = 1._R8P
       if (with_mu) rmu = weno_sigma / mu(f) + (1._R8P - weno_sigma)
+#ifdef RIEMANN_S3_TENO
+      select case(weno_kind)
+      case(6_I4P)
+         call weno_teno5_interp_wr(vp=vp, vm=vm, eps=weno_zeps, rmu=rmu, rp=vr(2,f), rm=vr(1,f), wrp=wr(2), wrm=wr(1))
+      case(7_I4P)
+         call weno_teno6_interp_wr(vp=vp, vm=vm, eps=weno_zeps, rmu=rmu, rp=vr(2,f), rm=vr(1,f), wrp=wr(2), wrm=wr(1))
+      case default
+         call weno_width(vp=vp, vm=vm, eps=weno_zeps, rmu=rmu, rp=vr(2,f), rm=vr(1,f), wrp=wr(2), wrm=wr(1))
+      endselect
+#else
       call weno_width(vp=vp, vm=vm, eps=weno_zeps, rmu=rmu, rp=vr(2,f), rm=vr(1,f), wrp=wr(2), wrm=wr(1))
+#endif
       wmin = min(wmin, wr(1), wr(2))
    enddo
    call face_states(gamma=gamma, ch=ch, is_characteristic=is_characteristic, er=er, vr=vr, q0=qs(:,0), q1=qs(:,1), &
                     qL=qL, qR=qR)
+#ifdef RIEMANN_HLLC_LOWMACH
+   call riemann_flux_hllc(solver=solver, gamma=gamma, d=d, qL=qL, qR=qR, f=fr, fallback=fallback)
+#else
    call riemann_flux(gamma=gamma, ch=ch, d=d, qL=qL, qR=qR, f=fr, fallback=fallback)
+#endif
    do m=-1, 2
       call cell_flux(gamma=gamma, ch=ch, d=d, q=qs(:,m), qa=qas(:,m), f=fc(:,m))
    enddo

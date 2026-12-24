@@ -12,8 +12,8 @@ module adam_flume_fnl_euler_hllc_kernels
 ! ADAM FNL classes, libraries
 ! FLUME modules
 use :: adam_flume_euler_library, only : compute_face_interpolation_fields, compute_face_states, compute_flux, &
-                                        compute_riemann_hllc
-use :: adam_flume_parameters,    only : NV_AUX_K=>NV_AUX, NV_K=>NV_EULER, S_MAX
+                                        compute_riemann_hllc, compute_riemann_hllc_apc, compute_riemann_hllc_thornber
+use :: adam_flume_parameters,    only : HLLC_KIND_APC, HLLC_KIND_THORNBER, NV_AUX_K=>NV_AUX, NV_K=>NV_EULER, S_MAX
 ! third party modules
 use :: penf,                     only : I4P, R8P
 
@@ -23,7 +23,9 @@ public :: add_gravity_edge_correction_dev, compute_riemann_face_fluxes_dev
 
 contains
    ! public procedures
+#define RIEMANN_HLLC_LOWMACH
 #include "adam_flume_fnl_riemann_face_kernels_agnostic.INC"
+#undef RIEMANN_HLLC_LOWMACH
 
    ! private procedures
    pure subroutine face_interpolation_fields(gamma, ch, d, S, is_characteristic, with_mu, qs, qas, fint, er, mu)
@@ -63,10 +65,10 @@ contains
    call compute_face_states(gamma=gamma, is_characteristic=is_characteristic, er=er, vr=vr, q0=q0, q1=q1, qL=qL, qR=qR)
    endsubroutine face_states
 
-   pure subroutine riemann_flux(gamma, ch, d, qL, qR, f, fallback)
-   !< Riemann-solver adapter of the shared face kernel: Euler HLLC, `ch` unused, never a fallback.
+   pure subroutine riemann_flux_hllc(solver, gamma, d, qL, qR, f, fallback)
+   !< Riemann-solver adapter of the shared face kernel: Euler HLLC and low-Mach Thornber/APC variants (#186, 2.3).
+   integer(I4P), intent(in)  :: solver   !< Riemann solver id (`RIEMANN_SOLVER_HLLC*`).
    real(R8P),    intent(in)  :: gamma    !< Specific heats ratio.
-   real(R8P),    intent(in)  :: ch       !< GLM cleaning speed.
    integer(I4P), intent(in)  :: d        !< Direction, 1=x, 2=y, 3=z.
    real(R8P),    intent(in)  :: qL(NV_K) !< Left state.
    real(R8P),    intent(in)  :: qR(NV_K) !< Right state.
@@ -75,9 +77,16 @@ contains
    !$acc routine seq
    !$omp declare target
 
-   call compute_riemann_hllc(gamma=gamma, d=d, qL=qL, qR=qR, f=f)
+   select case(solver)
+   case(HLLC_KIND_THORNBER)
+      call compute_riemann_hllc_thornber(gamma=gamma, d=d, qL=qL, qR=qR, f=f)
+   case(HLLC_KIND_APC)
+      call compute_riemann_hllc_apc(gamma=gamma, d=d, qL=qL, qR=qR, f=f)
+   case default
+      call compute_riemann_hllc(gamma=gamma, d=d, qL=qL, qR=qR, f=f)
+   endselect
    fallback = .false.
-   endsubroutine riemann_flux
+   endsubroutine riemann_flux_hllc
 
    pure subroutine cell_flux(gamma, ch, d, q, qa, f)
    !< Cell-flux adapter of the shared face kernel: the Euler physical flux, `gamma` and `ch` unused.

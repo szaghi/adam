@@ -7,6 +7,8 @@
    integer(I4P), intent(in)    :: di, dj, dk                              !< Unit step along `d`.
    integer(I4P), intent(in)    :: ni, nj, nk, ngc                         !< Grid dimensions.
    integer(I4P), intent(in)    :: blocks_number                           !< Actual blocks number.
+   integer(I4P), intent(in)    :: weno_kind                               !< WENO/TENO `kernel_id` (`1..7`).
+   integer(I4P), intent(in)    :: solver                                  !< Riemann solver id (`RIEMANN_SOLVER_*`).
    real(R8P),    intent(in)    :: gamma                                   !< Specific heats ratio.
    real(R8P),    intent(in)    :: ch                                      !< GLM cleaning speed (models with GLM only).
    logical,      intent(in)    :: is_characteristic                       !< Characteristic (or primitive) variables.
@@ -29,31 +31,32 @@
    ! (issue #175, step 2.5); for every other solver the count stays 0 without a reduction
    !$acc parallel loop independent gang vector collapse(4) reduction(+:fallbacks)                                 &
    !$acc& DEVICEVAR(q_gpu,q_aux_gpu,fl_gpu)                                                                        &
-   !$acc& firstprivate(d,di,dj,dk,ni,nj,nk,ngc,blocks_number,gamma,ch,is_characteristic,weno_zeps,weno_sigma,with_mu,cc,tau) &
-   !$acc& private(fallback)
+   !$acc& firstprivate(d,di,dj,dk,ni,nj,nk,ngc,blocks_number,weno_kind,solver,gamma,ch,is_characteristic,weno_zeps, &
+   !$acc& weno_sigma,with_mu,cc,tau) private(fallback)
    !$omp OMPLOOP collapse(4) reduction(+:fallbacks) &
    !$omp& map(to:cc) &
    !$omp& DEVICEPTR(q_gpu,q_aux_gpu,fl_gpu)                                  &
-   !$omp& firstprivate(d,di,dj,dk,ni,nj,nk,ngc,blocks_number,gamma,ch,is_characteristic,weno_zeps,weno_sigma,with_mu,tau) &
-   !$omp& private(fallback)
+   !$omp& firstprivate(d,di,dj,dk,ni,nj,nk,ngc,blocks_number,weno_kind,solver,gamma,ch,is_characteristic,weno_zeps, &
+   !$omp& weno_sigma,with_mu,tau) private(fallback)
 #else
    !$acc parallel loop independent gang vector collapse(4)                                                        &
    !$acc& DEVICEVAR(q_gpu,q_aux_gpu,fl_gpu)                                                                        &
-   !$acc& firstprivate(d,di,dj,dk,ni,nj,nk,ngc,blocks_number,gamma,ch,is_characteristic,weno_zeps,weno_sigma,with_mu,cc,tau) &
-   !$acc& private(fallback)
+   !$acc& firstprivate(d,di,dj,dk,ni,nj,nk,ngc,blocks_number,weno_kind,solver,gamma,ch,is_characteristic,weno_zeps, &
+   !$acc& weno_sigma,with_mu,cc,tau) private(fallback)
    !$omp OMPLOOP collapse(4) &
    !$omp& map(to:cc) &
    !$omp& DEVICEPTR(q_gpu,q_aux_gpu,fl_gpu)                                  &
-   !$omp& firstprivate(d,di,dj,dk,ni,nj,nk,ngc,blocks_number,gamma,ch,is_characteristic,weno_zeps,weno_sigma,with_mu,tau) &
-   !$omp& private(fallback)
+   !$omp& firstprivate(d,di,dj,dk,ni,nj,nk,ngc,blocks_number,weno_kind,solver,gamma,ch,is_characteristic,weno_zeps, &
+   !$omp& weno_sigma,with_mu,tau) private(fallback)
 #endif
    do k=1-dk, nk
    do j=1-dj, nj
    do i=1-di, ni
    do b=1, blocks_number
-      call RIEMANN_FACE_STORE(d=d, di=di, dj=dj, dk=dk, ngc=ngc, b=b, i=i, j=j, k=k, gamma=gamma, ch=ch,                      &
-                              is_characteristic=is_characteristic, with_mu=with_mu, weno_zeps=weno_zeps, weno_sigma=weno_sigma, &
-                              cc=cc, tau=tau, q_gpu=q_gpu, q_aux_gpu=q_aux_gpu, fl_gpu=fl_gpu, fallback=fallback)
+      call RIEMANN_FACE_STORE(d=d, di=di, dj=dj, dk=dk, ngc=ngc, b=b, i=i, j=j, k=k, weno_kind=weno_kind, solver=solver, &
+                              gamma=gamma, ch=ch, is_characteristic=is_characteristic, with_mu=with_mu,                  &
+                              weno_zeps=weno_zeps, weno_sigma=weno_sigma, cc=cc, tau=tau, q_gpu=q_gpu,                   &
+                              q_aux_gpu=q_aux_gpu, fl_gpu=fl_gpu, fallback=fallback)
 #ifdef FNL_RIEMANN_FALLBACKS
       if (fallback) fallbacks = fallbacks + 1_I4P
 #endif

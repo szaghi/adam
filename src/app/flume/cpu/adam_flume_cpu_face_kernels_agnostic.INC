@@ -33,7 +33,7 @@
    real(R8P),         intent(in)    :: q_aux(1:,1-ngc:,1-ngc:,1-ngc:,1:)     !< Auxiliary variables.
    real(R8P),         intent(inout) :: fl(1:,1-di:,1-dj:,1-dk:,1:)           !< Face fluxes of direction `d`.
 
-   select case(weno%S)
+   select case(weno%kernel_id)
    case(1) ; call compute_face_fluxes_s1(d, di, dj, dk, ni, nj, nk, ngc, blocks_number, gamma, ch, is_characteristic, &
                                          weno, q, q_aux, fl)
    case(2) ; call compute_face_fluxes_s2(d, di, dj, dk, ni, nj, nk, ngc, blocks_number, gamma, ch, is_characteristic, &
@@ -44,7 +44,13 @@
                                          weno, q, q_aux, fl)
    case(5) ; call compute_face_fluxes_s5(d, di, dj, dk, ni, nj, nk, ngc, blocks_number, gamma, ch, is_characteristic, &
                                          weno, q, q_aux, fl)
-   case default ; error stop 'compute_face_fluxes: the WENO half-width S must be 1 to 5'
+#ifdef CPU_FACE_TENO6
+   case(6) ; call compute_face_fluxes_teno5(d, di, dj, dk, ni, nj, nk, ngc, blocks_number, gamma, ch, &
+                                            is_characteristic, weno, q, q_aux, fl)
+   case(7) ; call compute_face_fluxes_teno6(d, di, dj, dk, ni, nj, nk, ngc, blocks_number, gamma, ch, &
+                                            is_characteristic, weno, q, q_aux, fl)
+#endif
+   case default ; error stop 'compute_face_fluxes: unsupported WENO/TENO kernel_id for this model'
    endselect
    endsubroutine compute_face_fluxes
 
@@ -68,7 +74,7 @@
    real(R8P),         intent(in)    :: q_aux(1:,1-ngc:,1-ngc:,1-ngc:,1:)     !< Auxiliary variables.
    real(R8P),         intent(inout) :: fl(1:,1-di:,1-dj:,1-dk:,1:)           !< Face fluxes of direction `d`.
 
-   select case(weno%S)
+   select case(weno%kernel_id)
    case(1) ; call compute_face_fluxes_hybrid_s1(d, di, dj, dk, ni, nj, nk, ngc, blocks_number, gamma, ch, &
                                                 is_characteristic, weno, threshold, faces, psi, q, q_aux, fl)
    case(2) ; call compute_face_fluxes_hybrid_s2(d, di, dj, dk, ni, nj, nk, ngc, blocks_number, gamma, ch, &
@@ -79,7 +85,13 @@
                                                 is_characteristic, weno, threshold, faces, psi, q, q_aux, fl)
    case(5) ; call compute_face_fluxes_hybrid_s5(d, di, dj, dk, ni, nj, nk, ngc, blocks_number, gamma, ch, &
                                                 is_characteristic, weno, threshold, faces, psi, q, q_aux, fl)
-   case default ; error stop 'compute_face_fluxes_hybrid: the WENO half-width S must be 1 to 5'
+#ifdef CPU_FACE_TENO6
+   case(6) ; call compute_face_fluxes_hybrid_teno5(d, di, dj, dk, ni, nj, nk, ngc, blocks_number, gamma, ch, &
+                                                   is_characteristic, weno, threshold, faces, psi, q, q_aux, fl)
+   case(7) ; call compute_face_fluxes_hybrid_teno6(d, di, dj, dk, ni, nj, nk, ngc, blocks_number, gamma, ch, &
+                                                   is_characteristic, weno, threshold, faces, psi, q, q_aux, fl)
+#endif
+   case default ; error stop 'compute_face_fluxes_hybrid: unsupported WENO/TENO kernel_id'
    endselect
    endsubroutine compute_face_fluxes_hybrid
 
@@ -122,6 +134,23 @@
    integer(I4P), parameter :: S = 5_I4P !< WENO stencil half-width.
 #include "adam_flume_cpu_face_fluxes_hybrid_body.INC"
    endsubroutine compute_face_fluxes_hybrid_s5
+
+#ifdef CPU_FACE_TENO6
+   subroutine compute_face_fluxes_hybrid_teno5(d, di, dj, dk, ni, nj, nk, ngc, blocks_number, gamma, ch, &
+                                               is_characteristic, weno, threshold, faces, psi, q, q_aux, fl)
+   !< `compute_face_fluxes_hybrid` for TENO-5 (`S = 3`, issue #186, 2.3).
+   use :: adam_weno_object, only : weno_width => weno_teno5_split
+   integer(I4P), parameter :: S = 3_I4P !< TENO stencil half-width.
+#include "adam_flume_cpu_face_fluxes_hybrid_body.INC"
+   endsubroutine compute_face_fluxes_hybrid_teno5
+
+   subroutine compute_face_fluxes_hybrid_teno6(d, di, dj, dk, ni, nj, nk, ngc, blocks_number, gamma, ch, &
+                                               is_characteristic, weno, threshold, faces, psi, q, q_aux, fl)
+   !< `compute_face_fluxes_hybrid` for TENO-6 (`S = 3`, 6-point `-2..3`, issue #186, 2.3).
+   use :: adam_weno_object, only : weno_width => weno_teno6_split
+#include "adam_flume_cpu_face_fluxes_hybrid_teno6_body.INC"
+   endsubroutine compute_face_fluxes_hybrid_teno6
+#endif
 #endif
 
    subroutine compute_face_fluxes_s1(d, di, dj, dk, ni, nj, nk, ngc, blocks_number, gamma, ch, is_characteristic, weno, &
@@ -164,6 +193,23 @@
 #include "adam_flume_cpu_face_fluxes_body.INC"
    endsubroutine compute_face_fluxes_s5
 
+#ifdef CPU_FACE_TENO6
+   subroutine compute_face_fluxes_teno5(d, di, dj, dk, ni, nj, nk, ngc, blocks_number, gamma, ch, is_characteristic, &
+                                        weno, q, q_aux, fl)
+   !< `compute_face_fluxes` for TENO-5 (`S = 3`, issue #186, 2.3).
+   use :: adam_weno_object, only : weno_width => weno_teno5_split
+   integer(I4P), parameter :: S = 3_I4P !< TENO stencil half-width.
+#include "adam_flume_cpu_face_fluxes_body.INC"
+   endsubroutine compute_face_fluxes_teno5
+
+   subroutine compute_face_fluxes_teno6(d, di, dj, dk, ni, nj, nk, ngc, blocks_number, gamma, ch, is_characteristic, &
+                                        weno, q, q_aux, fl)
+   !< `compute_face_fluxes` for TENO-6 (`S = 3`, 6-point `-2..3`, issue #186, 2.3).
+   use :: adam_weno_object, only : weno_width => weno_teno6_split
+#include "adam_flume_cpu_face_fluxes_teno6_body.INC"
+   endsubroutine compute_face_fluxes_teno6
+#endif
+
    subroutine add_gravity_edge_correction(d, di, dj, dk, ni, nj, nk, ngc, blocks_number, gamma, ch, is_characteristic, &
                                           weno, ir, gd, q, q_aux, gc)
    !< Add the faces beyond the block to the gravity energy correction of direction `d` (issue #73, M7-G2a): cell 1 takes
@@ -187,7 +233,7 @@
    real(R8P),         intent(in)    :: q_aux(1:,1-ngc:,1-ngc:,1-ngc:,1:)     !< Auxiliary variables.
    real(R8P),         intent(inout) :: gc(1:,1-ngc:,1-ngc:,1-ngc:,1:)        !< Gravity energy correction [1, ...].
 
-   select case(weno%S)
+   select case(weno%kernel_id)
    case(1) ; call add_gravity_edge_correction_s1(d, di, dj, dk, ni, nj, nk, ngc, blocks_number, gamma, ch, &
                                                  is_characteristic, weno, ir, gd, q, q_aux, gc)
    case(2) ; call add_gravity_edge_correction_s2(d, di, dj, dk, ni, nj, nk, ngc, blocks_number, gamma, ch, &
@@ -198,7 +244,13 @@
                                                  is_characteristic, weno, ir, gd, q, q_aux, gc)
    case(5) ; call add_gravity_edge_correction_s5(d, di, dj, dk, ni, nj, nk, ngc, blocks_number, gamma, ch, &
                                                  is_characteristic, weno, ir, gd, q, q_aux, gc)
-   case default ; error stop 'add_gravity_edge_correction: the WENO half-width S must be 1 to 5'
+#ifdef CPU_FACE_TENO6
+   case(6) ; call add_gravity_edge_correction_teno5(d, di, dj, dk, ni, nj, nk, ngc, blocks_number, gamma, ch, &
+                                                    is_characteristic, weno, ir, gd, q, q_aux, gc)
+   case(7) ; call add_gravity_edge_correction_teno6(d, di, dj, dk, ni, nj, nk, ngc, blocks_number, gamma, ch, &
+                                                    is_characteristic, weno, ir, gd, q, q_aux, gc)
+#endif
+   case default ; error stop 'add_gravity_edge_correction: unsupported WENO/TENO kernel_id for this model'
    endselect
    endsubroutine add_gravity_edge_correction
 
@@ -242,6 +294,23 @@
 #include "adam_flume_cpu_gravity_edge_body.INC"
    endsubroutine add_gravity_edge_correction_s5
 
+#ifdef CPU_FACE_TENO6
+   subroutine add_gravity_edge_correction_teno5(d, di, dj, dk, ni, nj, nk, ngc, blocks_number, gamma, ch, &
+                                                is_characteristic, weno, ir, gd, q, q_aux, gc)
+   !< `add_gravity_edge_correction` for TENO-5 (`S = 3`, issue #186, 2.3).
+   use :: adam_weno_object, only : weno_width => weno_teno5_split
+   integer(I4P), parameter :: S = 3_I4P !< TENO stencil half-width.
+#include "adam_flume_cpu_gravity_edge_body.INC"
+   endsubroutine add_gravity_edge_correction_teno5
+
+   subroutine add_gravity_edge_correction_teno6(d, di, dj, dk, ni, nj, nk, ngc, blocks_number, gamma, ch, &
+                                                is_characteristic, weno, ir, gd, q, q_aux, gc)
+   !< `add_gravity_edge_correction` for TENO-6 (`S = 3`, 6-point `-2..3`, issue #186, 2.3).
+   use :: adam_weno_object, only : weno_width => weno_teno6_split
+#include "adam_flume_cpu_gravity_edge_teno6_body.INC"
+   endsubroutine add_gravity_edge_correction_teno6
+#endif
+
 #ifdef CPU_FACE_HYBRID
    subroutine add_gravity_edge_correction_hybrid(d, di, dj, dk, ni, nj, nk, ngc, blocks_number, gamma, ch,             &
                                                  is_characteristic, weno, threshold, faces, psi, ir, gd, q, q_aux, gc)
@@ -264,7 +333,7 @@
    real(R8P),         intent(in)    :: q_aux(1:,1-ngc:,1-ngc:,1-ngc:,1:)     !< Auxiliary variables.
    real(R8P),         intent(inout) :: gc(1:,1-ngc:,1-ngc:,1-ngc:,1:)        !< Gravity energy correction [1, ...].
 
-   select case(weno%S)
+   select case(weno%kernel_id)
    case(1) ; call add_gravity_edge_correction_hybrid_s1(d, di, dj, dk, ni, nj, nk, ngc, blocks_number, gamma, ch, &
                                                         is_characteristic, weno, threshold, faces, psi, ir, gd,   &
                                                         q, q_aux, gc)
@@ -280,7 +349,15 @@
    case(5) ; call add_gravity_edge_correction_hybrid_s5(d, di, dj, dk, ni, nj, nk, ngc, blocks_number, gamma, ch, &
                                                         is_characteristic, weno, threshold, faces, psi, ir, gd,   &
                                                         q, q_aux, gc)
-   case default ; error stop 'add_gravity_edge_correction_hybrid: the WENO half-width S must be 1 to 5'
+#ifdef CPU_FACE_TENO6
+   case(6) ; call add_gravity_edge_correction_hybrid_teno5(d, di, dj, dk, ni, nj, nk, ngc, blocks_number, gamma, ch, &
+                                                           is_characteristic, weno, threshold, faces, psi, ir, gd,   &
+                                                           q, q_aux, gc)
+   case(7) ; call add_gravity_edge_correction_hybrid_teno6(d, di, dj, dk, ni, nj, nk, ngc, blocks_number, gamma, ch, &
+                                                           is_characteristic, weno, threshold, faces, psi, ir, gd,   &
+                                                           q, q_aux, gc)
+#endif
+   case default ; error stop 'add_gravity_edge_correction_hybrid: unsupported WENO/TENO kernel_id'
    endselect
    endsubroutine add_gravity_edge_correction_hybrid
 
@@ -323,4 +400,23 @@
    integer(I4P), parameter :: S = 5_I4P !< WENO stencil half-width.
 #include "adam_flume_cpu_gravity_edge_hybrid_body.INC"
    endsubroutine add_gravity_edge_correction_hybrid_s5
+
+#ifdef CPU_FACE_TENO6
+   subroutine add_gravity_edge_correction_hybrid_teno5(d, di, dj, dk, ni, nj, nk, ngc, blocks_number, gamma, ch,       &
+                                                       is_characteristic, weno, threshold, faces, psi, ir, gd, q,      &
+                                                       q_aux, gc)
+   !< `add_gravity_edge_correction_hybrid` for TENO-5 (`S = 3`, issue #186, 2.3).
+   use :: adam_weno_object, only : weno_width => weno_teno5_split
+   integer(I4P), parameter :: S = 3_I4P !< TENO stencil half-width.
+#include "adam_flume_cpu_gravity_edge_hybrid_body.INC"
+   endsubroutine add_gravity_edge_correction_hybrid_teno5
+
+   subroutine add_gravity_edge_correction_hybrid_teno6(d, di, dj, dk, ni, nj, nk, ngc, blocks_number, gamma, ch,       &
+                                                       is_characteristic, weno, threshold, faces, psi, ir, gd, q,      &
+                                                       q_aux, gc)
+   !< `add_gravity_edge_correction_hybrid` for TENO-6 (`S = 3`, 6-point `-2..3`, issue #186, 2.3).
+   use :: adam_weno_object, only : weno_width => weno_teno6_split
+#include "adam_flume_cpu_gravity_edge_hybrid_teno6_body.INC"
+   endsubroutine add_gravity_edge_correction_hybrid_teno6
+#endif
 #endif

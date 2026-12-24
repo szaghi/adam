@@ -46,8 +46,9 @@ use :: adam_flume_common_library,      only : flume_common_object, regrid_phases
                                               MODEL_MHD, MODEL_MHD_EGLM, MODEL_MHD_GLM, POSITIVITY_LIMITER_CELL,        &
                                               MODEL_MHD_ISO, MODEL_MHD_BARO, MODEL_MHD_GLM_ISO, MODEL_MHD_GLM_BARO,     &
                                               RECON_CHARACTERISTIC, RIEMANN_SOLVER_HLL,                                 &
-                                              RIEMANN_SOLVER_HLLC, RIEMANN_SOLVER_HLLD, RIEMANN_SOLVER_LLF,            &
-                                              SCHEME_SPACE_WENO, REFLUX_CADENCE_STAGE,                                  &
+                                              RIEMANN_SOLVER_HLLC, RIEMANN_SOLVER_HLLC_APC,                             &
+                                              RIEMANN_SOLVER_HLLC_THORNBER, RIEMANN_SOLVER_HLLD, RIEMANN_SOLVER_LLF,    &
+                                              riemann_hllc_kind, SCHEME_SPACE_WENO, REFLUX_CADENCE_STAGE,               &
                                               SCHEME_SPACE_WENO_RIEMANN, REFLUX_POLICY_TROUBLED, IA_R, IA_U, IA_P,     &
                                               FLUX_CORRECTION_SENSOR_TAU, seam_weno5_sensor
 use :: adam_flume_cpu_euler_hll_kernels,  only : add_gravity_edge_correction_euler_hll=>add_gravity_edge_correction, &
@@ -4284,27 +4285,39 @@ contains
       select case(self%physics%model)
       case(MODEL_EULER)
          select case(self%numerics%riemann_solver)
-         case(RIEMANN_SOLVER_LLF)  ; edge_riemann => add_gravity_edge_correction_euler_llf
-         case(RIEMANN_SOLVER_HLL)  ; edge_riemann => add_gravity_edge_correction_euler_hll
-         case(RIEMANN_SOLVER_HLLC) ; edge_riemann => add_gravity_edge_correction_euler_hllc
+         case(RIEMANN_SOLVER_LLF)
+            edge_riemann => add_gravity_edge_correction_euler_llf
+         case(RIEMANN_SOLVER_HLL)
+            edge_riemann => add_gravity_edge_correction_euler_hll
+         case(RIEMANN_SOLVER_HLLC, RIEMANN_SOLVER_HLLC_THORNBER, RIEMANN_SOLVER_HLLC_APC)
+            edge_riemann => add_gravity_edge_correction_euler_hllc
          endselect
       case(MODEL_EULER_PS)
          select case(self%numerics%riemann_solver)
-         case(RIEMANN_SOLVER_LLF)  ; edge_riemann => add_gravity_edge_correction_euler_ps_llf
-         case(RIEMANN_SOLVER_HLL)  ; edge_riemann => add_gravity_edge_correction_euler_ps_hll
-         case(RIEMANN_SOLVER_HLLC) ; edge_riemann => add_gravity_edge_correction_euler_ps_hllc
+         case(RIEMANN_SOLVER_LLF)
+            edge_riemann => add_gravity_edge_correction_euler_ps_llf
+         case(RIEMANN_SOLVER_HLL)
+            edge_riemann => add_gravity_edge_correction_euler_ps_hll
+         case(RIEMANN_SOLVER_HLLC, RIEMANN_SOLVER_HLLC_THORNBER, RIEMANN_SOLVER_HLLC_APC)
+            edge_riemann => add_gravity_edge_correction_euler_ps_hllc
          endselect
       case(MODEL_EULER_DE_PS)
          select case(self%numerics%riemann_solver)
-         case(RIEMANN_SOLVER_LLF)  ; edge_riemann => add_gravity_edge_correction_euler_de_ps_llf
-         case(RIEMANN_SOLVER_HLL)  ; edge_riemann => add_gravity_edge_correction_euler_de_ps_hll
-         case(RIEMANN_SOLVER_HLLC) ; edge_riemann => add_gravity_edge_correction_euler_de_ps_hllc
+         case(RIEMANN_SOLVER_LLF)
+            edge_riemann => add_gravity_edge_correction_euler_de_ps_llf
+         case(RIEMANN_SOLVER_HLL)
+            edge_riemann => add_gravity_edge_correction_euler_de_ps_hll
+         case(RIEMANN_SOLVER_HLLC, RIEMANN_SOLVER_HLLC_THORNBER, RIEMANN_SOLVER_HLLC_APC)
+            edge_riemann => add_gravity_edge_correction_euler_de_ps_hllc
          endselect
       case(MODEL_EULER_DE)
          select case(self%numerics%riemann_solver)
-         case(RIEMANN_SOLVER_LLF)  ; edge_riemann => add_gravity_edge_correction_euler_de_llf
-         case(RIEMANN_SOLVER_HLL)  ; edge_riemann => add_gravity_edge_correction_euler_de_hll
-         case(RIEMANN_SOLVER_HLLC) ; edge_riemann => add_gravity_edge_correction_euler_de_hllc
+         case(RIEMANN_SOLVER_LLF)
+            edge_riemann => add_gravity_edge_correction_euler_de_llf
+         case(RIEMANN_SOLVER_HLL)
+            edge_riemann => add_gravity_edge_correction_euler_de_hll
+         case(RIEMANN_SOLVER_HLLC, RIEMANN_SOLVER_HLLC_THORNBER, RIEMANN_SOLVER_HLLC_APC)
+            edge_riemann => add_gravity_edge_correction_euler_de_hllc
          endselect
       case(MODEL_MHD)
          select case(self%numerics%riemann_solver)
@@ -4353,9 +4366,10 @@ contains
                                                                   'Riemann solver')
       do d=1, 3
          if (g(d) /= 0._R8P) call edge_riemann(d=d, di=ids(1,d), dj=ids(2,d), dk=ids(3,d), ni=ni, nj=nj, nk=nk,    &
-                                               ngc=ngc, blocks_number=nb, gamma=gamma, ch=ch,                       &
-                                               is_characteristic=is_char, weno=self%weno, cc=cc, tau=tau, ir=IQ_R, &
-                                               gd=g(d), q=q, q_aux=self%q_aux, gc=self%gcor)
+                                               ngc=ngc, blocks_number=nb,                                           &
+                                               solver=riemann_hllc_kind(self%numerics%riemann_solver), gamma=gamma, &
+                                               ch=ch, is_characteristic=is_char, weno=self%weno, cc=cc, tau=tau,    &
+                                               ir=IQ_R, gd=g(d), q=q, q_aux=self%q_aux, gc=self%gcor)
       enddo
    elseif (self%numerics%is_hybrid) then
       do d=1, 3
@@ -4860,7 +4874,7 @@ contains
          face_fluxes => compute_riemann_face_fluxes_euler_llf
       case(RIEMANN_SOLVER_HLL)
          face_fluxes => compute_riemann_face_fluxes_euler_hll
-      case(RIEMANN_SOLVER_HLLC)
+      case(RIEMANN_SOLVER_HLLC, RIEMANN_SOLVER_HLLC_THORNBER, RIEMANN_SOLVER_HLLC_APC)
          face_fluxes => compute_riemann_face_fluxes_euler_hllc
       endselect
    elseif (self%physics%model == MODEL_EULER_ISO) then
@@ -4869,7 +4883,7 @@ contains
          face_fluxes => compute_riemann_face_fluxes_euler_iso_llf
       case(RIEMANN_SOLVER_HLL)
          face_fluxes => compute_riemann_face_fluxes_euler_iso_hll
-      case(RIEMANN_SOLVER_HLLC)
+      case(RIEMANN_SOLVER_HLLC, RIEMANN_SOLVER_HLLC_THORNBER, RIEMANN_SOLVER_HLLC_APC)
          face_fluxes => compute_riemann_face_fluxes_euler_iso_hllc
       endselect
    elseif (self%physics%model == MODEL_EULER_BARO) then ! issue #100, P3
@@ -4878,7 +4892,7 @@ contains
          face_fluxes => compute_riemann_face_fluxes_euler_baro_llf
       case(RIEMANN_SOLVER_HLL)
          face_fluxes => compute_riemann_face_fluxes_euler_baro_hll
-      case(RIEMANN_SOLVER_HLLC)
+      case(RIEMANN_SOLVER_HLLC, RIEMANN_SOLVER_HLLC_THORNBER, RIEMANN_SOLVER_HLLC_APC)
          face_fluxes => compute_riemann_face_fluxes_euler_baro_hllc
       endselect
    elseif (self%physics%model == MODEL_EULER_DE) then
@@ -4887,7 +4901,7 @@ contains
          face_fluxes => compute_riemann_face_fluxes_euler_de_llf
       case(RIEMANN_SOLVER_HLL)
          face_fluxes => compute_riemann_face_fluxes_euler_de_hll
-      case(RIEMANN_SOLVER_HLLC)
+      case(RIEMANN_SOLVER_HLLC, RIEMANN_SOLVER_HLLC_THORNBER, RIEMANN_SOLVER_HLLC_APC)
          face_fluxes => compute_riemann_face_fluxes_euler_de_hllc
       endselect
    elseif (self%physics%model == MODEL_EULER_PS) then
@@ -4896,7 +4910,7 @@ contains
          face_fluxes => compute_riemann_face_fluxes_euler_ps_llf
       case(RIEMANN_SOLVER_HLL)
          face_fluxes => compute_riemann_face_fluxes_euler_ps_hll
-      case(RIEMANN_SOLVER_HLLC)
+      case(RIEMANN_SOLVER_HLLC, RIEMANN_SOLVER_HLLC_THORNBER, RIEMANN_SOLVER_HLLC_APC)
          face_fluxes => compute_riemann_face_fluxes_euler_ps_hllc
       endselect
    elseif (self%physics%model == MODEL_EULER_DE_PS) then
@@ -4905,7 +4919,7 @@ contains
          face_fluxes => compute_riemann_face_fluxes_euler_de_ps_llf
       case(RIEMANN_SOLVER_HLL)
          face_fluxes => compute_riemann_face_fluxes_euler_de_ps_hll
-      case(RIEMANN_SOLVER_HLLC)
+      case(RIEMANN_SOLVER_HLLC, RIEMANN_SOLVER_HLLC_THORNBER, RIEMANN_SOLVER_HLLC_APC)
          face_fluxes => compute_riemann_face_fluxes_euler_de_ps_hllc
       endselect
    elseif (self%physics%model == MODEL_MHD) then
@@ -4979,17 +4993,17 @@ contains
                                                               self%numerics%riemann_solver)
    fallbacks = 0_I4P
    if (.not.is_null(1)) call face_fluxes(d=1_I4P, di=1_I4P, dj=0_I4P, dk=0_I4P, ni=ni, nj=nj, nk=nk, ngc=ngc,         &
-                                         blocks_number=nb, gamma=gamma, ch=ch, is_characteristic=is_char,             &
-                                         weno=self%weno, cc=cc, tau=tau, q=q, q_aux=self%q_aux, fl=self%flx_f,   &
-                                         fallbacks=fallbacks(1))
+                                         blocks_number=nb, solver=riemann_hllc_kind(self%numerics%riemann_solver),    &
+                                         gamma=gamma, ch=ch, is_characteristic=is_char, weno=self%weno, cc=cc,        &
+                                         tau=tau, q=q, q_aux=self%q_aux, fl=self%flx_f, fallbacks=fallbacks(1))
    if (.not.is_null(2)) call face_fluxes(d=2_I4P, di=0_I4P, dj=1_I4P, dk=0_I4P, ni=ni, nj=nj, nk=nk, ngc=ngc,         &
-                                         blocks_number=nb, gamma=gamma, ch=ch, is_characteristic=is_char,             &
-                                         weno=self%weno, cc=cc, tau=tau, q=q, q_aux=self%q_aux, fl=self%fly_f,   &
-                                         fallbacks=fallbacks(2))
+                                         blocks_number=nb, solver=riemann_hllc_kind(self%numerics%riemann_solver),    &
+                                         gamma=gamma, ch=ch, is_characteristic=is_char, weno=self%weno, cc=cc,        &
+                                         tau=tau, q=q, q_aux=self%q_aux, fl=self%fly_f, fallbacks=fallbacks(2))
    if (.not.is_null(3)) call face_fluxes(d=3_I4P, di=0_I4P, dj=0_I4P, dk=1_I4P, ni=ni, nj=nj, nk=nk, ngc=ngc,         &
-                                         blocks_number=nb, gamma=gamma, ch=ch, is_characteristic=is_char,             &
-                                         weno=self%weno, cc=cc, tau=tau, q=q, q_aux=self%q_aux, fl=self%flz_f,   &
-                                         fallbacks=fallbacks(3))
+                                         blocks_number=nb, solver=riemann_hllc_kind(self%numerics%riemann_solver),    &
+                                         gamma=gamma, ch=ch, is_characteristic=is_char, weno=self%weno, cc=cc,        &
+                                         tau=tau, q=q, q_aux=self%q_aux, fl=self%flz_f, fallbacks=fallbacks(3))
    if (self%numerics%riemann_solver == RIEMANN_SOLVER_HLLD) then
       call MPI_ALLREDUCE(MPI_IN_PLACE, fallbacks, 3, MPI_INTEGER, MPI_SUM, MPI_COMM_WORLD, mpih%error)
       if (sum(fallbacks) > 0_I4P .and. mpih%myrank == 0) &

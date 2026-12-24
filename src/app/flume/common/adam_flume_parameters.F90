@@ -82,7 +82,13 @@ public :: RECON_PRIMITIVE
 public :: RIEMANN_SOLVER_LLF
 public :: RIEMANN_SOLVER_HLL
 public :: RIEMANN_SOLVER_HLLC
+public :: RIEMANN_SOLVER_HLLC_THORNBER
+public :: RIEMANN_SOLVER_HLLC_APC
 public :: RIEMANN_SOLVER_HLLD
+public :: HLLC_KIND_STD
+public :: HLLC_KIND_THORNBER
+public :: HLLC_KIND_APC
+public :: riemann_hllc_kind
 public :: FLUX_CORRECTION_6TH
 public :: FLUX_CORRECTION_4TH
 public :: FLUX_CORRECTION_NONE
@@ -189,7 +195,14 @@ character(len=9),  parameter :: RECON_PRIMITIVE="primitive"           !< [numeri
 character(len=3),  parameter :: RIEMANN_SOLVER_LLF="llf"              !< [numerics].(riemann_solver): local Lax-Friedrichs.
 character(len=3),  parameter :: RIEMANN_SOLVER_HLL="hll"              !< [numerics].(riemann_solver): HLL (Einfeldt).
 character(len=4),  parameter :: RIEMANN_SOLVER_HLLC="hllc"            !< [numerics].(riemann_solver): HLLC (Euler).
+character(len=13), parameter :: RIEMANN_SOLVER_HLLC_THORNBER="hllc-thornber" !< [numerics].(riemann_solver): low-Mach
+                                                                             !< Thornber et al. (2008) HLLC (#186, 2.3).
+character(len=8),  parameter :: RIEMANN_SOLVER_HLLC_APC="hllc-apc"    !< [numerics].(riemann_solver): low-Mach Chen et al.
+                                                                      !< (2022) anti-dissipation HLLC (#186, 2.3).
 character(len=4),  parameter :: RIEMANN_SOLVER_HLLD="hlld"            !< [numerics].(riemann_solver): HLLD (MHD).
+integer(I4P),      parameter :: HLLC_KIND_STD=0_I4P                   !< Device/CPU integer code for standard `hllc` (#186, 2.3).
+integer(I4P),      parameter :: HLLC_KIND_THORNBER=1_I4P              !< Device/CPU integer code for `hllc-thornber` (#186, 2.3).
+integer(I4P),      parameter :: HLLC_KIND_APC=2_I4P                   !< Device/CPU integer code for `hllc-apc` (#186, 2.3).
 character(len=3),  parameter :: FLUX_CORRECTION_6TH="6th"             !< [numerics].(flux_correction): 6th order.
 character(len=3),  parameter :: FLUX_CORRECTION_4TH="4th"             !< [numerics].(flux_correction): 4th order.
 character(len=4),  parameter :: FLUX_CORRECTION_NONE="none"           !< [numerics].(flux_correction): none (2nd order).
@@ -248,4 +261,16 @@ contains
 
    yes = model == MODEL_EULER_DE .or. model == MODEL_EULER_DE_PS
    endfunction has_entropy
+
+   pure function riemann_hllc_kind(solver) result(kind)
+   !< Map `[numerics].(riemann_solver)` string to launch-uniform integer selector `HLLC_KIND_*` (#186, 2.3).
+   character(*), intent(in) :: solver !< Riemann solver name.
+   integer(I4P)             :: kind   !< Integer selector (`0`: standard, `1`: Thornber, `2`: APC).
+
+   select case(trim(solver))
+   case(RIEMANN_SOLVER_HLLC_THORNBER) ; kind = HLLC_KIND_THORNBER
+   case(RIEMANN_SOLVER_HLLC_APC)      ; kind = HLLC_KIND_APC
+   case default                       ; kind = HLLC_KIND_STD
+   endselect
+   endfunction riemann_hllc_kind
 endmodule adam_flume_parameters

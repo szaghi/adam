@@ -13,8 +13,8 @@ module adam_flume_fnl_euler_de_ps_kernels
 ! ADAM FNL classes, libraries
 ! FLUME modules
 use :: adam_flume_dissipation_library, only : dissipative_diffusivity
-use :: adam_flume_euler_de_ps_library, only : compute_face_flux_back_projection, compute_face_split_fluxes,                   &
-                                        compute_riemann_llf, conservative_to_auxiliary
+use :: adam_flume_euler_de_ps_library, only : compute_face_flux_back_projection, compute_face_split_fluxes,             &
+                                        compute_face_split_fluxes_6, compute_riemann_llf, conservative_to_auxiliary
 use :: adam_flume_parameters,    only : IA_A, IA_R, IA_T, IA_U, IA_V, IA_W, IQ_R, IQ_RE, IQ_RU, IQ_RV, IQ_RW, &
                                         IQ_S,                   &
                                         NV_AUX_K=>NV_AUX_DE_PS,                                                                   &
@@ -41,7 +41,9 @@ public :: count_nonfinite_dev
 
 contains
    ! public procedures
+#define FNL_FACE_TENO6
 #include "adam_flume_fnl_face_kernels_agnostic.INC"
+#undef FNL_FACE_TENO6
 
 #include "adam_flume_fnl_aux_kernels_agnostic.INC"
 
@@ -263,6 +265,25 @@ contains
    call compute_face_split_fluxes(gamma=gamma, d=d, S=S, is_characteristic=is_characteristic, with_mu=with_mu, qs=qs, qas=qas, &
                                   fsplit=fsplit, er=er, mu=mu)
    endsubroutine face_split_fluxes
+
+   pure subroutine face_split_fluxes_6(gamma, ch, d, is_characteristic, with_mu, qs, qas, fsplit, er, mu)
+   !< Six-point split adapter of the TENO-6 device face kernel (issue #186, 2.3): Euler 6-point split, `ch` unused.
+   real(R8P),    intent(in)  :: gamma                  !< Specific heats ratio.
+   real(R8P),    intent(in)  :: ch                     !< GLM cleaning speed.
+   integer(I4P), intent(in)  :: d                      !< Direction, 1=x, 2=y, 3=z.
+   logical,      intent(in)  :: is_characteristic      !< Characteristic (or conservative) variables.
+   logical,      intent(in)  :: with_mu                !< Descaler wanted (false: `mu` = 1).
+   real(R8P),    intent(in)  :: qs(NV_K,-2:3)          !< Stencil conservative variables.
+   real(R8P),    intent(in)  :: qas(NV_AUX_K,-2:3)     !< Stencil auxiliary variables.
+   real(R8P),    intent(out) :: fsplit(2,-2:3,NV_K)    !< Six-point split fields.
+   real(R8P),    intent(out) :: er(NV_K,NV_K)          !< Right eigenvectors.
+   real(R8P),    intent(out) :: mu(NV_K)               !< Magnitude of each field (descaler).
+   !$acc routine seq
+   !$omp declare target
+
+   call compute_face_split_fluxes_6(gamma=gamma, d=d, is_characteristic=is_characteristic, with_mu=with_mu, qs=qs, &
+                                    qas=qas, fsplit=fsplit, er=er, mu=mu)
+   endsubroutine face_split_fluxes_6
 
    pure subroutine backbone_face_flux(gamma, ch, d, qL, qR, f)
    !< Backbone adapter of the positivity limiter: the Rusanov flux, `ch` unused.

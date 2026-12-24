@@ -21,7 +21,8 @@ use :: ruth,                  only : compute_eigenvalues=>ruth_euler_baro_eigenv
                                      ruth_euler_baro_conservative_to_auxiliary, ruth_euler_baro_eigenvectors,               &
                                      ruth_euler_baro_hll, ruth_euler_baro_hllc, ruth_euler_baro_llf,                         &
                                      ruth_euler_baro_mean_density, ruth_euler_baro_primitive_to_conservative,                &
-                                     ruth_euler_baro_roe_average, ruth_euler_baro_secant, ruth_euler_baro_secant_ok
+                                     ruth_euler_baro_roe_average, ruth_euler_baro_secant, ruth_euler_baro_secant_ok,         &
+                                     ruth_euler_baro_speeds_einfeldt
 
 implicit none
 private
@@ -30,10 +31,13 @@ public :: compute_eigenvectors
 public :: compute_face_flux_back_projection
 public :: compute_face_interpolation_fields
 public :: compute_face_split_fluxes
+public :: compute_face_split_fluxes_6
 public :: compute_face_states
 public :: compute_flux
 public :: compute_riemann_hll
 public :: compute_riemann_hllc
+public :: compute_riemann_hllc_apc
+public :: compute_riemann_hllc_thornber
 public :: compute_riemann_llf
 public :: compute_roe_average
 public :: conservative_to_auxiliary
@@ -103,6 +107,80 @@ contains
    aRoe = eos_roe_sound_speed(gamma=gamma, rhoL=qL(IQ_R), rhoR=qR(IQ_R), pL=pL, pR=pR)
    call ruth_euler_baro_hllc(d=d, qL=qL, qR=qR, pL=pL, pR=pR, aL=aL, aR=aR, aRoe=aRoe, f=f)
    endsubroutine compute_riemann_hllc
+
+   pure subroutine compute_riemann_hllc_thornber(gamma, d, qL, qR, f)
+   !< Barotropic HLLC flux with Thornber et al. (2008) low-Mach/low-Froude velocity-jump scaling (#186, 2.3).
+   real(R8P),    intent(in)  :: gamma            !< EOS parameter (eos_arg).
+   integer(I4P), intent(in)  :: d                !< Direction, 1=x, 2=y, 3=z.
+   real(R8P),    intent(in)  :: qL(NV_K)         !< Left state.
+   real(R8P),    intent(in)  :: qR(NV_K)         !< Right state.
+   real(R8P),    intent(out) :: f(NV_K)          !< Flux.
+   real(R8P)                 :: mL(NV_K), mR(NV_K) !< Corrected states.
+   real(R8P)                 :: pL, pR           !< Pressures P(rho).
+   real(R8P)                 :: aL, aR, aRoe     !< Sound speeds and Roe sound speed.
+   real(R8P)                 :: sL2, sR2, z      !< Squared speeds, local Mach/Froude number.
+   real(R8P)                 :: vL, vR, vm, vd   !< Velocity component: sides, mean, scaled half-jump.
+   integer(I4P)              :: c                !< Counter.
+   !$acc routine seq
+   !$omp declare target
+
+   pL = eos_pressure(gamma=gamma, rho=qL(IQ_R))
+   pR = eos_pressure(gamma=gamma, rho=qR(IQ_R))
+   aL = eos_sound_speed(gamma=gamma, rho=qL(IQ_R))
+   aR = eos_sound_speed(gamma=gamma, rho=qR(IQ_R))
+   aRoe = eos_roe_sound_speed(gamma=gamma, rhoL=qL(IQ_R), rhoR=qR(IQ_R), pL=pL, pR=pR)
+   sL2 = (qL(IQ_RU)**2 + qL(IQ_RV)**2 + qL(IQ_RW)**2) / (qL(IQ_R) * qL(IQ_R))
+   sR2 = (qR(IQ_RU)**2 + qR(IQ_RV)**2 + qR(IQ_RW)**2) / (qR(IQ_R) * qR(IQ_R))
+   z = min(1._R8P, max(sqrt(sL2) / aL, sqrt(sR2) / aR))
+   mL(IQ_R) = qL(IQ_R)
+   mR(IQ_R) = qR(IQ_R)
+   do c=0, 2
+      vL = qL(IQ_RU+c) / qL(IQ_R)
+      vR = qR(IQ_RU+c) / qR(IQ_R)
+      vm = 0.5_R8P * (vL + vR)
+      vd = 0.5_R8P * z * (vL - vR)
+      mL(IQ_RU+c) = qL(IQ_R) * (vm + vd)
+      mR(IQ_RU+c) = qR(IQ_R) * (vm - vd)
+   enddo
+   mL(IQ_RE) = 0._R8P
+   mR(IQ_RE) = 0._R8P
+   call ruth_euler_baro_hllc(d=d, qL=mL, qR=mR, pL=pL, pR=pR, aL=aL, aR=aR, aRoe=aRoe, f=f)
+   endsubroutine compute_riemann_hllc_thornber
+
+   pure subroutine compute_riemann_hllc_apc(gamma, d, qL, qR, f)
+   !< Barotropic HLLC flux with Chen et al. (2022) anti-dissipation pressure correction (#186, 2.3).
+   real(R8P),    intent(in)  :: gamma            !< EOS parameter (eos_arg).
+   integer(I4P), intent(in)  :: d                !< Direction, 1=x, 2=y, 3=z.
+   real(R8P),    intent(in)  :: qL(NV_K)         !< Left state.
+   real(R8P),    intent(in)  :: qR(NV_K)         !< Right state.
+   real(R8P),    intent(out) :: f(NV_K)          !< Flux.
+   real(R8P)                 :: qaL(NV_AUX_K), qaR(NV_AUX_K) !< Auxiliary states.
+   real(R8P)                 :: pL, pR           !< Pressures P(rho).
+   real(R8P)                 :: aL, aR, aRoe     !< Sound speeds and Roe sound speed.
+   real(R8P)                 :: sL, sR           !< Einfeldt outer speeds.
+   real(R8P)                 :: uL, uR, pd, z    !< Normal velocities, pressure-dissipation term, local Mach/Froude number.
+   !$acc routine seq
+   !$omp declare target
+
+   pL = eos_pressure(gamma=gamma, rho=qL(IQ_R))
+   pR = eos_pressure(gamma=gamma, rho=qR(IQ_R))
+   aL = eos_sound_speed(gamma=gamma, rho=qL(IQ_R))
+   aR = eos_sound_speed(gamma=gamma, rho=qR(IQ_R))
+   aRoe = eos_roe_sound_speed(gamma=gamma, rhoL=qL(IQ_R), rhoR=qR(IQ_R), pL=pL, pR=pR)
+   call ruth_euler_baro_hllc(d=d, qL=qL, qR=qR, pL=pL, pR=pR, aL=aL, aR=aR, aRoe=aRoe, f=f)
+   call ruth_euler_baro_conservative_to_auxiliary(q=qL, p=pL, t=0._R8P, a=aL, qa=qaL)
+   call ruth_euler_baro_conservative_to_auxiliary(q=qR, p=pR, t=0._R8P, a=aR, qa=qaR)
+   call ruth_euler_baro_speeds_einfeldt(d=d, qaL=qaL, qaR=qaR, aRoe=aRoe, sL=sL, sR=sR)
+   if (.not.(sL < 0._R8P .and. sR > 0._R8P)) return
+   z = min(1._R8P, max(sqrt(qaL(IA_U)**2 + qaL(IA_V)**2 + qaL(IA_W)**2) / aL, &
+                       sqrt(qaR(IA_U)**2 + qaR(IA_V)**2 + qaR(IA_W)**2) / aR))
+   uL = qaL(IA_U+d-1)
+   uR = qaR(IA_U+d-1)
+   pd = qL(IQ_R) * qR(IQ_R) * (sL - uL) * (sR - uR) * (uR - uL) / &
+        (qR(IQ_R) * (sR - uR) - qL(IQ_R) * (sL - uL))
+   f(IQ_RU+d-1) = f(IQ_RU+d-1) + (z - 1._R8P) * pd
+   f(IQ_RE)     = 0._R8P
+   endsubroutine compute_riemann_hllc_apc
 
    pure subroutine compute_riemann_llf(gamma, d, qL, qR, f)
    !< Compute the local Lax-Friedrichs (Rusanov) flux of two barotropic states in direction `d` (RUTH's): the pressures
