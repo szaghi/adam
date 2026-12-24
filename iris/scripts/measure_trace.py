@@ -36,8 +36,26 @@ dark fringes, so it is taken from its runs through the axis row where they are b
   calibrate the interferogram's density step (fig256_oracle.py).
 --json writes them, --overlay draws the fits on the raster.
 
+With --sphere (Album fig. 266, szaghi/IRIS-src#1 step 1.1) the body is a sphere behind a detached bow wave. The trace is
+posterised: the free stream has grey 0.75, a shadow's fringe 0.5, a shadow 0.25, the silhouette and the bow wave's core 0.
+Every threshold lies between two of these levels. Reported, in diameters from the sphere's centre (x downstream, r away
+from the axis):
+* the sphere: a circle fitted to the ends of the silhouette's runs (grey below 0.12), points off the circle dropped;
+* the photograph's window;
+* the bow wave: on each pixel row the shadow (grey below 0.38) nearest upstream of the wave already followed, from the
+  axis row outwards on each side; its outer edge, centre and inner edge. The centre is the wave, half the shadow's
+  width along x its reading error; sampled every --step diameters;
+* the stand-off from the fitted circle's nose to the shadow's three stations;
+* the asymmetry: the branches' difference in x at equal r, raw and after the rotation about the sphere's centre that
+  makes them agree best (the flow's inclination in the frame);
+* the separation shock: a line fitted to the shadow leaving the sphere's shoulder, above over x 0.45 to 0.85 (it is
+  clear of the wake there), below over x 0.05 to 0.22 (the only part the trace keeps).
+
 Usage: measure_trace.py RASTER.png [--axis-row 936]
        measure_trace.py RASTER.png --wedge-plate [--axis-row 1095] [--json M.json] [--overlay O.png]
+       measure_trace.py RASTER.png --sphere [--step 0.2] [--json M.json] [--overlay O.png] [--against M2.json]
+--against is the check of two rasters: at least 20 common points a side within 0.01 D, and the two branches within 0.03 D
+of each other once the tilt is removed (the raw difference is printed beside it).
 """
 
 from __future__ import annotations
@@ -193,6 +211,190 @@ def wedge_plate(img, a) -> int:
     return 0
 
 
+def fit_circle(grey: np.ndarray) -> tuple[float, float, float, float]:
+    """Return the centre (column, row), the radius and the rms misfit of the silhouette's circle, in pixels."""
+    runs = []
+    for y in range(grey.shape[0]):
+        e = np.diff(np.concatenate([[0], (grey[y] < 0.12).astype(int), [0]]))
+        s, t = np.where(e == 1)[0], np.where(e == -1)[0]
+        if len(s):
+            k = int(np.argmax(t - s))
+            runs.append((t[k] - s[k], y, s[k], t[k]))
+    widest, yw = max(runs)[:2]
+    keep = [q for q in runs if q[0] > 0.5 * widest and abs(q[1] - yw) < 0.6 * widest]
+    # a run [s, t) covers the abscissae s - 1/2 .. t - 1/2 of pixel centres at the integers
+    p = np.array([(q[2] - 0.5, q[1]) for q in keep] + [(q[3] - 0.5, q[1]) for q in keep], float)
+    for _ in range(5):
+        c = np.linalg.lstsq(np.c_[2 * p, np.ones(len(p))], (p**2).sum(axis=1), rcond=None)[0]
+        rad = math.sqrt(c[2] + c[0] ** 2 + c[1] ** 2)
+        miss = np.hypot(p[:, 0] - c[0], p[:, 1] - c[1]) - rad
+        rms = float(miss.std())
+        p = p[np.abs(miss) < 2.5 * rms + 0.5]
+    return float(c[0]), float(c[1]), rad, rms
+
+
+def follow_wave(grey: np.ndarray, cx: float, cy: float, rad: float, side: int) -> np.ndarray:
+    """Return the bow wave's (row, outer, inner) columns on every row of one side (side -1 up, +1 down)."""
+    out: list[tuple[int, float, float]] = []
+    last = cx - 1.5 * rad
+    y = int(round(cy))
+    while 0 <= y < grey.shape[0]:
+        lo, hi = max(0, int(last - 0.35 * rad)), min(grey.shape[1], int(last + 0.35 * rad))
+        e = np.diff(np.concatenate([[0], (grey[y, lo:hi] < 0.38).astype(int), [0]]))
+        s, t = np.where(e == 1)[0] + lo - 0.5, np.where(e == -1)[0] + lo - 0.5
+        good = (t - s) >= 0.015 * rad
+        if good.any():
+            k = int(np.argmin(np.where(good, np.abs(0.5 * (s + t) - last), np.inf)))
+            if t[k] >= grey.shape[1] - 1.5:
+                break
+            out.append((y, float(s[k]), float(t[k])))
+            last = 0.5 * (s[k] + t[k])
+        y += side
+    return np.array(out)
+
+
+def sample_wave(wave: np.ndarray, cx: float, cy: float, d: float, side: int, radii: np.ndarray) -> np.ndarray:
+    """Return (r, outer x, centre x, inner x) in diameters at the radii the branch reaches."""
+    rr = side * (wave[:, 0] - cy) / d
+    pts = []
+    for r0 in radii:
+        m = np.abs(rr - r0) < 0.02
+        if m.sum() >= 3 and rr[m].min() <= r0 <= rr[m].max():
+            a, b = (wave[m, k] - cx for k in (1, 2))
+            # a line over the narrow window, read at r0: robust to the trace's ragged edges, no bias from the slope
+            xo, xi = (float(np.polyval(np.polyfit(rr[m] - r0, q / d, 1), 0.0)) for q in (a, b))
+            pts.append((float(r0), xo, 0.5 * (xo + xi), xi))
+    return np.array(pts)
+
+
+def branch_gap(up: np.ndarray, dn: np.ndarray, turn: float) -> np.ndarray:
+    """Return x_up - x_down at equal r (diameters) after turning the pattern by `turn` (radians) about the centre."""
+    c, s = math.cos(turn), math.sin(turn)
+    xu, ru = c * up[:, 2] - s * up[:, 0], s * up[:, 2] + c * up[:, 0]
+    xd, rd = c * dn[:, 2] + s * dn[:, 0], -s * dn[:, 2] + c * dn[:, 0]
+    r = np.linspace(max(ru.min(), rd.min()), min(ru.max(), rd.max()), 60)
+    return np.interp(r, ru, xu) - np.interp(r, rd, xd)
+
+
+def separation_shock(grey: np.ndarray, cx: float, cy: float, d: float, side: int) -> dict[str, float]:
+    """Return the line fitted to the shadow of the separation shock on one side."""
+    x0, x1, r0, slope, tol = (0.45, 0.85, 0.77, 0.6, 0.06) if side < 0 else (0.05, 0.22, 0.53, 0.65, 0.035)
+    rows, cols = np.nonzero(grey < 0.62)
+    x, r = (cols - cx) / d, side * (rows - cy) / d
+    m = (x > x0) & (x < x1) & (np.abs(r - r0 - slope * (x - x0)) < tol)
+    x, r = x[m], r[m]
+    if len(x) < 20:
+        sys.exit("measure_trace: the separation shock is not on the raster")
+    for _ in range(3):
+        c = np.polyfit(x, r, 1)
+        miss = r - np.polyval(c, x)
+        k = np.abs(miss) < 2.5 * miss.std() + 1e-9
+        x, r = x[k], r[k]
+    err = math.degrees(math.atan(miss.std() * math.sqrt(12.0) / (x1 - x0)))
+    # where the line extended upstream meets the sphere: the angle from the front stagnation point
+    th = np.radians(np.linspace(60.0, 130.0, 1401))
+    gap = 0.5 * np.sin(th) - np.polyval(c, -0.5 * np.cos(th))
+    hit = np.where(gap[:-1] * gap[1:] <= 0)[0]
+    foot = float(np.degrees(th[hit[0]])) if len(hit) else float("nan")
+    return {"angle": math.degrees(math.atan(c[0])), "angle_err": err, "slope": float(c[0]), "r_at_0": float(c[1]),
+            "foot_angle": foot, "x0": x0, "x1": x1, "pixels": len(x)}
+
+
+def sphere(img: np.ndarray, a: argparse.Namespace) -> int:
+    """Album fig. 266: the sphere, the window, the bow wave and the separation shock."""
+    grey = img[..., :3].mean(axis=2) if img.ndim == 3 else img
+    cx, cy, rad, rms = fit_circle(grey)
+    d = 2.0 * rad
+    h, w = grey.shape
+    win = {"x0": -(cx + 0.5) / d, "x1": (w - 0.5 - cx) / d, "up": (cy + 0.5) / d, "down": (h - 0.5 - cy) / d}
+    radii = np.arange(0.0, 5.3, a.step)
+    side = {}
+    for name, sg in (("up", -1), ("down", 1)):
+        side[name] = sample_wave(follow_wave(grey, cx, cy, rad, sg), cx, cy, d, sg, radii[1:])
+    # the vertex: a parabola x = x_v + c r^2 (and a tilt term) through the rows within 0.25 D of the axis
+    near = np.vstack([follow_wave(grey, cx, cy, rad, sg) for sg in (-1, 1)])
+    rn = (near[:, 0] - cy) / d
+    m = np.abs(rn) < 0.25
+    vert = [float(np.polyfit(rn[m], (q[m] - cx) / d, 2)[2]) for q in
+            (near[:, 1], 0.5 * (near[:, 1] + near[:, 2]), near[:, 2])]
+    stand = [-0.5 - v for v in vert]
+    turns = np.radians(np.arange(-3.0, 3.0001, 0.01))
+    rmsg = [float(np.sqrt(np.mean(branch_gap(side["up"], side["down"], t) ** 2))) for t in turns]
+    turn = float(turns[int(np.argmin(rmsg))])
+    raw, fixed = (np.abs(branch_gap(side["up"], side["down"], t)) for t in (0.0, turn))
+    sep = {name: separation_shock(grey, cx, cy, d, sg) for name, sg in (("up", -1), ("down", 1))}
+    print(f"sphere: centre ({cx:.1f}, {cy:.1f}) px, diameter {d:.1f} px, rms {rms:.2f} px ({rms / d:.4f} D)")
+    print(f"window: x {win['x0']:.3f} .. {win['x1']:.3f} D, r {win['up']:.3f} up, {win['down']:.3f} down")
+    print(f"stand-off: outer edge {stand[0]:.3f}, centre {stand[1]:.3f}, inner edge {stand[2]:.3f} D")
+    for name, q in side.items():
+        print(f"bow wave {name}: {len(q)} points, r {q[0, 0]:.1f} .. {q[-1, 0]:.1f} D, half width along x "
+              f"{np.median(0.5 * (q[:, 3] - q[:, 1])):.3f} D (median)")
+        print("  " + " ".join(f"({p[2]:.3f}, {p[0]:.1f})" for p in q))
+    print(f"asymmetry |x_up - x_down|: raw max {raw.max():.3f}, mean {raw.mean():.3f} D; after a turn of "
+          f"{math.degrees(turn):.2f} deg max {fixed.max():.3f}, mean {fixed.mean():.3f} D")
+    for name, s in sep.items():
+        print(f"separation shock {name}: {s['angle']:.1f} +- {s['angle_err']:.1f} deg to the axis over x {s['x0']} .. "
+              f"{s['x1']} D ({s['pixels']} px); extended, it meets the sphere at {s['foot_angle']:.0f} deg")
+    res = {"diameter_px": d, "circle_rms": rms / d, "window": win, "standoff": stand, "turn_deg": math.degrees(turn),
+           "asymmetry_raw": float(raw.max()), "asymmetry_turned": float(fixed.max()),
+           "wave": {n: q.tolist() for n, q in side.items()}, "separation": sep}
+    if a.json:
+        a.json.write_text(json.dumps(res, indent=1) + "\n")
+    if a.overlay:
+        draw_sphere(grey, cx, cy, d, side, sep, a.overlay)
+    return compare_sphere(res, json.loads(a.against.read_text())) if a.against else 0
+
+
+def compare_sphere(res: dict, ref: dict) -> int:
+    """Check two rasters' measurements against each other (the gate of step 1.1); return the exit status."""
+    ok = True
+    for name in ("up", "down"):
+        p, q = np.array(res["wave"][name]), np.array(ref["wave"][name])
+        n = min(len(p), len(q))
+        same = n >= 20 and bool(np.allclose(p[:n, 0], q[:n, 0]))
+        gap = float(np.abs(p[:n, 2] - q[:n, 2]).max()) if same else float("inf")
+        good = same and gap <= 0.01
+        ok &= good
+        print(f"{'PASS' if good else 'FAIL'} {name}: {n} common points (>= 20), largest difference {gap:.4f} D (<= 0.01)")
+    raw, v = (max(res[k], ref[k]) for k in ("asymmetry_raw", "asymmetry_turned"))
+    ok &= v <= 0.03
+    print(f"{'PASS' if v <= 0.03 else 'FAIL'} branches, the frame's tilt of {res['turn_deg']:.2f} deg removed: largest "
+          f"difference {v:.4f} D (<= 0.03)")
+    print(f"NOTE branches as they lie in the frame: {raw:.4f} D ({'within' if raw <= 0.03 else 'NOT within'} 0.03)")
+    return 0 if ok else 1
+
+
+def draw_sphere(grey: np.ndarray, cx: float, cy: float, d: float, side: dict, sep: dict, path: Path) -> None:
+    """Draw the measured points alone, no pixel of the photograph's trace: the book's image is not reproduced."""
+    import matplotlib
+
+    matplotlib.use("Agg")
+    import matplotlib.pyplot as plt
+
+    fig, ax = plt.subplots(figsize=(5.2, 9.2))
+    t = np.linspace(0.0, 2.0 * np.pi, 361)
+    ax.fill(0.5 * np.cos(t), 0.5 * np.sin(t), color="0.25", lw=0)
+    for name, sg, col in (("up", 1.0, "#0072b2"), ("down", -1.0, "#d55e00")):
+        q = side[name]
+        ax.errorbar(q[:, 2], sg * q[:, 0], xerr=0.5 * (q[:, 3] - q[:, 1]), fmt="o", ms=3.2, lw=1.0, color=col,
+                    label=f"bow wave, {'upper' if sg > 0 else 'lower'} branch")
+        s = sep[name]
+        x = np.array([s["x0"], s["x1"]])
+        ax.plot(x, sg * (s["slope"] * x + s["r_at_0"]), color=col, lw=2.0,
+                label=f"separation shock, {s['angle']:.0f}\u00b0 to the axis")
+    h, w = grey.shape
+    ax.set_xlim(-cx / d, (w - cx) / d)
+    ax.set_ylim(-(h - cy) / d, cy / d)
+    ax.set_aspect("equal")
+    ax.set_xlabel("x / D from the sphere's centre")
+    ax.set_ylabel("r / D")
+    ax.legend(loc="center right", fontsize=8, frameon=False)
+    ax.spines[["top", "right"]].set_visible(False)
+    fig.tight_layout()
+    fig.savefig(path, dpi=200)
+    plt.close(fig)
+
+
 def main() -> int:
     """Measure and report."""
     ap = argparse.ArgumentParser(description=__doc__.splitlines()[0])
@@ -211,10 +413,16 @@ def main() -> int:
     ap.add_argument("--row-wave-from", type=int, default=760, help="wedge-plate: the rows' scan start, before the wave")
     ap.add_argument("--row-end", type=int, default=1450, help="wedge-plate: the rows' last column")
     ap.add_argument("--angle", type=float, default=10.0, help="wedge-plate: the printed semi-vertex angle, degrees")
-    ap.add_argument("--json", type=Path, default=None, help="wedge-plate: write the measurements")
-    ap.add_argument("--overlay", type=Path, default=None, help="wedge-plate: draw the fits on the raster")
+    ap.add_argument("--sphere", action="store_true", help="Album fig. 266: the sphere and its detached bow wave")
+    ap.add_argument("--step", type=float, default=0.2, help="sphere: the bow wave's sampling in r, diameters")
+    ap.add_argument("--against", type=Path, default=None, help="sphere: check against another raster's --json")
+    ap.add_argument("--json", type=Path, default=None, help="wedge-plate, sphere: write the measurements")
+    ap.add_argument("--overlay", type=Path, default=None,
+                    help="wedge-plate: draw the fits on the raster; sphere: draw the measured points")
     a = ap.parse_args()
     img = mpimg.imread(a.raster)
+    if a.sphere:
+        return sphere(img, a)
     if a.wedge_plate:
         return wedge_plate(img, a)
     grey = img[..., :3].mean(axis=2) if img.ndim == 3 else img
