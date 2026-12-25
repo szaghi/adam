@@ -182,10 +182,10 @@ use :: adam_flume_parameters,     only : has_entropy, is_hydrodynamic, has_inert
                                         NV_EULER, NV_MHD
 use :: adam_flume_physics_object, only : flume_physics_object, primitive_state_to_conservative
 use :: adam_flume_planetary_library, only : build_polar_jet_table, build_sponge_chebyshev, eval_polar_jet_point, &
-                                            PLANETARY_SPONGE_DEG, PLANETARY_SPONGE_NCOEF, planetary_sponge_point, &
-                                            planetary_topo_point, POLAR_JET_NQ, PRESET_CUSTOM, PRESET_NORTH_HEX,  &
-                                            PRESET_ROSTAMI_N, PRESET_SOUTH_60S, PRESET_SOUTH_74S,                 &
-                                            SATURN_PERIOD_HEX_S, snyder_conformal_factor,                         &
+                                            PLANETARY_SPONGE_DEG, PLANETARY_SPONGE_NCOEF, planetary_metric_point,&
+                                            planetary_sponge_point, planetary_topo_point, POLAR_JET_NQ,          &
+                                            PRESET_CUSTOM, PRESET_NORTH_HEX, PRESET_ROSTAMI_N, PRESET_SOUTH_60S, &
+                                            PRESET_SOUTH_74S, SATURN_PERIOD_HEX_S, snyder_conformal_factor,      &
                                             snyder_meridional_curvature, snyder_stereographic_radius
 use :: adam_flume_planetary_object,  only : flume_planetary_object
 use :: adam_flume_inflow_df_object, only : load_profile, profile_mean
@@ -368,7 +368,12 @@ type :: flume_ic_object
    type(flume_planetary_object) :: planetary         !< Planetary frame & basal topography copy (#186).
    real(R8P)                 :: lake_pulse(4)=0._R8P !< Lake-at-rest Gaussian surface pulse: amplitude, x, y, width (#186).
    character(:), allocatable :: jet_preset           !< Polar-jet preset name (#186, 1.3).
-   real(R8P)                 :: jet_h0=0._R8P        !< Polar-jet reference thickness `H_0`.
+   logical                   :: pj_is_3d=.false.     !< True on 3-D ideal-gas stratified thermal-wind `polar-jet` (#186, G3).
+   real(R8P)                 :: jet_h0=0._R8P        !< Polar-jet reference thickness `H_0` (or geopotential anchor in 3-D).
+   real(R8P)                 :: jet_p_base=0._R8P    !< 3-D polar-jet reference pressure `p(r_ref, z_min)` (#186, G3).
+   real(R8P)                 :: jet_t0=0._R8P        !< 3-D polar-jet reference temperature `T_0` (#186, G3).
+   real(R8P)                 :: jet_z_min=0._R8P     !< 3-D polar-jet reference altitude `z_min` (#186, G3).
+   real(R8P)                 :: jet_shear_height=0._R8P !< 3-D polar-jet baroclinic decay height `H_shear` (`0`: barotropic).
    real(R8P)                 :: jet_u0=0._R8P        !< Polar-jet peak eastward velocity.
    real(R8P)                 :: jet_lat_deg=78._R8P  !< Polar-jet center `|phi_pg|` [deg] (or radius on `f-plane`).
    real(R8P)                 :: jet_fwhm_m=1._R8P    !< Polar-jet meridional FWHM.
@@ -398,6 +403,7 @@ type :: flume_ic_object
       procedure, pass(self) :: atmosphere_state       !< Primitive state of the atmosphere at a point (#73, #186 2.2).
       ! private methods
       procedure, pass(self), private :: load_polar_jet_from_file!< Load `polar-jet` config and build 1-D balance table.
+      procedure, pass(self), private :: set_polar_jet_3d_column !< Populate one 3-D thermal-wind-balanced `(i, j)` column.
       procedure, pass(self), private :: set_isotropic_turbulence!< Set the isotropic turbulence field (#119).
 endtype flume_ic_object
 
@@ -496,10 +502,20 @@ contains
    desc = desc//NL//mpih%myrankstr//'  boss-bodenheimer: radius, density, omega, amplitude, centre '//trim(str(self%bb))
    if (self%ic_type == IC_LAKE_AT_REST_STR) &
    desc = desc//NL//mpih%myrankstr//'  lake-at-rest:   pulse amplitude, x, y, width '//trim(str(self%lake_pulse))
-   if (self%ic_type == IC_POLAR_JET_STR) &
-   desc = desc//NL//mpih%myrankstr//'  polar-jet:      preset '//self%jet_preset//', H0 '//trim(str(self%jet_h0))// &
-                                    ', U0 '//trim(str(self%jet_u0))//', lat '//trim(str(self%jet_lat_deg))//         &
-                                    ', pert m='//trim(str(self%pert_m))//' amp='//trim(str(self%pert_amp))
+   if (self%ic_type == IC_POLAR_JET_STR) then
+      if (self%pj_is_3d) then
+         desc = desc//NL//mpih%myrankstr//'  polar-jet (3D): preset '//self%jet_preset//', p_base '//           &
+                          trim(str(self%jet_p_base))//', T0 '//trim(str(self%jet_t0))//', z_min '//              &
+                          trim(str(self%jet_z_min))//', H_shear '//trim(str(self%jet_shear_height))//', U0 '//  &
+                          trim(str(self%jet_u0))//', lat '//trim(str(self%jet_lat_deg))//', pert m='//          &
+                          trim(str(self%pert_m))//' amp='//trim(str(self%pert_amp))
+      else
+         desc = desc//NL//mpih%myrankstr//'  polar-jet:      preset '//self%jet_preset//', H0 '//               &
+                          trim(str(self%jet_h0))//', U0 '//trim(str(self%jet_u0))//', lat '//                   &
+                          trim(str(self%jet_lat_deg))//', pert m='//trim(str(self%pert_m))//' amp='//           &
+                          trim(str(self%pert_amp))
+      endif
+   endif
    endfunction description
 
    subroutine initialize(self, file_parameters, physics, length_ref, velocity_ref)
@@ -1024,10 +1040,20 @@ contains
       if (self%lake_pulse(1) /= 0._R8P .and. .not.(self%lake_pulse(4) > 0._R8P)) &
          call mpih%error_stop(msg=': ['//INI_SECTION_NAME//'].(lake_pulse_width) must be positive')
    case(IC_POLAR_JET_STR)
-      if (self%model /= MODEL_EULER_BARO .or. .not.physics%planetary%is_active .or. &
-          .not.(physics%planetary%g_reduced > 0._R8P)) &
+      self%pj_is_3d = (self%model == MODEL_EULER .or. self%model == MODEL_EULER_PS)
+      if (self%pj_is_3d) then
+         if (.not.physics%planetary%is_active .or. .not.physics%gravity%is_active .or. &
+             .not.(physics%gravity%g(3) < 0._R8P) .or. physics%gravity%g(1) /= 0._R8P .or. &
+             physics%gravity%g(2) /= 0._R8P) &
+            call mpih%error_stop(msg=': ['//INI_SECTION_NAME//'].(type) = '//IC_POLAR_JET_STR// &
+                                     ' on ideal-gas Euler requires active [planetary] and [gravity] with g_z < 0, g_x = g_y = 0')
+         self%g = physics%gravity%g
+      elseif (self%model /= MODEL_EULER_BARO .or. .not.physics%planetary%is_active .or. &
+              .not.(physics%planetary%g_reduced > 0._R8P)) then
          call mpih%error_stop(msg=': ['//INI_SECTION_NAME//'].(type) = '//IC_POLAR_JET_STR//' requires '// &
-                                  '[eos].(type) = barotropic (exponents = 2) and an active [planetary] section (issue #186)')
+                                  'either [eos].(type) = barotropic (exponents = 2) or ideal-gas Euler with [gravity] '// &
+                                  'and an active [planetary] section (issue #186)')
+      endif
       self%regions_number = 0_I4P
       call self%load_polar_jet_from_file(file_parameters=file_parameters, length_ref=length_ref, velocity_ref=velocity_ref)
    case(IC_RIEMANN_PROBLEM_STR)
@@ -1163,9 +1189,10 @@ contains
       return
    endif
    if (self%ic_type /= IC_ISOTHERMAL_ATM_STR .and. self%ic_type /= IC_POLYTROPIC_ATM_STR .and. &
-       self%ic_type /= IC_RAYLEIGH_TAYLOR_STR) &
+       self%ic_type /= IC_RAYLEIGH_TAYLOR_STR .and. .not.(self%ic_type == IC_POLAR_JET_STR .and. self%pj_is_3d)) &
       call mpih%error_stop(msg=': [gravity].(equilibrium) = atmosphere needs ['//INI_SECTION_NAME//'].(type) = '// &
-                               IC_ISOTHERMAL_ATM_STR//', '//IC_POLYTROPIC_ATM_STR//' or '//IC_RAYLEIGH_TAYLOR_STR)
+                               IC_ISOTHERMAL_ATM_STR//', '//IC_POLYTROPIC_ATM_STR//', '//IC_RAYLEIGH_TAYLOR_STR// &
+                               ' or 3-D '//IC_POLAR_JET_STR)
    do b=1, field%blocks_number
       do k=1, field%nk
          do j=1, field%nj
@@ -1236,54 +1263,66 @@ contains
          enddo
       endblock
    case(IC_POLAR_JET_STR)
-      ! 1.5-layer nonlinear cyclogeostrophic polar jet + optional non-divergent mode-m seed & PV tracer (#186, 1.3)
-      block
-         real(R8P) :: hj, uj, vj, hqj, r_sp_arg, dx_c, dy_c, r2_c, ru_sp, rv_sp
-         r_sp_arg = merge(self%planetary%sponge_radius, 0._R8P, self%planetary%has_sponge)
+      ! 1.5-layer nonlinear cyclogeostrophic polar jet (`M0`) or 3-D baroclinic thermal-wind polar jet (`M1`, #186 G3)
+      if (self%pj_is_3d) then
          do b=1, field%blocks_number
-            do k=1, field%nk
-               do j=1, field%nj
-                  do i=1, field%ni
-                     dx_c = field%x_cell(i,b) - self%planetary%x0
-                     dy_c = field%y_cell(j,b) - self%planetary%y0
-                     r2_c = dx_c * dx_c + dy_c * dy_c
-                     if (self%planetary%has_sponge .and. r2_c >= self%planetary%sp_r_in2) then
-                        call planetary_sponge_point(x=field%x_cell(i,b), y=field%y_cell(j,b), x0=self%planetary%x0, &
-                                                    y0=self%planetary%y0, r_in2=self%planetary%sp_r_in2,            &
-                                                    inv_span2=self%planetary%sp_inv_span2,                          &
-                                                    ch_sp=self%planetary%ch_sp, com_sp=self%planetary%com_sp,       &
-                                                    chq_sp=self%planetary%chq_sp, h_eq=hj, ru_eq=ru_sp,             &
-                                                    rv_eq=rv_sp, hq_eq=hqj)
-                        prim    = 0._R8P
-                        prim(1) = hj
-                        prim(2) = ru_sp / hj
-                        prim(3) = rv_sp / hj
-                        call primitive_state_to_conservative(model=self%model, gamma=self%gamma, prim=prim, q=q(:,i,j,k,b))
-                        q(IQ_RU,i,j,k,b) = ru_sp
-                        q(IQ_RV,i,j,k,b) = rv_sp
-                        if (self%passive_scalars > 0_I4P .and. self%init_pv_tracer) q(self%iq_scalar1,i,j,k,b) = hqj
-                     else
-                        call eval_polar_jet_point(x=field%x_cell(i,b), y=field%y_cell(j,b), x0=self%planetary%x0,        &
-                                                  y0=self%planetary%y0, r_max=self%pj_rmax, inv_rmax2=self%pj_inv_rmax2, &
-                                                  is_conformal=self%planetary%is_conformal, cm=self%planetary%cm,        &
-                                                  cdm=self%planetary%cdm, cs=self%planetary%cs, h_tab=self%pj_h,         &
-                                                  dh_dr_tab=self%pj_dh_dr, vth_tab=self%pj_vth,                          &
-                                                  dvth_dr_tab=self%pj_dvth_dr, absvort_tab=self%pj_absvort,              &
-                                                  pert_m=self%pert_m, pert_amp=self%pert_amp, r_pert=self%pj_r_pert,     &
-                                                  m_pert=self%pj_m_pert, w_pert=self%pj_w_pert, h_out=hj, u_out=uj,      &
-                                                  v_out=vj, hq_out=hqj, r_sponge=r_sp_arg, pert_m_max=self%pert_m_max)
-                        prim    = 0._R8P
-                        prim(1) = hj
-                        prim(2) = uj
-                        prim(3) = vj
-                        call primitive_state_to_conservative(model=self%model, gamma=self%gamma, prim=prim, q=q(:,i,j,k,b))
-                        if (self%passive_scalars > 0_I4P .and. self%init_pv_tracer) q(self%iq_scalar1,i,j,k,b) = hqj
-                     endif
-                  enddo
+            do j=1, field%nj
+               do i=1, field%ni
+                  call self%set_polar_jet_3d_column(x=field%x_cell(i,b), y=field%y_cell(j,b), nk=field%nk,           &
+                                                    z_col=field%z_cell(1:field%nk,b),                                &
+                                                    q_col=q(:,i,j,1:field%nk,b))
                enddo
             enddo
          enddo
-      endblock
+      else
+         block
+            real(R8P) :: hj, uj, vj, hqj, r_sp_arg, dx_c, dy_c, r2_c, ru_sp, rv_sp
+            r_sp_arg = merge(self%planetary%sponge_radius, 0._R8P, self%planetary%has_sponge)
+            do b=1, field%blocks_number
+               do k=1, field%nk
+                  do j=1, field%nj
+                     do i=1, field%ni
+                        dx_c = field%x_cell(i,b) - self%planetary%x0
+                        dy_c = field%y_cell(j,b) - self%planetary%y0
+                        r2_c = dx_c * dx_c + dy_c * dy_c
+                        if (self%planetary%has_sponge .and. r2_c >= self%planetary%sp_r_in2) then
+                           call planetary_sponge_point(x=field%x_cell(i,b), y=field%y_cell(j,b), x0=self%planetary%x0, &
+                                                       y0=self%planetary%y0, r_in2=self%planetary%sp_r_in2,            &
+                                                       inv_span2=self%planetary%sp_inv_span2,                          &
+                                                       ch_sp=self%planetary%ch_sp, com_sp=self%planetary%com_sp,       &
+                                                       chq_sp=self%planetary%chq_sp, h_eq=hj, ru_eq=ru_sp,             &
+                                                       rv_eq=rv_sp, hq_eq=hqj)
+                           prim    = 0._R8P
+                           prim(1) = hj
+                           prim(2) = ru_sp / hj
+                           prim(3) = rv_sp / hj
+                           call primitive_state_to_conservative(model=self%model, gamma=self%gamma, prim=prim, q=q(:,i,j,k,b))
+                           q(IQ_RU,i,j,k,b) = ru_sp
+                           q(IQ_RV,i,j,k,b) = rv_sp
+                           if (self%passive_scalars > 0_I4P .and. self%init_pv_tracer) q(self%iq_scalar1,i,j,k,b) = hqj
+                        else
+                           call eval_polar_jet_point(x=field%x_cell(i,b), y=field%y_cell(j,b), x0=self%planetary%x0,        &
+                                                     y0=self%planetary%y0, r_max=self%pj_rmax, inv_rmax2=self%pj_inv_rmax2, &
+                                                     is_conformal=self%planetary%is_conformal, cm=self%planetary%cm,        &
+                                                     cdm=self%planetary%cdm, cs=self%planetary%cs, h_tab=self%pj_h,         &
+                                                     dh_dr_tab=self%pj_dh_dr, vth_tab=self%pj_vth,                          &
+                                                     dvth_dr_tab=self%pj_dvth_dr, absvort_tab=self%pj_absvort,              &
+                                                     pert_m=self%pert_m, pert_amp=self%pert_amp, r_pert=self%pj_r_pert,     &
+                                                     m_pert=self%pj_m_pert, w_pert=self%pj_w_pert, h_out=hj, u_out=uj,      &
+                                                     v_out=vj, hq_out=hqj, r_sponge=r_sp_arg, pert_m_max=self%pert_m_max)
+                           prim    = 0._R8P
+                           prim(1) = hj
+                           prim(2) = uj
+                           prim(3) = vj
+                           call primitive_state_to_conservative(model=self%model, gamma=self%gamma, prim=prim, q=q(:,i,j,k,b))
+                           if (self%passive_scalars > 0_I4P .and. self%init_pv_tracer) q(self%iq_scalar1,i,j,k,b) = hqj
+                        endif
+                     enddo
+                  enddo
+               enddo
+            enddo
+         endblock
+      endif
    case(IC_ISOTHERMAL_ATM_STR, IC_POLYTROPIC_ATM_STR)
       ! hydrostatic equilibrium of the constant gravity, region 1 at the origin (issue #73, M7-G0), with the region's
       ! velocity and field, and optional pressure / isobaric density-thermal Gaussian pulse (M7-G2b, #186 3.1)
@@ -2066,7 +2105,11 @@ contains
 
    prim = self%prim_1
    prim(2:4) = 0._R8P
-   if (self%ic_type == IC_ISOTHERMAL_ATM_STR) then
+   if (self%ic_type == IC_POLAR_JET_STR .and. self%pj_is_3d) then
+      prim    = 0._R8P
+      prim(5) = self%jet_p_base * exp(self%g(3) * (center(3) - self%jet_z_min) / (self%R * self%jet_t0))
+      prim(1) = prim(5) / (self%R * self%jet_t0)
+   elseif (self%ic_type == IC_ISOTHERMAL_ATM_STR) then
       prim(1) = self%prim_1(1) * exp(dot_product(self%g, center) * self%prim_1(1) / self%prim_1(5))
       prim(5) = prim(1) * self%prim_1(5) / self%prim_1(1)
    elseif (self%ic_type == IC_RAYLEIGH_TAYLOR_STR) then
@@ -2542,6 +2585,7 @@ contains
    real(R8P)            :: def_core_m, def_wind_per, href_ell, href_lat, fwhm_m_in, fwhm_deg, npv_u0, npv_alpha, npv_beta
    real(R8P)            :: npv_decay_m, dec_m_in, npv_core_m, npv_fwhm_deg, wind_per, delta_om_wind, pert_lat
    real(R8P)            :: pert_w_m, pert_w_deg, h_min_chk, phi_p, rm_p, r_jet_c, m_jet_c, c_gw_loc, l_def_loc
+   real(R8P)            :: g_red_tab, dom_deep_tab, u_deep_tab
    logical              :: is_rost, inc_pv, has_fwhm_m, has_fwhm_deg, has_dec_m, has_npv_deg, has_wper, has_pw_m, has_pw_deg
 
    l_ref = 1._R8P ; if (present(length_ref))   l_ref = length_ref
@@ -2602,6 +2646,9 @@ contains
       def_decay_m  = 3500000._R8P / l_ref
       def_wind_per = SATURN_PERIOD_HEX_S / t_ref
    case(PRESET_ROSTAMI_N)
+      if (self%pj_is_3d) &
+         call mpih%error_stop(msg=': [initial_conditions].(jet_preset)='//PRESET_ROSTAMI_N// &
+                                  ' is defined for shallow-water barotropic models only')
       if (self%planetary%is_conformal) &
          call mpih%error_stop(msg=': [initial_conditions].(jet_preset)='//PRESET_ROSTAMI_N// &
                                   ' requires [planetary] metric = f-plane')
@@ -2613,7 +2660,28 @@ contains
                                PRESET_SOUTH_60S//', '//PRESET_ROSTAMI_N//' or '//PRESET_CUSTOM)
    endselect
 
-   call ini_get(file_parameters, INI_SECTION_NAME, 'jet_h0',               self%jet_h0)
+   if (self%pj_is_3d) then
+      call ini_get(file_parameters, INI_SECTION_NAME, 'jet_p_base',        self%jet_p_base)
+      call ini_get(file_parameters, INI_SECTION_NAME, 'jet_t0',            self%jet_t0)
+      call ini_get(file_parameters, INI_SECTION_NAME, 'jet_z_min',         self%jet_z_min,        default=0._R8P)
+      call ini_get(file_parameters, INI_SECTION_NAME, 'jet_shear_height',  self%jet_shear_height, default=0._R8P)
+      call ini_check()
+      if (.not.(self%jet_p_base > 0._R8P)) &
+         call mpih%error_stop(msg=': [initial_conditions].(jet_p_base) must be positive')
+      if (.not.(self%jet_t0 > 0._R8P)) &
+         call mpih%error_stop(msg=': [initial_conditions].(jet_t0) must be positive')
+      if (self%jet_shear_height < 0._R8P) &
+         call mpih%error_stop(msg=': [initial_conditions].(jet_shear_height) must be >= 0')
+      self%jet_h0  = 100._R8P * self%R * self%jet_t0
+      g_red_tab    = 1._R8P
+      dom_deep_tab = 0._R8P
+      u_deep_tab   = 0._R8P
+   else
+      call ini_get(file_parameters, INI_SECTION_NAME, 'jet_h0',            self%jet_h0)
+      g_red_tab    = self%planetary%g_reduced
+      dom_deep_tab = self%planetary%delta_omega_deep
+      u_deep_tab   = self%planetary%deep_jet_velocity
+   endif
    call ini_get(file_parameters, INI_SECTION_NAME, 'jet_u0',               self%jet_u0,         default=def_u0)
    call ini_get(file_parameters, INI_SECTION_NAME, 'jet_lat_deg',          self%jet_lat_deg,    default=def_lat)
    call ini_get(file_parameters, INI_SECTION_NAME, 'jet_href_ell',         href_ell,            default=-1._R8P)
@@ -2711,9 +2779,9 @@ contains
    call build_polar_jet_table(is_rostami=is_rost, a=self%planetary%a, b=self%planetary%b, r_max=self%pj_rmax,    &
                               hemisphere_sign=self%planetary%hemisphere_sign,                                    &
                               two_omega_sgn=self%planetary%two_omega_sgn,                                        &
-                              is_conformal=self%planetary%is_conformal, g_reduced=self%planetary%g_reduced,      &
-                              delta_omega_wind=delta_om_wind, delta_omega_deep=self%planetary%delta_omega_deep,  &
-                              u_deep_gauss=self%planetary%deep_jet_velocity,                                     &
+                              is_conformal=self%planetary%is_conformal, g_reduced=g_red_tab,                     &
+                              delta_omega_wind=delta_om_wind, delta_omega_deep=dom_deep_tab,                     &
+                              u_deep_gauss=u_deep_tab,                                                           &
                               deep_lat_deg=self%planetary%deep_jet_lat_deg,                                      &
                               deep_fwhm_deg=self%planetary%deep_jet_fwhm_deg, h0=self%jet_h0, href_ell=href_ell, &
                               href_lat_deg=href_lat, jet_u0=self%jet_u0, jet_lat_deg=self%jet_lat_deg,           &
@@ -2838,4 +2906,119 @@ contains
    endif
    self%planetary = planetary
    endsubroutine build_planetary_sponge
+
+   subroutine set_polar_jet_3d_column(self, x, y, nk, z_col, q_col)
+   !< Populate one 3-D stratified column `(i, j, 1..nk)` of `type = polar-jet` on ideal-gas Euler (#186, G3):
+   !< discrete HEVI vertical hydrostatic balance `ri_z == 0` over the 1-D reference atmosphere `p_ref(z), rho_ref(z)`
+   !< paired with exact oblate conformal cyclogeostrophic / thermal-wind horizontal momentum balance at every altitude.
+   class(flume_ic_object), intent(in)    :: self           !< Initial conditions.
+   real(R8P),              intent(in)    :: x, y           !< Column `(x, y)` center.
+   integer(I4P),           intent(in)    :: nk             !< Number of vertical cells in the column.
+   real(R8P),              intent(in)    :: z_col(1:)      !< Vertical cell centers `z_col(1..nk)`.
+   real(R8P),              intent(inout) :: q_col(1:,1:)   !< Column conservative state `q_col(1..nv, 1..nk)`.
+   real(R8P)                             :: h0_c, u0_c, v0_c, hq0_c, hp_c, up_c, vp_c, hqp_c, du_c, dv_c
+   real(R8P)                             :: phi_jet, rt0, gz, dx, dy, r, mc, mxc, myc, fc, kappa, vth0
+   real(R8P)                             :: p_3d(nk), p_1d(nk), b_fac(nk), db_dz, dp_disc, rho_eq_k, rho_k
+   real(R8P)                             :: eta_k, ro0, disc, v_scale, prim(8), theta_k, r_over_cp, zeta
+   integer(I4P)                          :: k
+
+   call eval_polar_jet_point(x=x, y=y, x0=self%planetary%x0, y0=self%planetary%y0, r_max=self%pj_rmax,            &
+                             inv_rmax2=self%pj_inv_rmax2, is_conformal=self%planetary%is_conformal,               &
+                             cm=self%planetary%cm, cdm=self%planetary%cdm, cs=self%planetary%cs,                  &
+                             h_tab=self%pj_h, dh_dr_tab=self%pj_dh_dr, vth_tab=self%pj_vth,                       &
+                             dvth_dr_tab=self%pj_dvth_dr, absvort_tab=self%pj_absvort, pert_m=0_I4P,              &
+                             pert_amp=0._R8P, r_pert=self%pj_r_pert, m_pert=self%pj_m_pert,                       &
+                             w_pert=self%pj_w_pert, h_out=h0_c, u_out=u0_c, v_out=v0_c, hq_out=hq0_c)
+   du_c = 0._R8P ; dv_c = 0._R8P
+   if ((self%pert_m >= 1_I4P .or. self%pert_m_max >= 1_I4P) .and. self%pert_amp /= 0._R8P) then
+      call eval_polar_jet_point(x=x, y=y, x0=self%planetary%x0, y0=self%planetary%y0, r_max=self%pj_rmax,         &
+                                inv_rmax2=self%pj_inv_rmax2, is_conformal=self%planetary%is_conformal,            &
+                                cm=self%planetary%cm, cdm=self%planetary%cdm, cs=self%planetary%cs,               &
+                                h_tab=self%pj_h, dh_dr_tab=self%pj_dh_dr, vth_tab=self%pj_vth,                    &
+                                dvth_dr_tab=self%pj_dvth_dr, absvort_tab=self%pj_absvort, pert_m=self%pert_m,     &
+                                pert_amp=self%pert_amp, r_pert=self%pj_r_pert, m_pert=self%pj_m_pert,             &
+                                w_pert=self%pj_w_pert, h_out=hp_c, u_out=up_c, v_out=vp_c, hq_out=hqp_c,          &
+                                pert_m_max=self%pert_m_max)
+      du_c = up_c - u0_c
+      dv_c = vp_c - v0_c
+   endif
+
+   phi_jet   = h0_c - self%jet_h0
+   rt0       = self%R * self%jet_t0
+   gz        = self%g(3)
+   r_over_cp = (self%gamma - 1._R8P) / self%gamma
+   dx        = x - self%planetary%x0
+   dy        = y - self%planetary%y0
+   r         = sqrt(dx * dx + dy * dy)
+   call planetary_metric_point(x=x, y=y, x0=self%planetary%x0, y0=self%planetary%y0,                              &
+                               inv_rmax2=self%planetary%inv_rmax2, two_omega_sgn=self%planetary%two_omega_sgn,    &
+                               is_conformal=self%planetary%is_conformal, cm=self%planetary%cm,                    &
+                               cdm=self%planetary%cdm, cs=self%planetary%cs, m_map=mc, mx=mxc, my=myc, f_cor=fc)
+   if (r > 1.e-14_R8P * max(self%pj_rmax, 1._R8P)) then
+      kappa = (mc - (dx * mxc + dy * myc)) / r
+      vth0  = (-dy * u0_c + dx * v0_c) / r
+   else
+      kappa = 0._R8P
+      vth0  = 0._R8P
+   endif
+
+   do k=1, nk
+      if (self%jet_shear_height > 0._R8P) then
+         zeta     = (z_col(k) - self%jet_z_min) / self%jet_shear_height
+         b_fac(k) = 1._R8P / (1._R8P + zeta * zeta)
+      else
+         b_fac(k) = 1._R8P
+      endif
+      p_1d(k) = self%jet_p_base * exp(gz * (z_col(k) - self%jet_z_min) / rt0)
+      p_3d(k) = self%jet_p_base * exp((gz * (z_col(k) - self%jet_z_min) + b_fac(k) * phi_jet) / rt0)
+   enddo
+
+   do k=1, nk
+      rho_eq_k = p_1d(k) / rt0
+      if (nk >= 2_I4P) then
+         if (k == 1_I4P) then
+            dp_disc = (p_3d(2) - p_3d(1)) / (p_1d(2) - p_1d(1))
+         elseif (k == nk) then
+            dp_disc = (p_3d(nk) - p_3d(nk-1)) / (p_1d(nk) - p_1d(nk-1))
+         else
+            dp_disc = (p_3d(k+1) - p_3d(k-1)) / (p_1d(k+1) - p_1d(k-1))
+         endif
+         rho_k = rho_eq_k * dp_disc
+      else
+         db_dz = 0._R8P
+         if (self%jet_shear_height > 0._R8P) then
+            zeta  = (z_col(1) - self%jet_z_min) / self%jet_shear_height
+            db_dz = -2._R8P * zeta / (self%jet_shear_height * ((1._R8P + zeta * zeta)**2))
+         endif
+         rho_k = (p_3d(1) / rt0) * (1._R8P + (db_dz / gz) * phi_jet)
+      endif
+      if (.not.(rho_k > 0.05_R8P * (p_3d(k) / rt0))) &
+         call mpih%error_stop(msg=': 3-D [initial_conditions].(type)=polar-jet inverted density '// &
+                                  '(increase jet_shear_height or jet_t0)')
+
+      eta_k = (p_3d(k) * b_fac(k)) / (rho_k * rt0)
+      if (r > 1.e-14_R8P * max(self%pj_rmax, 1._R8P) .and. abs(fc) > 1.e-30_R8P) then
+         ro0  = (kappa * vth0) / fc
+         disc = 1._R8P + 4._R8P * eta_k * ro0 * (1._R8P + ro0)
+         if (.not.(disc > 0._R8P)) &
+            call mpih%error_stop(msg=': 3-D [initial_conditions].(type)=polar-jet cyclogeostrophic loss of balance')
+         v_scale = (2._R8P * eta_k * (1._R8P + ro0)) / (1._R8P + sqrt(disc))
+      else
+         v_scale = sqrt(max(eta_k, 0._R8P))
+      endif
+
+      prim    = 0._R8P
+      prim(1) = rho_k
+      prim(2) = v_scale * u0_c + sqrt(b_fac(k)) * du_c
+      prim(3) = v_scale * v0_c + sqrt(b_fac(k)) * dv_c
+      prim(4) = 0._R8P
+      prim(5) = p_3d(k)
+      q_col(:,k) = 0._R8P
+      call primitive_state_to_conservative(model=self%model, gamma=self%gamma, prim=prim, q=q_col(:,k))
+      if (self%passive_scalars > 0_I4P .and. self%init_pv_tracer) then
+         theta_k = (p_3d(k) / (rho_k * self%R)) * ((self%jet_p_base / p_3d(k))**r_over_cp)
+         q_col(self%iq_scalar1,k) = rho_k * theta_k
+      endif
+   enddo
+   endsubroutine set_polar_jet_3d_column
 endmodule adam_flume_ic_object

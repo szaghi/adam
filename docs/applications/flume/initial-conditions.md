@@ -26,7 +26,7 @@ accepted values.
 | `channel`, `boundary-layer` (`euler` only) | ✓ | ✗ | ✗ | 0 |
 | `taylor-green`, `isotropic-turbulence` (`euler` or `euler-de`) | ✓ | ✗ | ✗ | 0 |
 | `lake-at-rest` (`euler`, `[eos] barotropic` $\Gamma=2$, `[planetary]` required) | ✓ | ✗ | ✗ | 1 (the surface level $\eta_0$) |
-| `polar-jet` (`euler`, `[eos] barotropic` $\Gamma=2$, `[planetary]` required) | ✓ | ✗ | ✗ | 0 |
+| `polar-jet` (`euler`: `[eos] barotropic` $\Gamma=2$ or ideal-gas + `[gravity]`, `[planetary]` required) | ✓ | ✗ | ✗ | 0 |
 
 "MHD" in the error messages means `[physics] physical_model = mhd-ideal`. `glm` versus `none` is chosen separately by
 `[mhd] divergence_control`.
@@ -1211,3 +1211,35 @@ pert_m         = 6
 pert_amp       = 2.0
 init_pv_tracer = .true.
 ```
+
+**3-D compressible baroclinic thermal-wind balance (`M1`, ideal-gas `euler` + `[gravity]` + `[planetary]`).**
+When `[physics] physical_model = euler` (ideal-gas EOS, no `[eos]` section) is paired with `[planetary]` and vertical
+gravity `[gravity] g_z < 0` (`g_x = g_y = 0`), `polar-jet` constructs a 3-D non-hydrostatic stratified atmosphere in
+simultaneous **discrete vertical HEVI hydrostatic balance** and **horizontal oblate conformal cyclogeostrophic /
+thermal-wind balance** ([#186](https://github.com/szaghi/adam/issues/186) G3; `jet_h0` is replaced by `jet_p_base` and
+`jet_t0`):
+
+1. From the 4,097-node radial geopotential integral
+   $m_{\mathrm{map}}(r)\,\Phi_{\mathrm{jet}}'(r) = f_{\mathrm{cor}}(r)\,v_{\theta,0}(r) + \frac{\sin|\varphi_{\mathrm{pg}}(r)|}{s(r)}\,v_{\theta,0}(r)^2$
+   anchored to $\Phi_{\mathrm{jet}}(r_{\mathrm{ref}}) = 0$ and vertical baroclinic decay factor
+   $\mathcal{B}(z) = \big[1 + ((z - z_{\min})/H_{\mathrm{shear}})^2\big]^{-1}$ ($\mathcal{B}(z) \equiv 1$ when
+   `jet_shear_height` $H_{\mathrm{shear}} = 0$), pressure follows the separable log-pressure potential
+
+   $$p(r, z) = p_{\mathrm{base}}\,\exp\!\left(\frac{g_z\,(z - z_{\min}) + \mathcal{B}(z)\,\Phi_{\mathrm{jet}}(r)}{R\,T_0}\right),
+   \qquad
+   p_{\mathrm{eq}}(z) = p_{\mathrm{base}}\,\exp\!\left(\frac{g_z\,(z - z_{\min})}{R\,T_0}\right),
+   \qquad
+   \rho_{\mathrm{eq}}(z) = \frac{p_{\mathrm{eq}}(z)}{R\,T_0}.$$
+
+2. Cell density $\rho(r, z_k)$ matches the discrete HEVI vertical face-pressure stencil over the 1-D reference
+   atmosphere (`[gravity] equilibrium = atmosphere` sets $\mathbf{q}_e = (\rho_{\mathrm{eq}}(z), \mathbf{0}, p_{\mathrm{eq}}(z)/(\gamma - 1))$ so $\mathbf{R}^E(\mathbf{q}_e) \equiv \mathbf{0}$ with zero artificial horizontal body forcing), making $R^I_{\rho w}(t = 0) \equiv 0$ in every column cell $k = 1\dots n_k$ (walls included).
+3. With $\eta_k(r) = p(r, z_k)\,\mathcal{B}(z_k) / (\rho(r, z_k)\,R\,T_0)$ and local Rossby ratio
+   $\mathrm{Ro}_0(r) = \kappa(r)\,v_{\theta,0}(r) / f_{\mathrm{cor}}(r)$, horizontal velocity scales by the
+   cancellation-free root
+
+   $$\frac{v_\theta(r, z_k)}{v_{\theta,0}(r)} = \frac{2\,\eta_k\,(1 + \mathrm{Ro}_0)}{1 + \sqrt{1 + 4\,\eta_k\,\mathrm{Ro}_0\,(1 + \mathrm{Ro}_0)}},$$
+
+   satisfying $\rho_k\,(f_{\mathrm{cor}} v_{\theta,k} + \kappa v_{\theta,k}^2) = m_{\mathrm{map}}\,\partial_r p(r, z_k)$
+   at every altitude $z_k$, while any optional solenoidal horizontal seed $(\delta u, \delta v)$ scales vertically as
+   $\sqrt{\mathcal{B}(z_k)}$ and `rs1` (when `passive_scalars >= 1` and `init_pv_tracer = .true.`) holds conservative
+   potential temperature $\rho_k\,\theta_k = \rho_k\,T_k\,(p_{\mathrm{base}}/p_k)^{R/c_p}$.

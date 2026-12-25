@@ -622,13 +622,16 @@ contains
            'wavelength', 'loop_radius', 'interface_1', 'interface_2', 'period', 'interface_2_width', 'interface', &
            'wall_y0', 'height', 'shock_x0', 'star_radius', 'star_x0', 'star_y0', 'star_z0', 'ch_h', 'ch_lx', 'ch_lz', &
            'wave_envelope_width', 'wave_envelope_center', 'lake_pulse_x', 'lake_pulse_y', 'lake_pulse_width', &
-           'jet_href_ell', 'jet_fwhm_m', 'npv_decay_m', 'npv_core_m', 'pert_width_m', 'vortex_separation')
+           'jet_href_ell', 'jet_fwhm_m', 'npv_decay_m', 'npv_core_m', 'pert_width_m', 'vortex_separation', &
+           'jet_z_min', 'jet_shear_height')
          kind = KIND_SCALED ; dim = DIM_LENGTH
+      case('jet_p_base')
+         kind = KIND_SCALED ; dim = DIM_PRESSURE
       case('jet_wind_period')
          kind = KIND_SCALED ; dim = DIM_TIME
       case('strength', 'kappa', 'v0', 'wall_velocity', 'ch_ub', 'jet_u0', 'npv_u0', 'pert_amp', 'pulse_w_amplitude')
          kind = KIND_SCALED ; dim = DIM_VELOCITY
-      case('wall_temperature')
+      case('wall_temperature', 'jet_t0')
          kind = KIND_TEMPERATURE ; dim = DIM_VELOCITY2
       case('rho_in', 'rho_amplitude', 'star_density', 'ch_rho', 'lake_pulse_amplitude', 'jet_h0')
          kind = KIND_SCALED ; dim = DIM_DENSITY

@@ -372,6 +372,9 @@ contains
    if (self%sponge_radius < 0._R8P .or. self%sponge_outer_radius < 0._R8P) &
       call mpih%error_stop(msg=': ['//INI_SECTION_NAME//'].(sponge_radius / sponge_outer_radius) must be >= 0')
    if (self%sponge_rate > 0._R8P) then
+      if (is_ideal_eos) &
+         call mpih%error_stop(msg=': ['//INI_SECTION_NAME//'] circular RSW sponge is valid only on barotropic/'// &
+                                  'isothermal shallow-water models; use [hevi] sponge_rate on 3-D ideal-gas atmospheres')
       if (.not.(self%sponge_radius > 0._R8P .and. self%sponge_outer_radius > self%sponge_radius)) &
          call mpih%error_stop(msg=': ['//INI_SECTION_NAME//'] sponge_rate > 0 requires 0 < sponge_radius < sponge_outer_radius')
       self%has_sponge     = .true.

@@ -4462,7 +4462,7 @@ contains
                  self%adam%grid%null_xyz(3) .or. self%physics%hevi%is_active]
    g_sp       = [self%physics%gravity%g_uniform(1), self%physics%gravity%g_uniform(2), &
                  merge(0._R8P, self%physics%gravity%g_uniform(3), self%physics%hevi%is_active)]
-   has_g_sp   = self%physics%gravity%is_active .and. any(g_sp /= 0._R8P)
+   has_g_sp   = self%physics%gravity%is_active .and. (.not.self%physics%hevi%is_active .or. any(g_sp /= 0._R8P))
 
    ! the time of the ghosts of time-dependent faces (double Mach, issue #178 3.7): the stage's
    self%bc%dm_time = self%time%time
@@ -4873,7 +4873,7 @@ contains
                  self%adam%grid%null_xyz(3) .or. self%physics%hevi%is_active]
    g_sp       = [self%physics%gravity%g_uniform(1), self%physics%gravity%g_uniform(2), &
                  merge(0._R8P, self%physics%gravity%g_uniform(3), self%physics%hevi%is_active)]
-   has_g_sp   = self%physics%gravity%is_active .and. any(g_sp /= 0._R8P)
+   has_g_sp   = self%physics%gravity%is_active .and. (.not.self%physics%hevi%is_active .or. any(g_sp /= 0._R8P))
 
    ! the time of the ghosts of time-dependent faces (double Mach, issue #178 3.7): the stage's
    self%bc%dm_time = self%time%time

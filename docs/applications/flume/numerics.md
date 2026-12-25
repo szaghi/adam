@@ -685,17 +685,19 @@ additive IMEX Runge–Kutta pairs (`ars-222`, `ars-232`, `ars-343`, `ars-443` of
 `kc-ark-4`, `kc-ark-5` of Kennedy & Carpenter 2003; `iterations = 0`, `test_stepper_imex`):
 
 - **Vertical column flux and well-balanced equilibrium.** Across interior vertical faces $k+1/2$ ($1 \le k \le nk - 1$),
-  the collocated vertical flux uses Rhie–Chow low-Mach pressure stabilisation against the precomputed discrete
-  equilibrium jump $\Delta p_{\mathrm{eq}, k} = p_{\mathrm{eq}, k+1} - p_{\mathrm{eq}, k}$,
-  $$f_{\rho, k+1/2} = \tfrac12\big((\rho w)_k + (\rho w)_{k+1}\big) - \frac{\alpha_{\mathrm{ac}}}{2 c_{k+1/2}}\Big((p_{k+1} - p_k) - \Delta p_{\mathrm{eq}, k}\Big),$$
+  the collocated vertical flux uses Rhie–Chow low-Mach pressure stabilisation against the precomputed density-scaled
+  specific hydrostatic face defect $\Delta p_{\mathrm{eq}, k} = (p_{\mathrm{eq}, k+1} - p_{\mathrm{eq}, k})/\bar{\rho}_{\mathrm{eq}, k+1/2} - g_z\Delta z$
+  ($\bar{\rho}_{k+1/2} = \tfrac12(\rho_k + \rho_{k+1})$),
+  $$f_{\rho, k+1/2} = \tfrac12\big((\rho w)_k + (\rho w)_{k+1}\big) - \frac{\alpha_{\mathrm{ac}}}{2 c_{k+1/2}}\Big((p_{k+1} - p_k) - \bar{\rho}_{k+1/2}\big(g_z\Delta z + \Delta p_{\mathrm{eq}, k}\big)\Big),$$
   upwind transport of $(u, v, s_m)$ by $f_{\rho, k+1/2}$, low-Mach acoustic-stabilised momentum and enthalpy fluxes
   $f_{mz, k+1/2} = \tfrac12(w_k + w_{k+1}) f_{\rho, k+1/2} + \tfrac12(p_k + p_{k+1}) - \tfrac12\alpha_{\mathrm{ac}} c_{k+1/2}\big((\rho w)_{k+1} - (\rho w)_k\big)$ and
   $f_{E, k+1/2} = \tfrac12(H_k + H_{k+1}) f_{\rho, k+1/2} - \tfrac14\alpha_{\mathrm{ac}} c_{k+1/2}(w_k + w_{k+1})\big((\rho w)_{k+1} - (\rho w)_k\big)$, no-penetration hydrostatic boundary pressures
-  $p_1 - \tfrac12 g_z\rho_1\Delta z$ and $p_{nk} + \tfrac12 g_z\rho_{nk}\Delta z$ at $k = 1/2, nk + 1/2$, and cell
-  gravity work $\tfrac12 g_z(f_{\rho, k-1/2} + f_{\rho, k+1/2})$. Under `[gravity] equilibrium = atmosphere`,
-  `hevi_build_equilibrium{,_dev}` records $\Delta p_{\mathrm{eq}, k}$, $s_{\mathrm{eq}, k}$ and $T_{\mathrm{eq}, k}$ once
-  on the resting state so $\mathbf{R}^I(\mathbf{q}_{\mathrm{eq}}) = \mathbf{0}$ identically to round-off at any vertical
-  acoustic CFL.
+  $p_1 - \tfrac12 g_z\rho_1\Delta z$ and $p_{nk} + \tfrac12 g_z\rho_{nk}\Delta z$ at $k = 1/2, nk + 1/2$, specific cell
+  vertical-momentum defect $\rho_k s_{\mathrm{eq}, k}$, and cell gravity work $\tfrac12 g_z(f_{\rho, k-1/2} + f_{\rho, k+1/2})$.
+  Under `[gravity] equilibrium = atmosphere`, `hevi_build_equilibrium{,_dev}` records $\Delta p_{\mathrm{eq}, k}$,
+  $s_{\mathrm{eq}, k}$ and $T_{\mathrm{eq}, k}$ once on the resting state so $\mathbf{R}^I(\mathbf{q}) = \mathbf{0}$
+  identically to round-off both on the 1-D reference profile and on horizontally varying 3-D cyclogeostrophic /
+  thermal-wind columns $p(x, y, z) = \Lambda(x, y, z)\,p_{\mathrm{eq}}(z)$ at any vertical acoustic CFL.
 - **Atmospheric column forcing.** Optional column sources included implicitly inside $\mathbf{R}^I$ are:
   (i) a top Klemp $\sin^2$ vertical-momentum Rayleigh sponge (Klemp, Dudhia & Hassiotis 2008)
   $-\sigma_{\mathrm{sp}}(z)\,\rho w$ (and kinetic-energy sink $-\sigma_{\mathrm{sp}}(z)\,\rho w^2$) for

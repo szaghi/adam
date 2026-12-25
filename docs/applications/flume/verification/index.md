@@ -281,6 +281,8 @@ Oblate conformal polar stereographic metric, Coriolis integrators, 1.5-layer bar
 
 [![3-D quadtree column AMR and reflux](/flume/quadtree-column-seam-check.png)<strong>3-D quadtree column AMR and reflux</strong><span>anisotropic $16\times 16\times 120$ ($\Delta x/\Delta z \ge 10$) `ratio = 4` full-column blocks: 200-step diagonal stratified thermal-bubble advection across a 2:1 horizontal seam with cell-by-cell `reflux_check`, round-off mass conservation, and runtime regrid/coarsen tracking</span><em>physics + contract</em>](./quadtree-column)
 
+[![Saturn polar polygons: M1 3-D HEVI-IMEX verification](/flume/saturn-m1-hevi.png)<strong>Saturn polar polygons: M1 3-D HEVI-IMEX verification</strong><span>5-decade (`10 bar -> 0.1 mbar`, $nk = 120$) 3-level quadtree AMR thermal-wind balance on Saturn's $78.3^\circ\mathrm{N}$ jet over 10 rotations with `ars-343` HEVI-IMEX ($\mathrm{CFL}_{\mathrm{ac},z} \ge 10$, $w_{\mathrm{rms}} \le 10^{-3} U_0$), stratified `hybrid-kep-weno` central-face skip ($\le 2\%$ false WENO), and A30 GPU speedup ($\ge 5\times$)</span><em>physics + contract</em>](./saturn-m1-hevi)
+
 </div>
 
 ## Infrastructure
@@ -333,6 +335,7 @@ order they were implemented.
 | [#186](https://github.com/szaghi/adam/issues/186) | Rotating oblate polar stereographic RSW & polar-jet balance (Phase 1, G1) | [Rotating conformal polar frame: balance and covariance](./polar-frame) |
 | [#186](https://github.com/szaghi/adam/issues/186) | Low-dissipation RSW-EC6, stratified hybrid skip, TENO5/6 + low-Mach HLLC, Saturn M0 polygons (Phase 2, G2) | [Saturn polar polygons: M0 shallow-water verification](./saturn-m0-rsw) |
 | [#186](https://github.com/szaghi/adam/issues/186) | 3-D horizontal-only quadtree column AMR (`ratio = 4`, `nk = 120`) & reflux check (Phase 3, 3.1) | [3-D quadtree column AMR and reflux](./quadtree-column) |
+| [#186](https://github.com/szaghi/adam/issues/186) | SELAH IMEX steppers, batched vertical HEVI-IMEX column solver, 3-D Saturn M1 thermal-wind balance & A30 GPU speedup (Phase 3, 3.2–G3) | [Saturn polar polygons: M1 3-D HEVI-IMEX verification](./saturn-m1-hevi) |
 
 ## Running a case
 

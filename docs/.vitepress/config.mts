@@ -379,6 +379,7 @@ export default withMermaid({
                           { text: 'Rotating conformal polar frame', link: '/applications/flume/verification/polar-frame' },
                           { text: 'Saturn polar polygons: M0 shallow-water verification', link: '/applications/flume/verification/saturn-m0-rsw' },
                           { text: '3-D quadtree column AMR and reflux', link: '/applications/flume/verification/quadtree-column' },
+                          { text: 'Saturn polar polygons: M1 3-D HEVI-IMEX verification', link: '/applications/flume/verification/saturn-m1-hevi' },
                         ],
                       },
                       {

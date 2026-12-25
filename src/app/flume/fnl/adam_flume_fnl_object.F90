@@ -4428,7 +4428,7 @@ contains
                  self%adam%grid%null_xyz(3) .or. self%physics%hevi%is_active]
    g_sp       = [self%physics%gravity%g_uniform(1), self%physics%gravity%g_uniform(2), &
                  merge(0._R8P, self%physics%gravity%g_uniform(3), self%physics%hevi%is_active)]
-   has_g_sp   = self%physics%gravity%is_active .and. any(g_sp /= 0._R8P)
+   has_g_sp   = self%physics%gravity%is_active .and. (.not.self%physics%hevi%is_active .or. any(g_sp /= 0._R8P))
 
    if (.not.self%silw_checked) call self%silw_check_points ! the default's fallback (#178 3.4)
    ! the conservation monitors start on the committed state, before any fill of the stage (#178 5.1), after the check:
@@ -4911,7 +4911,7 @@ contains
                  self%adam%grid%null_xyz(3) .or. self%physics%hevi%is_active]
    g_sp       = [self%physics%gravity%g_uniform(1), self%physics%gravity%g_uniform(2), &
                  merge(0._R8P, self%physics%gravity%g_uniform(3), self%physics%hevi%is_active)]
-   has_g_sp   = self%physics%gravity%is_active .and. any(g_sp /= 0._R8P)
+   has_g_sp   = self%physics%gravity%is_active .and. (.not.self%physics%hevi%is_active .or. any(g_sp /= 0._R8P))
 
    if (.not.self%silw_checked) call self%silw_check_points ! the default's fallback (#178 3.4)
    ! the conservation monitors start on the committed state, before any fill of the stage (#178 5.1), after the check:

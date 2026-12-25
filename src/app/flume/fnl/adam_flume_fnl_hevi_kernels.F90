@@ -65,7 +65,7 @@ contains
             enddo
             !$acc loop seq
             do k = 1, nk - 1_I4P
-               dp_eq_gpu(b, i, j, k) = p_col(k + 1_I4P) - p_col(k)
+               dp_eq_gpu(b, i, j, k) = (p_col(k + 1_I4P) - p_col(k)) / (0.5_R8P * (rho_col(k) + rho_col(k + 1_I4P))) - g_z * dz
             enddo
             dp_eq_gpu(b, i, j, nk) = 0.0_R8P
 
@@ -80,7 +80,7 @@ contains
                else
                   fmz_up = p_col(nk) + 0.5_R8P * g_z * rho_col(nk) * dz
                endif
-               s_eq_gpu(b, i, j, k) = -(fmz_up - fmz_dn) * inv_dz + g_z * rho_col(k)
+               s_eq_gpu(b, i, j, k) = (-(fmz_up - fmz_dn) * inv_dz + g_z * rho_col(k)) / rho_col(k)
                fmz_dn = fmz_up
             enddo
          enddo
@@ -183,8 +183,8 @@ contains
                   hR  = (reR + pR) * irR
                   cR  = sqrt(gamma * pR * irR)
                   cf  = 0.5_R8P * (cL + cR)
-                  dpeq = 0.0_R8P
-                  if (is_balanced) dpeq = dp_eq_gpu(b, i, j, k)
+                  dpeq = 0.5_R8P * g_z * dz * (rL + rR)
+                  if (is_balanced) dpeq = dpeq + 0.5_R8P * (rL + rR) * dp_eq_gpu(b, i, j, k)
                   fr_up = 0.5_R8P * (mzL + mzR) - 0.5_R8P * alpha_ac * ((pR - pL) - dpeq) / cf
                   fx_up = 0.5_R8P * (uxL + uxR) * fr_up - 0.5_R8P * abs(fr_up) * (uxR - uxL)
                   fy_up = 0.5_R8P * (uyL + uyR) * fr_up - 0.5_R8P * abs(fr_up) * (uyR - uyL)
@@ -226,7 +226,7 @@ contains
                ri_gpu(b, i, j, k, IQ_R)  = -(fr_up - fr_dn) * inv_dz
                ri_gpu(b, i, j, k, IQ_RU) = -(fx_up - fx_dn) * inv_dz - sig_dr * (mxL - rL * ut)
                ri_gpu(b, i, j, k, IQ_RV) = -(fy_up - fy_dn) * inv_dz - sig_dr * (myL - rL * vt)
-               ri_gpu(b, i, j, k, IQ_RW) = -(fz_up - fz_dn) * inv_dz + g_z * rL - seq_k - sig_sp * mzL
+               ri_gpu(b, i, j, k, IQ_RW) = -(fz_up - fz_dn) * inv_dz + (g_z - seq_k) * rL - sig_sp * mzL
                ri_e = -(fe_up - fe_dn) * inv_dz + 0.5_R8P * g_z * (fr_dn + fr_up) &
                     - sig_sp * (mzL * mzL) * irL                                  &
                     - sig_dr * (uxL * (mxL - rL * ut) + uyL * (myL - rL * vt))
@@ -374,8 +374,8 @@ contains
                      cR  = sqrt(gamma * pR * irR)
                      c_k(k + 1_I4P) = cR
                      cf  = 0.5_R8P * (cL + cR)
-                     dpeq = 0.0_R8P
-                     if (is_balanced) dpeq = dp_eq_gpu(b, i, j, k)
+                     dpeq = 0.5_R8P * g_z * dz * (rL + rR)
+                     if (is_balanced) dpeq = dpeq + 0.5_R8P * (rL + rR) * dp_eq_gpu(b, i, j, k)
                      fr_up = 0.5_R8P * (mzL + mzR) - 0.5_R8P * alpha_ac * ((pR - pL) - dpeq) / cf
                      fx_up = 0.5_R8P * (uxL + uxR) * fr_up - 0.5_R8P * abs(fr_up) * (uxR - uxL)
                      fy_up = 0.5_R8P * (uyL + uyR) * fr_up - 0.5_R8P * abs(fr_up) * (uyR - uyL)
@@ -406,7 +406,7 @@ contains
                   ri_r = -(fr_up - fr_dn) * inv_dz
                   ri_x = -(fx_up - fx_dn) * inv_dz - sig_dr * (mxL - rL * ut)
                   ri_y = -(fy_up - fy_dn) * inv_dz - sig_dr * (myL - rL * vt)
-                  ri_z = -(fz_up - fz_dn) * inv_dz + g_z * rL - seq_k - sig_sp * mzL
+                  ri_z = -(fz_up - fz_dn) * inv_dz + (g_z - seq_k) * rL - sig_sp * mzL
                   ri_e = -(fe_up - fe_dn) * inv_dz + 0.5_R8P * g_z * (fr_dn + fr_up) &
                        - sig_sp * (mzL * mzL) * irL                                  &
                        - sig_dr * (uxL * (mxL - rL * ut) + uyL * (myL - rL * vt))
@@ -541,8 +541,8 @@ contains
                      hR  = (reR + pR) * irR
                      cR  = c_k(k + 1_I4P)
                      cf  = 0.5_R8P * (cL + cR)
-                     dpeq = 0.0_R8P
-                     if (is_balanced) dpeq = dp_eq_gpu(b, i, j, k)
+                     dpeq = 0.5_R8P * g_z * dz * (rL + rR)
+                     if (is_balanced) dpeq = dpeq + 0.5_R8P * (rL + rR) * dp_eq_gpu(b, i, j, k)
                      fr_up  = 0.5_R8P * (mzL + mzR) - 0.5_R8P * alpha_ac * ((pR - pL) - dpeq) / cf
                      uxf_up = 0.5_R8P * (uxL + uxR)
                      uyf_up = 0.5_R8P * (uyL + uyR)
@@ -588,7 +588,7 @@ contains
                   ri_r  = -(fr_up - fr_dn) * inv_dz
                   ri_x  = -(fx_up - fx_dn) * inv_dz - sig_dr * (mxL - rL * ut)
                   ri_y  = -(fy_up - fy_dn) * inv_dz - sig_dr * (myL - rL * vt)
-                  ri_z  = -(fz_up - fz_dn) * inv_dz + g_z * rL - seq_k - sig_sp * mzL
+                  ri_z  = -(fz_up - fz_dn) * inv_dz + (g_z - seq_k) * rL - sig_sp * mzL
                   ri_e  = -(fe_up - fe_dn) * inv_dz + 0.5_R8P * g_z * (fr_dn + fr_up) &
                         - sig_sp * (mzL * mzL) * irL                                  &
                         - sig_dr * (uxL * (mxL - rL * ut) + uyL * (myL - rL * vt))
