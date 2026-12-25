@@ -135,13 +135,15 @@ layer absorbs the particles that go through it. `wall_selector` chooses which pa
 `wall_model_reflect`). The fate of a particle is decided once its shape comes within reach of a wall, before its
 deposit touches it, and kept in the wall marker of its state until it moves away again.
 
-With `wall_barrier_model = net_charge` the barrier is that of an isolated plasma in open space (cf. Li et al. 2019,
-Iannarelli et al. 2026, whose capacitor at infinity is here 4πε₀r). The particles that have left are taken to be at
-infinity, so the net charge Q of the particles in the domain acts as a point charge at the centre of the positive ones: a
-particle at distance r is reflected if ½mv² + qQ/(4πε₀r) < 0, v its whole velocity (a magnetic nozzle turns the
-perpendicular energy into parallel). Q grows as the electrons leave and the barrier with it, so the loss limits itself.
-Limits: the point charge is poor when the plasma is as long as its distance from the face; the barrier is overestimated
-while the charge that left is still near; a particle that would come back along a closed field line is lost.
+With `wall_barrier_model = coulomb` the barrier is that of an isolated plasma in open space (cf. Li et al. 2019,
+Iannarelli et al. 2026, who lump the plasma into a capacitor at infinity). The particles that have left are taken to be at
+infinity; when a particle comes to decide its fate, the potential of all the others is summed at its position,
+φ = Σ qₙ/(4πε₀|x − xₙ|), and it is reflected if ½mv² + qφ < 0, v its whole velocity (a magnetic nozzle turns the
+perpendicular energy into parallel). The barrier grows as the electrons leave, so the loss limits itself, and it follows
+the shape of the charge: it differs from face to face and along a face. The sum uses no mesh and no field; pairs closer than
+a cell are softened over a cell. Its cost is the particles deciding at the step times the particles of a rank.
+Limits: the potential is that of the instant of the decision, without the charge that has just left; a particle that would
+come back along a closed field line is lost.
 
 ### Removal at the planes
 

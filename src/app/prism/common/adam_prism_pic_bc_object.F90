@@ -40,11 +40,11 @@ module adam_prism_pic_bc_object
 !<  raw shape of the particle reaches the wall (centre within decide_distance of it), and kept in the wall marker of the
 !<  particle (q_pic row PIC_VAR_WALL) until the particle is back beyond reset_distance: a fold switched on or off while the
 !<  shape crosses the wall would break the continuity of the deposits. Face and species fates are fixed by the input.
-!<  With `[PIC] wall_barrier_model` = net_charge the barrier is not an input: the net charge Q of the particles in the
-!<  domain, seen as a point charge at the centre of the positive ones, gives the potential Q/(4 pi eps0 r) at the particle
-!<  (0 at infinity, where the charge that has left is taken to be), and the particle is reflected if its total energy
-!<  m v^2/2 + q Q/(4 pi eps0 r) is negative: it could not reach infinity (cf. Li et al. 2019, Iannarelli et al. 2026, whose
-!<  capacitor at infinity is here 4 pi eps0 r). Q and the centre are sums over the particles, nothing to restart.
+!<  With `[PIC] wall_barrier_model` = coulomb the barrier is not an input: the potential of the particles in the domain in
+!<  open space, phi = sum q_n/(4 pi eps0 |x - x_n|) over all the other ones (0 at infinity, where the charge that has left
+!<  is taken to be), is summed directly at every particle that decides, and the particle is reflected if its total energy
+!<  m v^2/2 + q phi is negative: it could not reach infinity (cf. Li et al. 2019, Iannarelli et al. 2026, whose capacitor at
+!<  infinity is a point charge). No mesh, no fields, nothing to restart; few particles decide at a step.
 !<+ every other kind -> PIC_BC_LEGACY, with a warning: no particle closure, a particle must stay far from the face (a
 !<  particle outside the domain stops the run, a conserving current whose support reaches the face stops the run, the
 !<  standard deposit drops what spills into the boundary ghosts).
@@ -83,7 +83,8 @@ public :: WALL_SELECTOR_BARRIER
 public :: WALL_SELECTOR_NAMES
 public :: SPECIES_NAMES
 public :: wall_fold_mask
-public :: bound_by_charge
+public :: bound_in_potential
+public :: FATE_PENDING
 
 integer(I4P), parameter :: PIC_BC_LEGACY   = 0_I4P !< No particle closure: particles must stay far from the face.
 integer(I4P), parameter :: PIC_BC_PERIODIC = 1_I4P !< Periodic particle closure.
@@ -103,6 +104,8 @@ character(len=9), parameter :: SPECIES_NAMES(3) = ["electrons", "ions     ", "ne
 character(len=15), parameter :: WALL_MODEL_NAMES(0:3) = ["absorb         ", "specular       ", "diffuse        ", &
                                                          "diffuse_elastic"] !< Input names of the wall models.
 
+integer(I4P), parameter :: FATE_PENDING = 12_I4P !< Wall marker, bit FATE_PENDING+f-1: the fate of face f waits for the potential.
+
 character(len=8), parameter :: FACE_NAMES(6) = ["bc_x_min", "bc_x_max", "bc_y_min", "bc_y_max", "bc_z_min", "bc_z_max"]
 
 type :: prism_pic_bc_object
@@ -121,9 +124,8 @@ type :: prism_pic_bc_object
    integer(I4P) :: species_model(3) = WALL_MODEL_ABSORB !< Wall model of each class of species (selector species).
    real(R8P)    :: wall_barrier(6) = 0._R8P       !< Potential barrier of each face, V (selector barrier).
    integer(I4P) :: barrier_model = WALL_MODEL_SPECULAR !< Wall model of the particles reflected by a barrier.
-   logical      :: barrier_net_charge = .false.   !< Barrier from the net charge of the particles (else wall_barrier).
-   real(R8P)    :: barrier_strength = 0._R8P      !< Q/(4 pi eps0) of the net charge Q, V m (update_net_charge).
-   real(R8P)    :: barrier_center(3) = 0._R8P     !< Centre of the positive charge.
+   logical      :: barrier_coulomb = .false.      !< Barrier from the potential of the particles (else wall_barrier).
+   real(R8P)    :: softening = 0._R8P             !< Softening length of that potential, m: the cell size.
    real(R8P)    :: wall_margin = 0._R8P           !< Cells from the PML interface inwards to the reflection plane.
    logical      :: absorb_at_plane = .false.      !< EXPERIMENTAL ([PIC] wall_absorb = plane, outflow R1s): the particles
                                                   !< a PML face absorbs are removed at its plane, with the static correction.
@@ -159,7 +161,7 @@ type :: prism_pic_bc_object
       procedure, pass(self) :: particle_reflects       !< True if a particle is reflected by the wall of a face.
       procedure, pass(self) :: particle_folds          !< Faces whose wall folds the deposit and gather of a particle.
       procedure, pass(self) :: reflection_model        !< Wall model reflecting a particle at a face.
-      procedure, pass(self) :: set_net_charge          !< Barrier of the net charge from the sums over the particles.
+      procedure, nopass     :: gather_deciding         !< Positions of the deciding particles of all the ranks (coulomb).
       procedure, pass(self) :: decide_fates            !< Decide (barrier) and reset the wall fates of the particles.
       procedure, pass(self) :: any_plane               !< True if a face reflects at an inner plane.
       procedure, pass(self) :: removed_at_plane        !< True if a particle is removed at the plane of a PML face.
@@ -219,20 +221,17 @@ contains
    endselect
    endfunction wall_fold_mask
 
-   pure function bound_by_charge(x1, x2, x3, v1, v2, v3, charge, mass, strength, c1, c2, c3) result(bound)
-   !< True if a particle cannot reach infinity against the net charge of the plasma, a point charge at (c1, c2, c3):
-   !< m v^2/2 + q strength/r < 0, strength = Q/(4 pi eps0). Host and device.
+   pure function bound_in_potential(v1, v2, v3, charge, mass, potential) result(bound)
+   !< True if a particle cannot reach infinity, where the potential is 0: m v^2/2 + q potential < 0. Host and device.
    !$acc routine seq
    !$omp declare target
-   real(R8P), intent(in) :: x1, x2, x3   !< Position.
    real(R8P), intent(in) :: v1, v2, v3   !< Velocity.
    real(R8P), intent(in) :: charge, mass !< Charge and mass of the (macro)particle.
-   real(R8P), intent(in) :: strength     !< Q/(4 pi eps0), V m.
-   real(R8P), intent(in) :: c1, c2, c3   !< Centre.
+   real(R8P), intent(in) :: potential    !< Potential of the other particles at the particle, V.
    logical               :: bound        !< Bound.
 
-   bound = 0.5_R8P*mass*(v1*v1 + v2*v2 + v3*v3)*sqrt((x1-c1)**2 + (x2-c2)**2 + (x3-c3)**2) + charge*strength < 0._R8P
-   endfunction bound_by_charge
+   bound = 0.5_R8P*mass*(v1*v1 + v2*v2 + v3*v3) + charge*potential < 0._R8P
+   endfunction bound_in_potential
 
    elemental function species_class(charge) result(class_)
    !< Class of a species for the species selector: 1 electrons (q < 0), 2 ions (q > 0), 3 neutrals (q = 0).
@@ -295,7 +294,7 @@ contains
          self%may_reflect(f) = any(self%species_model /= WALL_MODEL_ABSORB)
          self%may_absorb(f) = any(self%species_model == WALL_MODEL_ABSORB)
       case(WALL_SELECTOR_BARRIER)
-         self%may_reflect(f) = self%wall_barrier(f) /= 0._R8P .or. self%barrier_net_charge
+         self%may_reflect(f) = self%wall_barrier(f) /= 0._R8P .or. self%barrier_coulomb
          self%may_absorb(f) = .true.
       case default
          self%may_reflect(f) = self%wall_model(f) /= WALL_MODEL_ABSORB
@@ -426,6 +425,7 @@ contains
    enddo
    self%decide_distance = (shape_cells + 1._R8P)*dxyz
    self%reset_distance = (shape_cells + 2._R8P)*dxyz
+   self%softening = product(dxyz)**(1._R8P/3._R8P)
    call self%set_masks
    endsubroutine set_walls
 
@@ -604,19 +604,26 @@ contains
    endselect
    endfunction reflection_model
 
-   subroutine set_net_charge(self, sums)
-   !< The barrier of the net charge (wall_barrier_model net_charge) from the sums over the particles of this rank: charge,
-   !< positive charge, positive charge times position. Collective. Without positive charge there is no barrier.
-   class(prism_pic_bc_object), intent(inout) :: self    !< PIC BC object.
-   real(R8P),                  intent(in)    :: sums(5) !< Sums of this rank: q, q+, q+ x, q+ y, q+ z.
-   real(R8P)                                 :: all_(5) !< Sums of all ranks.
+   subroutine gather_deciding(x, x_all, first)
+   !< Positions of the particles deciding their fate at this step, all the ranks in rank order (wall_barrier_model
+   !< coulomb). Collective.
+   real(R8P),                 intent(in)  :: x(1:,1:)     !< Positions of this rank [3, n].
+   real(R8P),    allocatable, intent(out) :: x_all(:,:)   !< Positions of all ranks [3, n_all].
+   integer(I4P),              intent(out) :: first        !< Particles of the lower ranks.
+   integer(I4P), allocatable              :: n(:), disp(:) !< Coordinates of each rank, offsets.
+   integer(I4P)                           :: r            !< Counter.
 
-   call MPI_ALLREDUCE(sums, all_, 5, MPI_REAL8, MPI_SUM, MPI_COMM_WORLD, mpih%error)
-   self%barrier_strength = 0._R8P
-   if (all_(2) <= 0._R8P) return
-   self%barrier_strength = all_(1) / (4._R8P*acos(-1._R8P)*EPS0)
-   self%barrier_center = all_(3:5) / all_(2)
-   endsubroutine set_net_charge
+   allocate(n(0:mpih%procs_number-1), disp(0:mpih%procs_number-1))
+   call MPI_ALLGATHER(3_I4P*size(x, dim=2, kind=I4P), 1, MPI_INTEGER, n, 1, MPI_INTEGER, MPI_COMM_WORLD, mpih%error)
+   disp(0) = 0_I4P
+   do r=1, mpih%procs_number-1
+      disp(r) = disp(r-1) + n(r-1)
+   enddo
+   first = disp(mpih%myrank) / 3_I4P
+   allocate(x_all(3,sum(n)/3_I4P))
+   if (size(x_all, dim=2) > 0) call MPI_ALLGATHERV(x, 3*size(x, dim=2), MPI_REAL8, x_all, n, disp, MPI_REAL8, MPI_COMM_WORLD, &
+                                                   mpih%error)
+   endsubroutine gather_deciding
 
    subroutine decide_fates(self, q_pic, particle_number)
    !< Barrier selector: decide the fate of a particle at a wall once, when its centre comes within decide_distance of it
@@ -624,24 +631,21 @@ contains
    !< particle is back beyond reset_distance (a later contact is a new collision). Reflected if q*barrier > m v_n^2/2,
    !< v_n the velocity towards the wall (0 moving away). Marker bits: f-1 decided, 5+f reflected. Other selectors: nothing
    !< to decide. At t0 (before the first deposit) and at the end of every step (after the reflections).
-   !< wall_barrier_model net_charge: reflected if bound_by_charge (total energy), the charge summed here. Collective then.
+   !< wall_barrier_model coulomb: the deciding particles are marked (bits FATE_PENDING+f-1), the potential of all the others is
+   !< summed at each of them (pairs softened over a cell), and those bound in it are reflected. Collective then.
    class(prism_pic_bc_object), intent(inout) :: self            !< PIC BC object.
    real(R8P),                  intent(inout) :: q_pic(1:,1:)    !< PIC variables [variable, particle].
    integer(I4P),               intent(in)    :: particle_number !< Number of particles.
    integer(I4P)                              :: n, f, d, m      !< Counters, marker.
    real(R8P)                                 :: dist, v_out     !< Distance inwards from the wall, velocity towards it.
-   real(R8P)                                 :: sums(5)         !< Sums of set_net_charge.
-   logical                                   :: reflected       !< Fate.
+   real(R8P), allocatable                    :: x(:,:)          !< Positions of the deciding particles of this rank.
+   real(R8P), allocatable                    :: x_all(:,:)      !< Positions of the deciding particles of all ranks.
+   real(R8P), allocatable                    :: phi(:)          !< Potential at the deciding particles of all ranks, V.
+   integer(I4P), allocatable                 :: deciding(:)     !< Deciding particles of this rank.
+   integer(I4P)                              :: nd, j, first    !< Deciding particles, counter, offset of this rank.
 
    if (self%wall_selector /= WALL_SELECTOR_BARRIER) return
-   if (self%barrier_net_charge) then
-      sums = 0._R8P
-      do n=1, particle_number
-         sums(1) = sums(1) + q_pic(7,n)
-         if (q_pic(7,n) > 0._R8P) sums(2:5) = sums(2:5) + q_pic(7,n)*[1._R8P, q_pic(1,n), q_pic(2,n), q_pic(3,n)]
-      enddo
-      call self%set_net_charge(sums=sums)
-   endif
+   nd = 0_I4P
    do n=1, particle_number
       m = nint(q_pic(PIC_VAR_WALL,n), I4P)
       do f=1, 6
@@ -656,18 +660,53 @@ contains
             if (dist > self%reset_distance(d)) m = ibclr(ibclr(m, f-1_I4P), 5_I4P+f)
          elseif (dist <= self%decide_distance(d)) then
             m = ibset(m, f-1_I4P)
-            if (self%barrier_net_charge) then
-               reflected = bound_by_charge(q_pic(1,n), q_pic(2,n), q_pic(3,n), q_pic(4,n), q_pic(5,n), q_pic(6,n),  &
-                                           q_pic(7,n), q_pic(8,n), self%barrier_strength, self%barrier_center(1), &
-                                           self%barrier_center(2), self%barrier_center(3))
-            else
-               reflected = q_pic(7,n)*self%wall_barrier(f) > 0.5_R8P*q_pic(8,n)*max(v_out, 0._R8P)**2
+            if (self%barrier_coulomb) then
+               m = ibset(m, FATE_PENDING+f-1_I4P)
+            elseif (q_pic(7,n)*self%wall_barrier(f) > 0.5_R8P*q_pic(8,n)*max(v_out, 0._R8P)**2) then
+               m = ibset(m, 5_I4P+f)
             endif
-            if (reflected) m = ibset(m, 5_I4P+f)
          endif
       enddo
+      if (ishft(m, -FATE_PENDING) /= 0_I4P) nd = nd + 1_I4P
       q_pic(PIC_VAR_WALL,n) = real(m, R8P)
    enddo
+   if (.not.self%barrier_coulomb) return
+   allocate(x(3,nd), deciding(nd))
+   j = 0_I4P
+   do n=1, particle_number
+      if (ishft(nint(q_pic(PIC_VAR_WALL,n), I4P), -FATE_PENDING) == 0_I4P) cycle
+      j = j + 1_I4P
+      deciding(j) = n ; x(:,j) = q_pic(1:3,n)
+   enddo
+   call self%gather_deciding(x=x, x_all=x_all, first=first)
+   if (size(x_all, dim=2) == 0) return
+   allocate(phi(size(x_all, dim=2))) ; phi = 0._R8P
+   do j=1, size(x_all, dim=2)
+      do n=1, particle_number
+         phi(j) = phi(j) + q_pic(7,n)/sqrt((q_pic(1,n)-x_all(1,j))**2 + (q_pic(2,n)-x_all(2,j))**2 + &
+                                           (q_pic(3,n)-x_all(3,j))**2 + self%softening**2)
+      enddo
+   enddo
+   call MPI_ALLREDUCE(MPI_IN_PLACE, phi, size(phi), MPI_REAL8, MPI_SUM, MPI_COMM_WORLD, mpih%error)
+   do j=1, nd
+      n = deciding(j)
+      ! the sum holds the particle itself, at distance 0
+      call settle_fate(potential=(phi(first+j) - q_pic(7,n)/self%softening)/(4._R8P*acos(-1._R8P)*EPS0), qp=q_pic(:,n))
+   enddo
+   contains
+      pure subroutine settle_fate(potential, qp)
+      !< Pending faces of a particle: reflected if it is bound in the potential, else absorbed.
+      real(R8P), intent(in)    :: potential !< Potential, V.
+      real(R8P), intent(inout) :: qp(1:)    !< Particle state (q_pic column).
+      integer(I4P)             :: marker    !< Wall marker.
+      integer(I4P)             :: pending   !< Faces pending (bit f-1).
+
+      marker = nint(qp(PIC_VAR_WALL), I4P)
+      pending = ishft(marker, -FATE_PENDING)
+      marker = ibits(marker, 0_I4P, FATE_PENDING)
+      if (bound_in_potential(qp(4), qp(5), qp(6), qp(7), qp(8), potential)) marker = ior(marker, ishft(pending, 6_I4P))
+      qp(PIC_VAR_WALL) = real(marker, R8P)
+      endsubroutine settle_fate
    endsubroutine decide_fates
 
    pure function any_wall(self) result(wall)

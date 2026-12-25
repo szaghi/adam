@@ -11,9 +11,10 @@ use :: adam_common_library
 use :: adam_fnl_library
 ! PRISM common classes, libraries, parameters
 use :: adam_prism_common_library
-use :: adam_prism_pic_bc_object, only : bound_by_charge, wall_fold_mask
+use :: adam_prism_pic_bc_object, only : bound_in_potential, wall_fold_mask, FATE_PENDING
 ! third party modules
 use :: fundal
+use :: mpi
 use :: adam_prism_pic_wall_sampling, only : wall_thermal_velocity, wall_elastic_velocity
 use, intrinsic :: iso_c_binding, only : c_f_pointer, c_loc
 use :: penf
@@ -75,6 +76,10 @@ type :: prism_fnl_pic_object
    integer(I4P)          :: barrier_model = 1_I4P            !< Wall model of the barrier reflections (host pic%bc).
    real(R8P)             :: decide_distance(3) = 0.0_R8P     !< Barrier fate decision distance (host pic%bc).
    real(R8P)             :: reset_distance(3) = 0.0_R8P      !< Barrier fate reset distance (host pic%bc).
+   integer(I4P), pointer :: fate_index_gpu(:) => null()       !< Barrier coulomb: particles deciding their fate.
+   real(R8P),    pointer :: fate_x_gpu(:) => null()           !< Barrier coulomb: positions [3*n] of the deciding ones.
+   real(R8P),    pointer :: fate_phi_gpu(:) => null()         !< Barrier coulomb: potential at the deciding ones.
+   real(R8P),    pointer :: fate_sum_gpu(:) => null()         !< Barrier coulomb: partial sums of the potential.
    integer(I4P)          :: particle_number = 0_I4P          !< Total number of particles.
    integer(I4P)          :: n_ions         = 0_I4P           !< Total ions number.
    integer(I4P)          :: n_electrons    = 0_I4P           !< Total electrons number.
@@ -96,6 +101,7 @@ contains
    procedure, pass(self) :: wrap_periodic_positions_dev
    procedure, pass(self) :: remove_absorbed_dev
    procedure, pass(self) :: decide_fates_dev
+   procedure, pass(self) :: settle_fates_dev
    procedure, pass(self) :: reflect_particles_dev
    procedure, pass(self) :: NGP_charge_weighting_dev
    procedure, pass(self) :: CIC_charge_weighting_dev
@@ -209,6 +215,10 @@ contains
    if (associated(self%pic_fields_gpu))     bytes = bytes + r8_bytes(size(self%pic_fields_gpu, kind=I8P))
    if (associated(self%neighbour_list_gpu)) bytes = bytes + i4_bytes(size(self%neighbour_list_gpu, kind=I8P))
    if (associated(self%mig_index_gpu))      bytes = bytes + i4_bytes(size(self%mig_index_gpu, kind=I8P))
+   if (associated(self%fate_index_gpu))     bytes = bytes + i4_bytes(size(self%fate_index_gpu, kind=I8P))
+   if (associated(self%fate_x_gpu))         bytes = bytes + r8_bytes(size(self%fate_x_gpu, kind=I8P))
+   if (associated(self%fate_phi_gpu))       bytes = bytes + r8_bytes(size(self%fate_phi_gpu, kind=I8P))
+   if (associated(self%fate_sum_gpu))       bytes = bytes + r8_bytes(size(self%fate_sum_gpu, kind=I8P))
    if (associated(self%mig_buffer_gpu))     bytes = bytes + r8_bytes(size(self%mig_buffer_gpu, kind=I8P))
    contains
       pure function r8_bytes(n) result(b)
@@ -231,6 +241,11 @@ contains
       call dev_free(self%q_pic_gpu, mydev)
       nullify(self%q_pic_gpu)
    endif
+   if (associated(self%fate_index_gpu)) call dev_free(self%fate_index_gpu, mydev)
+   if (associated(self%fate_x_gpu))     call dev_free(self%fate_x_gpu, mydev)
+   if (associated(self%fate_phi_gpu))   call dev_free(self%fate_phi_gpu, mydev)
+   if (associated(self%fate_sum_gpu))   call dev_free(self%fate_sum_gpu, mydev)
+   nullify(self%fate_index_gpu, self%fate_x_gpu, self%fate_phi_gpu, self%fate_sum_gpu)
    if (associated(self%mig_index_gpu)) then
       call dev_free(self%mig_index_gpu, mydev)
       nullify(self%mig_index_gpu)
@@ -1043,36 +1058,21 @@ contains
    type(prism_pic_object),      intent(inout) :: pic            !< PIC object on host.
    real(R8P), pointer                         :: q_pic_gpu(:,:) !< PIC variables on device.
    integer(I4P)                               :: n, f, d, m, np
-   logical                                    :: net, refl
-   real(R8P)                                  :: s1, s2, s3, s4, s5, strength, c1, c2, c3
+   integer(I4P)                               :: nd      !< Particles deciding with the potential.
+   logical                                    :: coulomb !< Barrier from the potential of the particles.
    logical                                    :: mr1, mr2, mr3, mr4, mr5, mr6, mr
    real(R8P)                                  :: wx1, wx2, wx3, wx4, wx5, wx6, wb1, wb2, wb3, wb4, wb5, wb6
    real(R8P)                                  :: dd1, dd2, dd3, rd1, rd2, rd3, wx, wb, dd, rd, dist, v_out
 
    if (self%wall_fold(1) /= 2_I4P) return
-   net = pic%bc%barrier_net_charge
+   coulomb = pic%bc%barrier_coulomb
    np = 0_I4P ; if (associated(self%q_pic_gpu)) np = self%particle_number
-   q_pic_gpu => self%q_pic_gpu
-   if (net) then
-      s1 = 0._R8P ; s2 = 0._R8P ; s3 = 0._R8P ; s4 = 0._R8P ; s5 = 0._R8P
-      if (np > 0_I4P) then
-         !$acc parallel loop independent DEVICEVAR(q_pic_gpu) reduction(+:s1,s2,s3,s4,s5)
-         !$omp OMPLOOP DEVICEPTR(q_pic_gpu) reduction(+:s1,s2,s3,s4,s5)
-         do n=1, np
-            s1 = s1 + q_pic_gpu(n,7)
-            if (q_pic_gpu(n,7) > 0._R8P) then
-               s2 = s2 + q_pic_gpu(n,7)
-               s3 = s3 + q_pic_gpu(n,7)*q_pic_gpu(n,1)
-               s4 = s4 + q_pic_gpu(n,7)*q_pic_gpu(n,2)
-               s5 = s5 + q_pic_gpu(n,7)*q_pic_gpu(n,3)
-            endif
-         enddo
-      endif
-      call pic%bc%set_net_charge(sums=[s1, s2, s3, s4, s5]) ! every rank, also without particles
+   if (np == 0_I4P) then
+      if (coulomb) call self%settle_fates_dev(pic=pic, nd=0_I4P) ! every rank, also without particles
+      return
    endif
-   if (np == 0_I4P) return
-   strength = pic%bc%barrier_strength
-   c1 = pic%bc%barrier_center(1) ; c2 = pic%bc%barrier_center(2) ; c3 = pic%bc%barrier_center(3)
+   q_pic_gpu => self%q_pic_gpu
+   nd = 0_I4P
    mr1 = self%may_reflect(1) ; mr2 = self%may_reflect(2) ; mr3 = self%may_reflect(3)
    mr4 = self%may_reflect(4) ; mr5 = self%may_reflect(5) ; mr6 = self%may_reflect(6)
    wx1 = self%wall_x(1) ; wx2 = self%wall_x(2) ; wx3 = self%wall_x(3)
@@ -1083,10 +1083,10 @@ contains
    rd1 = self%reset_distance(1) ; rd2 = self%reset_distance(2) ; rd3 = self%reset_distance(3)
    !$acc parallel loop independent DEVICEVAR(q_pic_gpu) &
    !$acc& firstprivate(mr1,mr2,mr3,mr4,mr5,mr6,wx1,wx2,wx3,wx4,wx5,wx6,wb1,wb2,wb3,wb4,wb5,wb6,dd1,dd2,dd3,rd1,rd2,rd3) &
-   !$acc& firstprivate(net,strength,c1,c2,c3) private(f,d,m,mr,wx,wb,dd,rd,dist,v_out,refl)
+   !$acc& firstprivate(coulomb) private(f,d,m,mr,wx,wb,dd,rd,dist,v_out) reduction(+:nd)
    !$omp OMPLOOP DEVICEPTR(q_pic_gpu) &
    !$omp& firstprivate(mr1,mr2,mr3,mr4,mr5,mr6,wx1,wx2,wx3,wx4,wx5,wx6,wb1,wb2,wb3,wb4,wb5,wb6,dd1,dd2,dd3,rd1,rd2,rd3) &
-   !$omp& firstprivate(net,strength,c1,c2,c3) private(f,d,m,mr,wx,wb,dd,rd,dist,v_out,refl)
+   !$omp& firstprivate(coulomb) private(f,d,m,mr,wx,wb,dd,rd,dist,v_out) reduction(+:nd)
    do n=1, np
       m = nint(q_pic_gpu(n,PIC_VAR_WALL), I4P)
       !$acc loop seq
@@ -1115,18 +1115,145 @@ contains
             if (dist > rd) m = ibclr(ibclr(m, f-1_I4P), 5_I4P+f)
          elseif (dist <= dd) then
             m = ibset(m, f-1_I4P)
-            if (net) then
-               refl = bound_by_charge(q_pic_gpu(n,1), q_pic_gpu(n,2), q_pic_gpu(n,3), q_pic_gpu(n,4), q_pic_gpu(n,5), &
-                                      q_pic_gpu(n,6), q_pic_gpu(n,7), q_pic_gpu(n,8), strength, c1, c2, c3)
-            else
-               refl = q_pic_gpu(n,7)*wb > 0.5_R8P*q_pic_gpu(n,8)*max(v_out, 0._R8P)**2
+            if (coulomb) then
+               m = ibset(m, FATE_PENDING+f-1_I4P)
+            elseif (q_pic_gpu(n,7)*wb > 0.5_R8P*q_pic_gpu(n,8)*max(v_out, 0._R8P)**2) then
+               m = ibset(m, 5_I4P+f)
             endif
-            if (refl) m = ibset(m, 5_I4P+f)
          endif
       enddo
+      if (ishft(m, -FATE_PENDING) /= 0_I4P) nd = nd + 1_I4P
       q_pic_gpu(n,PIC_VAR_WALL) = real(m, R8P)
    enddo
+   if (coulomb) call self%settle_fates_dev(pic=pic, nd=nd)
    endsubroutine decide_fates_dev
+
+   subroutine settle_fates_dev(self, pic, nd)
+   !< Barrier coulomb: the potential of all the other particles at each of those deciding their fate (marker bits
+   !< FATE_PENDING+f-1), a direct sum on the device of every rank, and the fates: reflected if bound in it. Collective. CPU
+   !< twin: the second half of prism_pic_bc_object%decide_fates.
+   class(prism_fnl_pic_object), intent(inout) :: self                 !< PIC object on device.
+   type(prism_pic_object),      intent(in)    :: pic                  !< PIC object on host.
+   integer(I4P),                intent(in)    :: nd                   !< Deciding particles of this rank.
+   integer(I4P), parameter                    :: CHUNK = 2048_I4P     !< Particles of a partial sum.
+   integer(I4P), parameter                    :: BATCH = 256_I4P      !< Deciding particles summed together.
+   real(R8P),    pointer                      :: q_pic_gpu(:,:), x_gpu(:), phi_gpu(:), sum_gpu(:)
+   integer(I4P), pointer                      :: index_gpu(:)
+   real(R8P),    allocatable                  :: x(:), x_all(:,:), phi(:) !< Positions (rank, all ranks), potential.
+   real(R8P)                                  :: soft2, own, fpe, s, x1, x2, x3
+   integer(I4P)                               :: np, nt, first, j, j0, nb, c, nc, n, k, m, pending
+
+   np = 0_I4P ; if (associated(self%q_pic_gpu)) np = self%particle_number
+   q_pic_gpu => self%q_pic_gpu
+   allocate(x(3*nd))
+   if (nd > 0_I4P) then
+      call grow_i4(self%fate_index_gpu, nd)
+      call grow_r8(self%fate_x_gpu, 3_I4P*nd)
+      index_gpu => self%fate_index_gpu ; x_gpu => self%fate_x_gpu
+      k = 0_I4P
+      !$acc parallel loop independent DEVICEVAR(q_pic_gpu,index_gpu,x_gpu) copy(k) private(j)
+      !$omp OMPLOOP DEVICEPTR(q_pic_gpu,index_gpu,x_gpu) map(tofrom:k) private(j)
+      do n=1, np
+         if (ishft(nint(q_pic_gpu(n,PIC_VAR_WALL), I4P), -FATE_PENDING) /= 0_I4P) then
+            !$acc atomic capture
+            !$omp atomic capture
+            k = k + 1_I4P
+            j = k
+            !$acc end atomic
+            !$omp end atomic
+            index_gpu(j) = n
+            x_gpu(3*j-2) = q_pic_gpu(n,1) ; x_gpu(3*j-1) = q_pic_gpu(n,2) ; x_gpu(3*j) = q_pic_gpu(n,3)
+         endif
+      enddo
+      call dev_memcpy_from_device(dst=x, src=self%fate_x_gpu(1:3*nd))
+   endif
+   call pic%bc%gather_deciding(x=reshape(x, [3_I4P,nd]), x_all=x_all, first=first)
+   nt = size(x_all, dim=2, kind=I4P)
+   if (nt == 0_I4P) return
+   allocate(phi(nt)) ; phi = 0._R8P
+   soft2 = pic%bc%softening**2
+   if (np > 0_I4P) then
+      nc = (np - 1_I4P)/CHUNK + 1_I4P
+      call grow_r8(self%fate_x_gpu, 3_I4P*nt)
+      call grow_r8(self%fate_phi_gpu, nt)
+      call grow_r8(self%fate_sum_gpu, nc*min(BATCH, nt))
+      x_gpu => self%fate_x_gpu ; phi_gpu => self%fate_phi_gpu ; sum_gpu => self%fate_sum_gpu
+      call dev_memcpy_to_device(dst=self%fate_x_gpu(1:3*nt), src=reshape(x_all, [3*nt]))
+      do j0=0, nt-1, BATCH
+         nb = min(BATCH, nt-j0)
+         ! partial sums over chunks of particles, then their sum: both levels parallel also with a single deciding particle
+         !$acc parallel loop independent gang collapse(2) DEVICEVAR(q_pic_gpu,x_gpu,sum_gpu) firstprivate(np,nc,j0,soft2) &
+         !$acc& private(s,x1,x2,x3)
+         !$omp OMPLOOP collapse(2) DEVICEPTR(q_pic_gpu,x_gpu,sum_gpu) firstprivate(np,nc,j0,soft2) private(s,x1,x2,x3,n)
+         do j=1, nb
+         do c=1, nc
+            x1 = x_gpu(3*(j0+j)-2) ; x2 = x_gpu(3*(j0+j)-1) ; x3 = x_gpu(3*(j0+j))
+            s = 0._R8P
+            !$acc loop vector reduction(+:s)
+            do n=(c-1)*CHUNK+1, min(np, c*CHUNK)
+               s = s + q_pic_gpu(n,7)/sqrt((q_pic_gpu(n,1)-x1)**2 + (q_pic_gpu(n,2)-x2)**2 + (q_pic_gpu(n,3)-x3)**2 + soft2)
+            enddo
+            sum_gpu(nc*(j-1)+c) = s
+         enddo
+         enddo
+         !$acc parallel loop independent gang DEVICEVAR(sum_gpu,phi_gpu) firstprivate(nc,j0) private(s)
+         !$omp OMPLOOP DEVICEPTR(sum_gpu,phi_gpu) firstprivate(nc,j0) private(s,c)
+         do j=1, nb
+            s = 0._R8P
+            !$acc loop vector reduction(+:s)
+            do c=1, nc
+               s = s + sum_gpu(nc*(j-1)+c)
+            enddo
+            phi_gpu(j0+j) = s
+         enddo
+      enddo
+      call dev_memcpy_from_device(dst=phi, src=self%fate_phi_gpu(1:nt))
+   endif
+   call MPI_ALLREDUCE(MPI_IN_PLACE, phi, nt, MPI_REAL8, MPI_SUM, MPI_COMM_WORLD, mpih%error)
+   if (nd == 0_I4P) return
+   call dev_memcpy_to_device(dst=self%fate_phi_gpu(1:nd), src=phi(first+1:first+nd))
+   index_gpu => self%fate_index_gpu ; phi_gpu => self%fate_phi_gpu
+   fpe = 1._R8P/(4._R8P*acos(-1._R8P)*EPS0) ; own = 1._R8P/pic%bc%softening ! the sum holds the particle itself, at distance 0
+   !$acc parallel loop independent DEVICEVAR(q_pic_gpu,index_gpu,phi_gpu) firstprivate(fpe,own) private(n,m,pending)
+   !$omp OMPLOOP DEVICEPTR(q_pic_gpu,index_gpu,phi_gpu) firstprivate(fpe,own) private(n,m,pending)
+   do j=1, nd
+      n = index_gpu(j)
+      m = nint(q_pic_gpu(n,PIC_VAR_WALL), I4P)
+      pending = ishft(m, -FATE_PENDING)
+      m = ibits(m, 0_I4P, FATE_PENDING)
+      if (bound_in_potential(q_pic_gpu(n,4), q_pic_gpu(n,5), q_pic_gpu(n,6), q_pic_gpu(n,7), q_pic_gpu(n,8), &
+                             fpe*(phi_gpu(j) - own*q_pic_gpu(n,7)))) m = ior(m, ishft(pending, 6_I4P))
+      q_pic_gpu(n,PIC_VAR_WALL) = real(m, R8P)
+   enddo
+   contains
+      subroutine grow_i4(a, n)
+      !< Device buffer of at least n elements (the content is lost when it grows).
+      integer(I4P), pointer, intent(inout) :: a(:) !< Buffer.
+      integer(I4P),          intent(in)    :: n    !< Elements.
+      integer(I4P)                         :: ierr !< Error status.
+
+      if (associated(a)) then
+         if (size(a) >= n) return
+         call dev_free(a, mydev) ; nullify(a)
+      endif
+      call dev_alloc(fptr_dev=a, ubounds=[2_I4P*n], lbounds=[1], ierr=ierr)
+      if (ierr /= 0_I4P) call mpih%error_stop(msg=': failed to allocate the index buffer of the barrier fates')
+      endsubroutine grow_i4
+
+      subroutine grow_r8(a, n)
+      !< Device buffer of at least n elements (the content is lost when it grows).
+      real(R8P), pointer, intent(inout) :: a(:) !< Buffer.
+      integer(I4P),       intent(in)    :: n    !< Elements.
+      integer(I4P)                      :: ierr !< Error status.
+
+      if (associated(a)) then
+         if (size(a) >= n) return
+         call dev_free(a, mydev) ; nullify(a)
+      endif
+      call dev_alloc(fptr_dev=a, ubounds=[2_I4P*n], lbounds=[1], ierr=ierr)
+      if (ierr /= 0_I4P) call mpih%error_stop(msg=': failed to allocate a buffer of the barrier fates')
+      endsubroutine grow_r8
+   endsubroutine settle_fates_dev
 
    subroutine wrap_periodic_positions_dev(self)
    !< Bring the particles that crossed a periodic face back in the domain (emin, emax], by one domain length. Particles
