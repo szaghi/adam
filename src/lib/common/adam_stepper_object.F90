@@ -41,8 +41,9 @@ use :: adam_ini_library,  only : ini_check, ini_get
 use :: adam_mpih_global,  only : mpih
 use :: fundal,            only : dev_alloc, dev_free
 use :: selah,             only : stepper, box, box_interior, registers_needed, R_P, LAYOUT_V_FIRST, LAYOUT_V_LAST,  &
-                                 selah_copy, butcher, butcher_tableau,                                                &
-                                 FORM_BUTCHER, FORM_SHU_OSHER_2R, FORM_SPLITTING,                                     &
+                                 selah_copy, selah_scale_to, butcher, butcher_tableau,                              &
+                                 is_additive, imex_low_storage_depth,                                               &
+                                 FORM_BUTCHER, FORM_IMEX_LOW_STORAGE, FORM_SHU_OSHER_2R, FORM_SPLITTING,            &
                                  SCHEME_EULER, SCHEME_SSP_22, SCHEME_SSP_33, SCHEME_SSP_54, SCHEME_YOSHIDA_4
 ! third party modules
 use :: finer
@@ -64,6 +65,13 @@ public :: RK_SSP_22
 public :: RK_SSP_33
 public :: RK_SSP_54
 public :: RK_YOSHIDA
+public :: RK_ARS_222
+public :: RK_ARS_232
+public :: RK_ARS_343
+public :: RK_ARS_443
+public :: RK_KC_ARK_3
+public :: RK_KC_ARK_4
+public :: RK_KC_ARK_5
 
 character(len=13), parameter :: RK_1       ="runge-kutta-1"       !< Parameter of time scheme, Runge-Kutta 1.
 character(len=13), parameter :: RK_2       ="runge-kutta-2"       !< Parameter of time scheme, Runge-Kutta 2.
@@ -73,6 +81,13 @@ character(len=18), parameter :: RK_SSP_22  ="runge-kutta-ssp-22"  !< Parameter o
 character(len=18), parameter :: RK_SSP_33  ="runge-kutta-ssp-33"  !< Parameter of time scheme, Runge-Kutta SSP 33.
 character(len=18), parameter :: RK_SSP_54  ="runge-kutta-ssp-54"  !< Parameter of time scheme, Runge-Kutta SSP 54.
 character(len=19), parameter :: RK_YOSHIDA ="runge-kutta-yoshida" !< Parameter of time scheme, Runge-Kutta Yoshida, symplectic 4.
+character(len=7),  parameter :: RK_ARS_222 ="ars-222"             !< Ascher-Ruuth-Spiteri (2,2,2) L-stable IMEX RK pair.
+character(len=7),  parameter :: RK_ARS_232 ="ars-232"             !< Ascher-Ruuth-Spiteri (2,3,2) L-stable IMEX RK pair.
+character(len=7),  parameter :: RK_ARS_343 ="ars-343"             !< Ascher-Ruuth-Spiteri (3,4,3) L-stable IMEX RK pair.
+character(len=7),  parameter :: RK_ARS_443 ="ars-443"             !< Ascher-Ruuth-Spiteri (4,4,3) L-stable IMEX RK pair.
+character(len=8),  parameter :: RK_KC_ARK_3="kc-ark-3"            !< Kennedy-Carpenter ARK3(2)4L[2]SA IMEX RK pair.
+character(len=8),  parameter :: RK_KC_ARK_4="kc-ark-4"            !< Kennedy-Carpenter ARK4(3)6L[2]SA IMEX RK pair.
+character(len=8),  parameter :: RK_KC_ARK_5="kc-ark-5"            !< Kennedy-Carpenter ARK5(4)8L[2]SA IMEX RK pair.
 
 character(len=11), parameter :: INI_SECTION_NAME="runge_kutta" !< INI (config) file section name containing configs.
 
@@ -90,32 +105,44 @@ type :: stepper_object
    integer(I4P)                       :: ngc=0_I4P                    !< Ghost cells.
    integer(I4P)                       :: nb=0_I4P                     !< Block slots of the pool.
    integer(I4P)                       :: layout=LAYOUT_V_FIRST        !< Field layout: (v, i, j, k, b) or (b, i, j, k, v).
+   logical                            :: imex=.false.                 !< True when the scheme is an additive IMEX pair.
    contains
       ! public methods
-      procedure, pass(self) :: begin_step      !< Open a step.
-      procedure, pass(self) :: begin_stage     !< Open stage k: build its state.
-      procedure, pass(self) :: description     !< Return pretty-printed object description.
-      procedure, pass(self) :: destroy         !< Free the registers.
-      procedure, pass(self) :: end_stage       !< Close stage k.
-      procedure, pass(self) :: finish_step     !< Close the step.
-      procedure, pass(self) :: initialize      !< Initialize the stepper and its registers.
-      procedure, pass(self) :: imag_axis_bound !< Stability bound on the imaginary axis (SELAH).
-      procedure, pass(self) :: is_butcher      !< The form is Butcher's (the stages on their own registers).
-      procedure, pass(self) :: is_splitting    !< The form is a splitting of two partitions.
-      procedure, pass(self) :: is_two_register !< The form is the two-register (low-storage) Shu-Osher one.
-      procedure, pass(self) :: load_from_file  !< Load config from file.
-      procedure, pass(self) :: rhs_register    !< Residual register of the active stage.
-      procedure, pass(self) :: scratch         !< A register as scratch, between steps.
-      procedure, pass(self) :: set_rhs         !< Copy a residual into the residual register of the active stage.
-      procedure, pass(self) :: ssp_coefficient !< SSP coefficient of the scheme (SELAH; 0 if not SSP).
-      procedure, pass(self) :: stage_euler_fraction !< Forward-Euler step of stage k, a fraction of the step (SELAH).
-      procedure, pass(self) :: stage_state     !< State register of the active stage (null when it is q).
-      procedure, pass(self) :: stage_time      !< Fraction of the step at which stage k is evaluated.
-      procedure, pass(self) :: stage_weight    !< Effective Butcher weight of stage k.
-      procedure, pass(self) :: stages          !< Stages per step.
-      procedure, pass(self) :: state_is_q      !< The state of stage k is q itself.
+      procedure, pass(self) :: begin_step                    !< Open a step.
+      procedure, pass(self) :: begin_stage                   !< Open stage k: build its state.
+      procedure, pass(self) :: description                   !< Return pretty-printed object description.
+      procedure, pass(self) :: destroy                       !< Free the registers.
+      procedure, pass(self) :: end_stage                     !< Close stage k.
+      procedure, pass(self) :: explicit_part                 !< Explicit part E_k of an implicit/IMEX stage.
+      procedure, pass(self) :: finish_step                   !< Close the step.
+      procedure, pass(self) :: initialize                    !< Initialize the stepper and its registers.
+      procedure, pass(self) :: imag_axis_bound               !< Stability bound on the imaginary axis (SELAH).
+      procedure, pass(self) :: is_butcher                    !< The form is Butcher's (the stages on their own registers).
+      procedure, pass(self) :: is_imex                       !< The scheme is an additive IMEX Runge-Kutta pair.
+      procedure, pass(self) :: is_low_storage_imex           !< The form is Cavaglieri-Bewley low-storage IMEX.
+      procedure, pass(self) :: is_splitting                  !< The form is a splitting of two partitions.
+      procedure, pass(self) :: is_two_register               !< The form is the two-register (low-storage) Shu-Osher one.
+      procedure, pass(self) :: load_from_file                !< Load config from file.
+      procedure, pass(self) :: rhs_implicit_register         !< Implicit residual register R^I of an IMEX stage.
+      procedure, pass(self) :: rhs_register                  !< Residual register of the active stage.
+      procedure, pass(self) :: scratch                       !< A register as scratch, between steps.
+      procedure, pass(self) :: set_rhs                       !< Copy a residual into the residual register of the active stage.
+      procedure, pass(self) :: set_rhs_implicit              !< Copy an implicit residual into R^I of the active stage.
+      procedure, pass(self) :: ssp_coefficient               !< SSP coefficient of the scheme (SELAH; 0 if not SSP).
+      procedure, pass(self) :: stage_euler_fraction          !< Forward-Euler step of stage k, a fraction of the step (SELAH).
+      procedure, pass(self) :: stage_gamma                   !< Implicit diagonal weight a^I_{kk} of stage k (0 if explicit).
+      procedure, pass(self) :: stage_needs_explicit_residual !< True when R^E must be written at stage k.
+      procedure, pass(self) :: stage_needs_residual          !< True when R (or R^I for IMEX) must be written at stage k.
+      procedure, pass(self) :: stage_state                   !< State register of the active stage (null when it is q).
+      procedure, pass(self) :: stage_time                    !< Fraction of the step at which stage k is evaluated.
+      procedure, pass(self) :: stage_time_implicit           !< Implicit abscissa c^I_k of stage k.
+      procedure, pass(self) :: stage_weight                  !< Effective Butcher weight of stage k (b^E_k for IMEX).
+      procedure, pass(self) :: stage_weight_implicit         !< Implicit Butcher weight b^I_k of stage k.
+      procedure, pass(self) :: stages                        !< Stages per step.
+      procedure, pass(self) :: state_is_q                    !< The state of stage k is q itself.
+      procedure, pass(self) :: zero_rhs_implicit             !< Zero the implicit residual register R^I of the active stage.
       ! private methods
-      procedure, pass(self), private :: interior_box !< Box of the interior cells of the active blocks.
+      procedure, pass(self), private :: interior_box         !< Box of the interior cells of the active blocks.
 endtype stepper_object
 
 contains
@@ -125,6 +152,7 @@ contains
    character(*),              intent(in)  :: scheme       !< ADAM scheme name.
    character(:), allocatable, intent(out) :: selah_scheme !< SELAH scheme.
    character(:), allocatable, intent(out) :: form         !< SELAH storage form.
+   integer(I4P)                           :: depth        !< Low-storage IMEX ring depth.
 
    selah_scheme = '' ; form = ''
    select case(trim(adjustl(scheme)))
@@ -136,6 +164,14 @@ contains
    case(RK_SSP_33)  ; selah_scheme = SCHEME_SSP_33    ; form = FORM_BUTCHER
    case(RK_SSP_54)  ; selah_scheme = SCHEME_SSP_54    ; form = FORM_BUTCHER
    case(RK_YOSHIDA) ; selah_scheme = SCHEME_YOSHIDA_4 ; form = FORM_SPLITTING
+   case(RK_ARS_222, RK_ARS_232, RK_ARS_343, RK_ARS_443, RK_KC_ARK_3, RK_KC_ARK_4, RK_KC_ARK_5)
+      selah_scheme = trim(adjustl(scheme))
+      depth = imex_low_storage_depth(butcher(selah_scheme))
+      if (depth == 2_I4P .or. depth == 3_I4P) then
+         form = FORM_IMEX_LOW_STORAGE
+      else
+         form = FORM_BUTCHER
+      endif
    endselect
    endsubroutine stepper_map
 
@@ -166,6 +202,7 @@ contains
    stages = -1_I4P
    if (form /= FORM_BUTCHER) return
    bt = butcher(selah_scheme)
+   if (is_additive(bt)) return
    stages = bt%stages
    endfunction stepper_butcher_stages
 
@@ -217,6 +254,12 @@ contains
       do k=1, self%st%stages()
          desc = desc//' '//trim(str(self%st%stage_weight(k)))
       enddo
+      if (self%imex) then
+         desc = desc//NL//mpih%myrankstr//'  b_im:     '
+         do k=1, self%st%stages()
+            desc = desc//' '//trim(str(self%st%stage_weight_implicit(k)))
+         enddo
+      endif
    endif
    endfunction description
 
@@ -229,6 +272,7 @@ contains
    nullify(self%regs)
    self%nregs = 0_I4P
    self%blocks_zeroed = 0_I4P
+   self%imex = .false.
    endsubroutine destroy
 
    subroutine end_stage(self, k, field, dt, q, phi)
@@ -242,6 +286,14 @@ contains
 
    call self%st%end_stage(k, self%interior_box(field), dt, q, mask=phi)
    endsubroutine end_stage
+
+   function explicit_part(self) result(e)
+   !< Return the explicit part register `E_k` of an implicit/IMEX stage, with the field's bounds (null for explicit RK).
+   class(stepper_object), intent(in) :: self         !< Stepper.
+   real(R8P), pointer                :: e(:,:,:,:,:) !< Explicit part register.
+
+   e => self%st%explicit_part()
+   endfunction explicit_part
 
    subroutine finish_step(self, field, dt, q, dq, phi)
    !< Close the step: the Butcher form advances `q` now and gives the step residual `dq = sum_k b_k R_k` (0 in the masked
@@ -308,8 +360,15 @@ contains
 #endif
    if (ierr /= 0) call mpih%error_stop(msg=': stepper_object%initialize: the '//trim(str(self%nregs, .true.))// &
                                            ' registers could not be allocated')
-   call self%st%initialize(scheme=self%selah_scheme, form=self%form, lb=lb, ub=ub, partitions=partitions, &
-                           registers=self%regs, stages_on_q=.false., masked_q=.true.)
+   self%imex = .false.
+   if (self%form /= FORM_SPLITTING) self%imex = is_additive(butcher(self%selah_scheme))
+   if (self%imex) then
+      call self%st%initialize(scheme=self%selah_scheme, form=self%form, lb=lb, ub=ub, &
+                              registers=self%regs, stages_on_q=.false., masked_q=.true., iterations=0_I4P)
+   else
+      call self%st%initialize(scheme=self%selah_scheme, form=self%form, lb=lb, ub=ub, partitions=partitions, &
+                              registers=self%regs, stages_on_q=.false., masked_q=.true.)
+   endif
    print '(A)', self%description()
    call mpih%print_message('stepper_object%initialize finish')
    endsubroutine initialize
@@ -331,6 +390,23 @@ contains
    yes = .false.
    if (allocated(self%form)) yes = self%form == FORM_BUTCHER
    endfunction is_butcher
+
+   elemental function is_imex(self) result(yes)
+   !< Return true if the scheme is an additive IMEX Runge-Kutta pair (`iterations = 0`, caller solves implicit stage).
+   class(stepper_object), intent(in) :: self !< Stepper.
+   logical                           :: yes  !< True for an IMEX pair.
+
+   yes = self%imex
+   endfunction is_imex
+
+   elemental function is_low_storage_imex(self) result(yes)
+   !< Return true if the form is Cavaglieri-Bewley low-storage IMEX (`FORM_IMEX_LOW_STORAGE`).
+   class(stepper_object), intent(in) :: self !< Stepper.
+   logical                           :: yes  !< True for low-storage IMEX.
+
+   yes = .false.
+   if (allocated(self%form)) yes = self%form == FORM_IMEX_LOW_STORAGE
+   endfunction is_low_storage_imex
 
    elemental function is_splitting(self) result(yes)
    !< Return true if the form is a splitting of two partitions (each stage a flow of one partition).
@@ -360,6 +436,15 @@ contains
    self%scheme = trim(adjustl(buff_c))
    call ini_check()
    endsubroutine load_from_file
+
+   function rhs_implicit_register(self) result(r)
+   !< Return the implicit residual register `R^I` of the active IMEX stage, with the field's bounds.
+   class(stepper_object), intent(in) :: self         !< Stepper.
+   real(R8P), pointer                :: r(:,:,:,:,:) !< Implicit residual register.
+
+   r => self%st%rhs_implicit_register()
+   if (.not.associated(r)) call mpih%error_stop(msg=': stepper_object%rhs_implicit_register: no active IMEX stage')
+   endfunction rhs_implicit_register
 
    function rhs_register(self) result(r)
    !< Return the residual register of the active stage, with the field's bounds (null outside a stage window).
@@ -399,6 +484,17 @@ contains
    call selah_copy(self%interior_box(field), dq, r)
    endsubroutine set_rhs
 
+   subroutine set_rhs_implicit(self, field, dq_im)
+   !< Copy the implicit residual `dq_im` into the implicit residual register of the active IMEX stage.
+   class(stepper_object), intent(in) :: self    !< Stepper.
+   type(field_object),    intent(in) :: field   !< Field (sibling realm component, threaded in).
+   real(R8P),             intent(in) :: dq_im(1:,1-self%ngc:,1-self%ngc:,1-self%ngc:,1:) !< Implicit residual.
+   real(R8P), pointer                :: r(:,:,:,:,:) !< Implicit residual register.
+
+   r => self%rhs_implicit_register()
+   call selah_copy(self%interior_box(field), dq_im, r)
+   endsubroutine set_rhs_implicit
+
    pure function ssp_coefficient(self) result(c)
    !< Return the SSP coefficient C of the scheme (SELAH, from its Shu-Osher form): every stage a convex combination of
    !< forward-Euler steps when C > 0; 0 for a scheme that is not SSP and for a splitting.
@@ -419,6 +515,33 @@ contains
    f = self%st%stage_euler_fraction(k)
    endfunction stage_euler_fraction
 
+   pure function stage_gamma(self, k) result(g)
+   !< Return the implicit diagonal coefficient `a^I_{kk}` of stage `k` (0 on explicit stages).
+   class(stepper_object), intent(in) :: self !< Stepper.
+   integer(I4P),          intent(in) :: k    !< Stage.
+   real(R8P)                         :: g    !< Implicit diagonal coefficient.
+
+   g = self%st%stage_gamma(k)
+   endfunction stage_gamma
+
+   pure function stage_needs_explicit_residual(self, k) result(yes)
+   !< Return true when the explicit residual `R^E` must be evaluated into `rhs_register()` at stage `k`.
+   class(stepper_object), intent(in) :: self !< Stepper.
+   integer(I4P),          intent(in) :: k    !< Stage.
+   logical                           :: yes  !< True when `R^E` is needed.
+
+   yes = self%st%stage_needs_explicit_residual(k)
+   endfunction stage_needs_explicit_residual
+
+   pure function stage_needs_residual(self, k) result(yes)
+   !< Return true when `R` (or `R^I` for an IMEX pair, on explicit rows `a^I_{kk} = 0`) must be evaluated at stage `k`.
+   class(stepper_object), intent(in) :: self !< Stepper.
+   integer(I4P),          intent(in) :: k    !< Stage.
+   logical                           :: yes  !< True when residual evaluation is needed.
+
+   yes = self%st%stage_needs_residual(k)
+   endfunction stage_needs_residual
+
    function stage_state(self) result(u)
    !< Return the state register of the active stage, with the field's bounds; null when the stage's state is q itself.
    class(stepper_object), intent(in) :: self         !< Stepper.
@@ -436,6 +559,15 @@ contains
    c = self%st%stage_time(k)
    endfunction stage_time
 
+   pure function stage_time_implicit(self, k) result(c)
+   !< Return the implicit abscissa `c^I_k` of stage `k` (`stage_time(k)` for non-IMEX schemes).
+   class(stepper_object), intent(in) :: self !< Stepper.
+   integer(I4P),          intent(in) :: k    !< Stage.
+   real(R8P)                         :: c    !< Implicit stage time, fraction of the step.
+
+   c = self%st%stage_time_implicit(k)
+   endfunction stage_time_implicit
+
    pure function stage_weight(self, k) result(w)
    !< Return the effective Butcher weight b_k of stage `k`: the weight of its fluxes in the step (the flux register's).
    class(stepper_object), intent(in) :: self !< Stepper.
@@ -444,6 +576,15 @@ contains
 
    w = self%st%stage_weight(k)
    endfunction stage_weight
+
+   pure function stage_weight_implicit(self, k) result(w)
+   !< Return the implicit Butcher weight `b^I_k` of stage `k` (`stage_weight(k)` for non-IMEX schemes).
+   class(stepper_object), intent(in) :: self !< Stepper.
+   integer(I4P),          intent(in) :: k    !< Stage.
+   real(R8P)                         :: w    !< Implicit stage weight.
+
+   w = self%st%stage_weight_implicit(k)
+   endfunction stage_weight_implicit
 
    pure function stages(self) result(n)
    !< Return the stages per step.
@@ -461,6 +602,19 @@ contains
 
    yes = self%st%stage_state_is_q(k)
    endfunction state_is_q
+
+   subroutine zero_rhs_implicit(self, field)
+   !< Zero the implicit residual register `R^I` of the active IMEX stage over the interior box (host or device).
+   class(stepper_object), intent(in) :: self         !< Stepper.
+   type(field_object),    intent(in) :: field        !< Field (sibling realm component, threaded in).
+   real(R8P), pointer                :: u(:,:,:,:,:) !< Distinct active stage-state register.
+   real(R8P), pointer                :: r(:,:,:,:,:) !< Implicit residual register.
+
+   u => self%stage_state()
+   r => self%rhs_implicit_register()
+   if (.not.associated(u)) call mpih%error_stop(msg=': stepper_object%zero_rhs_implicit: null stage_state')
+   call selah_scale_to(self%interior_box(field), 0._R8P, u, r)
+   endsubroutine zero_rhs_implicit
 
    ! private methods
    pure function interior_box(self, field) result(bx)

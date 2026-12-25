@@ -258,6 +258,13 @@ FLUME's page lists its variable indices and the [runtime AMR setup](/application
 | `runge-kutta-ssp-33` | SSP, 3rd order | 3 | `ssp-33`, Butcher (4) | accepted | accepted |
 | `runge-kutta-ssp-54` | SSP, 5 stages, 4th order | 5 | `ssp-54`, Butcher (6) | accepted | accepted |
 | `runge-kutta-yoshida` | symplectic, 4th order, 4 stages | 0 | `yoshida-4`, splitting (1) | **refused** | EM on CPU: accepted; FNL, PIC, PML, 2:1 faces: refused |
+| `ars-222` | L-stable IMEX RK(2,2,2), 3 stages | — | `ars-222`, low-storage IMEX (4) | **refused** (until `[hevi]`) | **refused** |
+| `ars-232` | L-stable IMEX RK(2,3,2), 3 stages | — | `ars-232`, low-storage IMEX (6) | **refused** (until `[hevi]`) | **refused** |
+| `ars-343` | L-stable IMEX RK(3,4,3), 4 stages | — | `ars-343`, Butcher IMEX (10) | **refused** (until `[hevi]`) | **refused** |
+| `ars-443` | L-stable IMEX RK(4,4,3), 5 stages | — | `ars-443`, Butcher IMEX (12) | **refused** (until `[hevi]`) | **refused** |
+| `kc-ark-3` | L-stable ESDIRK IMEX, 3rd order, 4 stages | — | `kc-ark-3`, Butcher IMEX (10) | **refused** (until `[hevi]`) | **refused** |
+| `kc-ark-4` | L-stable ESDIRK IMEX, 4th order, 6 stages | — | `kc-ark-4`, Butcher IMEX (14) | **refused** (until `[hevi]`) | **refused** |
+| `kc-ark-5` | L-stable ESDIRK IMEX, 5th order, 8 stages | — | `kc-ark-5`, Butcher IMEX (18) | **refused** (until `[hevi]`) | **refused** |
 
 The stored stage fields were those of ADAM's own integrator (`adam_rk_object`, deleted in phase 6 of #132); FLUME, PRISM
 and RIPPLE allocate SELAH's registers instead, the residual register included (`stepper_stored_fields`): one block field (of `nv` variables) more than the

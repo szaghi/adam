@@ -546,6 +546,9 @@ contains
       call self%realm_object%initialize(filename=filename, memory_avail=memory_blocks, nv=self%physics%nv, &
                                        fields_number=fields_number_, verbose=verbose_)
    endif
+   if (self%ts%is_imex()) &
+      call mpih%error_stop(msg=': PRISM has no IMEX time integrator for [runge_kutta].(scheme) "'// &
+                               trim(self%ts%scheme)//'"')
    call self%io_prism%load_from_file(file_parameters=file_parameters)
    call self%bc%initialize(file_parameters=file_parameters)
    call self%adam%grid%set_bc_type(bc_type=self%bc%bc_type)

@@ -1741,6 +1741,9 @@ contains
    self%with_weno = .not.(self%numerics%is_rsw_ec6 .and. .not.file_parameters%has_section(section_name='weno'))
    call self%realm_object%initialize(filename=filename, memory_avail=memory_avail, nv=self%physics%nv, &
                                      fields_number=fields_number_, verbose=verbose_)
+   if (self%ts%is_imex()) &
+      call mpih%error_stop(msg=': no FLUME IMEX time integrator for [runge_kutta].(scheme) "'// &
+                               trim(self%ts%scheme)//'"')
    if (.not.self%with_weno) call self%weno%initialize(scheme=WENO_U_5)
    if (.not.is_hydrodynamic(self%physics%model) .and. self%ib%solids_number > 0_I4P) &
       call mpih%error_stop(msg=': immersed solids are not supported with [physics].(physical_model) = '// &

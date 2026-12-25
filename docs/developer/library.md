@@ -293,7 +293,13 @@ registers, the stage kernels, the splittings and the companions (particles, PML 
   (ADAM's low-storage coefficients, bitwise); `runge-kutta-ssp-11/22/33/54` are the Butcher forms of Euler, SSP-22,
   SSP-33 and SSP-54 (ADAM's tableaux, bitwise), each stage on its own state register as in ADAM's former
   integrator (`adam_rk_object`, deleted in phase 6 of #132);
-  `runge-kutta-yoshida` is SELAH's Yoshida-4 splitting, which needs the variables of its two partitions.
+  `runge-kutta-yoshida` is SELAH's Yoshida-4 splitting, which needs the variables of its two partitions;
+  `ars-222`, `ars-232`, `ars-343`, `ars-443` (Ascher, Ruuth & Spiteri 1997) and `kc-ark-3`, `kc-ark-4`, `kc-ark-5`
+  (Kennedy & Carpenter 2003) are SELAH's additive IMEX Runge–Kutta pairs ([#186](https://github.com/szaghi/adam/issues/186)
+  3.2), initialized with `iterations = 0` (the caller solves each implicit stage `stage_gamma(k) > 0` in place on
+  `stage_state()` from `explicit_part()` and writes `R^I` into `rhs_implicit_register()` only on explicit rows where
+  `stage_needs_residual(k)` is true), mapped to `FORM_IMEX_LOW_STORAGE` where `imex_low_storage_depth` is 2 or 3
+  (`ars-222`, `ars-232`) and `FORM_BUTCHER` otherwise.
 - **Storage** (`stepper_stored_fields`). SELAH's `registers_needed`, the residual register included: 2 for the
   two-register forms, s + 1 for the Butcher forms (one field more than the former integrator's `nrk` stages, whose
   residual went to the application's `dq`). The registers are allocated once, at the pool size, and each block slot is zeroed
@@ -319,7 +325,15 @@ fewer per stage; its first residual kernel (`compute_flux_difference_dev`, or th
 interior cell and every variable before the others accumulate, so no stale register value survives. `set_rhs` stays for
 the CPU backends and for PRISM FNL. Tests:
 `test-stepper-object-gnu` (the mapping, the stored fields, one step per scheme, masked and unmasked, the scratch
-registers) and `test-stepper-object-xfail-gnu` (an unknown scheme stops the run).
+registers), `test-stepper-object-xfail-gnu` (an unknown scheme stops the run), and
+`test-stepper-imex-gnu` / `test-stepper-imex-fnl-nvf` (all seven IMEX pairs: explicit-limit parity in both layouts,
+masked and unmasked, coupled stiff-split ODE and 1-D periodic advection–diffusion stiff-split PDE temporal convergence
+on CPU and OpenACC FNL; [#186](https://github.com/szaghi/adam/issues/186) 3.2).
+
+<p align="center">
+  <img class="only-light" src="/flume/selah-imex-convergence.png" alt="SELAH IMEX Runge-Kutta temporal convergence on CPU and A30 OpenACC FNL" width="94%">
+  <img class="only-dark"  src="/flume/selah-imex-convergence-dark.png" alt="SELAH IMEX Runge-Kutta temporal convergence on CPU and A30 OpenACC FNL" width="94%">
+</p>
 
 ### Scheme names
 
@@ -353,6 +367,13 @@ four:
 | `RK_SSP_33` | SSP(3,3) | 3 | 3 |
 | `RK_SSP_54` | SSP(5,4) | 5 | 4 |
 | `RK_YOSHIDA` | Yoshida symplectic | 4 | 4 |
+| `RK_ARS_222` | `ars-222`, Ascher–Ruuth–Spiteri IMEX(2,2,2), low-storage (4 regs) | 3 | 2 |
+| `RK_ARS_232` | `ars-232`, Ascher–Ruuth–Spiteri IMEX(2,3,2), low-storage (6 regs) | 3 | 2 |
+| `RK_ARS_343` | `ars-343`, Ascher–Ruuth–Spiteri IMEX(3,4,3), Butcher (10 regs) | 4 | 3 |
+| `RK_ARS_443` | `ars-443`, Ascher–Ruuth–Spiteri IMEX(4,4,3), Butcher (12 regs) | 5 | 3 |
+| `RK_KC_ARK_3` | `kc-ark-3`, Kennedy–Carpenter ARK3(2)4L[2]SA, Butcher (10 regs) | 4 | 3 |
+| `RK_KC_ARK_4` | `kc-ark-4`, Kennedy–Carpenter ARK4(3)6L[2]SA, Butcher (14 regs) | 6 | 4 |
+| `RK_KC_ARK_5` | `kc-ark-5`, Kennedy–Carpenter ARK5(4)8L[2]SA, Butcher (18 regs) | 8 | 5 |
 
 ### Removed integrators
 
