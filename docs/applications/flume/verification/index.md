@@ -279,6 +279,8 @@ Oblate conformal polar stereographic metric, Coriolis integrators, 1.5-layer bar
 
 [![Saturn polar polygons: M0 shallow-water verification](/flume/saturn-m0-polygons.png)<strong>Saturn polar polygons: M0 shallow-water verification</strong><span>linear growth against the T2 spectral Chebyshev solver ($\le 2\%$), 100-rotation broad-spectrum coarsening across $78.3^\circ\mathrm{N}$, $60.5^\circ\mathrm{S}$ and $73.9^\circ\mathrm{S}$, and two-scheme cross-verification (`rsw-ec6` against `TENO6 + HLLC`)</span><em>physics + contract</em>](./saturn-m0-rsw)
 
+[![3-D quadtree column AMR and reflux](/flume/quadtree-column-seam-check.png)<strong>3-D quadtree column AMR and reflux</strong><span>anisotropic $16\times 16\times 120$ ($\Delta x/\Delta z \ge 10$) `ratio = 4` full-column blocks: 200-step diagonal stratified thermal-bubble advection across a 2:1 horizontal seam with cell-by-cell `reflux_check`, round-off mass conservation, and runtime regrid/coarsen tracking</span><em>physics + contract</em>](./quadtree-column)
+
 </div>
 
 ## Infrastructure
@@ -330,6 +332,7 @@ order they were implemented.
 | [#121](https://github.com/szaghi/adam/issues/121) | Boundaries and shock interaction for supersonic boundary layers (the STREAmS roadmap) | [Non-reflecting boundary](./streams/non-reflecting), [Shock generator and regular reflection](./streams/shock-generator), [Shock/boundary-layer interaction](./streams/sbli) |
 | [#186](https://github.com/szaghi/adam/issues/186) | Rotating oblate polar stereographic RSW & polar-jet balance (Phase 1, G1) | [Rotating conformal polar frame: balance and covariance](./polar-frame) |
 | [#186](https://github.com/szaghi/adam/issues/186) | Low-dissipation RSW-EC6, stratified hybrid skip, TENO5/6 + low-Mach HLLC, Saturn M0 polygons (Phase 2, G2) | [Saturn polar polygons: M0 shallow-water verification](./saturn-m0-rsw) |
+| [#186](https://github.com/szaghi/adam/issues/186) | 3-D horizontal-only quadtree column AMR (`ratio = 4`, `nk = 120`) & reflux check (Phase 3, 3.1) | [3-D quadtree column AMR and reflux](./quadtree-column) |
 
 ## Running a case
 

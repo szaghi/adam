@@ -303,11 +303,6 @@ implicit none
 private
 public :: flume_cpu_object
 
-type :: equilibrium_seam_face
-   !< The equilibrium's flux mismatch of one register face, `F_coarse - F_fine_sum` per skin cell (issue #73, M7-G2b).
-   real(R8P), allocatable :: d(:,:) !< Mismatch [nv, nface_cells].
-endtype equilibrium_seam_face
-
 type, extends(flume_common_object) :: flume_cpu_object
    !< FLUME CPU backend object.
    ! fluxes data
@@ -320,7 +315,6 @@ type, extends(flume_common_object) :: flume_cpu_object
                                               !< M7-G2a) [1, 1-ngc:ni+ngc, ..., nb]; zero without gravity.
    real(R8P), allocatable :: dq_e(:,:,:,:,:)  !< Residual of the hydrostatic equilibrium (issue #73, M7-G2b)
                                               !< [nv, 1-ngc:ni+ngc, ..., nb]; with the well-balanced mode.
-   type(equilibrium_seam_face), allocatable :: seam_e(:) !< The equilibrium's 2:1 flux mismatch per register face.
    logical                :: equilibrium_stale=.true.     !< dq_e describes another grid (init, regrid).
    logical                :: equilibrium_computing=.false. !< dq_e is being computed: no subtraction.
    ! positivity limiter data
@@ -2547,8 +2541,6 @@ contains
    if (stage /= self%ts%stages()) return
    if (self%numerics%reflux_cadence == REFLUX_CADENCE_STAGE) return ! corrected at every stage (reflux_stage)
    if (self%numerics%reflux_check) then ! the cell-by-cell check (issue #172): the state before the correction
-      if (allocated(self%seam_e)) call mpih%error_stop(msg=': [numerics].(reflux_check) is not available with the '// &
-                                                           'well-balanced seam mismatch ([gravity] equilibrium)')
       q0 = self%q(:,1:self%ni,1:self%nj,1:self%nk,1:self%blocks_number)
    endif
    troubled_only = self%numerics%reflux_policy == REFLUX_POLICY_TROUBLED

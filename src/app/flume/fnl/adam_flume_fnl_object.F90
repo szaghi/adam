@@ -389,11 +389,6 @@ implicit none
 private
 public :: flume_fnl_object
 
-type :: equilibrium_seam_face
-   !< The equilibrium's flux mismatch of one register face, `F_coarse - F_fine_sum` per skin cell (issue #73, M7-G2b).
-   real(R8P), allocatable :: d(:,:) !< Mismatch [nv, nface_cells].
-endtype equilibrium_seam_face
-
 type, extends(flume_common_object) :: flume_fnl_object
    !< FLUME FNL backend object.
    ! FNL helpers
@@ -428,7 +423,6 @@ type, extends(flume_common_object) :: flume_fnl_object
                                                              !< one-element placeholder without a potential.
    real(R8P), pointer     :: dq_e_gpu(:,:,:,:,:)=>null()  !< Residual of the hydrostatic equilibrium (issue #73, M7-G2b)
                                                           !< [nb, i, j, k, nv]; well-balanced only.
-   type(equilibrium_seam_face), allocatable :: seam_e(:)  !< The equilibrium's 2:1 flux mismatch per register face.
    logical                :: equilibrium_stale=.true.     !< dq_e_gpu describes another grid (init, regrid).
    logical                :: equilibrium_computing=.false. !< dq_e_gpu is being computed: no subtraction.
    type(flume_seam_sync_object) :: seam                   !< Per-stage seam flux synchronisation of the limiter (issue #50).
@@ -3214,8 +3208,6 @@ contains
    if (stage /= self%ts%stages()) return
    if (self%numerics%reflux_cadence == REFLUX_CADENCE_STAGE) return ! corrected at every stage (reflux_stage)
    if (self%numerics%reflux_check) then ! the cell-by-cell check (issue #172): the device state before the correction
-      if (allocated(self%seam_e)) call mpih%error_stop(msg=': [numerics].(reflux_check) is not available with the '// &
-                                                           'well-balanced seam mismatch ([gravity] equilibrium)')
       call copy_blocks_transposed(blocks_number=self%blocks_number, ni=self%ni, nj=self%nj, nk=self%nk, ngc=self%ngc, &
                                   nv=self%nv, a=self%q, a_gpu=self%q_gpu, to_device=.false.)
       q0 = self%q(:,1:self%ni,1:self%nj,1:self%nk,1:self%blocks_number)

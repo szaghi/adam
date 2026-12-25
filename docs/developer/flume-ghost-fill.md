@@ -110,7 +110,10 @@ The coarse–fine ghosts are library behaviour, filled inside `field%update_ghos
 `[amr] seam_ghost_fill = injection | restriction-compatible | tricubic` (default `tricubic`; an unknown value is fatal),
 documented in the [library input reference](/reference/library-input#amr). FLUME adds the density/velocity clamp of the
 fill and the admissibility blend of the face ghosts
-([numerics](../applications/flume/numerics#adaptive-mesh-refinement)).
+([numerics](../applications/flume/numerics#adaptive-mesh-refinement)). On 3-D horizontal-only quadtrees
+(`[amr] ratio = 4`, `null_z = .false.`, $nk \gg 1$) every block stays a full-height vertical column, so $2:1 \times 1:1$
+horizontal seam ghost fill (`refine2D` / `derefine2D`) and Berger–Colella reflux operate across all $nk$ layers without
+vertical hanging nodes ([QC verification](../applications/flume/verification/quadtree-column)).
 
 Immersed solids are not a ghost-fill path: they enter through the level set `phi` and the cut spacing in
 `compute_flux_difference` ([numerics](../applications/flume/numerics#immersed-boundary-euler)).

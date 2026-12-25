@@ -92,6 +92,7 @@ use :: stringifor,                    only : string
 implicit none
 private
 public :: flume_common_object
+public :: equilibrium_seam_face
 public :: regrid_phases_t
 public :: ib_cut_spacing
 public :: reflux_positivity_theta
@@ -99,6 +100,11 @@ public :: seam_skin_cell
 
 character(len=11), parameter :: SCHEME_TIME_TAG="runge_kutta" !< Time-integration family tag (forest admissibility).
 character(len=4),  parameter :: MHD_DERIVED_NAME(4)=['pt  ', 'beta', 'bmag', 'divb'] !< MHD derived fields names.
+
+type :: equilibrium_seam_face
+   !< The equilibrium's flux mismatch of one register face, `F_coarse - F_fine_sum` per skin cell (issue #73, M7-G2b).
+   real(R8P), allocatable :: d(:,:) !< Mismatch [nv, nface_cells].
+endtype equilibrium_seam_face
 
 type :: regrid_phases_t
    !< The state of one runtime regrid across its phases, `regrid_begin/mark/apply/end_forest` (issue #110): a
@@ -117,6 +123,7 @@ type, extends(realm_object) :: flume_common_object
    ! AMR
    logical                        :: amr_locked_=.false. !< Runtime AMR locked after initialization.
    type(regrid_phases_t)          :: regrid_phase        !< The state of the current runtime regrid (issue #110).
+   type(equilibrium_seam_face), allocatable :: seam_e(:) !< The equilibrium's 2:1 flux mismatch per register face (#73).
    type(amr_criterion_pointer), allocatable :: amr_criteria(:) !< Registered refinement criteria (issue #110, P4).
    type(amr_criterion_pointer), allocatable :: amr_marker_list(:) !< The `[amr_marker_N]` criteria, in input order:
                                                                   !< built-in and registered (issue #110, P4.2).
@@ -516,8 +523,10 @@ contains
             do i=1, ni
                grad = 0._R8P
                if (.not.is_null(1) .and. ni > 1) grad(1) = line_derivative(var(:,j,k), i, dxyz(1,b), open_(:,1))
-               if (.not.is_null(2) .and. nj > 1) grad(2) = line_derivative(var(i,:,k), j, dxyz(2,b), open_(:,2))
-               if (.not.is_null(3) .and. nk > 1) grad(3) = line_derivative(var(i,j,:), k, dxyz(3,b), open_(:,3))
+               if (.not.is_null(2) .and. nj > 1 .and. self%adam%tree%ratio >= 4_I4P) &
+                  grad(2) = line_derivative(var(i,:,k), j, dxyz(2,b), open_(:,2))
+               if (.not.is_null(3) .and. nk > 1 .and. self%adam%tree%ratio == 8_I4P) &
+                  grad(3) = line_derivative(var(i,j,:), k, dxyz(3,b), open_(:,3))
                grad_max = max(grad_max, norm2(grad))
             enddo
          enddo
@@ -618,7 +627,7 @@ contains
    if (field == 2_I4P) call self%compute_q_aux_host
    e = 0_I4P
    lo = 1_I4P ; hi = [self%ni, self%nj, self%nk]
-   do d=1, 3
+   do d=1, merge(3_I4P, merge(2_I4P, 1_I4P, self%adam%tree%ratio == 4_I4P), self%adam%tree%ratio == 8_I4P)
       if (self%adam%grid%null_xyz(d) .or. hi(d) == 1_I4P) cycle
       e(d,d) = 1_I4P
       lo(d) = 1_I4P - buffer ; hi(d) = hi(d) + buffer
@@ -2467,6 +2476,9 @@ contains
       fid(ff) = f ; fb(ff) = face%coarse_block ; fc(ff) = face%nface_cells
       call face_axis_sign(face_code=face%coarse_face, axis=fax(ff), sgn=fsg(ff))
       d(:,1:fc(ff),ff) = face%F_coarse(1:self%nv,1:fc(ff),1) - face%F_fine_sum(1:self%nv,1:fc(ff),1)
+      if (allocated(self%seam_e)) then
+         if (allocated(self%seam_e(f)%d)) d(:,1:fc(ff),ff) = d(:,1:fc(ff),ff) - self%seam_e(f)%d(1:self%nv,1:fc(ff))
+      endif
       if (self%physics%model == MODEL_MHD_EGLM) d(IQ_BX:IQ_BZ,1:fc(ff),ff) = 0._R8P
       if (self%numerics%reflux_policy == REFLUX_POLICY_TROUBLED) then
          do c=1, fc(ff)

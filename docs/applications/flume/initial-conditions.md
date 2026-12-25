@@ -864,10 +864,13 @@ s = 1 + \frac{G-1}{G}\,\frac{\rho_1}{p_1}\,\mathbf g\cdot\mathbf x,
 $$
 
 with the region's velocity and field uniform. `polytropic_gamma` $G > 1$; the polytrope is fatal where $s \le 0$ (the
-top of the atmosphere inside the domain). Optional, both: a relative pressure pulse $p\,(1 + A e^{-|\mathbf x -
-\mathbf x_0|^2/w^2})$ (`pulse_amplitude`, `pulse_x`, `pulse_y`, `pulse_z`, `pulse_width`). Close them with
-`hydrostatic` faces along $\mathbf g$; with `[gravity] equilibrium = atmosphere` the atmosphere at rest is an exact
-discrete steady state ([verification](./verification/gravity/well-balanced)).
+top of the atmosphere inside the domain). Optional, both: a Gaussian envelope
+$G(\mathbf x) = \exp\big(-((x - x_0)^2 + (y - y_0)^2)/w^2 - (z - z_0)^2/w_z^2\big)$ (`pulse_x`, `pulse_y`, `pulse_z`,
+`pulse_width` $= w > 0$, optional `pulse_width_z` $= w_z > 0$ defaulting to $w$ for high-aspect-ratio 3-D slabs) driving
+a relative pressure pulse $p\,(1 + A_p G)$ (`pulse_amplitude` $= A_p$) and/or an isobaric thermal/density bubble
+$\rho\,(1 + A_\rho G)$ (`pulse_rho_amplitude` $= A_\rho > -1$, [#186](https://github.com/szaghi/adam/issues/186)).
+Close them with `hydrostatic` or `wall-inviscid` faces along $\mathbf g$; with `[gravity] equilibrium = atmosphere`
+the atmosphere at rest is an exact discrete steady state ([verification](./verification/gravity/well-balanced)).
 
 ```ini
 [initial_conditions]

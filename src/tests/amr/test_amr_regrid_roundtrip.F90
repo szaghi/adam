@@ -54,6 +54,7 @@ integer(I4P)           :: ngc, ni, nj, nk    !< Grid dimensions of the configura
 integer(I4P)           :: nd                 !< Refined axes, 3 octree, 2 quadtree.
 integer(I4P)           :: field_kind         !< Field kind, F_*.
 real(R8P)              :: scale              !< Field scale.
+real(R8P)              :: lxy_active         !< Active horizontal domain extent.
 integer(I4P)           :: ierr               !< MPI error status.
 integer(I4P)           :: fk                 !< Field kind counter.
 
@@ -72,6 +73,12 @@ do fk=F_LINEAR, F_FRONT
                             prolongation=AMR_PROLONGATION_CONSERVATIVE_STATE)
    call check_configuration(label='quadtree, cons-state,   ', ratio=4_I4P, nk_=1_I4P, kind_=fk, &
                             prolongation=AMR_PROLONGATION_CONSERVATIVE_STATE)
+   call check_configuration(label='qcol120,  linear,       ', ratio=4_I4P, nk_=120_I4P, kind_=fk, &
+                            prolongation=AMR_PROLONGATION_LINEAR, nxy_=16_I4P, lxy_=16._R8P)
+   call check_configuration(label='qcol120,  conservative, ', ratio=4_I4P, nk_=120_I4P, kind_=fk, &
+                            prolongation=AMR_PROLONGATION_CONSERVATIVE, nxy_=16_I4P, lxy_=16._R8P)
+   call check_configuration(label='qcol120,  cons-state,   ', ratio=4_I4P, nk_=120_I4P, kind_=fk, &
+                            prolongation=AMR_PROLONGATION_CONSERVATIVE_STATE, nxy_=16_I4P, lxy_=16._R8P)
 enddo
 if (mpih%myrank == 0) then
    if (test_passed) then
@@ -84,35 +91,39 @@ call mpih%finalize
 if (.not.test_passed) error stop 1
 
 contains
-   subroutine check_configuration(label, ratio, nk_, kind_, prolongation)
+   subroutine check_configuration(label, ratio, nk_, kind_, prolongation, nxy_, lxy_)
    !< Refine the origin block, derefine its children, check the field, the integral and the bookkeeping after each step.
-   character(*), intent(in)  :: label          !< Configuration label.
-   integer(I4P), intent(in)  :: ratio          !< Tree ratio.
-   integer(I4P), intent(in)  :: nk_            !< Cells per block along z.
-   integer(I4P), intent(in)  :: kind_          !< Field kind, F_*.
-   integer(I4P), intent(in)  :: prolongation   !< Prolongation kind, AMR_PROLONGATION_*.
-   character(:), allocatable :: filename       !< Input file name.
-   real(R8P)                 :: dmin(3)        !< Domain origin.
-   real(R8P)                 :: err_refine     !< Max |q - f| / scale after the refine.
-   real(R8P)                 :: err_trip       !< Max |q - f| / scale after the round trip.
-   real(R8P)                 :: total(0:2)     !< Integral sum(q dV): initial, refined, round trip.
-   real(R8P)                 :: drift(1:2)     !< |integral - initial| / |initial|: refined, round trip.
-   real(R8P)                 :: range_(0:1,2)  !< Min and max of q: initial, after the refine.
-   integer(I4P)              :: leaves(0:2)    !< Blocks summed over the ranks: initial, refined, round trip.
-   integer(I4P)              :: b              !< Block counter.
-   logical                   :: conservative   !< Conservative prolongation.
-   logical                   :: ok             !< Configuration pass flag.
+   character(*), intent(in)           :: label          !< Configuration label.
+   integer(I4P), intent(in)           :: ratio          !< Tree ratio.
+   integer(I4P), intent(in)           :: nk_            !< Cells per block along z.
+   integer(I4P), intent(in)           :: kind_          !< Field kind, F_*.
+   integer(I4P), intent(in)           :: prolongation   !< Prolongation kind, AMR_PROLONGATION_*.
+   integer(I4P), intent(in), optional :: nxy_           !< Horizontal cells per block (default 8).
+   real(R8P),    intent(in), optional :: lxy_           !< Horizontal domain extent (default 1.0).
+   character(:), allocatable          :: filename       !< Input file name.
+   real(R8P)                          :: dmin(3)        !< Domain origin.
+   real(R8P)                          :: err_refine     !< Max |q - f| / scale after the refine.
+   real(R8P)                          :: err_trip       !< Max |q - f| / scale after the round trip.
+   real(R8P)                          :: total(0:2)     !< Integral sum(q dV): initial, refined, round trip.
+   real(R8P)                          :: drift(1:2)     !< |integral - initial| / |initial|: refined, round trip.
+   real(R8P)                          :: range_(0:1,2)  !< Min and max of q: initial, after the refine.
+   integer(I4P)                       :: leaves(0:2)    !< Blocks summed over the ranks: initial, refined, round trip.
+   integer(I4P)                       :: b, nxy_loc     !< Block counter, horizontal cells.
+   logical                            :: conservative   !< Conservative prolongation.
+   logical                            :: ok             !< Configuration pass flag.
 
    nk = nk_ ; field_kind = kind_
+   nxy_loc = 8_I4P ; if (present(nxy_)) nxy_loc = nxy_
+   lxy_active = 1._R8P ; if (present(lxy_)) lxy_active = lxy_
    nd = merge(3_I4P, 2_I4P, ratio == 8_I4P)
    conservative = prolongation == AMR_PROLONGATION_CONSERVATIVE .or. prolongation == AMR_PROLONGATION_CONSERVATIVE_STATE
    if (allocated(realm)) deallocate(realm)
    if (allocated(q)) deallocate(q)
    allocate(realm)
    filename = 'test_amr_regrid_roundtrip-r'//trim(str(ratio, .true.))//'-nk'//trim(str(nk, .true.))//'.ini'
-   if (mpih%myrank == 0) call write_input(filename=filename, ratio=ratio, nk=nk)
+   if (mpih%myrank == 0) call write_input(filename=filename, ratio=ratio, nxy=nxy_loc, nk=nk, lxy=lxy_active)
    call MPI_BARRIER(MPI_COMM_WORLD, ierr)
-   call realm%initialize(filename=filename, memory_avail=1._R8P, nv=1_I4P)
+   call realm%initialize(filename=filename, memory_avail=merge(4._R8P, 1._R8P, nk > 16_I4P), nv=1_I4P)
    ngc = realm%adam%grid%ngc ; ni = realm%adam%grid%ni ; nj = realm%adam%grid%nj
    allocate(q(1:1,1-ngc:ni+ngc,1-ngc:nj+ngc,1-ngc:nk+ngc,1:realm%adam%field%nb))
    q = 0._R8P
@@ -215,14 +226,30 @@ contains
    endfunction max_error
 
    function integral() result(total)
-   !< Sum over the ranks of q dV on the interior cells, dV the cell size along the refined axes.
-   real(R8P)    :: total      !< Integral.
-   integer(I4P) :: b          !< Counter.
+   !< Sum over the ranks of q dV on the interior cells (Neumaier-compensated so diagnostic noise stays O(eps) at nk=120).
+   real(R8P)    :: total, c_err, term, t_new !< Integral and Neumaier compensation.
+   real(R8P)    :: dv                        !< Cell measure along refined axes.
+   integer(I4P) :: b, i, j, k                !< Counters.
 
-   total = 0._R8P
+   total = 0._R8P ; c_err = 0._R8P
    do b=1, realm%adam%field%blocks_number
-      total = total + sum(q(1,1:ni,1:nj,1:nk,b)) * product(realm%adam%field%dxyz(1:nd,b))
+      dv = product(realm%adam%field%dxyz(1:nd,b))
+      do k=1, nk
+         do j=1, nj
+            do i=1, ni
+               term  = q(1,i,j,k,b) * dv
+               t_new = total + term
+               if (abs(total) >= abs(term)) then
+                  c_err = c_err + ((total - t_new) + term)
+               else
+                  c_err = c_err + ((term - t_new) + total)
+               endif
+               total = t_new
+            enddo
+         enddo
+      enddo
    enddo
+   total = total + c_err
    call MPI_ALLREDUCE(MPI_IN_PLACE, total, 1, MPI_REAL8, MPI_SUM, MPI_COMM_WORLD, ierr)
    endfunction integral
 
@@ -249,29 +276,33 @@ contains
    endfunction total_blocks
 
    pure function exact(xyz, kind_) result(f)
-   !< Exact field at a point: linear, quadratic, or a steep front across x + y + z = 0.45 (octree) or x + y = 0.3.
+   !< Exact field at a point: linear, quadratic, or a steep front across x + y + z = 0.45 (octree) or x + y = 0.3 * lxy.
    real(R8P),    intent(in) :: xyz(3) !< Point.
    integer(I4P), intent(in) :: kind_  !< Field kind, F_*.
-   real(R8P)                :: f      !< Value.
+   real(R8P)                :: f, xh, yh !< Value, normalized horizontal coordinates.
 
+   xh = xyz(1) / lxy_active
+   yh = xyz(2) / lxy_active
    select case(kind_)
    case(F_FRONT)
       if (nd == 3_I4P) then
-         f = 0.505_R8P + 0.495_R8P * tanh((0.45_R8P - xyz(1) - xyz(2) - xyz(3)) / 0.03_R8P)
+         f = 0.505_R8P + 0.495_R8P * tanh((0.45_R8P - xh - yh - xyz(3)) / 0.03_R8P)
       else
-         f = 0.505_R8P + 0.495_R8P * tanh((0.3_R8P - xyz(1) - xyz(2)) / 0.03_R8P)
+         f = 0.505_R8P + 0.495_R8P * tanh((0.3_R8P - xh - yh) / 0.03_R8P)
       endif
    case default
-      f = 1._R8P + 0.3_R8P * xyz(1) + 0.7_R8P * xyz(2) + 0.5_R8P * xyz(3)
-      if (kind_ == F_QUADRATIC) f = f + 2._R8P * xyz(1)**2 + 1.5_R8P * xyz(2)**2 + xyz(1) * xyz(2)
+      f = 1._R8P + 0.3_R8P * xh + 0.7_R8P * yh + 0.5_R8P * xyz(3)
+      if (kind_ == F_QUADRATIC) f = f + 2._R8P * xh**2 + 1.5_R8P * yh**2 + xh * yh
    endselect
    endfunction exact
 
-   subroutine write_input(filename, ratio, nk)
-   !< Write the input of one configuration: the sections realm_object%initialize reads, domain [0,1]^3.
+   subroutine write_input(filename, ratio, nxy, nk, lxy)
+   !< Write the input of one configuration: the sections realm_object%initialize reads, domain [0,lxy]^2 x [0,1].
    character(*), intent(in) :: filename !< Input file name.
    integer(I4P), intent(in) :: ratio    !< Tree ratio.
+   integer(I4P), intent(in) :: nxy      !< Horizontal cells per block.
    integer(I4P), intent(in) :: nk       !< Cells per block along z.
+   real(R8P),    intent(in) :: lxy      !< Horizontal domain extent.
    integer(I4P)             :: u        !< File unit.
 
    open(newunit=u, file=filename, action='write', status='replace')
@@ -289,15 +320,15 @@ contains
    write(u, '(A)') 'save_gradient_fields   = .false.'
    write(u, '(A)') 'save_laplacian_fields  = .false.'
    write(u, '(A)') '[grid]'
-   write(u, '(A)') 'ni     = 8'
-   write(u, '(A)') 'nj     = 8'
+   write(u, '(A)') 'ni     = '//trim(str(nxy, .true.))
+   write(u, '(A)') 'nj     = '//trim(str(nxy, .true.))
    write(u, '(A)') 'nk     = '//trim(str(nk, .true.))
    write(u, '(A)') 'ngc    = 3'
    write(u, '(A)') 'emin_x = 0.0'
    write(u, '(A)') 'emin_y = 0.0'
    write(u, '(A)') 'emin_z = 0.0'
-   write(u, '(A)') 'emax_x = 1.0'
-   write(u, '(A)') 'emax_y = 1.0'
+   write(u, '(A)') 'emax_x = '//trim(str(lxy))
+   write(u, '(A)') 'emax_y = '//trim(str(lxy))
    write(u, '(A)') 'emax_z = 1.0'
    write(u, '(A)') 'null_x = .false.'
    write(u, '(A)') 'null_y = .false.'

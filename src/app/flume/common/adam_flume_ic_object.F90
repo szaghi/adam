@@ -349,6 +349,8 @@ type :: flume_ic_object
    real(R8P)                 :: g(3)=0._R8P          !< Atmospheres: gravity.
    real(R8P)                 :: polytropic_gamma=0._R8P !< Polytropic atmosphere: exponent G of p ~ rho^G.
    real(R8P)                 :: atm_pulse(5)=0._R8P  !< Atmospheres: pressure pulse amplitude (relative), centre, width.
+   real(R8P)                 :: atm_pulse_rho=0._R8P !< Atmospheres: optional isobaric density pulse amplitude (#186, 3.1).
+   real(R8P)                 :: atm_pulse_wz=0._R8P  !< Atmospheres: optional vertical Gaussian width `pulse_width_z` (#186, 3.1).
    real(R8P)                 :: rt(6)=0._R8P         !< Rayleigh-Taylor: height, width, density ratio, wavelength,
                                                      !< seed amplitude, seed width.
    integer(I4P)              :: rt_axis=0_I4P        !< Rayleigh-Taylor: axis of the gravity.
@@ -476,7 +478,8 @@ contains
    desc = desc//NL//mpih%myrankstr//'  envelope:       width '//trim(str(self%wave_env(1)))//', centre '//trim(str(self%wave_env(2)))
    if (self%ic_type == IC_ISOTHERMAL_ATM_STR .or. self%ic_type == IC_POLYTROPIC_ATM_STR) &
    desc = desc//NL//mpih%myrankstr//'  atmosphere:     g '//trim(str(self%g))//', polytropic_gamma '// &
-                                    trim(str(self%polytropic_gamma))//', pulse '//trim(str(self%atm_pulse))
+                                    trim(str(self%polytropic_gamma))//', pulse '//trim(str(self%atm_pulse))// &
+                                    ', pulse_rho '//trim(str(self%atm_pulse_rho))//', wz '//trim(str(self%atm_pulse_wz))
    if (self%ic_type == IC_RAYLEIGH_TAYLOR_STR) &
    desc = desc//NL//mpih%myrankstr//'  rayleigh-taylor: g '//trim(str(self%g))//', height, width, ratio, '// &
                                     'wavelength, amplitude, seed width '//trim(str(self%rt))
@@ -890,14 +893,23 @@ contains
             call mpih%error_stop(msg=': ['//INI_SECTION_NAME//'].(polytropic_gamma) must be > 1 (1 is the '// &
                                      IC_ISOTHERMAL_ATM_STR//')')
       endif
-      ! optional relative pressure pulse p (1 + A exp(-|x - x_0|^2 / w^2)) on the atmosphere (issue #73, M7-G2b)
+      ! optional relative pressure pulse p (1 + A exp(-|x - x_0|^2 / w^2)) and isobaric density/thermal pulse
+      ! rho (1 + A_rho exp(-((x-x0)^2+(y-y0)^2)/w^2 - (z-z0)^2/w_z^2)) on the atmosphere (issue #73 M7-G2b, #186 3.1)
       self%atm_pulse = 0._R8P
       do k=1, 5
          call ini_get(file_parameters, INI_SECTION_NAME, trim(ATM_PULSE_KEY(k)), self%atm_pulse(k), default=0._R8P)
          call ini_check()
       enddo
-      if (self%atm_pulse(1) /= 0._R8P .and. .not.(self%atm_pulse(5) > 0._R8P)) &
-         call mpih%error_stop(msg=': ['//INI_SECTION_NAME//'].(pulse_amplitude) needs a positive pulse_width')
+      call ini_get(file_parameters, INI_SECTION_NAME, 'pulse_rho_amplitude', self%atm_pulse_rho, default=0._R8P)
+      call ini_check()
+      call ini_get(file_parameters, INI_SECTION_NAME, 'pulse_width_z', self%atm_pulse_wz, default=self%atm_pulse(5))
+      call ini_check()
+      if ((self%atm_pulse(1) /= 0._R8P .or. self%atm_pulse_rho /= 0._R8P) .and. .not.(self%atm_pulse(5) > 0._R8P)) &
+         call mpih%error_stop(msg=': ['//INI_SECTION_NAME//'].(pulse_amplitude/pulse_rho_amplitude) needs a positive pulse_width')
+      if ((self%atm_pulse(1) /= 0._R8P .or. self%atm_pulse_rho /= 0._R8P) .and. .not.(self%atm_pulse_wz > 0._R8P)) &
+         call mpih%error_stop(msg=': ['//INI_SECTION_NAME//'].(pulse_width_z) must be positive')
+      if (self%atm_pulse_rho <= -1._R8P) &
+         call mpih%error_stop(msg=': ['//INI_SECTION_NAME//'].(pulse_rho_amplitude) must exceed -1')
    case(IC_RAYLEIGH_TAYLOR_STR)
       if (.not.physics%gravity%is_active) &
          call mpih%error_stop(msg=': ['//INI_SECTION_NAME//'].(type) = '//self%ic_type//' needs [gravity]')
@@ -1266,21 +1278,32 @@ contains
       endblock
    case(IC_ISOTHERMAL_ATM_STR, IC_POLYTROPIC_ATM_STR)
       ! hydrostatic equilibrium of the constant gravity, region 1 at the origin (issue #73, M7-G0), with the region's
-      ! velocity and field, and the optional pressure pulse (M7-G2b)
-      do b=1, field%blocks_number
-         do k=1, field%nk
-            do j=1, field%nj
-               do i=1, field%ni
-                  center = [field%x_cell(i,b), field%y_cell(j,b), field%z_cell(k,b)]
-                  call self%atmosphere_state(center=center, prim=prim)
-                  prim(2:4) = self%prim_1(2:4)
-                  if (self%atm_pulse(1) /= 0._R8P) prim(5) = prim(5) * (1._R8P + self%atm_pulse(1) * &
-                                                    exp(-sum((center - self%atm_pulse(2:4))**2) / self%atm_pulse(5)**2))
-                  call primitive_state_to_conservative(model=self%model, gamma=self%gamma, prim=prim, q=q(:,i,j,k,b))
+      ! velocity and field, and optional pressure / isobaric density-thermal Gaussian pulse (M7-G2b, #186 3.1)
+      block
+         real(R8P) :: g_env
+         do b=1, field%blocks_number
+            do k=1, field%nk
+               do j=1, field%nj
+                  do i=1, field%ni
+                     center = [field%x_cell(i,b), field%y_cell(j,b), field%z_cell(k,b)]
+                     call self%atmosphere_state(center=center, prim=prim)
+                     prim(2:4) = self%prim_1(2:4)
+                     if (self%atm_pulse(1) /= 0._R8P .or. self%atm_pulse_rho /= 0._R8P) then
+                        if (self%atm_pulse_wz == self%atm_pulse(5)) then
+                           g_env = exp(-sum((center - self%atm_pulse(2:4))**2) / self%atm_pulse(5)**2)
+                        else
+                           g_env = exp(-((center(1) - self%atm_pulse(2))**2 + (center(2) - self%atm_pulse(3))**2) / &
+                                       self%atm_pulse(5)**2 - ((center(3) - self%atm_pulse(4))**2) / self%atm_pulse_wz**2)
+                        endif
+                        if (self%atm_pulse_rho /= 0._R8P) prim(1) = prim(1) * (1._R8P + self%atm_pulse_rho * g_env)
+                        if (self%atm_pulse(1) /= 0._R8P)  prim(5) = prim(5) * (1._R8P + self%atm_pulse(1)  * g_env)
+                     endif
+                     call primitive_state_to_conservative(model=self%model, gamma=self%gamma, prim=prim, q=q(:,i,j,k,b))
+                  enddo
                enddo
             enddo
          enddo
-      enddo
+      endblock
    case(IC_RAYLEIGH_TAYLOR_STR)
       ! two isothermal layers at rest (issue #73, M7-G3) and the solenoidal single-mode seed: v_h = A cos(k x_t) f(h)
       ! along -g, u_t = -A / k sin(k x_t) f'(h), f = exp(-((h - h_0) / w)^2), so d u_t / d x_t + d v_h / d h = 0
