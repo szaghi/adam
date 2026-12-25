@@ -527,6 +527,17 @@ contains
       case('particle_mass')
          kind = KIND_SCALED ; dim = DIM_MASS
       endselect
+   case('hevi')
+      select case(option_name)
+      case('active', 'acoustic_damping', 'newton_iters', 'basal_drag_target')
+         kind = KIND_NONE
+      case('sponge_rate', 'thermal_relax_rate', 'basal_drag_rate')
+         kind = KIND_SCALED ; dim = DIM_INV_TIME
+      case('sponge_z_start', 'basal_drag_depth')
+         kind = KIND_SCALED ; dim = DIM_LENGTH
+      case('thermal_eq_temperature')
+         kind = KIND_TEMPERATURE ; dim = DIM_VELOCITY2
+      endselect
    case('mhd')
       select case(option_name)
       case('divergence_control', 'glm_alpha', 'glm_ch_check', 'divb_error')
@@ -615,7 +626,7 @@ contains
          kind = KIND_SCALED ; dim = DIM_LENGTH
       case('jet_wind_period')
          kind = KIND_SCALED ; dim = DIM_TIME
-      case('strength', 'kappa', 'v0', 'wall_velocity', 'ch_ub', 'jet_u0', 'npv_u0', 'pert_amp')
+      case('strength', 'kappa', 'v0', 'wall_velocity', 'ch_ub', 'jet_u0', 'npv_u0', 'pert_amp', 'pulse_w_amplitude')
          kind = KIND_SCALED ; dim = DIM_VELOCITY
       case('wall_temperature')
          kind = KIND_TEMPERATURE ; dim = DIM_VELOCITY2
@@ -623,7 +634,9 @@ contains
          kind = KIND_SCALED ; dim = DIM_DENSITY
       case('pulse_amplitude', 'peak_amplitude', 'b_par', 'mu', 'loop_amplitude')
          kind = KIND_SCALED ; dim = DIM_FIELD
-      case('rho_wavenumber', 'gradient_x', 'gradient_y', 'gradient_z')
+         if (option_name == 'pulse_amplitude' .and. &
+             (self%ic_type == 'isothermal-atmosphere' .or. self%ic_type == 'polytropic-atmosphere')) kind = KIND_NONE
+      case('rho_wavenumber', 'gradient_x', 'gradient_y', 'gradient_z', 'pulse_kz')
          kind = KIND_SCALED ; dim = DIM_INV_LENGTH
          ! polynomial (issue #68 D1): g_d multiplies x_d^degree, dimension 1/L^degree; a verification probe, not
          ! converted (fatal under a reference)

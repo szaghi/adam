@@ -133,6 +133,8 @@ type :: stepper_object
       procedure, pass(self) :: stage_gamma                   !< Implicit diagonal weight a^I_{kk} of stage k (0 if explicit).
       procedure, pass(self) :: stage_needs_explicit_residual !< True when R^E must be written at stage k.
       procedure, pass(self) :: stage_needs_residual          !< True when R (or R^I for IMEX) must be written at stage k.
+      procedure, pass(self) :: stage_uses_explicit_residual  !< True when stage k's R^E has a non-zero downstream weight.
+      procedure, pass(self) :: stage_uses_implicit_residual  !< True when explicit row k's R^I has a non-zero weight.
       procedure, pass(self) :: stage_state                   !< State register of the active stage (null when it is q).
       procedure, pass(self) :: stage_time                    !< Fraction of the step at which stage k is evaluated.
       procedure, pass(self) :: stage_time_implicit           !< Implicit abscissa c^I_k of stage k.
@@ -541,6 +543,36 @@ contains
 
    yes = self%st%stage_needs_residual(k)
    endfunction stage_needs_residual
+
+   pure function stage_uses_explicit_residual(self, k) result(yes)
+   !< Return true when `R^E` at stage `k` must be evaluated and carries a non-zero weight in later stages or `b^E`.
+   class(stepper_object), intent(in) :: self !< Stepper.
+   integer(I4P),          intent(in) :: k    !< Stage.
+   logical                           :: yes  !< True when `R^E` contributes downstream.
+
+   yes = self%st%stage_needs_explicit_residual(k)
+   if (yes .and. self%imex .and. self%st%nstages == self%st%bt%stages .and. &
+       k >= 1_I4P .and. k <= self%st%bt%stages) then
+      if (.not.allocated(self%st%bt%b_hat)) then
+         yes = self%st%bt%b(k) /= 0._R8P .or. any(self%st%bt%a(k + 1_I4P:self%st%bt%stages, k) /= 0._R8P)
+      endif
+   endif
+   endfunction stage_uses_explicit_residual
+
+   pure function stage_uses_implicit_residual(self, k) result(yes)
+   !< Return true when `R^I` on an explicit row (`a^I_{kk} = 0`) carries a non-zero weight in later stages or `b^I`.
+   class(stepper_object), intent(in) :: self !< Stepper.
+   integer(I4P),          intent(in) :: k    !< Stage.
+   logical                           :: yes  !< True when `R^I` evaluation is needed.
+
+   yes = self%st%stage_needs_residual(k)
+   if (yes .and. self%imex .and. self%st%nstages == self%st%bt%stages .and. &
+       k >= 1_I4P .and. k <= self%st%bt%stages) then
+      if (.not.allocated(self%st%bt%b_hat_im) .and. self%st%bt%a_im(k, k) == 0._R8P) then
+         yes = self%st%bt%b_im(k) /= 0._R8P .or. any(self%st%bt%a_im(k + 1_I4P:self%st%bt%stages, k) /= 0._R8P)
+      endif
+   endif
+   endfunction stage_uses_implicit_residual
 
    function stage_state(self) result(u)
    !< Return the state register of the active stage, with the field's bounds; null when the stage's state is q itself.

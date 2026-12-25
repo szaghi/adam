@@ -39,7 +39,9 @@ use :: adam_stepper_object,           only : stepper_stored_fields, RK_1, RK_2, 
 use :: adam_ini_library, only : ini_check, ini_count_sections, ini_get
 use :: adam_mpih_global,              only : mpih
 ! FLUME modules
-use :: adam_flume_bc_object,          only : BC_WALL_ISOTHERMAL, BC_WALL_NOSLIP, flume_bc_object
+use :: adam_flume_bc_object,          only : BC_HYDROSTATIC, BC_WALL_INVISCID, BC_WALL_ISOTHERMAL, BC_WALL_NOSLIP, &
+                                             flume_bc_object
+use :: adam_flume_hevi_object,        only : HEVI_NK_MAX
 use :: adam_flume_diagnostics_object, only : flume_diagnostics_object
 use :: adam_flume_dissipation_library, only : temperature_law
 use :: adam_flume_kolmogorov_library,  only : kolmogorov_block_max
@@ -313,6 +315,7 @@ type, extends(realm_object) :: flume_common_object
       procedure, pass(self), private :: check_positivity_limiter !< Refuse the limiter where it cannot work.
       procedure, pass(self), private :: check_gravity !< Refuse gravity where it is not defined (issue #73).
       procedure, pass(self), private :: check_planetary !< Refuse planetary metric where it is not defined (issue #186).
+      procedure, pass(self), private :: check_hevi !< Refuse vertical HEVI where its column contract is violated (#186).
       procedure, pass(self), private :: check_barotropic !< Refuse what a barotropic gas does not define (#100).
       procedure, pass(self), private :: check_slices     !< Check the slices interpolation types.
       procedure, pass(self), private :: check_weno_scheme     !< Refuse the centred WENO schemes.
@@ -1625,6 +1628,7 @@ contains
    if (self%numerics%is_hybrid) fields_number = fields_number + 1_I4P ! the sensor, 1 component (#175 3.2, #186 2.2)
    if (self%physics%gravity%is_balanced .and. (self%numerics%is_hybrid .or. self%numerics%hybrid_sensor_diagnostics)) &
       fields_number = fields_number + 1_I4P ! hydrostatic equilibrium density rho_eq (#186, 2.2)
+   if (self%physics%hevi%is_active) fields_number = fields_number + 3_I4P ! hevi_dp_eq, hevi_s_eq, hevi_t_eq (#186, 3.3)
    ! the immersed solids' distance function `ib%phi` (solids + 1 fields, `ib_fnl%phi_gpu` on the device), read as
    ! ib_object%load_from_file reads it (the IB is initialized after the budget): out of the budget, a large node's
    ! capacity overcommitted the host by these fields (issue #118)
@@ -1741,9 +1745,9 @@ contains
    self%with_weno = .not.(self%numerics%is_rsw_ec6 .and. .not.file_parameters%has_section(section_name='weno'))
    call self%realm_object%initialize(filename=filename, memory_avail=memory_avail, nv=self%physics%nv, &
                                      fields_number=fields_number_, verbose=verbose_)
-   if (self%ts%is_imex()) &
-      call mpih%error_stop(msg=': no FLUME IMEX time integrator for [runge_kutta].(scheme) "'// &
-                               trim(self%ts%scheme)//'"')
+   if (self%ts%is_imex() .neqv. self%physics%hevi%is_active) &
+      call mpih%error_stop(msg=': [hevi].(active) = .true. and an IMEX [runge_kutta].(scheme) must be enabled '// &
+                               'together (got scheme="'//trim(self%ts%scheme)//'", issue #186)')
    if (.not.self%with_weno) call self%weno%initialize(scheme=WENO_U_5)
    if (.not.is_hydrodynamic(self%physics%model) .and. self%ib%solids_number > 0_I4P) &
       call mpih%error_stop(msg=': immersed solids are not supported with [physics].(physical_model) = '// &
@@ -1813,6 +1817,7 @@ contains
    endif
    call self%check_gravity
    call self%check_planetary
+   call self%check_hevi
    call self%sinks%load_from_file(file_parameters=file_parameters, model=self%physics%model,                        &
                                   self_gravity=self%physics%gravity%self_gravity,                                   &
                                   domain_emin=self%adam%grid%domain_emin, domain_emax=self%adam%grid%domain_emax, &
@@ -4159,8 +4164,9 @@ contains
       call mpih%error_stop(msg=': [grid].(ngc)='//trim(str(self%ngc))//' is smaller than 2, the stencil of '// &
                                '[physics].(hyperviscosity) (issue #186)')
    ! issue #73, M7-G2a: the fourth-order gravity energy source reads the face beyond each block end, one cell further
-   ! (a barotropic gas has no energy source: issue #100, P4)
-   if (self%physics%gravity%is_active .and. .not.has_inert_energy(self%physics%model)) then
+   ! (a barotropic gas has no energy source: issue #100, P4; vertical HEVI handles g_z inside 1..nk without z-ghosts: #186 3.3)
+   if (self%physics%gravity%is_active .and. .not.has_inert_energy(self%physics%model) .and. &
+       .not.(self%physics%hevi%is_active .and. all(self%physics%gravity%g(1:2) == 0._R8P))) then
       if (self%numerics%scheme_space == SCHEME_SPACE_WENO_RIEMANN) then
          ns = max(self%weno%S, 2_I4P) + 1_I4P
       elseif (self%numerics%is_hybrid) then
@@ -4277,6 +4283,40 @@ contains
                                           domain_emax=self%adam%grid%domain_emax, &
                                           planetary=self%physics%planetary)
    endsubroutine check_planetary
+
+   subroutine check_hevi(self)
+   !< Validate the `[hevi]` vertical HEVI-IMEX column contract (issue #186, 3.3, `D3 = A`): ideal-gas `euler` (optional
+   !< passive scalars), active `z` axis with `4 <= nk <= HEVI_NK_MAX`, closed vertical walls (`wall-inviscid` or
+   !< `hydrostatic`), full-height single-block vertical columns (`ratio /= 8` when refined), no immersed solids or
+   !< self-gravity, and `[hevi]` geometry initialized from `[grid]` domain vertical bounds.
+   class(flume_common_object), intent(inout) :: self !< The equation.
+   real(R8P)                                 :: lz
+   integer(I4P)                              :: b
+
+   if (.not.self%physics%hevi%is_active) return
+   if (self%physics%model /= MODEL_EULER .and. self%physics%model /= MODEL_EULER_PS) &
+      call mpih%error_stop(msg=': [hevi] requires [physics].(physical_model) = euler with ideal EOS (issue #186, 3.3)')
+   if (self%adam%grid%null_xyz(3)) &
+      call mpih%error_stop(msg=': [hevi] requires an active z direction ([grid].(null_z) = .false., issue #186, 3.3)')
+   if (self%nk < 4_I4P .or. self%nk > HEVI_NK_MAX) &
+      call mpih%error_stop(msg=': [hevi] requires [grid].(nk) in 4..'//trim(str(HEVI_NK_MAX, .true.))// &
+                               ', got '//trim(str(self%nk, .true.)))
+   if (self%ib%solids_number > 0_I4P) &
+      call mpih%error_stop(msg=': [hevi] is refused with immersed solids (issue #186, 3.3)')
+   if (self%physics%gravity%self_gravity) &
+      call mpih%error_stop(msg=': [hevi] is refused with [gravity].(self_gravity) = .true. (issue #186, 3.3)')
+   if (.not.all(self%bc%bc_type(5:6) == BC_WALL_INVISCID .or. self%bc%bc_type(5:6) == BC_HYDROSTATIC)) &
+      call mpih%error_stop(msg=': [hevi] requires [bc_z_min] and [bc_z_max] to be wall-inviscid or hydrostatic')
+   if (self%adam%tree%ratio == 8_I4P .and. (self%adam%tree%iu_ref_levels > 0_I4P .or. self%amr%markers_number > 0_I4P)) &
+      call mpih%error_stop(msg=': [hevi] requires full-height vertical columns ([amr].(ratio) = 4 or 2, not octree 8)')
+   lz = self%adam%grid%domain_emax(3) - self%adam%grid%domain_emin(3)
+   do b = 1, self%blocks_number
+      if (abs(self%adam%field%dxyz(3, b) * real(self%nk, R8P) - lz) > 1.0e-10_R8P * lz) &
+         call mpih%error_stop(msg=': [hevi] requires every block to span [emin_z, emax_z] in one vertical column')
+   enddo
+   call self%physics%hevi%setup_geometry(emin_z=self%adam%grid%domain_emin(3), emax_z=self%adam%grid%domain_emax(3), &
+                                         gravity_balanced=self%physics%gravity%is_balanced)
+   endsubroutine check_hevi
 
    subroutine log_gravity_regime(self)
    !< Log once (rank 0, at the first step; every rank reduces) how stiff gravity is (issue #73, D-M7-6): `|g| dt` against

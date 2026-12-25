@@ -866,9 +866,12 @@ $$
 with the region's velocity and field uniform. `polytropic_gamma` $G > 1$; the polytrope is fatal where $s \le 0$ (the
 top of the atmosphere inside the domain). Optional, both: a Gaussian envelope
 $G(\mathbf x) = \exp\big(-((x - x_0)^2 + (y - y_0)^2)/w^2 - (z - z_0)^2/w_z^2\big)$ (`pulse_x`, `pulse_y`, `pulse_z`,
-`pulse_width` $= w > 0$, optional `pulse_width_z` $= w_z > 0$ defaulting to $w$ for high-aspect-ratio 3-D slabs) driving
-a relative pressure pulse $p\,(1 + A_p G)$ (`pulse_amplitude` $= A_p$) and/or an isobaric thermal/density bubble
-$\rho\,(1 + A_\rho G)$ (`pulse_rho_amplitude` $= A_\rho > -1$, [#186](https://github.com/szaghi/adam/issues/186)).
+`pulse_width` $= w > 0$, optional `pulse_width_z` $= w_z > 0$ defaulting to $w$ for high-aspect-ratio 3-D slabs, and
+optional vertical carrier wavenumber `pulse_kz` $= k_z$ multiplying $G(\mathbf x)$ by $\sin(k_z(z - z_0))$ when
+$k_z \neq 0$) driving a relative pressure pulse $p\,(1 + A_p M)$ (`pulse_amplitude` $= A_p$), an isobaric
+thermal/density bubble $\rho\,(1 + A_\rho M)$ (`pulse_rho_amplitude` $= A_\rho > -1$), and/or a vertical velocity packet
+$w + A_w M$ (`pulse_w_amplitude` $= A_w$, [#186](https://github.com/szaghi/adam/issues/186)), with
+$M(\mathbf x) = G(\mathbf x)\sin(k_z(z - z_0))$ for $k_z \neq 0$ and $G(\mathbf x)$ otherwise.
 Close them with `hydrostatic` or `wall-inviscid` faces along $\mathbf g$; with `[gravity] equilibrium = atmosphere`
 the atmosphere at rest is an exact discrete steady state ([verification](./verification/gravity/well-balanced)).
 

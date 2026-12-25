@@ -19,7 +19,7 @@ module adam_flume_planetary_object
 
 use :: adam_ini_library,             only : ini_check, ini_get
 use :: adam_mpih_global,             only : mpih
-use :: adam_flume_parameters,        only : EOS_BAROTROPIC
+use :: adam_flume_parameters,        only : EOS_BAROTROPIC, EOS_IDEAL
 use :: adam_flume_planetary_library, only : build_conformal_chebyshev, build_deep_jet_chebyshev, CORIOLIS_CAYLEY,    &
                                             CORIOLIS_EXPLICIT, EQUILIBRIUM_LAKE, EQUILIBRIUM_NONE, HEMISPHERE_NORTH, &
                                             HEMISPHERE_SOUTH, METRIC_CONFORMAL, METRIC_FPLANE, PLANETARY_DEEP_NCOEF, &
@@ -131,7 +131,7 @@ contains
    real(R8P)                                           :: deep_om, deep_per!< Deep-interior rotation rate / period.
    real(R8P)                                           :: g_eos            !< Exact `2 c0^2 / rho_ref` of `Gamma = 2` EOS.
    logical                                             :: has_om, has_per, has_f, has_g, is_rsw_eos !< Option flags.
-   logical                                             :: has_dom, has_dper !< Deep-interior rotation flags.
+   logical                                             :: has_dom, has_dper, is_ideal_eos, has_deep_wind !< Flags.
 
    self%is_active     = .false.
    self%is_conformal  = .false.
@@ -343,16 +343,19 @@ contains
    if (self%deep_jet_velocity /= 0._R8P .and. .not.(self%deep_jet_fwhm_deg > 0._R8P)) &
       call mpih%error_stop(msg=': ['//INI_SECTION_NAME//'].(deep_jet_fwhm_deg) must be positive when deep_jet_velocity /= 0')
 
-   self%has_deep_cheb = (self%deep_jet_velocity /= 0._R8P) .or. (abs(self%delta_omega_deep) > 0._R8P)
+   is_ideal_eos  = .false.
+   if (present(eos)) is_ideal_eos = (eos == EOS_IDEAL)
+   has_deep_wind = (self%deep_jet_velocity /= 0._R8P) .or. (abs(self%delta_omega_deep) > 0._R8P)
+   if (has_deep_wind .and. .not.self%is_conformal) then
+      self%r_max     = max(4._R8P * (abs(self%deep_jet_lat_deg) + self%deep_jet_fwhm_deg), 1._R8P)
+      self%inv_rmax2 = 1._R8P / (self%r_max * self%r_max)
+   endif
+   self%has_deep_cheb = has_deep_wind .and. (.not.is_ideal_eos .or. self%g_reduced > 0._R8P)
    self%has_basal     = (self%topo_amplitude /= 0._R8P) .or. self%has_deep_cheb
    if ((self%has_basal .or. self%is_balanced) .and. .not.(self%g_reduced > 0._R8P)) &
       call mpih%error_stop(msg=': ['//INI_SECTION_NAME//'] basal topography / lake-at-rest needs reduced_gravity > 0 '// &
                                '(or single-segment [eos] type = barotropic, exponents = 2)')
    if (self%has_deep_cheb) then
-      if (.not.self%is_conformal) then
-         self%r_max     = max(4._R8P * (abs(self%deep_jet_lat_deg) + self%deep_jet_fwhm_deg), 1._R8P)
-         self%inv_rmax2 = 1._R8P / (self%r_max * self%r_max)
-      endif
       call build_deep_jet_chebyshev(a=self%a, b=self%b, r_max=self%r_max, hemisphere_sign=self%hemisphere_sign, &
                                     two_omega_sgn=self%two_omega_sgn, is_conformal=self%is_conformal,           &
                                     g_reduced=self%g_reduced, u_deep=self%deep_jet_velocity,                    &

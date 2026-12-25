@@ -23,6 +23,7 @@ use :: adam_flume_mhd_iso_library, only : iso_mhd_primitive_to_conservative=>mhd
 use :: adam_flume_cooling_object, only : flume_cooling_object
 use :: adam_flume_dissipation_object, only : flume_dissipation_object
 use :: adam_flume_gravity_object, only : flume_gravity_object
+use :: adam_flume_hevi_object,   only : flume_hevi_object
 use :: adam_flume_mhd_object,    only : flume_mhd_object
 use :: adam_flume_planetary_object, only : flume_planetary_object
 use :: adam_flume_eos_tables_library, only : EOS_SEGMENTS_MAX, barotropic_c2, barotropic_pressure, register_barotropic_table
@@ -75,6 +76,7 @@ type :: flume_physics_object
    type(flume_gravity_object) :: gravity !< External gravity (`[gravity]`, issue #73).
    type(flume_cooling_object) :: cooling !< Radiative cooling (`[cooling]`, issue #93).
    type(flume_planetary_object) :: planetary !< Rotating polar stereographic frame (`[planetary]`, issue #186).
+   type(flume_hevi_object) :: hevi !< Vertical HEVI-IMEX column solver and forcing (`[hevi]`, issue #186).
    contains
       ! public methods
       procedure, pass(self) :: description    !< Return pretty-printed object description.
@@ -124,6 +126,7 @@ contains
    desc = desc//self%dissipation%description()//NL
    desc = desc//self%gravity%description()//NL
    desc = desc//self%planetary%description()//NL
+   desc = desc//self%hevi%description()//NL
    desc = desc//self%cooling%description()
    endfunction description
 
@@ -254,6 +257,7 @@ contains
                                          rho_ref=self%rho_ref)
    endif
    call self%cooling%load_from_file(file_parameters=file_parameters, model=self%model, gamma=self%gamma, R=self%R)
+   call self%hevi%load_from_file(file_parameters=file_parameters, planetary=self%planetary)
    ! issue #100: the dissipative energy sources are not defined for a barotropic gas; gravity is (P4), on the momentum
    ! only, and so are the sinks (their c_s^2 and thermal energy come from the equation of state)
    if (self%eos /= EOS_IDEAL .and. self%dissipation%is_active) &

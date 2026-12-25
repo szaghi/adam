@@ -351,6 +351,8 @@ type :: flume_ic_object
    real(R8P)                 :: atm_pulse(5)=0._R8P  !< Atmospheres: pressure pulse amplitude (relative), centre, width.
    real(R8P)                 :: atm_pulse_rho=0._R8P !< Atmospheres: optional isobaric density pulse amplitude (#186, 3.1).
    real(R8P)                 :: atm_pulse_wz=0._R8P  !< Atmospheres: optional vertical Gaussian width `pulse_width_z` (#186, 3.1).
+   real(R8P)                 :: atm_pulse_w=0._R8P   !< Atmospheres: optional vertical velocity pulse amplitude `pulse_w_amplitude` (#186, 3.3).
+   real(R8P)                 :: atm_pulse_kz=0._R8P  !< Atmospheres: optional vertical carrier wavenumber `pulse_kz` (#186, 3.3).
    real(R8P)                 :: rt(6)=0._R8P         !< Rayleigh-Taylor: height, width, density ratio, wavelength,
                                                      !< seed amplitude, seed width.
    integer(I4P)              :: rt_axis=0_I4P        !< Rayleigh-Taylor: axis of the gravity.
@@ -904,9 +906,15 @@ contains
       call ini_check()
       call ini_get(file_parameters, INI_SECTION_NAME, 'pulse_width_z', self%atm_pulse_wz, default=self%atm_pulse(5))
       call ini_check()
-      if ((self%atm_pulse(1) /= 0._R8P .or. self%atm_pulse_rho /= 0._R8P) .and. .not.(self%atm_pulse(5) > 0._R8P)) &
-         call mpih%error_stop(msg=': ['//INI_SECTION_NAME//'].(pulse_amplitude/pulse_rho_amplitude) needs a positive pulse_width')
-      if ((self%atm_pulse(1) /= 0._R8P .or. self%atm_pulse_rho /= 0._R8P) .and. .not.(self%atm_pulse_wz > 0._R8P)) &
+      call ini_get(file_parameters, INI_SECTION_NAME, 'pulse_w_amplitude', self%atm_pulse_w, default=0._R8P)
+      call ini_check()
+      call ini_get(file_parameters, INI_SECTION_NAME, 'pulse_kz', self%atm_pulse_kz, default=0._R8P)
+      call ini_check()
+      if ((self%atm_pulse(1) /= 0._R8P .or. self%atm_pulse_rho /= 0._R8P .or. self%atm_pulse_w /= 0._R8P) .and. &
+          .not.(self%atm_pulse(5) > 0._R8P)) &
+         call mpih%error_stop(msg=': ['//INI_SECTION_NAME//'].(pulse_*_amplitude) needs a positive pulse_width')
+      if ((self%atm_pulse(1) /= 0._R8P .or. self%atm_pulse_rho /= 0._R8P .or. self%atm_pulse_w /= 0._R8P) .and. &
+          .not.(self%atm_pulse_wz > 0._R8P)) &
          call mpih%error_stop(msg=': ['//INI_SECTION_NAME//'].(pulse_width_z) must be positive')
       if (self%atm_pulse_rho <= -1._R8P) &
          call mpih%error_stop(msg=': ['//INI_SECTION_NAME//'].(pulse_rho_amplitude) must exceed -1')
@@ -1288,15 +1296,17 @@ contains
                      center = [field%x_cell(i,b), field%y_cell(j,b), field%z_cell(k,b)]
                      call self%atmosphere_state(center=center, prim=prim)
                      prim(2:4) = self%prim_1(2:4)
-                     if (self%atm_pulse(1) /= 0._R8P .or. self%atm_pulse_rho /= 0._R8P) then
+                     if (self%atm_pulse(1) /= 0._R8P .or. self%atm_pulse_rho /= 0._R8P .or. self%atm_pulse_w /= 0._R8P) then
                         if (self%atm_pulse_wz == self%atm_pulse(5)) then
                            g_env = exp(-sum((center - self%atm_pulse(2:4))**2) / self%atm_pulse(5)**2)
                         else
                            g_env = exp(-((center(1) - self%atm_pulse(2))**2 + (center(2) - self%atm_pulse(3))**2) / &
                                        self%atm_pulse(5)**2 - ((center(3) - self%atm_pulse(4))**2) / self%atm_pulse_wz**2)
                         endif
+                        if (self%atm_pulse_kz /= 0._R8P) g_env = g_env * cos(self%atm_pulse_kz * (center(3) - self%atm_pulse(4)))
                         if (self%atm_pulse_rho /= 0._R8P) prim(1) = prim(1) * (1._R8P + self%atm_pulse_rho * g_env)
-                        if (self%atm_pulse(1) /= 0._R8P)  prim(5) = prim(5) * (1._R8P + self%atm_pulse(1)  * g_env)
+                        if (self%atm_pulse_w   /= 0._R8P) prim(4) = prim(4) + self%atm_pulse_w * g_env
+                        if (self%atm_pulse(1)  /= 0._R8P) prim(5) = prim(5) * (1._R8P + self%atm_pulse(1)  * g_env)
                      endif
                      call primitive_state_to_conservative(model=self%model, gamma=self%gamma, prim=prim, q=q(:,i,j,k,b))
                   enddo

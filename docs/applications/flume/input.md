@@ -450,6 +450,40 @@ Constraints:
 - with `metric = conformal` the conservation history integrates physical cell volumes
   $\Delta x\,\Delta y\,\Delta z / m_{\mathrm{map}}^2$.
 
+---
+
+## [hevi] (optional: vertical HEVI-IMEX column solver and atmospheric forcing)
+
+Enables Horizontally Explicit / Vertically Implicit (HEVI) additive Runge–Kutta time integration
+([#186](https://github.com/szaghi/adam/issues/186) 3.3; [numerics](./numerics#vertically-implicit-hevi-imex-column-solver-hevi))
+on full-height vertical columns ($k = 1 \ldots nk$ per horizontal cell $(b, i, j)$), paired with any SELAH IMEX
+scheme in `[runge_kutta]` (`ars-222`, `ars-232`, `ars-343`, `ars-443`, `kc-ark-3`, `kc-ark-4`, `kc-ark-5`).
+Without the section (or with `active = .false.`), integration is explicit in all active directions and any IMEX
+`[runge_kutta] scheme` is refused; with `active = .true.`, an explicit `[runge_kutta] scheme` is refused.
+
+| Key | Type | Req. | Accepted / invalid | Meaning |
+|-----|------|------|--------------------|---------|
+| `active` | logical | no (`.true.`) | `.true.`, `.false.` | Enable vertical HEVI-IMEX splitting ($\mathbf{R}^E = \mathbf{R}_{xy}$, $\mathbf{R}^I = \mathbf{R}_z + \mathbf{S}_{\mathrm{hevi}}$) and omit $z$ from the explicit hyperbolic CFL sum. |
+| `acoustic_damping` | real | no (`0.015`) | `>= 0`; otherwise fatal | Dimensionless low-Mach Rhie–Chow vertical face pressure-stabilisation coefficient $\alpha_{\mathrm{ac}}$ (not converted by `[reference]`). |
+| `newton_iters` | integer | no (`2`) | `1 .. 16`; otherwise fatal | Scalar-pentadiagonal Helmholtz / Newton iterations per implicit IMEX stage. |
+| `sponge_rate` | real | no (`0`) | `>= 0`; otherwise fatal | Peak vertical Rayleigh damping rate $\sigma_{\mathrm{sp}}$ of the top Klemp $\sin^2$ vertical-momentum sponge ($u_0 / L_0$). |
+| `sponge_z_start` | real | with `sponge_rate > 0` | strictly inside `(emin_z, emax_z)` when `sponge_rate > 0` (fatal otherwise) | Altitude $z_{\mathrm{sp}}$ above which $\sigma_{\mathrm{sp}}\sin^2\!\big(\tfrac{\pi}{2}\tfrac{z - z_{\mathrm{sp}}}{z_{\max} - z_{\mathrm{sp}}}\big)$ damps $\rho w$ implicitly ($L_0$). |
+| `thermal_relax_rate` | real | no (`0`) | `>= 0`; otherwise fatal | Implicit Newtonian thermal relaxation rate $1/\tau_{\mathrm{rad}}$ toward $T_{\mathrm{eq}}$ ($u_0 / L_0$). |
+| `thermal_eq_temperature` | real | no (`0`) | `>= 0` (`0` requires `[gravity] equilibrium = atmosphere`; otherwise `> 0`, fatal if missing) | Uniform target temperature $T_{\mathrm{eq}}$ ($u_0^2 / R$); `0` uses the local hydrostatic column equilibrium temperature $T_{\mathrm{eq}}(b, i, j, k)$. |
+| `basal_drag_rate` | real | no (`0`) | `>= 0`; otherwise fatal | Peak implicit basal Rayleigh drag rate $\sigma_{\mathrm{dr}}$ over `[emin_z, emin_z + basal_drag_depth]` ($u_0 / L_0$). |
+| `basal_drag_depth` | real | with `basal_drag_rate > 0` | `(0, emax_z - emin_z]` when `basal_drag_rate > 0` (fatal otherwise) | Vertical thickness $H_{\mathrm{drag}}$ of the $\cos^2$ basal drag layer above `emin_z` ($L_0$). |
+| `basal_drag_target` | string | no (`zero`) | `zero`, `hex`, `int`; other → fatal (`hex` and `int` require `[planetary]`) | Target horizontal wind $\mathbf{u}_{\mathrm{target}}(r)$: `zero` ($\mathbf{0}$), `hex` (`[planetary]`'s deep zonal jet in the rotating frame), or `int` (deep-interior rotation $\Omega_{\mathrm{deep}} - \Omega_{\mathrm{frame}}$ plus deep zonal jet). |
+
+Constraints when `active = .true.`:
+
+- ideal-gas `physical_model = euler` (`[eos] type = ideal`, with or without `passive_scalars`), single-realm runs,
+  `null_z = .false.`, `4 <= nk <= 160` (`HEVI_NK_MAX`), `[bc_z_min]` and `[bc_z_max]` in `{wall-inviscid, hydrostatic}`,
+  and no immersed solids or self-gravity (fatal otherwise);
+- any AMR grid with markers (or `iu_ref_levels > 0`) must keep full-height vertical columns on every block (`[amr] ratio = 4`
+  or `2`, never octree `ratio = 8` when `nk` would be split vertically; fatal otherwise);
+- three extra `R8P` column-equilibrium slots (`dp_eq`, `s_eq`, `t_eq`) are counted in `fields_number` alongside SELAH's
+  IMEX stage registers.
+
 ## [cooling] (optional: optically thin radiative cooling)
 
 The section switches on optically thin radiative cooling ([#93](https://github.com/szaghi/adam/issues/93);
@@ -640,7 +674,7 @@ selected type uses is required** (fatal "failed to load" otherwise).
 | `rotated-riemann` | any | 2 (states given in the **normal frame**: `u`, `bx` normal; `v`, `by` tangential) | `normal_x`, `normal_y` (not both 0), `interface_1`, `interface_2`, `period` (`> 0`), `interface_2_width` (`>= 0`). Requires `interface_1 < interface_2` and `interface_2 + interface_2_width < interface_1 + period`, fatal otherwise. |
 | `shu-osher` | **euler** | 2 | `axis` (string `x`/`y`/`z`), `interface`, `rho_amplitude`, `rho_wavenumber`. Requires `rho_amplitude < region_2 r`. Region 1 applies where `s <= interface`; region 2 applies elsewhere, with `r + rho_amplitude * sin(rho_wavenumber * s)`. |
 | `linear` | any | 1 | `gradient_x`, `gradient_y`, `gradient_z` (inverse length). Every conservative variable is `q_1 (1 + g . x)`, `q_1` the state of region 1: the verification field of the ghost probe ([#65](https://github.com/szaghi/adam/issues/65)), not a flow. |
-| `isothermal-atmosphere` | any | 1 (the state at the origin; its velocity and field uniform) | Needs `[gravity]` (fatal otherwise). Optional, both atmospheres: a Gaussian pressure and/or isobaric density-thermal pulse, `pulse_amplitude` (default 0), `pulse_rho_amplitude` (`> -1`, default 0), `pulse_x`, `pulse_y`, `pulse_z`, `pulse_width` (`> 0` when either amplitude is not 0, fatal otherwise), `pulse_width_z` (`> 0`, default `pulse_width`) ([initial conditions](./initial-conditions#isothermal-atmosphere-polytropic-atmosphere-hydrostatic-equilibria-under-gravity)). |
+| `isothermal-atmosphere` | any | 1 (the state at the origin; its velocity and field uniform) | Needs `[gravity]` (fatal otherwise). Optional, both atmospheres: a Gaussian pressure, density-thermal, and/or vertical-velocity wave-packet perturbation, `pulse_amplitude` (default 0), `pulse_rho_amplitude` (`> -1`, default 0), `pulse_w_amplitude` (default 0, velocity $u_0$), `pulse_kz` (default 0, vertical wavenumber $1/L_0$ multiplying $\sin(k_z(z - z_0))$), `pulse_x`, `pulse_y`, `pulse_z`, `pulse_width` (`> 0` when any amplitude is not 0, fatal otherwise), `pulse_width_z` (`> 0`, default `pulse_width`) ([initial conditions](./initial-conditions#isothermal-atmosphere-polytropic-atmosphere-hydrostatic-equilibria-under-gravity)). |
 | `polytropic-atmosphere` | any | 1 (as above) | `polytropic_gamma` $G > 1$ (fatal otherwise); needs `[gravity]`. $p = p_1(\rho/\rho_1)^G$, $\rho = \rho_1 s^{1/(G-1)}$, $s = 1 + \frac{G-1}{G}\frac{\rho_1}{p_1}\mathbf g\cdot\mathbf x$; fatal where $s \le 0$ (the top of the atmosphere inside the domain). |
 | `rayleigh-taylor` | any | 1 (the light layer at the interface pressure; its field uniform) | Needs `[gravity]` along one axis (fatal otherwise). `rt_height`, `rt_width`, `rt_density_ratio` (heavy over light; below 1 is the stable control), `rt_wavelength`, `rt_amplitude`, `rt_seed_width`; every key required, width, ratio, wavelength and seed width `> 0` (fatal otherwise) ([initial conditions](./initial-conditions#rayleigh-taylor-two-isothermal-layers-heavy-over-light)). |
 | `polynomial` | any | 1 | `gradient_x`, `gradient_y`, `gradient_z`, `degree` (an integer $n \ge 1$). Every conservative variable is `q_1 (1 + sum_d g_d x_d^n)`: the ghost probe's field for the high-order seam operators ([#68](https://github.com/szaghi/adam/issues/68)), not a flow. Fatal under a non-dimensional reference (`g_d` has dimension $L^{-n}$). |

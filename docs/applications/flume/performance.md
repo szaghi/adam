@@ -737,6 +737,46 @@ when a single file is worth 10 to 35 times the save on Lustre (archiving, moving
 handle), there without alignment; on NFS only on one node, with the lock off and aligned, and only if waits of minutes
 are acceptable.
 
+## Batched vertical HEVI-IMEX column solver
+
+On thin stratified planetary atmospheres (`ratio = 4` full-height quadtree columns, $n_i = n_j = 16$, $n_k = 120$,
+$\Delta x / \Delta z \in [5, 40]$; [#186](https://github.com/szaghi/adam/issues/186) step `3.3`), explicit time
+stepping is throttled by the vertical acoustic CFL across $\Delta z \ll \Delta x$. Activating
+[`[hevi] active = .true.`](./numerics#vertically-implicit-hevi-imex-column-solver-hevi) removes the vertical flux
+divergence and vertical gravity work from the explicit residual (`z` WENO5 sweep skipped) and solves the 1-D vertical
+acoustic-gravity system implicitly per `(b, i, j)` column (`hevi_solve_columns_dev`, `b` innermost on
+`q_gpu(b, i, j, k, v)`, zero inter-block communication, zero device heap calls) inside SELAH's L-stable Ascher–Ruuth–Spiteri
+pairs (`ars-222`, `ars-232`, `ars-343`).
+
+![Batched vertical HEVI-IMEX temporal convergence, Klemp top sponge, and A30 wall-clock cost per physical Saturn hour](/flume/hevi-imex-speedup.png)
+
+**One NVIDIA A30** (`iac_nvf`, full device LTO, `-gpu=cc80,cuda12.9,lto,nofma`; 1 MPI rank, 64 blocks of
+$16 \times 16 \times 120 = 1.97\ \mathrm{M}$ cells, `[numerics] scheme_space = weno`, `weno-u-5` characteristic,
+$\mathrm{CFL} = 0.70$, Saturn `M1` scaling $\Delta z = 3.5\ \mathrm{km}$, $c_0 = 820\ \mathrm{m\,s^{-1}}$, 3
+repetitions of $(T_{\mathrm{loop}}(50) - T_{\mathrm{loop}}(10))/40$ at $\Delta x / \Delta z = 20$; `medooza` job
+`1378391` on `gnode21`):
+
+| Scheme | $\Delta x / \Delta z = 5$ ($\Delta t$ ratio $3.5\times$) | $\Delta x / \Delta z = 10$ ($6.0\times$) | $\Delta x / \Delta z = 20$ ($11.0\times$, step ms, step / exp-stage) | $\Delta x / \Delta z = 40$ ($21.0\times$) |
+|---|---|---|---|---|
+| Explicit `runge-kutta-ssp-33` | $100.45\ \mathrm{s/hr}$ ($1.00\times$) | $86.25\ \mathrm{s/hr}$ ($1.00\times$) | $77.21\ \mathrm{s/hr}$ ($58.26\ \mathrm{ms}$, $19.42\ \mathrm{ms/stage}$, $1.00\times$) | $72.60\ \mathrm{s/hr}$ ($1.00\times$) |
+| HEVI `ars-222` (2nd-order, 4 regs) | $17.54\ \mathrm{s/hr}$ ($5.73\times$) | $8.80\ \mathrm{s/hr}$ ($9.81\times$) | $4.55\ \mathrm{s/hr}$ ($37.74\ \mathrm{ms}$, **$1.94\times$**, **$16.98\times$**) | $2.38\ \mathrm{s/hr}$ (**$30.57\times$**) |
+| HEVI `ars-232` (2nd-order, 6 regs) | $24.15\ \mathrm{s/hr}$ ($4.16\times$) | $12.09\ \mathrm{s/hr}$ ($7.14\times$) | $6.15\ \mathrm{s/hr}$ ($51.01\ \mathrm{ms}$, $2.63\times$, **$12.56\times$**) | $3.16\ \mathrm{s/hr}$ (**$22.95\times$**) |
+| HEVI `ars-343` (3rd-order, 10 regs) | $34.04\ \mathrm{s/hr}$ ($2.95\times$) | $17.02\ \mathrm{s/hr}$ ($5.07\times$) | $8.35\ \mathrm{s/hr}$ ($69.30\ \mathrm{ms}$, $3.57\times$, **$9.25\times$**) | $4.06\ \mathrm{s/hr}$ (**$17.90\times$**) |
+
+- **Skipping the vertical WENO5 sweep offsets the column implicit solve.** At $\Delta x / \Delta z = 20$, a complete
+  `ars-222` HEVI step ($2$ horizontal WENO5 evaluations + $2$ batched 2-sweep pentadiagonal column solves) costs
+  $37.74\ \mathrm{ms}$ — $35\%$ cheaper per step than 3-stage explicit `runge-kutta-ssp-33` ($58.26\ \mathrm{ms}$) and
+  $1.94\times \le 2.0\times$ a single 3-D explicit stage ($19.42\ \mathrm{ms}$). On 16 Intel Xeon Gold 6338 CPU ranks
+  (`iac_gnu`, 16 blocks, $0.49\ \mathrm{M}$ cells, same job `1378391`), `ars-222`, `ars-232`, and `ars-343` cost
+  $1.59\times$, $2.27\times$, and $3.06\times$ an explicit stage and deliver $20.74\times$, $14.56\times$, and
+  $10.78\times$ physical-time speedups at $\Delta x / \Delta z = 20$.
+- **Physical-time speedup scales linearly with $\Delta x / \Delta z$.** Because $\Delta t_{\mathrm{HEVI}} / \Delta t_{\mathrm{exp}} = 1 + (\Delta x / \Delta z) / 2$
+  on an isotropic horizontal grid, third-order L-stable `ars-343` reaches $5.07\times$ on A30 already at
+  $\Delta x / \Delta z = 10$, $9.25\times$ at $\Delta x / \Delta z = 20$, and $17.90\times$ at $\Delta x / \Delta z = 40$
+  ($30.57\times$ with `ars-222`), while holding a 1 000-step hydrostatic column at $\mathrm{CFL}_{\mathrm{ac}, z} = 20$
+  to `0.0` drift, achieving $p_{\mathrm{obs}} = 1.985$ (`ars-232`) and $2.967$ (`ars-343`), and reflecting $0.038\% \le 1\%$
+  of upward acoustic packet energy from the Klemp $\sin^2$ top sponge (`src/tests/flume/polar/check_step33.py`).
+
 ## Limits
 
 - Two machines: the full matrix on medooza (A30, Xeon Gold 6338), the uniform sphere only on ESA SpaceHPC (H100, no

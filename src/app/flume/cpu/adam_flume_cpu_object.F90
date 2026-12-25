@@ -16,6 +16,7 @@ use :: adam_realm_object,         only : realm_object, realm_pointer
 use :: adam_flume_cpu_forcing_kernels, only : add_wall_mu_t, close_wall_fluxes, overwrite_wall_fluxes, add_uniform_momentum, sum_momentum
 use :: adam_flume_cpu_hybrid_kernels, only : compute_hybrid_sensor, compute_hybrid_sensor_perturbation, mask_mu_t, &
                                              overwrite_central_fluxes
+use :: adam_flume_cpu_hevi_kernels,   only : hevi_build_equilibrium_cpu, hevi_eval_columns_cpu, hevi_solve_columns_cpu
 use :: adam_flume_cpu_rsw_kernels,    only : compute_rsw_ec6_face_fluxes
 use :: adam_flume_eos_tables_library, only : eos_tables_k
 use :: adam_flume_cpu_silw_kernels, only : silw_wall_budget, silw_close_wall_fluxes, silw_domain_outflow
@@ -315,6 +316,9 @@ type, extends(flume_common_object) :: flume_cpu_object
                                               !< M7-G2a) [1, 1-ngc:ni+ngc, ..., nb]; zero without gravity.
    real(R8P), allocatable :: dq_e(:,:,:,:,:)  !< Residual of the hydrostatic equilibrium (issue #73, M7-G2b)
                                               !< [nv, 1-ngc:ni+ngc, ..., nb]; with the well-balanced mode.
+   real(R8P), allocatable :: hevi_dp_eq(:,:,:,:) !< Vertical HEVI face equilibrium pressure jumps [nk, ni, nj, nb].
+   real(R8P), allocatable :: hevi_s_eq(:,:,:,:)  !< Vertical HEVI cell momentum equilibrium defect [nk, ni, nj, nb].
+   real(R8P), allocatable :: hevi_t_eq(:,:,:,:)  !< Vertical HEVI local equilibrium temperature [nk, ni, nj, nb].
    logical                :: equilibrium_stale=.true.     !< dq_e describes another grid (init, regrid).
    logical                :: equilibrium_computing=.false. !< dq_e is being computed: no subtraction.
    ! positivity limiter data
@@ -352,6 +356,7 @@ type, extends(flume_common_object) :: flume_cpu_object
       procedure, pass(self) :: compute_q_aux           !< Compute the auxiliary variables.
       procedure, pass(self) :: compute_gravity_correction !< Compute the fourth-order gravity energy correction.
       procedure, pass(self) :: refresh_equilibrium_residual !< Recompute the equilibrium residual if stale.
+      procedure, pass(self) :: solve_hevi_stage        !< Solve or evaluate the vertical HEVI stage on CPU (#186, 3.3).
       procedure, pass(self) :: check_nonfinite         !< Stop on a non-finite committed state.
       procedure, pass(self) :: sync_dual_energy        !< Synchronise the total energy and the entropy (issue #91).
       procedure, pass(self) :: apply_cooling           !< Radiative cooling of the committed state (issue #93).
@@ -716,6 +721,13 @@ contains
       if (alloc_stat /= 0_I4P) call mpih%error_stop(msg=': failed to allocate lam: '//trim(alloc_msg))
       self%lam = 1._R8P
    endif
+   if (self%physics%hevi%is_active) then
+      if (allocated(self%hevi_dp_eq)) deallocate(self%hevi_dp_eq, self%hevi_s_eq, self%hevi_t_eq)
+      allocate(self%hevi_dp_eq(1:nk,1:ni,1:nj,1:nb), self%hevi_s_eq(1:nk,1:ni,1:nj,1:nb), &
+               self%hevi_t_eq(1:nk,1:ni,1:nj,1:nb), stat=alloc_stat, errmsg=alloc_msg)
+      if (alloc_stat /= 0_I4P) call mpih%error_stop(msg=': failed to allocate hevi_*_eq: '//trim(alloc_msg))
+      self%hevi_dp_eq = 0._R8P ; self%hevi_s_eq = 0._R8P ; self%hevi_t_eq = 0._R8P
+   endif
    endassociate
    self%flx_f = 0._R8P
    self%fly_f = 0._R8P
@@ -946,8 +958,10 @@ contains
                                  blocks_number=nb, gamma=gamma, threshold=thr, faces=self%hybrid_faces, q_aux=self%q_aux, psi=self%psi, fl=self%flx_f)
    if (.not.is_null(2)) call overwrite_central_fluxes(d=2_I4P, di=0_I4P, dj=1_I4P, dk=0_I4P, ni=ni, nj=nj, nk=nk, ngc=ngc, &
                                  blocks_number=nb, gamma=gamma, threshold=thr, faces=self%hybrid_faces, q_aux=self%q_aux, psi=self%psi, fl=self%fly_f)
-   if (.not.is_null(3)) call overwrite_central_fluxes(d=3_I4P, di=0_I4P, dj=0_I4P, dk=1_I4P, ni=ni, nj=nj, nk=nk, ngc=ngc, &
-                                 blocks_number=nb, gamma=gamma, threshold=thr, faces=self%hybrid_faces, q_aux=self%q_aux, psi=self%psi, fl=self%flz_f)
+   if (.not.(is_null(3) .or. self%physics%hevi%is_active)) &
+      call overwrite_central_fluxes(d=3_I4P, di=0_I4P, dj=0_I4P, dk=1_I4P, ni=ni, nj=nj, nk=nk, ngc=ngc, &
+                                    blocks_number=nb, gamma=gamma, threshold=thr, faces=self%hybrid_faces, &
+                                    q_aux=self%q_aux, psi=self%psi, fl=self%flz_f)
    endassociate
    endsubroutine overwrite_hybrid_fluxes
 
@@ -1483,8 +1497,10 @@ contains
    case default
       call mpih%error_stop(msg=': no CPU space operator for scheme_space "'//self%numerics%scheme_space//'"')
    endselect
-   ! the stepper's form picks the integrator (#134 D4): two registers, or a register per stage (Butcher)
-   if (self%ts%is_two_register()) then
+   ! the stepper's form picks the integrator (#134 D4; IMEX first: #186 3.3)
+   if (self%ts%is_imex()) then
+      self%integrate => integrate_rk_imex
+   elseif (self%ts%is_two_register()) then
       self%integrate => integrate_rk_ls
    elseif (self%ts%is_butcher()) then
       self%integrate => integrate_rk_ssp
@@ -2615,6 +2631,7 @@ contains
 
    self%stage_active = k
    call self%ts%begin_stage(k=k, field=self%adam%field, dt=self%time%dt, q=self%q, phi=self%ib%phi)
+   if (self%ts%is_imex()) call self%solve_hevi_stage(s=k)
    ! the end_of_step seams (#132 rule 1): SELAH never writes a ghost cell, so the stage state, when it is not q itself,
    ! takes the seam ghosts of q, which hold the peer state of the step's alpha fill (#113)
    if (.not.self%ts%state_is_q(k)) call seam_ghosts_to_state(maps=self%adam%maps, cadence=CADENCE_END_OF_STEP, &
@@ -2650,8 +2667,12 @@ contains
    real(R8P)                            :: tref, suth  !< Reference temperature, Sutherland constant (0: power law).
    real(R8P)                            :: omega_mu    !< Viscosity law exponent.
    real(R8P)                            :: omega_k     !< Conductivity law exponent.
+   logical                              :: is_null_dt(3) !< Null axes for explicit dt (z excluded under 2D/3D HEVI).
    procedure(compute_lambda_max_dissipative_euler), pointer :: lambda_dissipative !< Kernel of the model.
 
+   is_null_dt = [self%adam%grid%null_xyz(1), self%adam%grid%null_xyz(2),                                        &
+                 self%adam%grid%null_xyz(3) .or.                                                                &
+                 (self%physics%hevi%is_active .and. .not.(self%adam%grid%null_xyz(1) .and. self%adam%grid%null_xyz(2)))]
    if (self%physics%dissipation%is_active) then
       select case(self%physics%model)
       case(MODEL_EULER)
@@ -2686,7 +2707,7 @@ contains
                               mu0=self%physics%dissipation%mu, k0=self%physics%dissipation%k,                       &
                               eta=self%physics%dissipation%eta, t_wall=self%wall_temperature_bound(), tref=tref, suth=suth,   &
                               omega_mu=omega_mu, omega_k=omega_k, dxyz=self%adam%field%dxyz, &
-                                    is_null=self%adam%grid%null_xyz, &
+                                    is_null=is_null_dt, &
                               q=self%q, lambda_max=lambda_max, lambda_hyp=lambda_hyp, lambda_dif=lambda_dif,      &
                               re_cell_min=re_cell_min)
       if (self%time%it == 0_I4P) call self%log_dt_limit(lambda_hyp=lambda_hyp, lambda_dif=lambda_dif, &
@@ -2699,12 +2720,12 @@ contains
          if (self%ib%solids_number > 0_I4P .and. self%ib%closure == 'silw') then ! fluid cells only (#178 3.2, D5)
             call compute_lambda_max_euler(ni=self%ni, nj=self%nj, nk=self%nk, ngc=self%ngc,                              &
                                           blocks_number=self%blocks_number, gamma=self%physics%gamma, R=self%physics%R, &
-                                          dxyz=self%adam%field%dxyz, is_null=self%adam%grid%null_xyz, q=self%q,         &
+                                          dxyz=self%adam%field%dxyz, is_null=is_null_dt, q=self%q,                       &
                                           lambda_max=lambda_max, ib_phi=self%ib%phi)
          else
             call compute_lambda_max_euler(ni=self%ni, nj=self%nj, nk=self%nk, ngc=self%ngc,                              &
                                           blocks_number=self%blocks_number, gamma=self%physics%gamma, R=self%physics%R, &
-                                          dxyz=self%adam%field%dxyz, is_null=self%adam%grid%null_xyz, q=self%q,         &
+                                          dxyz=self%adam%field%dxyz, is_null=is_null_dt, q=self%q,                       &
                                           lambda_max=lambda_max)
          endif
       case(MODEL_EULER_ISO)
@@ -2720,7 +2741,7 @@ contains
       case(MODEL_EULER_PS)
          call compute_lambda_max_euler_ps(ni=self%ni, nj=self%nj, nk=self%nk, ngc=self%ngc,                              &
                                        blocks_number=self%blocks_number, gamma=self%physics%gamma, R=self%physics%R, &
-                                       dxyz=self%adam%field%dxyz, is_null=self%adam%grid%null_xyz, q=self%q,         &
+                                       dxyz=self%adam%field%dxyz, is_null=is_null_dt, q=self%q,                       &
                                        lambda_max=lambda_max)
       case(MODEL_EULER_DE_PS)
          call compute_lambda_max_euler_de_ps(ni=self%ni, nj=self%nj, nk=self%nk, ngc=self%ngc,                              &
@@ -2799,22 +2820,26 @@ contains
    real(R8P), pointer                                           :: r(:,:,:,:,:)  !< Residual register of the stage.
 
    r => self%ts%rhs_register()
-   if (self%ts%state_is_q(k)) then
-      if (present(flux_register)) then
-         call self%compute_residuals(q=self%q, dq=r, s=k, flux_register=flux_register)
+   if (self%ts%stage_uses_explicit_residual(k)) then
+      if (self%ts%state_is_q(k)) then
+         if (present(flux_register)) then
+            call self%compute_residuals(q=self%q, dq=r, s=k, flux_register=flux_register)
+         else
+            call self%compute_residuals(q=self%q, dq=r, s=k)
+         endif
       else
-         call self%compute_residuals(q=self%q, dq=r, s=k)
+         u => self%ts%stage_state()
+         if (present(flux_register)) then
+            call self%compute_residuals(q=u, dq=r, s=k, flux_register=flux_register)
+         else
+            call self%compute_residuals(q=u, dq=r, s=k)
+         endif
       endif
-   else
-      u => self%ts%stage_state()
-      if (present(flux_register)) then
-         call self%compute_residuals(q=u, dq=r, s=k, flux_register=flux_register)
-      else
-         call self%compute_residuals(q=u, dq=r, s=k)
-      endif
+      if (present(flux_register) .and. self%numerics%reflux .and. self%numerics%reflux_cadence == REFLUX_CADENCE_STAGE) &
+         call self%reflux_stage(s=k, dq=r)
    endif
-   if (present(flux_register) .and. self%numerics%reflux .and. self%numerics%reflux_cadence == REFLUX_CADENCE_STAGE) &
-      call self%reflux_stage(s=k, dq=r)
+   if (self%ts%is_low_storage_imex() .and. k == 1_I4P .and. self%time%is_to_save(cadence=self%io%residuals_save)) &
+      self%dq(:,:,:,:,1:self%blocks_number) = r(:,:,:,:,1:self%blocks_number)
    call self%ts%end_stage(k=k, field=self%adam%field, dt=self%time%dt, q=self%q, phi=self%ib%phi)
    endsubroutine end_stage_forest
 
@@ -3433,11 +3458,11 @@ contains
    integer(I4P)                        :: K    !< Integrator stages per step.
 
    K = 0_I4P
-   if (self%ts%is_butcher()) then
+   if (self%ts%is_butcher() .or. self%ts%is_imex()) then
       K = self%ts%stages()
    else
       call mpih%error_stop(msg=': RK scheme "'//trim(self%ts%scheme)//'" is not stage-splittable: the staged forest '// &
-                               'path (multi-realm, or AMR seam faces) requires an SSP scheme (runge-kutta-ssp-*)')
+                               'path (multi-realm, or AMR seam faces) requires a stage-splittable scheme')
    endif
    endfunction stages_per_step_forest
 
@@ -4214,6 +4239,13 @@ contains
    associate(nb=>self%blocks_number, reg=>self%flux_register_copy)
    q_e(:,:,:,:,1:nb) = 0._R8P
    call self%ic%set_equilibrium(field=self%adam%field, q=q_e)
+   if (self%physics%hevi%is_active .and. self%physics%gravity%is_balanced) then
+      call hevi_build_equilibrium_cpu(ni=self%ni, nj=self%nj, nk=self%nk, ngc=self%ngc, blocks_number=nb,        &
+                                      gamma=self%physics%gamma, R_gas=self%physics%R,                            &
+                                      g_z=self%physics%gravity%g_uniform(3),                                     &
+                                      alpha_ac=self%physics%hevi%acoustic_damping, dxyz=self%adam%field%dxyz,    &
+                                      q_eq=q_e, dp_eq=self%hevi_dp_eq, s_eq=self%hevi_s_eq, t_eq=self%hevi_t_eq)
+   endif
    self%dq_e = 0._R8P
    if (allocated(self%seam_e)) deallocate(self%seam_e)
    self%equilibrium_computing = .true.
@@ -4421,7 +4453,16 @@ contains
    class(flux_register_object), intent(inout), optional :: flux_register !< Forest's flux register for reflux.
    logical                                              :: is_char       !< Characteristic reconstruction flag.
    logical                                              :: skip_central  !< Hybrid: skip WENO on central faces (#186, 2.2).
+   logical                                              :: is_null_sp(3) !< Explicit spatial null axes (z skipped under HEVI).
+   real(R8P)                                            :: g_sp(3)       !< Explicit stage gravity (g_z = 0 under HEVI).
+   logical                                              :: has_g_sp      !< Non-zero explicit stage uniform gravity.
    integer(I4P)                                         :: e             !< Eikonal iterations counter.
+
+   is_null_sp = [self%adam%grid%null_xyz(1), self%adam%grid%null_xyz(2), &
+                 self%adam%grid%null_xyz(3) .or. self%physics%hevi%is_active]
+   g_sp       = [self%physics%gravity%g_uniform(1), self%physics%gravity%g_uniform(2), &
+                 merge(0._R8P, self%physics%gravity%g_uniform(3), self%physics%hevi%is_active)]
+   has_g_sp   = self%physics%gravity%is_active .and. any(g_sp /= 0._R8P)
 
    ! the time of the ghosts of time-dependent faces (double Mach, issue #178 3.7): the stage's
    self%bc%dm_time = self%time%time
@@ -4458,7 +4499,7 @@ contains
    ! the EOS parameter: c0^2 for the isothermal gas (issue #100), gamma otherwise
    associate(ni=>self%ni, nj=>self%nj, nk=>self%nk, ngc=>self%ngc, nb=>self%blocks_number,                    &
              gamma=>self%physics%eos_arg,        &
-             is_null=>self%adam%grid%null_xyz)
+             is_null=>is_null_sp)
    skip_central = .false.
    if (self%numerics%is_hybrid) then
       call self%update_hybrid_sensor
@@ -4672,7 +4713,7 @@ contains
    endselect
    if (self%numerics%is_hybrid) call self%overwrite_hybrid_fluxes
    if (self%has_noslip) call self%close_noslip_fluxes ! before the gravity correction, which reads the face mass fluxes
-   if (self%physics%gravity%is_active .and. .not.has_inert_energy(self%physics%model)) &
+   if (has_g_sp .and. .not.has_inert_energy(self%physics%model)) &
       call self%compute_gravity_correction(q=q)
    if (self%physics%dissipation%is_active) call self%add_dissipative_fluxes
    ! the sharp closure's conservative wall fluxes (#178 3.6): before the positivity limiter, which keeps the stage
@@ -4756,17 +4797,17 @@ contains
                               cdm=self%physics%planetary%cdm, cs=self%physics%planetary%cs,                              &
                               dxyz=self%adam%field%dxyz, x_cell=self%adam%field%x_cell, y_cell=self%adam%field%y_cell,   &
                               q=q, q_aux=self%q_aux, dq=dq)
-   if (self%physics%gravity%is_active) call add_gravity_sources(ni=ni, nj=nj, nk=nk, ngc=ngc, blocks_number=nb,         &
-                                                                g=self%physics%gravity%g_uniform, q=q, flx=self%flx_f, &
-                                                                fly=self%fly_f, flz=self%flz_f, gc=self%gcor, dq=dq)
+   if (has_g_sp) call add_gravity_sources(ni=ni, nj=nj, nk=nk, ngc=ngc, blocks_number=nb,                              &
+                                          g=g_sp, q=q, flx=self%flx_f,                                                 &
+                                          fly=self%fly_f, flz=self%flz_f, gc=self%gcor, dq=dq)
    if (self%physics%gravity%has_potential) call add_potential_sources(ni=ni, nj=nj, nk=nk, ngc=ngc, blocks_number=nb,   &
                                                                       is_null=is_null, dxyz=self%adam%field%dxyz,     &
                                                                       phi=self%phi_grav, q=q, flx=self%flx_f,              &
                                                                       fly=self%fly_f, flz=self%flz_f, dq=dq)
-   if (self%physics%gravity%is_active .and. self%numerics%positivity_limiter == POSITIVITY_LIMITER_CELL) &
+   if (has_g_sp .and. self%numerics%positivity_limiter == POSITIVITY_LIMITER_CELL) &
       call add_gravity_limited_correction(ni=ni, nj=nj, nk=nk, ngc=ngc, blocks_number=nb, lam=self%lam, dq=dq)
    ! a barotropic gas (issue #100, P4): gravity acts on the momentum only, the energy slot stays inert
-   if (self%physics%gravity%is_active .and. has_inert_energy(self%physics%model)) &
+   if (has_g_sp .and. has_inert_energy(self%physics%model)) &
       call clear_inert_energy(ni=ni, nj=nj, nk=nk, ngc=ngc, blocks_number=nb, dq=dq)
    if (has_mixed_glm(self%physics%model)) call add_glm_damping(ni=ni, nj=nj, nk=nk, ngc=ngc, blocks_number=nb,           &
                                                                   damping=self%physics%mhd%glm_damping, q=q, dq=dq)
@@ -4824,6 +4865,15 @@ contains
    integer(I4P)                                         :: e             !< Eikonal iterations counter.
    procedure(compute_riemann_face_fluxes_euler_llf), pointer :: face_fluxes !< Kernel of the (model, solver) pair.
    integer(I4P)                                         :: fallbacks(3)  !< Riemann solver fallbacks per direction.
+   logical                                              :: is_null_sp(3) !< Explicit spatial null axes (z skipped under HEVI).
+   real(R8P)                                            :: g_sp(3)       !< Explicit stage gravity (g_z = 0 under HEVI).
+   logical                                              :: has_g_sp      !< Non-zero explicit stage uniform gravity.
+
+   is_null_sp = [self%adam%grid%null_xyz(1), self%adam%grid%null_xyz(2), &
+                 self%adam%grid%null_xyz(3) .or. self%physics%hevi%is_active]
+   g_sp       = [self%physics%gravity%g_uniform(1), self%physics%gravity%g_uniform(2), &
+                 merge(0._R8P, self%physics%gravity%g_uniform(3), self%physics%hevi%is_active)]
+   has_g_sp   = self%physics%gravity%is_active .and. any(g_sp /= 0._R8P)
 
    ! the time of the ghosts of time-dependent faces (double Mach, issue #178 3.7): the stage's
    self%bc%dm_time = self%time%time
@@ -4850,6 +4900,10 @@ contains
    endif
    call self%apply_floors(q=q)
    call self%update_ghost(q=q)
+   if (self%equilibrium_computing .and. self%physics%gravity%is_balanced .and. allocated(self%rho_eq)) then
+      self%rho_eq(:,:,:,1:self%blocks_number) = q(IQ_R,:,:,:,1:self%blocks_number)
+      self%rho_eq_valid = .true.
+   endif
    if (self%physics%gravity%self_gravity) call self%solve_potential(q=q) ! Phi of this stage (issue #81)
    call self%compute_q_aux(q=q)
    is_char = self%numerics%reconstruction_variables == RECON_CHARACTERISTIC
@@ -4858,7 +4912,7 @@ contains
    ! the EOS parameter: c0^2 for the isothermal gas (issue #100), gamma otherwise
    associate(ni=>self%ni, nj=>self%nj, nk=>self%nk, ngc=>self%ngc, nb=>self%blocks_number,                    &
              gamma=>self%physics%eos_arg,        &
-             ch=>self%physics%mhd%glm_ch, is_null=>self%adam%grid%null_xyz)
+             ch=>self%physics%mhd%glm_ch, is_null=>is_null_sp)
    face_fluxes => null()
    if (self%physics%model == MODEL_EULER) then
       select case(self%numerics%riemann_solver)
@@ -5003,7 +5057,7 @@ contains
                       trim(str(self%time%it))
    endif
    if (self%has_noslip) call self%close_noslip_fluxes ! before the gravity correction, which reads the face mass fluxes
-   if (self%physics%gravity%is_active .and. .not.has_inert_energy(self%physics%model)) &
+   if (has_g_sp .and. .not.has_inert_energy(self%physics%model)) &
       call self%compute_gravity_correction(q=q)
    if (self%has_noslip) call self%close_noslip_fluxes
    if (self%physics%dissipation%is_active) call self%add_dissipative_fluxes
@@ -5088,17 +5142,17 @@ contains
                               cdm=self%physics%planetary%cdm, cs=self%physics%planetary%cs,                              &
                               dxyz=self%adam%field%dxyz, x_cell=self%adam%field%x_cell, y_cell=self%adam%field%y_cell,   &
                               q=q, q_aux=self%q_aux, dq=dq)
-   if (self%physics%gravity%is_active) call add_gravity_sources(ni=ni, nj=nj, nk=nk, ngc=ngc, blocks_number=nb,         &
-                                                                g=self%physics%gravity%g_uniform, q=q, flx=self%flx_f, &
-                                                                fly=self%fly_f, flz=self%flz_f, gc=self%gcor, dq=dq)
+   if (has_g_sp) call add_gravity_sources(ni=ni, nj=nj, nk=nk, ngc=ngc, blocks_number=nb,                              &
+                                          g=g_sp, q=q, flx=self%flx_f,                                                 &
+                                          fly=self%fly_f, flz=self%flz_f, gc=self%gcor, dq=dq)
    if (self%physics%gravity%has_potential) call add_potential_sources(ni=ni, nj=nj, nk=nk, ngc=ngc, blocks_number=nb,   &
                                                                       is_null=is_null, dxyz=self%adam%field%dxyz,     &
                                                                       phi=self%phi_grav, q=q, flx=self%flx_f,              &
                                                                       fly=self%fly_f, flz=self%flz_f, dq=dq)
-   if (self%physics%gravity%is_active .and. self%numerics%positivity_limiter == POSITIVITY_LIMITER_CELL) &
+   if (has_g_sp .and. self%numerics%positivity_limiter == POSITIVITY_LIMITER_CELL) &
       call add_gravity_limited_correction(ni=ni, nj=nj, nk=nk, ngc=ngc, blocks_number=nb, lam=self%lam, dq=dq)
    ! a barotropic gas (issue #100, P4): gravity acts on the momentum only, the energy slot stays inert
-   if (self%physics%gravity%is_active .and. has_inert_energy(self%physics%model)) &
+   if (has_g_sp .and. has_inert_energy(self%physics%model)) &
       call clear_inert_energy(ni=ni, nj=nj, nk=nk, ngc=ngc, blocks_number=nb, dq=dq)
    if (has_mixed_glm(self%physics%model)) call add_glm_damping(ni=ni, nj=nj, nk=nk, ngc=ngc, blocks_number=nb,           &
                                                                   damping=self%physics%mhd%glm_damping, q=q, dq=dq)
@@ -5169,5 +5223,78 @@ contains
    call self%ts%finish_step(field=self%adam%field, dt=self%time%dt, q=self%q, dq=self%dq, phi=self%ib%phi)
    call self%save_residuals
    endsubroutine integrate_rk_ssp
+
+   subroutine solve_hevi_stage(self, s)
+   !< Execute the vertical HEVI stage `s` on CPU (issue #186, 3.3): solve `Y - tau * R^I(Y) = E` in place on
+   !< `stage_state()` when `stage_gamma(s) > 0`, or evaluate `R^I(stage_state())` into `rhs_implicit_register()` on
+   !< explicit rows where `stage_needs_residual(s)` is true.
+   class(flume_cpu_object), intent(inout) :: self !< The equation.
+   integer(I4P),            intent(in)    :: s    !< Stage index.
+   real(R8P), pointer                     :: u(:,:,:,:,:), e_st(:,:,:,:,:), ri(:,:,:,:,:)
+   real(R8P)                              :: gam, tau
+
+   u   => self%ts%stage_state()
+   gam =  self%ts%stage_gamma(s)
+   associate(h=>self%physics%hevi, p=>self%physics%planetary, f=>self%adam%field)
+   if (gam > 0._R8P) then
+      tau  = gam * self%time%dt
+      e_st => self%ts%explicit_part()
+      call hevi_solve_columns_cpu(ni=self%ni, nj=self%nj, nk=self%nk, ngc=self%ngc, nv=self%nv,                    &
+                                  blocks_number=self%blocks_number, nscalars=self%physics%passive_scalars,         &
+                                  iq_scalar1=self%physics%iq_scalar1, newton_iters=h%newton_iters,                 &
+                                  gamma=self%physics%gamma, R_gas=self%physics%R,                                  &
+                                  g_z=self%physics%gravity%g_uniform(3), alpha_ac=h%acoustic_damping, tau=tau,     &
+                                  is_balanced=self%physics%gravity%is_balanced, has_sponge=h%has_sponge,           &
+                                  sponge_rate=h%sponge_rate, sponge_z_start=h%sponge_z_start,                      &
+                                  inv_sponge_thick=h%inv_sponge_thick, has_thermal=h%has_thermal_relax,            &
+                                  thermal_rate=h%thermal_relax_rate, thermal_t_const=h%thermal_eq_temperature,     &
+                                  has_drag=h%has_basal_drag, drag_rate=h%basal_drag_rate, z_min=h%z_min,           &
+                                  basal_z_end=h%basal_z_end, inv_basal_depth=h%inv_basal_depth,                    &
+                                  has_drag_prof=h%has_drag_profile, x0=p%x0, y0=p%y0, inv_rmax2=p%inv_rmax2,       &
+                                  com_drag=h%com_drag, dxyz=f%dxyz, x_cell=f%x_cell, y_cell=f%y_cell,              &
+                                  z_cell=f%z_cell, dp_eq=self%hevi_dp_eq, s_eq=self%hevi_s_eq,                     &
+                                  t_eq=self%hevi_t_eq, e_stage=e_st, u=u)
+   endif
+   if (self%ts%stage_uses_implicit_residual(s)) then
+      ri => self%ts%rhs_implicit_register()
+      call hevi_eval_columns_cpu(ni=self%ni, nj=self%nj, nk=self%nk, ngc=self%ngc, nv=self%nv,                     &
+                                 blocks_number=self%blocks_number, nscalars=self%physics%passive_scalars,          &
+                                 iq_scalar1=self%physics%iq_scalar1, gamma=self%physics%gamma,                     &
+                                 R_gas=self%physics%R, g_z=self%physics%gravity%g_uniform(3),                      &
+                                 alpha_ac=h%acoustic_damping, is_balanced=self%physics%gravity%is_balanced,        &
+                                 has_sponge=h%has_sponge, sponge_rate=h%sponge_rate,                               &
+                                 sponge_z_start=h%sponge_z_start, inv_sponge_thick=h%inv_sponge_thick,             &
+                                 has_thermal=h%has_thermal_relax, thermal_rate=h%thermal_relax_rate,               &
+                                 thermal_t_const=h%thermal_eq_temperature, has_drag=h%has_basal_drag,              &
+                                 drag_rate=h%basal_drag_rate, z_min=h%z_min, basal_z_end=h%basal_z_end,            &
+                                 inv_basal_depth=h%inv_basal_depth, has_drag_prof=h%has_drag_profile,              &
+                                 x0=p%x0, y0=p%y0, inv_rmax2=p%inv_rmax2, com_drag=h%com_drag, dxyz=f%dxyz,        &
+                                 x_cell=f%x_cell, y_cell=f%y_cell, z_cell=f%z_cell, dp_eq=self%hevi_dp_eq,         &
+                                 s_eq=self%hevi_s_eq, t_eq=self%hevi_t_eq, u=u, ri=ri)
+   endif
+   endassociate
+   endsubroutine solve_hevi_stage
+
+   subroutine integrate_rk_imex(self)
+   !< Integrate one time step with a SELAH IMEX Runge-Kutta pair (`[hevi] active = .true.`, issue #186, 3.3).
+   class(flume_cpu_object), intent(inout) :: self         !< The equation.
+   real(R8P), pointer                     :: u(:,:,:,:,:) !< State of the stage.
+   real(R8P), pointer                     :: r(:,:,:,:,:) !< Explicit residual register of the stage.
+   integer(I4P)                           :: s            !< Counter.
+
+   call self%ts%begin_step(field=self%adam%field, q=self%q, phi=self%ib%phi)
+   do s = 1, self%ts%stages()
+      call self%ts%begin_stage(k=s, field=self%adam%field, dt=self%time%dt, q=self%q, phi=self%ib%phi)
+      call self%solve_hevi_stage(s=s)
+      u => self%ts%stage_state()
+      r => self%ts%rhs_register()
+      if (self%ts%stage_uses_explicit_residual(s)) call self%compute_residuals(q=u, dq=r, s=s)
+      if (self%ts%is_low_storage_imex() .and. s == 1_I4P .and. self%time%is_to_save(cadence=self%io%residuals_save)) &
+         self%dq(:,:,:,:,1:self%blocks_number) = r(:,:,:,:,1:self%blocks_number)
+      call self%ts%end_stage(k=s, field=self%adam%field, dt=self%time%dt, q=self%q, phi=self%ib%phi)
+   enddo
+   call self%ts%finish_step(field=self%adam%field, dt=self%time%dt, q=self%q, dq=self%dq, phi=self%ib%phi)
+   call self%save_residuals
+   endsubroutine integrate_rk_imex
 
 endmodule adam_flume_cpu_object

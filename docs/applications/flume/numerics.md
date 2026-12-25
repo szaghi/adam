@@ -672,6 +672,55 @@ included); they are the numbers of ADAM's former `ssp_tableau`, bit for bit (SEL
 order conditions then hold to $6\cdot10^{-16}$, and a refinement in time keeps fourth order down to $10^{-13}$. SELAH's tests pin every SSP tableau (order
 conditions, SSP coefficients); ADAM's `test_stepper_object` the adapter ([unit tests](./verification/unit-tests)).
 
+### Vertically implicit HEVI-IMEX column solver (`[hevi]`)
+
+Thin stratified planetary atmospheres (`[amr] ratio = 4`, full-height blocks $k = 1 \ldots nk$ with horizontal cell
+aspect ratio $\Delta x / \Delta z \sim 10$–$100$) suffer a severe vertical acoustic time-step bottleneck under explicit
+integration. `[hevi] active = .true.` ([#186](https://github.com/szaghi/adam/issues/186) 3.3) splits the semi-discrete
+operator into an explicit horizontal part $\mathbf{R}^E(\mathbf{q}) = \mathbf{R}_{xy}(\mathbf{q})$ (every existing WENO,
+`weno-riemann` or `hybrid-kep-weno` horizontal face flux, horizontal biharmonic hyperviscosity, Coriolis force and outer
+lateral sponge, with `is_null_sp(3) = .true.` and `g_sp(3) = 0`) and a stiff 1-D vertical column operator
+$\mathbf{R}^I(\mathbf{q}) = -\partial_z\mathbf{F}_z(\mathbf{q}) + \mathbf{S}_z(\mathbf{q})$ integrated by SELAH's L-stable
+additive IMEX Runge–Kutta pairs (`ars-222`, `ars-232`, `ars-343`, `ars-443` of Ascher, Ruuth & Spiteri 1997; `kc-ark-3`,
+`kc-ark-4`, `kc-ark-5` of Kennedy & Carpenter 2003; `iterations = 0`, `test_stepper_imex`):
+
+- **Vertical column flux and well-balanced equilibrium.** Across interior vertical faces $k+1/2$ ($1 \le k \le nk - 1$),
+  the collocated vertical flux uses Rhie–Chow low-Mach pressure stabilisation against the precomputed discrete
+  equilibrium jump $\Delta p_{\mathrm{eq}, k} = p_{\mathrm{eq}, k+1} - p_{\mathrm{eq}, k}$,
+  $$f_{\rho, k+1/2} = \tfrac12\big((\rho w)_k + (\rho w)_{k+1}\big) - \frac{\alpha_{\mathrm{ac}}}{2 c_{k+1/2}}\Big((p_{k+1} - p_k) - \Delta p_{\mathrm{eq}, k}\Big),$$
+  upwind transport of $(u, v, s_m)$ by $f_{\rho, k+1/2}$, low-Mach acoustic-stabilised momentum and enthalpy fluxes
+  $f_{mz, k+1/2} = \tfrac12(w_k + w_{k+1}) f_{\rho, k+1/2} + \tfrac12(p_k + p_{k+1}) - \tfrac12\alpha_{\mathrm{ac}} c_{k+1/2}\big((\rho w)_{k+1} - (\rho w)_k\big)$ and
+  $f_{E, k+1/2} = \tfrac12(H_k + H_{k+1}) f_{\rho, k+1/2} - \tfrac14\alpha_{\mathrm{ac}} c_{k+1/2}(w_k + w_{k+1})\big((\rho w)_{k+1} - (\rho w)_k\big)$, no-penetration hydrostatic boundary pressures
+  $p_1 - \tfrac12 g_z\rho_1\Delta z$ and $p_{nk} + \tfrac12 g_z\rho_{nk}\Delta z$ at $k = 1/2, nk + 1/2$, and cell
+  gravity work $\tfrac12 g_z(f_{\rho, k-1/2} + f_{\rho, k+1/2})$. Under `[gravity] equilibrium = atmosphere`,
+  `hevi_build_equilibrium{,_dev}` records $\Delta p_{\mathrm{eq}, k}$, $s_{\mathrm{eq}, k}$ and $T_{\mathrm{eq}, k}$ once
+  on the resting state so $\mathbf{R}^I(\mathbf{q}_{\mathrm{eq}}) = \mathbf{0}$ identically to round-off at any vertical
+  acoustic CFL.
+- **Atmospheric column forcing.** Optional column sources included implicitly inside $\mathbf{R}^I$ are:
+  (i) a top Klemp $\sin^2$ vertical-momentum Rayleigh sponge (Klemp, Dudhia & Hassiotis 2008)
+  $-\sigma_{\mathrm{sp}}(z)\,\rho w$ (and kinetic-energy sink $-\sigma_{\mathrm{sp}}(z)\,\rho w^2$) for
+  $z > z_{\mathrm{sp}}$, conserving column mass to machine precision; (ii) Newtonian thermal relaxation
+  $-(\rho c_v/\tau_{\mathrm{rad}})(T - T_{\mathrm{eq}})$ toward a uniform `thermal_eq_temperature` or the local
+  hydrostatic $T_{\mathrm{eq}}(b, i, j, k)$; and (iii) a basal $\cos^2$ Rayleigh drag layer
+  $-\sigma_{\mathrm{dr}}(z)\,\rho(\mathbf{u}_h - \mathbf{u}_{\mathrm{target}}(r))$ over
+  $z \in [z_{\min}, z_{\min} + H_{\mathrm{drag}}]$ toward rest (`zero`), `[planetary]`'s deep zonal jet (`hex`), or
+  deep-interior differential rotation plus deep jet (`int`), evaluated branch-free via a host-built degree-14 Chebyshev
+  polynomial in $r^2$.
+- **Fused scalar-pentadiagonal Helmholtz solve and warp coalescing.** At each implicit IMEX stage
+  ($\tau = a^I_{ss}\Delta t > 0$), SELAH supplies the explicit stage state $\mathbf{E}_s$, and
+  `hevi_solve_columns{,_dev}` solves $\mathbf{Y}_s - \tau\mathbf{R}^I(\mathbf{Y}_s) = \mathbf{E}_s$ by eliminating cell
+  density, pressure and vertical momentum increments in favour of the $nk - 1$ interface mass-flux increments
+  $\delta f_{\rho, 1 \ldots nk-1}$. The resulting scalar pentadiagonal system (`newton_iters = 2` by default) is factored
+  in place during the forward vertical sweep into five `HEVI_NK_MAX = 160` local arrays (`p_rhs`, `c_k`, `c1`, `c2`,
+  `df`) before back-substituting $(\rho, \rho\mathbf{u}, \rho E, \rho s_m)$; SELAH then recovers
+  $\mathbf{K}^I_s = (\mathbf{Y}_s - \mathbf{E}_s)/\tau$ without multiplying by stiffness.
+  Because `ratio = 4` quadtree blocks span the entire vertical column on one rank, the solve requires **zero MPI or
+  inter-block ghost communication**, and on `LAYOUT_V_LAST` (`q_gpu(b, i, j, k, v)`) collapsing `(j, i, b)` with `b`
+  innermost makes every vertical read and write 100% stride-1 warp-coalesced across 32 adjacent blocks (`0` device heap
+  calls). Stages whose explicit column vanishes (`s = 3` of `ars-222`, `s = 5` of `ars-443`) skip `compute_residuals`
+  automatically (`stage_needs_explicit_residual`), and `compute_local_dt_forest` omits $z$ from the explicit hyperbolic
+  CFL sum.
+
 ## Adaptive mesh refinement
 
 The block tree is refined at initialisation (`[initial_conditions] amr_iterations` passes) by the markers of the `[amr]`
@@ -1113,6 +1162,8 @@ one residual evaluation of the committed state. The derived output fields are de
 
 ## References
 
+- Ascher U. M., Ruuth S. J., Spiteri R. J. (1997), Implicit-explicit Runge-Kutta methods for time-dependent partial
+  differential equations, *Appl. Numer. Math.* 25, 151–167.
 - Barth T. J., Jespersen D. C. (1989), The design and application of upwind schemes on unstructured meshes,
   AIAA paper 89-0366.
 - Batten P. et al. (1997), On the choice of wavespeeds for the HLLC Riemann solver, *SIAM J. Sci. Comput.* 18, 1553–1570.
@@ -1138,6 +1189,10 @@ one residual evaluation of the committed state. The derived output fields are de
   *Commun. Comput. Phys.* 26, 973–1007.
 - Hockney R. W., Eastwood J. W. (1988), *Computer Simulation Using Particles*, Adam Hilger, Bristol.
 - Jiang G.-S., Shu C.-W. (1996), Efficient implementation of weighted ENO schemes, *J. Comput. Phys.* 126, 202–228.
+- Kennedy C. A., Carpenter M. H. (2003), Additive Runge-Kutta schemes for convection-diffusion-reaction equations,
+  *Appl. Numer. Math.* 44, 139–181.
+- Klemp J. B., Dudhia J., Hassiotis A. D. (2008), An upper gravity-wave absorbing layer for NWP applications,
+  *Mon. Wea. Rev.* 136, 3987–4004.
 - Liu S., Jiang Y., Shu C.-W., Zhang M., Zhang S. (2023), A high order moving boundary treatment for
   convection-diffusion equations, *J. Comput. Phys.* 473, 111752, doi:10.1016/j.jcp.2022.111752.
 - Löhner R. (1987), An adaptive finite element scheme for transient problems in CFD, *Comput. Methods Appl. Mech.
