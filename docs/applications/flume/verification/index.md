@@ -283,6 +283,8 @@ Oblate conformal polar stereographic metric, Coriolis integrators, 1.5-layer bar
 
 [![Saturn polar polygons: M1 3-D HEVI-IMEX verification](/flume/saturn-m1-hevi.png)<strong>Saturn polar polygons: M1 3-D HEVI-IMEX verification</strong><span>5-decade (`10 bar -> 0.1 mbar`, $nk = 120$) 3-level quadtree AMR thermal-wind balance on Saturn's $78.3^\circ\mathrm{N}$ jet over 10 rotations with `ars-343` HEVI-IMEX ($\mathrm{CFL}_{\mathrm{ac},z} \ge 10$, $w_{\mathrm{rms}} \le 10^{-3} U_0$), stratified `hybrid-kep-weno` central-face skip ($\le 2\%$ false WENO), and A30 GPU speedup ($\ge 5\times$)</span><em>physics + contract</em>](./saturn-m1-hevi)
 
+[![Saturn polar polygons: flagship 3-D North/South verification](/flume/saturn-flagship-g4.png)<strong>Saturn polar polygons: flagship 3-D North/South verification</strong><span>in-situ $+0.040\%$-overhead GPU polar FFT/Ertel-PV/Lorenz diagnostics and 70-rotation 3-D baroclinic `5 bar -> 5 mbar` ensemble across $78.3^\circ\mathrm{N}$ ($m = 6$, $|\Delta c_p| = 0.20\ \mathrm{m/s}$, stratospheric Charney–Drazin ducting, $+25\ \mathrm{K}$ storm survival), $73.9^\circ\mathrm{S}$ (non-polygonal + SPV), and $60.5^\circ\mathrm{S}$ ($m = 14/12$)</span><em>physics + contract</em>](./saturn-flagship-g4)
+
 </div>
 
 ## Infrastructure
@@ -336,6 +338,7 @@ order they were implemented.
 | [#186](https://github.com/szaghi/adam/issues/186) | Low-dissipation RSW-EC6, stratified hybrid skip, TENO5/6 + low-Mach HLLC, Saturn M0 polygons (Phase 2, G2) | [Saturn polar polygons: M0 shallow-water verification](./saturn-m0-rsw) |
 | [#186](https://github.com/szaghi/adam/issues/186) | 3-D horizontal-only quadtree column AMR (`ratio = 4`, `nk = 120`) & reflux check (Phase 3, 3.1) | [3-D quadtree column AMR and reflux](./quadtree-column) |
 | [#186](https://github.com/szaghi/adam/issues/186) | SELAH IMEX steppers, batched vertical HEVI-IMEX column solver, 3-D Saturn M1 thermal-wind balance & A30 GPU speedup (Phase 3, 3.2–G3) | [Saturn polar polygons: M1 3-D HEVI-IMEX verification](./saturn-m1-hevi) |
+| [#186](https://github.com/szaghi/adam/issues/186) | In-situ GPU polar azimuthal FFT / Ertel PV / Lorenz budget diagnostics & 70-rotation flagship 3-D North/South Saturn polar-polygon ensemble (Phase 4, 4.1–G4) | [Saturn polar polygons: flagship 3-D North/South verification](./saturn-flagship-g4) |
 
 ## Running a case
 

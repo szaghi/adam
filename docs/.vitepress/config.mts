@@ -380,6 +380,7 @@ export default withMermaid({
                           { text: 'Saturn polar polygons: M0 shallow-water verification', link: '/applications/flume/verification/saturn-m0-rsw' },
                           { text: '3-D quadtree column AMR and reflux', link: '/applications/flume/verification/quadtree-column' },
                           { text: 'Saturn polar polygons: M1 3-D HEVI-IMEX verification', link: '/applications/flume/verification/saturn-m1-hevi' },
+                          { text: 'Saturn polar polygons: flagship 3-D North/South verification', link: '/applications/flume/verification/saturn-flagship-g4' },
                         ],
                       },
                       {
