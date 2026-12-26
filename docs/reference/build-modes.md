@@ -2,7 +2,7 @@
 
 # Build modes
 
-The fobos files define 134 modes. Build one with `fobis build --mode <mode>`; the executables go to `exe/`.
+The fobos files define 138 modes. Build one with `fobis build --mode <mode>`; the executables go to `exe/`.
 
 - **Varsets.** A varset selects the machine and toolchain: for nvfortran, the GPU compute capability (`$NVF_CC`). The default varset is `local_gnu`. Every nvfortran mode needs `--varset` with an NVF varset, or `-gpu=$NVF_CC` stays unexpanded and the first nvfortran call fails. The varset table is on the [install page](/start/install#varsets-one-per-machine-and-toolchain). In the tables, **default** is `local_gnu` (or the machine's GNU varset: `ci_gnu`, `iac_gnu`); **NVF** is a varset that sets `$NVF_CC` (`local_nvf`, `iac_nvf`, `leonardo`, `spacehpc`); **AMD** is `local_amd` or `thera_amd`, combined with a `gfx*` varset to change `$GPU_ARCH` from its default, gfx942.
 - **Names.** `<target>-<backend>-<compiler>[-<variant>]`: `cpu` is the CPU backend (MPI, optionally OpenMP), `fnl` the GPU backend (OpenACC with `nvf`, OpenMP offload with `omp-amd`). Build clean after switching compiler: `.mod` files work only with the compiler that wrote them.
@@ -121,6 +121,8 @@ Status: does not build (superseded by FLUME).
 | `test-flume-user-criterion-cpu-gnu` | CPU (gfortran) | — | default |
 | `test-flume-kolmogorov-marker-gnu` | CPU (gfortran) | — | default |
 | `test-flume-planetary-gnu` | CPU (gfortran) | — | default |
+| `test-polar-diag-gnu` | CPU (gfortran) | — | default |
+| `test-polar-diag-fnl-nvf` | FNL, OpenACC (nvfortran) | — | NVF |
 | `test-ripple-crest-criterion-cpu-gnu` | CPU (gfortran) | — | default |
 | `test-amr-geo-box-gnu` | CPU (gfortran) | — | default |
 | `test-amr-geo-box-gnu-debug` | CPU (gfortran) | debug flags | default |
@@ -164,6 +166,8 @@ Status: does not build (superseded by FLUME).
 | `test-selah-stepper-smoke-fnl-nvf` | FNL, OpenACC (nvfortran) | — | NVF |
 | `test-stepper-object-gnu` | CPU (gfortran) | — | default |
 | `test-stepper-object-xfail-gnu` | CPU (gfortran) | — | default |
+| `test-stepper-imex-gnu` | CPU (gfortran) | — | default |
+| `test-stepper-imex-fnl-nvf` | FNL, OpenACC (nvfortran) | — | NVF |
 | `test-seth-smoke-gnu` | CPU (gfortran) | — | default |
 | `test-seth-smoke-fnl-nvf` | FNL, OpenACC (nvfortran) | — | NVF |
 | `test-seth-smoke-fnl-omp-amd` | FNL, OpenMP offload (amdflang) | — | AMD |

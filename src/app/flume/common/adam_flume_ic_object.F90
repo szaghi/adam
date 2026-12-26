@@ -398,6 +398,7 @@ type :: flume_ic_object
       procedure, pass(self) :: load_from_file         !< Load config from file.
       procedure, pass(self) :: set_initial_conditions !< Set initial conditions on the blocks interior.
       procedure, pass(self) :: set_equilibrium        !< Set the hydrostatic equilibrium on the blocks interior.
+      procedure, pass(self) :: set_polar_jet_3d_teq   !< Populate 3-D axisymmetric thermal-wind `T_eq(r, z)` (#186, 4.1).
       procedure, pass(self) :: build_planetary_sponge !< Build outer axisymmetric sponge Chebyshev tables (#186, G1).
       procedure, pass(self) :: is_barotropic_safe     !< True if the IC type builds its density without gamma (#100).
       procedure, pass(self) :: atmosphere_state       !< Primitive state of the atmosphere at a point (#73, #186 2.2).
@@ -2906,6 +2907,73 @@ contains
    endif
    self%planetary = planetary
    endsubroutine build_planetary_sponge
+
+   subroutine set_polar_jet_3d_teq(self, field, transposed, t_eq)
+   !< Populate `t_eq` (`[nk, ni, nj, nb]` when `transposed == .false.`, `[cap_nb, ni, nj, nk]` when `.true.`) with the
+   !< unperturbed axisymmetric (`pert_amp = 0`) 3-D thermal-wind equilibrium temperature `T_eq(r, z)` (#186, 4.1).
+   class(flume_ic_object), intent(in)    :: self              !< Initial conditions.
+   type(field_object),     intent(in)    :: field             !< Realm field object.
+   logical,                intent(in)    :: transposed        !< True for FNL `(b, i, j, k)`, false for CPU `(k, i, j, b)`.
+   real(R8P),              intent(inout) :: t_eq(1:,1:,1:,1:) !< Equilibrium temperature array.
+   real(R8P)                             :: h0_c, u0_c, v0_c, hq0_c, phi_jet, rt0, gz, zeta, db_dz
+   real(R8P)                             :: p_1d(field%nk), p_3d(field%nk), b_fac(field%nk), dp_disc, rho_k, tk
+   integer(I4P)                          :: b, j, i, k, nk
+
+   if (self%ic_type /= IC_POLAR_JET_STR .or. .not.self%pj_is_3d) return
+   nk  = field%nk
+   rt0 = self%R * self%jet_t0
+   gz  = self%g(3)
+   do b = 1, field%blocks_number
+      do j = 1, field%nj
+         do i = 1, field%ni
+            call eval_polar_jet_point(x=field%x_cell(i,b), y=field%y_cell(j,b), x0=self%planetary%x0,                &
+                                      y0=self%planetary%y0, r_max=self%pj_rmax, inv_rmax2=self%pj_inv_rmax2,         &
+                                      is_conformal=self%planetary%is_conformal, cm=self%planetary%cm,                &
+                                      cdm=self%planetary%cdm, cs=self%planetary%cs, h_tab=self%pj_h,                 &
+                                      dh_dr_tab=self%pj_dh_dr, vth_tab=self%pj_vth, dvth_dr_tab=self%pj_dvth_dr,     &
+                                      absvort_tab=self%pj_absvort, pert_m=0_I4P, pert_amp=0._R8P,                    &
+                                      r_pert=self%pj_r_pert, m_pert=self%pj_m_pert, w_pert=self%pj_w_pert,           &
+                                      h_out=h0_c, u_out=u0_c, v_out=v0_c, hq_out=hq0_c)
+            phi_jet = h0_c - self%jet_h0
+            do k = 1, nk
+               if (self%jet_shear_height > 0._R8P) then
+                  zeta     = (field%z_cell(k,b) - self%jet_z_min) / self%jet_shear_height
+                  b_fac(k) = 1._R8P / (1._R8P + zeta * zeta)
+               else
+                  b_fac(k) = 1._R8P
+               endif
+               p_1d(k) = self%jet_p_base * exp(gz * (field%z_cell(k,b) - self%jet_z_min) / rt0)
+               p_3d(k) = self%jet_p_base * exp((gz * (field%z_cell(k,b) - self%jet_z_min) + b_fac(k) * phi_jet) / rt0)
+            enddo
+            do k = 1, nk
+               if (nk >= 2_I4P) then
+                  if (k == 1_I4P) then
+                     dp_disc = (p_3d(2) - p_3d(1)) / (p_1d(2) - p_1d(1))
+                  elseif (k == nk) then
+                     dp_disc = (p_3d(nk) - p_3d(nk-1)) / (p_1d(nk) - p_1d(nk-1))
+                  else
+                     dp_disc = (p_3d(k+1) - p_3d(k-1)) / (p_1d(k+1) - p_1d(k-1))
+                  endif
+                  rho_k = (p_1d(k) / rt0) * dp_disc
+               else
+                  db_dz = 0._R8P
+                  if (self%jet_shear_height > 0._R8P) then
+                     zeta  = (field%z_cell(1,b) - self%jet_z_min) / self%jet_shear_height
+                     db_dz = -2._R8P * zeta / (self%jet_shear_height * ((1._R8P + zeta * zeta)**2))
+                  endif
+                  rho_k = (p_3d(1) / rt0) * (1._R8P + (db_dz / gz) * phi_jet)
+               endif
+               tk = p_3d(k) / (rho_k * self%R)
+               if (transposed) then
+                  t_eq(b, i, j, k) = tk
+               else
+                  t_eq(k, i, j, b) = tk
+               endif
+            enddo
+         enddo
+      enddo
+   enddo
+   endsubroutine set_polar_jet_3d_teq
 
    subroutine set_polar_jet_3d_column(self, x, y, nk, z_col, q_col)
    !< Populate one 3-D stratified column `(i, j, 1..nk)` of `type = polar-jet` on ideal-gas Euler (#186, G3):

@@ -17,6 +17,8 @@ use :: adam_flume_cpu_forcing_kernels, only : add_wall_mu_t, close_wall_fluxes, 
 use :: adam_flume_cpu_hybrid_kernels, only : compute_hybrid_sensor, compute_hybrid_sensor_perturbation, mask_mu_t, &
                                              overwrite_central_fluxes
 use :: adam_flume_cpu_hevi_kernels,   only : hevi_build_equilibrium_cpu, hevi_eval_columns_cpu, hevi_solve_columns_cpu
+use :: adam_flume_cpu_polar_diag_kernels, only : add_hevi_storm_heating_cpu, polar_diag_dft_cpu, &
+                                                 polar_diag_eddy_cpu, polar_diag_sample_rings_cpu
 use :: adam_flume_cpu_rsw_kernels,    only : compute_rsw_ec6_face_fluxes
 use :: adam_flume_eos_tables_library, only : eos_tables_k
 use :: adam_flume_cpu_silw_kernels, only : silw_wall_budget, silw_close_wall_fluxes, silw_domain_outflow
@@ -51,7 +53,8 @@ use :: adam_flume_common_library,      only : flume_common_object, regrid_phases
                                               RIEMANN_SOLVER_HLLC_THORNBER, RIEMANN_SOLVER_HLLD, RIEMANN_SOLVER_LLF,    &
                                               riemann_hllc_kind, SCHEME_SPACE_WENO, REFLUX_CADENCE_STAGE,               &
                                               SCHEME_SPACE_WENO_RIEMANN, REFLUX_POLICY_TROUBLED, IA_R, IA_U, IA_P,     &
-                                              FLUX_CORRECTION_SENSOR_TAU, seam_weno5_sensor
+                                              FLUX_CORRECTION_SENSOR_TAU, seam_weno5_sensor,                           &
+                                              POLAR_NEDDY, POLAR_NFLD, POLAR_NSAMP, POLAR_NZM, polar_diag_finalize_zmean
 use :: adam_flume_cpu_euler_hll_kernels,  only : add_gravity_edge_correction_euler_hll=>add_gravity_edge_correction, &
                                                  compute_riemann_face_fluxes_euler_hll=>compute_riemann_face_fluxes
 use :: adam_flume_cpu_euler_hllc_kernels, only : add_gravity_edge_correction_euler_hllc=>add_gravity_edge_correction, &
@@ -340,6 +343,7 @@ type, extends(flume_common_object) :: flume_cpu_object
       procedure, pass(self) :: compute_conservation    !< Compute and save the conservation integrals.
       procedure, pass(self) :: compute_divb_history    !< Compute and save the div(B) norms (MHD).
       procedure, pass(self) :: compute_turbulence_history !< Compute and save the turbulence history (issue #119).
+      procedure, pass(self) :: compute_polar_diagnostics !< Compute and save in-situ polar FFT/PV/budget (#186, 4.1).
       procedure, pass(self) :: apply_forcing           !< Hold the bulk momentum of a channel (issue #119, T3.1).
       procedure, pass(self) :: update_hybrid_sensor    !< Compute the sensor, single-valued on the ghost cells (issue #119, T2).
       procedure, pass(self) :: overwrite_hybrid_fluxes !< Central flux where the sensor allows it (issue #119, T2).
@@ -1239,6 +1243,53 @@ contains
    call self%diagnostics%save_turbulence_row(it=self%time%it, time=self%time%time*self%units%time_output(), &
                                              integrals=integrals(1:n)*factors(1:n))
    endsubroutine compute_turbulence_history
+
+   subroutine compute_polar_diagnostics(self, realm)
+   !< Compute and stream in-situ polar azimuthal FFT, dual-frame phase speeds, Ertel PV, and Lorenz energy-budget CSVs
+   !< on `[polar_diagnostics] save_frequency` cadence (#186, 4.1).
+   class(flume_cpu_object), intent(inout)                   :: self     !< The equation.
+   type(realm_pointer),     intent(inout), optional, target :: realm(:) !< Sibling realms.
+   real(R8P), allocatable                                   :: ring_q(:,:,:,:), spec(:,:,:,:,:), zmean(:,:,:), eddy(:,:,:)
+   integer(I4P)                                             :: n_spec, n_zm, n_ed
+
+   if (.not.self%polar_diag%is_active) return
+   if (.not.self%time%is_to_save(cadence=self%polar_diag%save_frequency)) return
+   call self%update_ghost(q=self%q)
+   if (present(realm)) call seam_fill_all(self=self, realm=realm)
+   associate(pd=>self%polar_diag, p=>self%physics%planetary, f=>self%adam%field)
+   if (pd%mapped_build /= self%adam%maps%ghost_maps_build) then
+      call pd%rebuild_ring_map(ni=self%ni, nj=self%nj, nk=self%nk, ngc=self%ngc, blocks_number=self%blocks_number, &
+                               dxyz=f%dxyz, x_cell=f%x_cell, y_cell=f%y_cell, z_cell=f%z_cell,                     &
+                               ghost_maps_build=self%adam%maps%ghost_maps_build)
+   endif
+   allocate(ring_q(POLAR_NSAMP, pd%n_theta, pd%nr_bins, pd%nz_bins),         &
+            spec(2, POLAR_NFLD, 0:pd%m_max, pd%nr_bins, pd%nz_bins),         &
+            zmean(POLAR_NZM, pd%nr_bins, pd%nz_bins),                        &
+            eddy(POLAR_NEDDY, pd%nr_bins, pd%nz_bins))
+   call polar_diag_sample_rings_cpu(ni=self%ni, nj=self%nj, nk=self%nk, ngc=self%ngc, n_theta=pd%n_theta,            &
+                                    nr_bins=pd%nr_bins, nz_bins=pd%nz_bins, is_2d=pd%is_2d, is_rsw=pd%is_rsw,        &
+                                    is_conformal=p%is_conformal, hemisphere_sign=p%hemisphere_sign,                  &
+                                    gamma=self%physics%gamma, R_gas=self%physics%R, p_ref=pd%p_ref,                  &
+                                    x0=p%x0, y0=p%y0, inv_rmax2=p%inv_rmax2, two_omega_sgn=p%two_omega_sgn,          &
+                                    cm=p%cm, cdm=p%cdm, cs=p%cs, dxyz=f%dxyz, x_cell=f%x_cell, y_cell=f%y_cell,      &
+                                    z_cell=f%z_cell, ring_blk=pd%ring_blk, x_pt=pd%x_pt, y_pt=pd%y_pt,               &
+                                    ct_pt=pd%ct_pt, st_pt=pd%st_pt, z_lev=pd%z_lev, q=self%q, ring_q=ring_q)
+   call polar_diag_dft_cpu(n_theta=pd%n_theta, nr_bins=pd%nr_bins, nz_bins=pd%nz_bins, m_max=pd%m_max,               &
+                           cos_tab=pd%cos_tab, sin_tab=pd%sin_tab, ring_q=ring_q, spec=spec, zmean=zmean)
+   n_spec = 2_I4P * POLAR_NFLD * (pd%m_max + 1_I4P) * pd%nr_bins * pd%nz_bins
+   n_zm   = POLAR_NZM * pd%nr_bins * pd%nz_bins
+   n_ed   = POLAR_NEDDY * pd%nr_bins * pd%nz_bins
+   call MPI_ALLREDUCE(MPI_IN_PLACE, spec,  n_spec, MPI_REAL8, MPI_SUM, MPI_COMM_WORLD, mpih%error)
+   call MPI_ALLREDUCE(MPI_IN_PLACE, zmean, n_zm,   MPI_REAL8, MPI_SUM, MPI_COMM_WORLD, mpih%error)
+   call polar_diag_finalize_zmean(nr_bins=pd%nr_bins, nz_bins=pd%nz_bins, zmean=zmean)
+   call polar_diag_eddy_cpu(n_theta=pd%n_theta, nr_bins=pd%nr_bins, nz_bins=pd%nz_bins, ring_blk=pd%ring_blk,        &
+                            ring_q=ring_q, zmean=zmean, eddy=eddy)
+   call MPI_ALLREDUCE(MPI_IN_PLACE, eddy, n_ed, MPI_REAL8, MPI_SUM, MPI_COMM_WORLD, mpih%error)
+   call pd%process_and_write(it=self%time%it, time=self%time%time, gz_code=self%physics%gravity%g_uniform(3),        &
+                             units=self%units, spec_global=spec, zmean_global=zmean, eddy_global=eddy)
+   deallocate(ring_q, spec, zmean, eddy)
+   endassociate
+   endsubroutine compute_polar_diagnostics
 
    subroutine compute_divb_history(self, realm)
    !< Compute and save the div(B) norms of the committed state on the diagnostics cadence (issue #41, D-10); a no-op
@@ -3011,6 +3062,7 @@ contains
    endif
    call self%io%close_file_residuals
    call self%diagnostics%close_file
+   call self%polar_diag%close_files
    call self%destroy_common
    if (allocated(self%flx_f)) deallocate(self%flx_f)
    if (allocated(self%fly_f)) deallocate(self%fly_f)
@@ -3085,11 +3137,13 @@ contains
                                    with_cooling=self%physics%cooling%is_active,                                    &
                                    with_sinks=self%sinks%is_active, with_sgs=self%turbulence%is_active)
    call self%sinks%open_history(output_basename=self%io%output_basename, is_restart=self%io%restart)
+   call self%polar_diag%open_files(output_basename=self%io%output_basename, is_restart=self%io%restart)
    ! a restarted run starts from a step its predecessor already saved: saving it again would duplicate the history rows
    if (.not.self%io%restart) then
       call self%compute_divb_history
       ! with sibling realms the seam ghosts do not exist yet: the stencils would read them unfilled
       if (self%realms_number <= 1_I4P) call self%compute_turbulence_history
+      if (self%realms_number <= 1_I4P) call self%compute_polar_diagnostics
       call self%save_simulation_data
    endif
    call self%io%open_file_residuals(nv=self%nv, is_restart=self%io%restart)
@@ -3168,6 +3222,7 @@ contains
    call self%update_sgs_lambda(realm=realm)
    call self%compute_divb_history(realm=realm)
    call self%compute_turbulence_history(realm=realm)
+   call self%compute_polar_diagnostics(realm=realm)
    if (self%ib%conservation_history .and. self%ib_monitor_started) call self%ib_monitor_save(q=self%q) ! #178 5.1
    call self%save_simulation_data(realm=realm)
    endsubroutine post_step_forest
@@ -4245,6 +4300,8 @@ contains
                                       g_z=self%physics%gravity%g_uniform(3),                                     &
                                       alpha_ac=self%physics%hevi%acoustic_damping, dxyz=self%adam%field%dxyz,    &
                                       q_eq=q_e, dp_eq=self%hevi_dp_eq, s_eq=self%hevi_s_eq, t_eq=self%hevi_t_eq)
+      if (self%physics%hevi%thermal_eq_3d) &
+         call self%ic%set_polar_jet_3d_teq(field=self%adam%field, transposed=.false., t_eq=self%hevi_t_eq)
    endif
    self%dq_e = 0._R8P
    if (allocated(self%seam_e)) deallocate(self%seam_e)
@@ -4836,6 +4893,16 @@ contains
                                 sponge_rate=self%physics%planetary%sponge_rate, ch_sp=self%physics%planetary%ch_sp,    &
                                 com_sp=self%physics%planetary%com_sp, chq_sp=self%physics%planetary%chq_sp,            &
                                 x_cell=self%adam%field%x_cell, y_cell=self%adam%field%y_cell, q=q, dq=dq)
+   if (.not.self%equilibrium_computing .and. self%physics%hevi%is_storm_active(t=self%bc%dm_time))                     &
+      call add_hevi_storm_heating_cpu(ni=ni, nj=nj, nk=nk, ngc=ngc, blocks_number=nb,                                  &
+                                      q_pref=self%physics%hevi%storm_heating_prefactor(t=self%bc%dm_time,              &
+                                             R_gas=self%physics%R, gamma=self%physics%gamma),                          &
+                                      xs=self%physics%hevi%storm_x, ys=self%physics%hevi%storm_y,                      &
+                                      zs=self%physics%hevi%storm_z,                                                    &
+                                      inv_2sxy2=0.5_R8P / (self%physics%hevi%storm_radius_xy**2),                      &
+                                      inv_2sz2=0.5_R8P / (self%physics%hevi%storm_radius_z**2),                        &
+                                      x_cell=self%adam%field%x_cell, y_cell=self%adam%field%y_cell,                    &
+                                      z_cell=self%adam%field%z_cell, q=q, dq=dq)
    endassociate
    endsubroutine compute_residuals_weno
 
@@ -5181,6 +5248,16 @@ contains
                                 sponge_rate=self%physics%planetary%sponge_rate, ch_sp=self%physics%planetary%ch_sp,    &
                                 com_sp=self%physics%planetary%com_sp, chq_sp=self%physics%planetary%chq_sp,            &
                                 x_cell=self%adam%field%x_cell, y_cell=self%adam%field%y_cell, q=q, dq=dq)
+   if (.not.self%equilibrium_computing .and. self%physics%hevi%is_storm_active(t=self%bc%dm_time))                     &
+      call add_hevi_storm_heating_cpu(ni=ni, nj=nj, nk=nk, ngc=ngc, blocks_number=nb,                                  &
+                                      q_pref=self%physics%hevi%storm_heating_prefactor(t=self%bc%dm_time,              &
+                                             R_gas=self%physics%R, gamma=self%physics%gamma),                          &
+                                      xs=self%physics%hevi%storm_x, ys=self%physics%hevi%storm_y,                      &
+                                      zs=self%physics%hevi%storm_z,                                                    &
+                                      inv_2sxy2=0.5_R8P / (self%physics%hevi%storm_radius_xy**2),                      &
+                                      inv_2sz2=0.5_R8P / (self%physics%hevi%storm_radius_z**2),                        &
+                                      x_cell=self%adam%field%x_cell, y_cell=self%adam%field%y_cell,                    &
+                                      z_cell=self%adam%field%z_cell, q=q, dq=dq)
    endassociate
    endsubroutine compute_residuals_riemann
 

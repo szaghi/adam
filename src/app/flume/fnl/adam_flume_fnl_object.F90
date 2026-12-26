@@ -26,6 +26,8 @@ use :: adam_flume_fnl_forcing_kernels, only : add_wall_mu_t_dev, close_wall_flux
 use :: adam_flume_fnl_hybrid_kernels, only : compute_hybrid_sensor_dev, compute_hybrid_sensor_perturbation_dev, &
                                              copy_equilibrium_density_dev, mask_mu_t_dev, overwrite_central_fluxes_dev
 use :: adam_flume_fnl_hevi_kernels,   only : hevi_build_equilibrium_dev, hevi_eval_columns_dev, hevi_solve_columns_dev
+use :: adam_flume_fnl_polar_diag_kernels, only : add_hevi_storm_heating_dev, polar_diag_dft_dev, &
+                                                 polar_diag_eddy_dev, polar_diag_sample_rings_dev
 use :: adam_flume_fnl_rsw_kernels,    only : compute_rsw_ec6_face_fluxes_dev
 use :: adam_fnl_turbulence_kernels, only : compute_mu_t_sigma_dev, compute_mu_t_vreman_dev, compute_mu_t_wale_dev
 use :: adam_turbulence_object,    only : SGS_SIGMA_MODEL, SGS_VREMAN_MODEL, SGS_WALE_MODEL
@@ -62,7 +64,8 @@ use :: adam_flume_common_library,      only : flume_common_object, regrid_phases
                                               RECON_CHARACTERISTIC, RIEMANN_SOLVER_HLL, RIEMANN_SOLVER_HLLC,            &
                                               RIEMANN_SOLVER_HLLC_APC, RIEMANN_SOLVER_HLLC_THORNBER,                    &
                                               RIEMANN_SOLVER_HLLD, RIEMANN_SOLVER_LLF, riemann_hllc_kind,               &
-                                              SCHEME_SPACE_WENO, SCHEME_SPACE_WENO_RIEMANN
+                                              SCHEME_SPACE_WENO, SCHEME_SPACE_WENO_RIEMANN,                             &
+                                              POLAR_NEDDY, POLAR_NFLD, POLAR_NSAMP, POLAR_NZM, polar_diag_finalize_zmean
 use :: adam_flume_fnl_euler_hll_kernels,  only : &
                                                    add_gravity_edge_correction_euler_hll_dev=>add_gravity_edge_correction_dev, &
                                                    compute_riemann_face_fluxes_euler_hll_dev=>compute_riemann_face_fluxes_dev
@@ -433,6 +436,18 @@ type, extends(flume_common_object) :: flume_fnl_object
    real(R8P), pointer     :: hevi_dp_eq_gpu(:,:,:,:)=>null() !< Vertical HEVI face pressure jumps [nb, ni, nj, nk].
    real(R8P), pointer     :: hevi_s_eq_gpu(:,:,:,:)=>null()  !< Vertical HEVI cell momentum defect [nb, ni, nj, nk].
    real(R8P), pointer     :: hevi_t_eq_gpu(:,:,:,:)=>null()  !< Vertical HEVI local equilibrium T [nb, ni, nj, nk].
+   integer(I4P), pointer  :: pd_ring_blk_gpu(:,:,:)=>null()  !< Polar diagnostics: unique local block per ring node (#186, 4.1).
+   real(R8P), pointer     :: pd_x_pt_gpu(:,:)=>null()        !< Polar diagnostics: ring x coordinates [n_theta, nr].
+   real(R8P), pointer     :: pd_y_pt_gpu(:,:)=>null()        !< Polar diagnostics: ring y coordinates [n_theta, nr].
+   real(R8P), pointer     :: pd_ct_pt_gpu(:)=>null()         !< Polar diagnostics: chart cos(theta_n) [n_theta].
+   real(R8P), pointer     :: pd_st_pt_gpu(:)=>null()         !< Polar diagnostics: chart sin(theta_n) [n_theta].
+   real(R8P), pointer     :: pd_z_lev_gpu(:)=>null()         !< Polar diagnostics: vertical planes [nz].
+   real(R8P), pointer     :: pd_cos_gpu(:,:)=>null()         !< Polar diagnostics: cos(m lambda_n) [n_theta, 0:m_max].
+   real(R8P), pointer     :: pd_sin_gpu(:,:)=>null()         !< Polar diagnostics: sin(m lambda_n) [n_theta, 0:m_max].
+   real(R8P), pointer     :: pd_ring_q_gpu(:,:,:,:)=>null()  !< Polar diagnostics: sampled ring values [7, n_theta, nr, nz].
+   real(R8P), pointer     :: pd_spec_gpu(:,:,:,:,:)=>null()  !< Polar diagnostics: ring Fourier modes [2, 4, 0:m_max, nr, nz].
+   real(R8P), pointer     :: pd_zmean_gpu(:,:,:)=>null()     !< Polar diagnostics: ring zonal means [6, nr, nz].
+   real(R8P), pointer     :: pd_eddy_gpu(:,:,:)=>null()      !< Polar diagnostics: ring eddy covariances [7, nr, nz].
    integer(I4P), pointer  :: df_rows_gpu(:,:)=>null()     !< Digital-filter inflow: block and cell of each ghost row [4, rows] (#119).
    real(R8P), pointer     :: df_q_gpu(:,:)=>null()        !< Digital-filter inflow: state of each ghost row [5, rows] (#119).
    integer(I4P), pointer  :: rr_rows_gpu(:,:)=>null()     !< Recycling inflow: block and cell of each ghost row [4, rows] (#121, S5).
@@ -463,6 +478,7 @@ type, extends(flume_common_object) :: flume_fnl_object
       procedure, pass(self) :: compute_conservation    !< Compute and save the conservation integrals.
       procedure, pass(self) :: compute_divb_history    !< Compute and save the div(B) norms (MHD).
       procedure, pass(self) :: compute_turbulence_history !< Compute and save the turbulence history (issue #119).
+      procedure, pass(self) :: compute_polar_diagnostics !< Compute and save in-situ GPU polar FFT/PV/budget (#186, 4.1).
       procedure, pass(self) :: apply_forcing           !< Hold the bulk momentum of a channel (issue #119, T3.1).
       procedure, pass(self) :: update_hybrid_sensor    !< Compute the sensor, single-valued on the ghost cells (issue #119, T2).
       procedure, pass(self) :: overwrite_hybrid_fluxes !< Central flux where the sensor allows it (issue #119, T2).
@@ -957,6 +973,37 @@ contains
                                         init_value=0._R8P, ierr=ierr)
       if (ierr /= 0_I4P) call mpih%error_stop(msg=': failed to allocate hevi_*_eq_gpu in flume_fnl_object%allocate_gpu')
    endif
+   if (self%polar_diag%is_active) then
+      associate(pd=>self%polar_diag)
+      call dev_assign_to_device(src=pd%x_pt,  dst=self%pd_x_pt_gpu)
+      call dev_assign_to_device(src=pd%y_pt,  dst=self%pd_y_pt_gpu)
+      call dev_assign_to_device(src=pd%ct_pt, dst=self%pd_ct_pt_gpu)
+      call dev_assign_to_device(src=pd%st_pt, dst=self%pd_st_pt_gpu)
+      call dev_assign_to_device(src=pd%z_lev, dst=self%pd_z_lev_gpu)
+      call dev_alloc(fptr_dev=self%pd_cos_gpu, ubounds=[pd%n_theta, pd%m_max], lbounds=[1, 0], &
+                     init_value=0._R8P, ierr=ierr)
+      if (ierr == 0_I4P) call dev_alloc(fptr_dev=self%pd_sin_gpu, ubounds=[pd%n_theta, pd%m_max], lbounds=[1, 0], &
+                                        init_value=0._R8P, ierr=ierr)
+      if (ierr == 0_I4P) call dev_alloc(fptr_dev=self%pd_ring_blk_gpu, &
+                                        ubounds=[pd%n_theta, pd%nr_bins, pd%nz_bins], lbounds=[1, 1, 1], &
+                                        init_value=0_I4P, ierr=ierr)
+      if (ierr == 0_I4P) call dev_alloc(fptr_dev=self%pd_ring_q_gpu, &
+                                        ubounds=[POLAR_NSAMP, pd%n_theta, pd%nr_bins, pd%nz_bins], &
+                                        lbounds=[1, 1, 1, 1], init_value=0._R8P, ierr=ierr)
+      if (ierr == 0_I4P) call dev_alloc(fptr_dev=self%pd_spec_gpu, &
+                                        ubounds=[2, POLAR_NFLD, pd%m_max, pd%nr_bins, pd%nz_bins], &
+                                        lbounds=[1, 1, 0, 1, 1], init_value=0._R8P, ierr=ierr)
+      if (ierr == 0_I4P) call dev_alloc(fptr_dev=self%pd_zmean_gpu, &
+                                        ubounds=[POLAR_NZM, pd%nr_bins, pd%nz_bins], lbounds=[1, 1, 1], &
+                                        init_value=0._R8P, ierr=ierr)
+      if (ierr == 0_I4P) call dev_alloc(fptr_dev=self%pd_eddy_gpu, &
+                                        ubounds=[POLAR_NEDDY, pd%nr_bins, pd%nz_bins], lbounds=[1, 1, 1], &
+                                        init_value=0._R8P, ierr=ierr)
+      if (ierr /= 0_I4P) call mpih%error_stop(msg=': failed to allocate pd_*_gpu in flume_fnl_object%allocate_gpu')
+      call dev_memcpy_to_device(dst=self%pd_cos_gpu, src=pd%cos_tab)
+      call dev_memcpy_to_device(dst=self%pd_sin_gpu, src=pd%sin_tab)
+      endassociate
+   endif
    call dev_assign_to_device(src=self%bc%q_inflow,  dst=self%q_inflow_gpu)
    call dev_assign_to_device(src=self%bc%wall_sign, dst=self%wall_sign_gpu)
    ! the wall-model input filter (#119): the averages live on the device only (a placeholder of one element per variable without a filter)
@@ -1440,6 +1487,62 @@ contains
    call self%diagnostics%save_turbulence_row(it=self%time%it, time=self%time%time*self%units%time_output(), &
                                              integrals=integrals(1:n)*factors(1:n))
    endsubroutine compute_turbulence_history
+
+   subroutine compute_polar_diagnostics(self, realm)
+   !< Compute and stream in-situ GPU polar azimuthal FFT, dual-frame phase speeds, Ertel PV, and Lorenz energy-budget
+   !< CSVs directly from device memory (`q_gpu`) without copying 3-D fields to the host (#186, 4.1).
+   class(flume_fnl_object), intent(inout)                   :: self     !< The equation.
+   type(realm_pointer),     intent(inout), optional, target :: realm(:) !< Sibling realms.
+   real(R8P), allocatable                                   :: spec(:,:,:,:,:), zmean(:,:,:), eddy(:,:,:)
+   integer(I4P)                                             :: n_spec, n_zm, n_ed
+
+   if (.not.self%polar_diag%is_active) return
+   if (.not.self%time%is_to_save(cadence=self%polar_diag%save_frequency)) return
+   call self%update_ghost(q_gpu=self%q_gpu)
+   if (present(realm)) call seam_fill_all(self=self, realm=realm)
+   associate(pd=>self%polar_diag, p=>self%physics%planetary, f=>self%adam%field, ff=>self%field_fnl)
+   if (pd%mapped_build /= self%adam%maps%ghost_maps_build) then
+      call pd%rebuild_ring_map(ni=self%ni, nj=self%nj, nk=self%nk, ngc=self%ngc, blocks_number=self%blocks_number, &
+                               dxyz=f%dxyz, x_cell=f%x_cell, y_cell=f%y_cell, z_cell=f%z_cell,                     &
+                               ghost_maps_build=self%adam%maps%ghost_maps_build)
+      call dev_memcpy_to_device(dst=self%pd_ring_blk_gpu, src=pd%ring_blk)
+   endif
+   allocate(spec(2, POLAR_NFLD, 0:pd%m_max, pd%nr_bins, pd%nz_bins), &
+            zmean(POLAR_NZM, pd%nr_bins, pd%nz_bins),                &
+            eddy(POLAR_NEDDY, pd%nr_bins, pd%nz_bins))
+   call polar_diag_sample_rings_dev(ni=self%ni, nj=self%nj, nk=self%nk, ngc=self%ngc, n_theta=pd%n_theta,             &
+                                    nr_bins=pd%nr_bins, nz_bins=pd%nz_bins, is_2d=pd%is_2d, is_rsw=pd%is_rsw,         &
+                                    is_conformal=p%is_conformal, hemisphere_sign=p%hemisphere_sign,                   &
+                                    gamma=self%physics%gamma, R_gas=self%physics%R, p_ref=pd%p_ref,                   &
+                                    x0=p%x0, y0=p%y0, inv_rmax2=p%inv_rmax2, two_omega_sgn=p%two_omega_sgn,           &
+                                    cm=p%cm, cdm=p%cdm, cs=p%cs, dxyz_gpu=ff%dxyz_gpu, x_cell_gpu=ff%x_cell_gpu,      &
+                                    y_cell_gpu=ff%y_cell_gpu, z_cell_gpu=ff%z_cell_gpu,                               &
+                                    ring_blk_gpu=self%pd_ring_blk_gpu, x_pt_gpu=self%pd_x_pt_gpu,                     &
+                                    y_pt_gpu=self%pd_y_pt_gpu, ct_pt_gpu=self%pd_ct_pt_gpu,                           &
+                                    st_pt_gpu=self%pd_st_pt_gpu, z_lev_gpu=self%pd_z_lev_gpu, q_gpu=self%q_gpu,       &
+                                    ring_q_gpu=self%pd_ring_q_gpu)
+   call polar_diag_dft_dev(n_theta=pd%n_theta, nr_bins=pd%nr_bins, nz_bins=pd%nz_bins, m_max=pd%m_max,                &
+                           cos_tab_gpu=self%pd_cos_gpu, sin_tab_gpu=self%pd_sin_gpu, ring_q_gpu=self%pd_ring_q_gpu,   &
+                           spec_gpu=self%pd_spec_gpu, zmean_gpu=self%pd_zmean_gpu)
+   call dev_memcpy_from_device(dst=spec,  src=self%pd_spec_gpu)
+   call dev_memcpy_from_device(dst=zmean, src=self%pd_zmean_gpu)
+   n_spec = 2_I4P * POLAR_NFLD * (pd%m_max + 1_I4P) * pd%nr_bins * pd%nz_bins
+   n_zm   = POLAR_NZM * pd%nr_bins * pd%nz_bins
+   n_ed   = POLAR_NEDDY * pd%nr_bins * pd%nz_bins
+   call MPI_ALLREDUCE(MPI_IN_PLACE, spec,  n_spec, MPI_REAL8, MPI_SUM, MPI_COMM_WORLD, mpih%error)
+   call MPI_ALLREDUCE(MPI_IN_PLACE, zmean, n_zm,   MPI_REAL8, MPI_SUM, MPI_COMM_WORLD, mpih%error)
+   call polar_diag_finalize_zmean(nr_bins=pd%nr_bins, nz_bins=pd%nz_bins, zmean=zmean)
+   call dev_memcpy_to_device(dst=self%pd_zmean_gpu, src=zmean)
+   call polar_diag_eddy_dev(n_theta=pd%n_theta, nr_bins=pd%nr_bins, nz_bins=pd%nz_bins,                               &
+                            ring_blk_gpu=self%pd_ring_blk_gpu, ring_q_gpu=self%pd_ring_q_gpu,                         &
+                            zmean_gpu=self%pd_zmean_gpu, eddy_gpu=self%pd_eddy_gpu)
+   call dev_memcpy_from_device(dst=eddy, src=self%pd_eddy_gpu)
+   call MPI_ALLREDUCE(MPI_IN_PLACE, eddy, n_ed, MPI_REAL8, MPI_SUM, MPI_COMM_WORLD, mpih%error)
+   call pd%process_and_write(it=self%time%it, time=self%time%time, gz_code=self%physics%gravity%g_uniform(3),         &
+                             units=self%units, spec_global=spec, zmean_global=zmean, eddy_global=eddy)
+   deallocate(spec, zmean, eddy)
+   endassociate
+   endsubroutine compute_polar_diagnostics
 
    subroutine compute_divb_history(self, realm)
    !< Compute and save the div(B) norms of the committed state on the diagnostics cadence (issue #41, D-10); a no-op
@@ -2014,6 +2117,51 @@ contains
    if (associated(self%hevi_t_eq_gpu)) then
       call dev_free(self%hevi_t_eq_gpu, mydev)
       nullify(self%hevi_t_eq_gpu)
+   endif
+   if (associated(self%pd_ring_blk_gpu)) then
+      call dev_free(self%pd_ring_blk_gpu, mydev)
+      nullify(self%pd_ring_blk_gpu)
+   endif
+   if (associated(self%pd_x_pt_gpu)) then
+      call dev_free(self%pd_x_pt_gpu, mydev)
+      nullify(self%pd_x_pt_gpu)
+   endif
+   if (associated(self%pd_y_pt_gpu)) then
+      call dev_free(self%pd_y_pt_gpu, mydev)
+      nullify(self%pd_y_pt_gpu)
+   endif
+   if (associated(self%pd_ct_pt_gpu)) then
+      call dev_free(self%pd_ct_pt_gpu, mydev)
+      nullify(self%pd_ct_pt_gpu)
+   endif
+   if (associated(self%pd_st_pt_gpu)) then
+      call dev_free(self%pd_st_pt_gpu, mydev)
+      nullify(self%pd_st_pt_gpu)
+   endif
+   if (associated(self%pd_z_lev_gpu)) then
+      call dev_free(self%pd_z_lev_gpu, mydev)
+      nullify(self%pd_z_lev_gpu)
+   endif
+   if (associated(self%pd_cos_gpu)) then
+      call dev_free(self%pd_cos_gpu, mydev)
+      nullify(self%pd_cos_gpu)
+   endif
+   if (associated(self%pd_sin_gpu)) then
+      call dev_free(self%pd_sin_gpu, mydev)
+      nullify(self%pd_sin_gpu)
+   endif
+   if (associated(self%pd_ring_q_gpu)) then
+      call dev_free(self%pd_ring_q_gpu, mydev)
+      nullify(self%pd_ring_q_gpu)
+   endif
+   call free_gpu(self%pd_spec_gpu)
+   if (associated(self%pd_zmean_gpu)) then
+      call dev_free(self%pd_zmean_gpu, mydev)
+      nullify(self%pd_zmean_gpu)
+   endif
+   if (associated(self%pd_eddy_gpu)) then
+      call dev_free(self%pd_eddy_gpu, mydev)
+      nullify(self%pd_eddy_gpu)
    endif
    if (associated(self%q_inflow_gpu)) then
       call dev_free(self%q_inflow_gpu, mydev)
@@ -3679,6 +3827,7 @@ contains
    endif
    call self%io%close_file_residuals
    call self%diagnostics%close_file
+   call self%polar_diag%close_files
    call self%destroy
    endsubroutine finalize_forest
 
@@ -3759,11 +3908,13 @@ contains
                                    with_cooling=self%physics%cooling%is_active,                                    &
                                    with_sinks=self%sinks%is_active, with_sgs=self%turbulence%is_active)
    call self%sinks%open_history(output_basename=self%io%output_basename, is_restart=self%io%restart)
+   call self%polar_diag%open_files(output_basename=self%io%output_basename, is_restart=self%io%restart)
    ! a restarted run starts from a step its predecessor already saved: saving it again would duplicate the history rows
    if (.not.self%io%restart) then
       call self%compute_divb_history
       ! with sibling realms the seam ghosts do not exist yet: the stencils would read them unfilled
       if (self%realms_number <= 1_I4P) call self%compute_turbulence_history
+      if (self%realms_number <= 1_I4P) call self%compute_polar_diagnostics
       call self%save_simulation_data
    endif
    call self%io%open_file_residuals(nv=self%nv, is_restart=self%io%restart)
@@ -3870,6 +4021,7 @@ contains
    call self%update_sgs_lambda(realm=realm)
    call self%compute_divb_history(realm=realm)
    call self%compute_turbulence_history(realm=realm)
+   call self%compute_polar_diagnostics(realm=realm)
    if (self%ib%conservation_history .and. self%ib_monitor_started) call self%ib_monitor_save_gpu ! #178 5.1
    call self%save_simulation_data(realm=realm)
    endsubroutine post_step_forest
@@ -4210,6 +4362,15 @@ contains
                                       dxyz_gpu=self%field_fnl%dxyz_gpu, q_eq_gpu=qe_gpu,                      &
                                       dp_eq_gpu=self%hevi_dp_eq_gpu, s_eq_gpu=self%hevi_s_eq_gpu,             &
                                       t_eq_gpu=self%hevi_t_eq_gpu)
+      if (self%physics%hevi%thermal_eq_3d) then
+         block
+            real(R8P), allocatable :: teq_h(:,:,:,:)
+            allocate(teq_h(1:self%nb, 1:ni, 1:nj, 1:nk), source=0._R8P)
+            call self%ic%set_polar_jet_3d_teq(field=self%adam%field, transposed=.true., t_eq=teq_h)
+            call dev_memcpy_to_device(dst=self%hevi_t_eq_gpu, src=teq_h)
+            deallocate(teq_h)
+         endblock
+      endif
    endif
    if (allocated(self%seam_e)) deallocate(self%seam_e)
    self%equilibrium_computing = .true.
@@ -4877,6 +5038,24 @@ contains
                                     com_sp=self%physics%planetary%com_sp, chq_sp=self%physics%planetary%chq_sp,        &
                                     x_cell_gpu=self%field_fnl%x_cell_gpu, y_cell_gpu=self%field_fnl%y_cell_gpu,        &
                                     q_gpu=q_gpu, dq_gpu=dq_gpu)
+   if (.not.self%equilibrium_computing) then
+      block
+         real(R8P) :: t_st
+         t_st = self%time%time
+         if (present(s)) t_st = self%time%time + self%ts%stage_time(s) * self%time%dt
+         if (self%physics%hevi%is_storm_active(t=t_st))                                                                &
+            call add_hevi_storm_heating_dev(ni=ni, nj=nj, nk=nk, ngc=ngc, blocks_number=nb,                            &
+                                            q_pref=self%physics%hevi%storm_heating_prefactor(t=t_st,                   &
+                                                   R_gas=self%physics%R, gamma=self%physics%gamma),                    &
+                                            xs=self%physics%hevi%storm_x, ys=self%physics%hevi%storm_y,                &
+                                            zs=self%physics%hevi%storm_z,                                              &
+                                            inv_2sxy2=0.5_R8P / (self%physics%hevi%storm_radius_xy**2),                &
+                                            inv_2sz2=0.5_R8P / (self%physics%hevi%storm_radius_z**2),                  &
+                                            x_cell_gpu=self%field_fnl%x_cell_gpu,                                      &
+                                            y_cell_gpu=self%field_fnl%y_cell_gpu,                                      &
+                                            z_cell_gpu=self%field_fnl%z_cell_gpu, q_gpu=q_gpu, dq_gpu=dq_gpu)
+      endblock
+   endif
    endassociate
    endsubroutine compute_residuals_weno_dev
 
@@ -5238,6 +5417,24 @@ contains
                                     com_sp=self%physics%planetary%com_sp, chq_sp=self%physics%planetary%chq_sp,        &
                                     x_cell_gpu=self%field_fnl%x_cell_gpu, y_cell_gpu=self%field_fnl%y_cell_gpu,        &
                                     q_gpu=q_gpu, dq_gpu=dq_gpu)
+   if (.not.self%equilibrium_computing) then
+      block
+         real(R8P) :: t_st
+         t_st = self%time%time
+         if (present(s)) t_st = self%time%time + self%ts%stage_time(s) * self%time%dt
+         if (self%physics%hevi%is_storm_active(t=t_st))                                                                &
+            call add_hevi_storm_heating_dev(ni=ni, nj=nj, nk=nk, ngc=ngc, blocks_number=nb,                            &
+                                            q_pref=self%physics%hevi%storm_heating_prefactor(t=t_st,                   &
+                                                   R_gas=self%physics%R, gamma=self%physics%gamma),                    &
+                                            xs=self%physics%hevi%storm_x, ys=self%physics%hevi%storm_y,                &
+                                            zs=self%physics%hevi%storm_z,                                              &
+                                            inv_2sxy2=0.5_R8P / (self%physics%hevi%storm_radius_xy**2),                &
+                                            inv_2sz2=0.5_R8P / (self%physics%hevi%storm_radius_z**2),                  &
+                                            x_cell_gpu=self%field_fnl%x_cell_gpu,                                      &
+                                            y_cell_gpu=self%field_fnl%y_cell_gpu,                                      &
+                                            z_cell_gpu=self%field_fnl%z_cell_gpu, q_gpu=q_gpu, dq_gpu=dq_gpu)
+      endblock
+   endif
    endassociate
    endsubroutine compute_residuals_riemann_dev
 

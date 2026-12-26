@@ -13,9 +13,9 @@ below; otherwise the file is itself a single-realm input.
 
 A realm input is read in this order: `[IO]` → `[reference]` (if present it converts the file to code units, then
 `[IO]` is read again) → `[numerics]` → `[physics]`
-(+ `[eos]`, `[mhd]`, `[gravity]`, `[planetary]`) → `[runge_kutta].scheme` (memory budget) → `[grid]` → `[amr]` (tree, seam fill, markers) → `[solids]`
+(+ `[eos]`, `[mhd]`, `[gravity]`, `[planetary]`, `[hevi]`) → `[runge_kutta].scheme` (memory budget) → `[grid]` → `[amr]` (tree, seam fill, markers) → `[solids]`
 → `[slices]` → `[runge_kutta]` → `[weno]` → `[fdv]` → `[bc_*]` → `[time]` →
-`[initial_conditions]` → `[diagnostics]` → `[IO].save_auxiliary_fields`. After reading, FLUME applies
+`[initial_conditions]` → `[diagnostics]` → `[polar_diagnostics]` → `[IO].save_auxiliary_fields`. After reading, FLUME applies
 cross-section checks (slices, WENO scheme, Riemann solver per model, ghost cells, even block cells for AMR).
 
 ## Units
@@ -69,6 +69,8 @@ for all the ranks, and the XH5F restart snapshot as `<restart_basename>.h5` ([on
 | Conservation history (ASCII) | `<output_basename>-conservation_history.dat` | `[diagnostics].conservation_history_save` |
 | Turbulence history (ASCII, optional) | `<output_basename>-turbulence_history.dat` | `[diagnostics].turbulence_history_save` |
 | Wall-model history (ASCII, optional) | `<output_basename>-wall_<face>_history.dat` | `[diagnostics].wall_history_save` |
+| Polar spectra & phase-drift history (CSV, optional) | `<output_basename>-polar_spectra.csv` | `[polar_diagnostics].save_frequency` |
+| Polar Lorenz energy-budget history (CSV, optional) | `<output_basename>-polar_budget.csv` | `[polar_diagnostics].save_frequency` |
 | div(B) history (MHD only) | `<output_basename>-divb_history.dat` | `[diagnostics].conservation_history_save` |
 | Slices (MPI-IO binary) | `<output_basename>-slice_NN-<it:9>.mat` | `[slices]`, `[slice_N]` |
 
@@ -253,7 +255,12 @@ replaces `cp`, `cv` by `gamma` and the code temperature becomes $p/\rho$:
 | `[planetary]` `omega_frame`, `f_coriolis`, `deep_omega` | $u_0 / L_0$ |
 | `[planetary]` `rotation_period`, `deep_rotation_period`; `[initial_conditions]` `jet_wind_period` | $L_0 / u_0$ |
 | `[planetary]` `metric`, `hemisphere`, `coriolis_integrator`, `equilibrium`, `min_latitude_deg`, `reference_latitude_deg`, `deep_jet_lat_deg`, `deep_jet_fwhm_deg`; `[initial_conditions]` `jet_preset`, `jet_lat_deg`, `jet_fwhm_deg`, `jet_href_lat_deg`, `include_polar_vortex`, `npv_fwhm_deg`, `npv_alpha`, `npv_beta`, `pert_m`, `pert_m_max`, `pert_lat_deg`, `pert_width_deg`, `init_pv_tracer`; `[eos]` `type`, `exponents` | — (dimensionless) |
-| `[initial_conditions]` `lake_pulse_x`, `lake_pulse_y`, `lake_pulse_width`, `jet_href_ell`, `jet_fwhm_m`, `npv_decay_m`, `npv_core_m`, `pert_width_m` | $L_0$ |
+| `[initial_conditions]` `lake_pulse_x`, `lake_pulse_y`, `lake_pulse_width`, `jet_href_ell`, `jet_fwhm_m`, `npv_decay_m`, `npv_core_m`, `pert_width_m`, `jet_z_min`, `jet_shear_height`; `[hevi]` `sponge_z_start`, `basal_drag_depth`, `storm_x`, `storm_y`, `storm_z`, `storm_radius_xy`, `storm_radius_z`; `[polar_diagnostics]` `r_min`, `r_max`, `z_flux_ref` | $L_0$ |
+| `[initial_conditions]` `jet_p_base`; `[polar_diagnostics]` `p_ref` | $\rho_0 u_0^2$ |
+| `[initial_conditions]` `jet_t0`; `[hevi]` `thermal_eq_temperature`, `storm_temperature_amp` | $u_0^2 / R$ |
+| `[hevi]` `sponge_rate`, `thermal_relax_rate`, `basal_drag_rate`; `[polar_diagnostics]` `interior_omega` | $u_0 / L_0$ |
+| `[hevi]` `storm_time_start`, `storm_duration`; `[polar_diagnostics]` `interior_rotation_period` | $L_0 / u_0$ |
+| `[hevi]` `active`, `acoustic_damping`, `newton_iters`, `basal_drag_target`, `thermal_eq_3d`; `[polar_diagnostics]` `save_frequency`, `nr_bins`, `nz_bins`, `n_theta`, `m_max` | — (dimensionless) |
 | `[cooling]` `temperatures` (each value) | $u_0^2 / R$ |
 | `[cooling]` `lambdas` (each value) | $L_0^5 u_0^3 \rho_0$ |
 | `[cooling]` `particle_mass` | $\rho_0 L_0^3$ |
@@ -470,9 +477,15 @@ Without the section (or with `active = .false.`), integration is explicit in all
 | `sponge_z_start` | real | with `sponge_rate > 0` | strictly inside `(emin_z, emax_z)` when `sponge_rate > 0` (fatal otherwise) | Altitude $z_{\mathrm{sp}}$ above which $\sigma_{\mathrm{sp}}\sin^2\!\big(\tfrac{\pi}{2}\tfrac{z - z_{\mathrm{sp}}}{z_{\max} - z_{\mathrm{sp}}}\big)$ damps $\rho w$ implicitly ($L_0$). |
 | `thermal_relax_rate` | real | no (`0`) | `>= 0`; otherwise fatal | Implicit Newtonian thermal relaxation rate $1/\tau_{\mathrm{rad}}$ toward $T_{\mathrm{eq}}$ ($u_0 / L_0$). |
 | `thermal_eq_temperature` | real | no (`0`) | `>= 0` (`0` requires `[gravity] equilibrium = atmosphere`; otherwise `> 0`, fatal if missing) | Uniform target temperature $T_{\mathrm{eq}}$ ($u_0^2 / R$); `0` uses the local hydrostatic column equilibrium temperature $T_{\mathrm{eq}}(b, i, j, k)$. |
+| `thermal_eq_3d` | logical | no (`.false.`) | `.true.`, `.false.`; `.true.` requires `[gravity] equilibrium = atmosphere` and `[initial_conditions] type = polar-jet` (fatal otherwise) | Store the 3-D axisymmetric baroclinic thermal-wind equilibrium temperature $T_{\mathrm{eq}}(r, z)$ (`pert_amp = 0`) per cell for implicit Newtonian cooling instead of a horizontally uniform profile. |
 | `basal_drag_rate` | real | no (`0`) | `>= 0`; otherwise fatal | Peak implicit basal Rayleigh drag rate $\sigma_{\mathrm{dr}}$ over `[emin_z, emin_z + basal_drag_depth]` ($u_0 / L_0$). |
 | `basal_drag_depth` | real | with `basal_drag_rate > 0` | `(0, emax_z - emin_z]` when `basal_drag_rate > 0` (fatal otherwise) | Vertical thickness $H_{\mathrm{drag}}$ of the $\cos^2$ basal drag layer above `emin_z` ($L_0$). |
 | `basal_drag_target` | string | no (`zero`) | `zero`, `hex`, `int`; other → fatal (`hex` and `int` require `[planetary]`) | Target horizontal wind $\mathbf{u}_{\mathrm{target}}(r)$: `zero` ($\mathbf{0}$), `hex` (`[planetary]`'s deep zonal jet in the rotating frame), or `int` (deep-interior rotation $\Omega_{\mathrm{deep}} - \Omega_{\mathrm{frame}}$ plus deep zonal jet). |
+| `storm_temperature_amp` | real | no (`0`) | `>= 0`; otherwise fatal | Peak thermal anomaly $\Delta T_{\mathrm{storm}}$ ($u_0^2 / R$) of an optional scheduled Gaussian convective-storm heating plume $\dot{Q}_E = \rho c_v \Delta T_{\mathrm{storm}}\,\tfrac{\pi}{2\tau_s}\sin\!\big(\pi\tfrac{t - t_s}{\tau_s}\big)\exp\!\big(-\tfrac{(x-x_s)^2+(y-y_s)^2}{R_{xy}^2}-\tfrac{(z-z_s)^2}{R_z^2}\big)$ over $t \in [t_s, t_s + \tau_s]$. |
+| `storm_time_start` | real | no (`0`) | any | Start time $t_s$ of the convective-storm heating pulse ($L_0 / u_0$). |
+| `storm_duration` | real | with `storm_temperature_amp > 0` | `> 0` when `storm_temperature_amp > 0` (fatal otherwise) | Duration $\tau_s$ of the half-sine convective-storm heating pulse ($L_0 / u_0$). |
+| `storm_x`, `storm_y`, `storm_z` | real | no (`0`) | any | Centre $(x_s, y_s, z_s)$ of the Gaussian storm plume ($L_0$). |
+| `storm_radius_xy`, `storm_radius_z` | real | with `storm_temperature_amp > 0` | `> 0` when `storm_temperature_amp > 0` (fatal otherwise) | Horizontal and vertical $e$-folding radii $(R_{xy}, R_z)$ of the Gaussian storm plume ($L_0$). |
 
 Constraints when `active = .true.`:
 
@@ -725,6 +738,34 @@ Every key is required, and none has a range check.
 | `wall_history_save` | int | no (0, disabled) | Cadence (steps) of `<output_basename>-wall_<face>_history.dat`, one file per `wall-modelled` face: wall shear stress and heat flux in `wall_history_bins` bins along `wall_history_axis`, code units, appended on restart ([turbulence](./turbulence#wall-histories)). |
 | `wall_history_bins` | int | with `wall_history_save` | Bins along the axis, `>= 1` (fatal otherwise). |
 | `wall_history_axis` | string | no (`x`) | `x`, `y` or `z`, not the normal of a modelled face (fatal). |
+
+---
+
+## [polar_diagnostics] (optional: in-situ azimuthal FFT, phase-drift, Ertel PV, and energy-budget diagnostics)
+
+Computes and streams compact ring-wise azimuthal Fourier spectra, dual-frame vertex phase speeds, 3-D conformal Ertel
+potential vorticity $Q_E = (\boldsymbol{\zeta}_a \cdot \nabla\theta)/\rho$ (or 2-D shallow-water PV $(f_{\mathrm{cor}} + \zeta_z)/H$),
+and volume-integrated Lorenz barotropic/baroclinic kinetic-energy budgets directly from device memory at `save_frequency`
+without copying or dumping full 3-D checkpoints ([#186](https://github.com/szaghi/adam/issues/186) 4.1). Without the section
+(or with `save_frequency <= 0`) nothing is allocated or executed.
+
+| Key | Type | Req. | Accepted / invalid | Meaning |
+|-----|------|------|--------------------|---------|
+| `save_frequency` | int | no (`0`) | `<= 0` disables the diagnostic; `> 0` samples at `it = 0`, every `save_frequency` steps, and the final step | Sampling cadence (steps) of `<output_basename>-polar_spectra.csv` and `<output_basename>-polar_budget.csv`. |
+| `r_min`, `r_max` | real | with `save_frequency > 0` | `0 < r_min < r_max`, every ring circle strictly inside the $(x, y)$ interior box (`[x0 - r_max, x0 + r_max] x [y0 - r_max, y0 + r_max]` inside `(emin_xy, emax_xy)`); otherwise fatal | Inner and outer stereographic ring radii around `(x0, y0)` ($L_0$). |
+| `nr_bins` | int | no (`16`) | `1 .. 128`; otherwise fatal | Number of concentric azimuthal sampling rings across `[r_min, r_max]`. |
+| `nz_bins` | int | no (`8`, or `1` when `null_z`) | `1 .. 64` (`1` forced when `null_z = .true.`); otherwise fatal | Number of vertical altitude levels across `(emin_z, emax_z)`. |
+| `n_theta` | int | no (`128`) | even integer in `[16, 1024]`, `n_theta >= 2 * m_max + 2`; otherwise fatal | Uniform eastward-longitude quadrature nodes per `(r, z)` ring, evaluated by separable high-order (`min(2*ngc, 8)`) Lagrange polynomials and analytic derivatives on each MPI rank's uniquely owned blocks. |
+| `m_max` | int | no (`16`) | `1 .. 32`; otherwise fatal | Highest azimuthal wavenumber $m$ (`m = 0 .. m_max`) transformed on device. |
+| `p_ref` | real | no (`1.0e5` in SI or `1` in code units) | `> 0`; otherwise fatal | Reference pressure $p_0$ in potential temperature $\theta = T (p_0 / p)^{(\gamma - 1)/\gamma}$ ($\rho_0 u_0^2$). |
+| `z_flux_ref` | real | no (domain mid-altitude, or highest ring below `[hevi] sponge_z_start`) | inside `[emin_z, emax_z]` on 3-D runs; otherwise fatal | Altitude level $z_{\mathrm{ref}}$ at which upward stratospheric wave pressure-work flux $F_p = \int p' w'\,\mathrm{d}A$ is evaluated ($L_0$). |
+| `interior_omega` | real | no (inherits `[planetary] deep_omega`, else `omega_frame`) | `>= 0`; giving both `interior_omega` and `interior_rotation_period` → fatal | Deep-interior reference angular speed $\Omega_{\mathrm{int}}$ used alongside the solver frame $\Omega_{\mathrm{hex}} = \Omega_{\mathrm{frame}}$ to report dual-frame vertex phase speeds $c_{p,m}^{\mathrm{hex}}$ and $c_{p,m}^{\mathrm{int}} = c_{p,m}^{\mathrm{hex}} + \mathrm{sgn}(f)(\Omega_{\mathrm{hex}} - \Omega_{\mathrm{int}}) s_{\mathrm{cyl}}$ ($u_0 / L_0$). |
+| `interior_rotation_period` | real | alternative to `interior_omega` | `> 0`; otherwise fatal | Deep-interior rotation period $2\pi/\Omega_{\mathrm{int}}$ ($L_0 / u_0$, e.g. `38018.0` s for Saturn's Cassini/Kronian interior frame). |
+
+Constraints when `save_frequency > 0`:
+
+- requires `[planetary]` on a hydrodynamic model (`physical_model = euler` or `euler-de`), single-realm runs, and `[grid] ngc >= 2`;
+- outputs follow `[reference] output_units` (`code` or `dimensional`): `<output_basename>-polar_spectra.csv` records per-`(it, ir, ik, m)` ring coordinates `(r, lat_deg, s_cyl, z)`, modal amplitudes `(amp_ur, amp_utheta, amp_p, amp_pv)`, eastward phases `(phase_utheta, phase_pv)`, and unwrapped dual-frame phase speeds `(cp_hex_utheta, cp_int_utheta, cp_hex_pv, cp_int_pv)`; `<output_basename>-polar_budget.csv` records volume-integrated zonal and eddy kinetic energies `(kz, ke)`, barotropic conversion `c_bt`, baroclinic buoyancy and vertical-shear conversions `(c_bc_buoy, c_bc_shear, c_bc)`, and upward stratospheric wave pressure-work flux `(fp_strat, z_strat)`.
 
 ---
 

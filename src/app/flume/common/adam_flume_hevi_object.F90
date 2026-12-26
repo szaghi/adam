@@ -47,8 +47,10 @@ type :: flume_hevi_object
    logical                   :: is_active=.false.               !< Vertical HEVI-IMEX active.
    logical                   :: has_sponge=.false.              !< Top Klemp vertical Rayleigh sponge active.
    logical                   :: has_thermal_relax=.false.       !< Implicit Newtonian thermal relaxation active.
+   logical                   :: thermal_eq_3d=.false.           !< Relax toward 3-D axisymmetric `polar-jet` `T_eq(r, z)`.
    logical                   :: has_basal_drag=.false.          !< Implicit basal Rayleigh drag active.
    logical                   :: has_drag_profile=.false.        !< Non-zero target velocity Chebyshev profile active.
+   logical                   :: has_storm=.false.               !< Scheduled 3-D Gaussian convective-storm plume active.
    integer(I4P)              :: newton_iters=2_I4P              !< Scalar-pentadiagonal Helmholtz/Newton iterations per stage.
    real(R8P)                 :: acoustic_damping=0.015_R8P      !< Low-Mach vertical face acoustic stabilization `alpha_ac`.
    real(R8P)                 :: sponge_rate=0.0_R8P             !< Top Klemp sponge peak damping rate [1/time].
@@ -61,12 +63,22 @@ type :: flume_hevi_object
    real(R8P)                 :: z_min=0.0_R8P                   !< Domain bottom `emin_z`, set once grid is loaded.
    real(R8P)                 :: basal_z_end=0.0_R8P             !< `emin_z + basal_drag_depth`, set once grid is loaded.
    real(R8P)                 :: inv_basal_depth=0.0_R8P         !< `1 / basal_drag_depth`, set once grid is loaded.
+   real(R8P)                 :: storm_temperature_amp=0.0_R8P   !< Integrated peak convective-storm temperature anomaly.
+   real(R8P)                 :: storm_time_start=0.0_R8P        !< Start time of convective-storm heating pulse.
+   real(R8P)                 :: storm_duration=0.0_R8P          !< Duration of `sin^2` convective-storm heating pulse.
+   real(R8P)                 :: storm_x=0.0_R8P                 !< Storm center stereographic x coordinate.
+   real(R8P)                 :: storm_y=0.0_R8P                 !< Storm center stereographic y coordinate.
+   real(R8P)                 :: storm_z=0.0_R8P                 !< Storm center vertical z coordinate.
+   real(R8P)                 :: storm_radius_xy=1.0_R8P         !< Horizontal Gaussian half-width `sigma_xy` (`> 0`).
+   real(R8P)                 :: storm_radius_z=1.0_R8P          !< Vertical Gaussian half-width `sigma_z` (`> 0`).
    character(:), allocatable :: basal_drag_target               !< `'zero'`, `'hex'`, or `'int'`.
    real(R8P)                 :: com_drag(PLANETARY_NCOEF)=0.0_R8P !< Chebyshev coefficients of `omega_target(r^2)`.
    contains
-      procedure, pass(self) :: description    !< Return pretty-formatted `[hevi]` summary.
-      procedure, pass(self) :: load_from_file !< Parse `[hevi]` options and build basal drag Chebyshev profile.
-      procedure, pass(self) :: setup_geometry !< Bind domain vertical bounds `[emin_z, emax_z]` once `[grid]` is loaded.
+      procedure, pass(self) :: description             !< Return pretty-formatted `[hevi]` summary.
+      procedure, pass(self) :: is_storm_active         !< True when `has_storm` and `t` lies inside storm window.
+      procedure, pass(self) :: load_from_file          !< Parse `[hevi]` options and build basal drag Chebyshev profile.
+      procedure, pass(self) :: setup_geometry          !< Bind domain vertical bounds `[emin_z, emax_z]` once `[grid]` is loaded.
+      procedure, pass(self) :: storm_heating_prefactor !< Instantaneous `R / (gamma - 1) * dT_storm/dt` at time `t`.
 endtype flume_hevi_object
 
 contains
@@ -87,11 +99,38 @@ contains
              ', z_start '//trim(str(self%sponge_z_start))
    if (self%has_thermal_relax) &
       desc = desc//NL//mpih%myrankstr//'  hevi thermal:    rate '//trim(str(self%thermal_relax_rate))// &
-             ', T_eq '//trim(str(self%thermal_eq_temperature))
+             ', T_eq '//trim(str(self%thermal_eq_temperature))//', 3d '//trim(str(self%thermal_eq_3d))
    if (self%has_basal_drag) &
       desc = desc//NL//mpih%myrankstr//'  hevi basal drag: rate '//trim(str(self%basal_drag_rate))// &
              ', depth '//trim(str(self%basal_drag_depth))//', target '//self%basal_drag_target
+   if (self%has_storm) &
+      desc = desc//NL//mpih%myrankstr//'  hevi storm:      dT '//trim(str(self%storm_temperature_amp))// &
+             ', t0 '//trim(str(self%storm_time_start))//', dur '//trim(str(self%storm_duration))
    endfunction description
+
+   pure function is_storm_active(self, t) result(active)
+   !< Return true when a convective-storm pulse is configured and `t` lies strictly inside `[t_start, t_start + dur)`.
+   class(flume_hevi_object), intent(in) :: self   !< HEVI object.
+   real(R8P),                intent(in) :: t      !< Stage or step time.
+   logical                              :: active !< Storm active at `t`.
+
+   active = .false.
+   if (.not.self%has_storm) return
+   active = (t >= self%storm_time_start) .and. (t <= self%storm_time_start + self%storm_duration)
+   endfunction is_storm_active
+
+   pure function storm_heating_prefactor(self, t, R_gas, gamma) result(q_pref)
+   !< Return specific energy-per-mass heating rate `[R_gas / (gamma - 1)] * (2 * dT / dur) * sin^2(pi * (t - t0) / dur)`.
+   class(flume_hevi_object), intent(in) :: self          !< HEVI object.
+   real(R8P),                intent(in) :: t, R_gas, gamma !< Stage time, gas constant, adiabatic index.
+   real(R8P)                            :: q_pref        !< Specific heating rate (`dq(IQ_RE) += q_pref * rho * gauss`).
+   real(R8P)                            :: phase
+
+   q_pref = 0.0_R8P
+   if (.not.self%is_storm_active(t=t)) return
+   phase  = PI * (t - self%storm_time_start) / self%storm_duration
+   q_pref = (R_gas / (gamma - 1.0_R8P)) * (2.0_R8P * self%storm_temperature_amp / self%storm_duration) * (sin(phase)**2)
+   endfunction storm_heating_prefactor
 
    subroutine load_from_file(self, file_parameters, planetary)
    !< Load `[hevi]` options and precompute basal-drag target angular-velocity Chebyshev coefficients on the host.
@@ -103,8 +142,10 @@ contains
    self%is_active              = .false.
    self%has_sponge             = .false.
    self%has_thermal_relax      = .false.
+   self%thermal_eq_3d          = .false.
    self%has_basal_drag         = .false.
    self%has_drag_profile       = .false.
+   self%has_storm              = .false.
    self%newton_iters           = 2_I4P
    self%acoustic_damping       = 0.015_R8P
    self%sponge_rate            = 0.0_R8P
@@ -117,6 +158,14 @@ contains
    self%z_min                  = 0.0_R8P
    self%basal_z_end            = 0.0_R8P
    self%inv_basal_depth        = 0.0_R8P
+   self%storm_temperature_amp  = 0.0_R8P
+   self%storm_time_start       = 0.0_R8P
+   self%storm_duration         = 0.0_R8P
+   self%storm_x                = 0.0_R8P
+   self%storm_y                = 0.0_R8P
+   self%storm_z                = 0.0_R8P
+   self%storm_radius_xy        = 1.0_R8P
+   self%storm_radius_z         = 1.0_R8P
    self%basal_drag_target      = DRAG_TARGET_ZERO
    self%com_drag               = 0.0_R8P
    if (.not.file_parameters%has_section(section_name=INI_SECTION_NAME)) return
@@ -128,8 +177,17 @@ contains
    call ini_get(file_parameters, INI_SECTION_NAME, 'sponge_z_start',         self%sponge_z_start,         default=0.0_R8P)
    call ini_get(file_parameters, INI_SECTION_NAME, 'thermal_relax_rate',     self%thermal_relax_rate,     default=0.0_R8P)
    call ini_get(file_parameters, INI_SECTION_NAME, 'thermal_eq_temperature', self%thermal_eq_temperature, default=0.0_R8P)
+   call ini_get(file_parameters, INI_SECTION_NAME, 'thermal_eq_3d',          self%thermal_eq_3d,          default=.false.)
    call ini_get(file_parameters, INI_SECTION_NAME, 'basal_drag_rate',        self%basal_drag_rate,        default=0.0_R8P)
    call ini_get(file_parameters, INI_SECTION_NAME, 'basal_drag_depth',       self%basal_drag_depth,       default=0.0_R8P)
+   call ini_get(file_parameters, INI_SECTION_NAME, 'storm_temperature_amp',  self%storm_temperature_amp,  default=0.0_R8P)
+   call ini_get(file_parameters, INI_SECTION_NAME, 'storm_time_start',       self%storm_time_start,       default=0.0_R8P)
+   call ini_get(file_parameters, INI_SECTION_NAME, 'storm_duration',         self%storm_duration,         default=0.0_R8P)
+   call ini_get(file_parameters, INI_SECTION_NAME, 'storm_x',                self%storm_x,                default=0.0_R8P)
+   call ini_get(file_parameters, INI_SECTION_NAME, 'storm_y',                self%storm_y,                default=0.0_R8P)
+   call ini_get(file_parameters, INI_SECTION_NAME, 'storm_z',                self%storm_z,                default=0.0_R8P)
+   call ini_get(file_parameters, INI_SECTION_NAME, 'storm_radius_xy',        self%storm_radius_xy,        default=1.0_R8P)
+   call ini_get(file_parameters, INI_SECTION_NAME, 'storm_radius_z',         self%storm_radius_z,         default=1.0_R8P)
    buff = ''
    call ini_get(file_parameters, INI_SECTION_NAME, 'basal_drag_target',      buff,                        default=DRAG_TARGET_ZERO)
    self%basal_drag_target = trim(adjustl(buff))
@@ -160,8 +218,15 @@ contains
    self%has_sponge        = self%sponge_rate > 0.0_R8P
    self%has_thermal_relax = self%thermal_relax_rate > 0.0_R8P
    self%has_basal_drag    = self%basal_drag_rate > 0.0_R8P
+   self%has_storm         = abs(self%storm_temperature_amp) > 0.0_R8P
    if (self%has_basal_drag .and. .not.(self%basal_drag_depth > 0.0_R8P)) &
       call mpih%error_stop(msg=': ['//INI_SECTION_NAME//'].(basal_drag_rate) > 0 needs basal_drag_depth > 0')
+   if (self%has_storm) then
+      if (.not.(self%storm_duration > 0.0_R8P)) &
+         call mpih%error_stop(msg=': ['//INI_SECTION_NAME//'].(storm_temperature_amp) /= 0 needs storm_duration > 0')
+      if (.not.(self%storm_radius_xy > 0.0_R8P .and. self%storm_radius_z > 0.0_R8P)) &
+         call mpih%error_stop(msg=': ['//INI_SECTION_NAME//'] storm_radius_xy and storm_radius_z must be > 0')
+   endif
 
    if (self%has_basal_drag .and. self%basal_drag_target /= DRAG_TARGET_ZERO) then
       if (.not.planetary%is_active) &

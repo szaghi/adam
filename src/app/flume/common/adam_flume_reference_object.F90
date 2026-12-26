@@ -529,14 +529,29 @@ contains
       endselect
    case('hevi')
       select case(option_name)
-      case('active', 'acoustic_damping', 'newton_iters', 'basal_drag_target')
+      case('active', 'acoustic_damping', 'newton_iters', 'basal_drag_target', 'thermal_eq_3d')
          kind = KIND_NONE
       case('sponge_rate', 'thermal_relax_rate', 'basal_drag_rate')
          kind = KIND_SCALED ; dim = DIM_INV_TIME
-      case('sponge_z_start', 'basal_drag_depth')
+      case('sponge_z_start', 'basal_drag_depth', 'storm_x', 'storm_y', 'storm_z', 'storm_radius_xy', 'storm_radius_z')
          kind = KIND_SCALED ; dim = DIM_LENGTH
-      case('thermal_eq_temperature')
+      case('storm_time_start', 'storm_duration')
+         kind = KIND_SCALED ; dim = DIM_TIME
+      case('thermal_eq_temperature', 'storm_temperature_amp')
          kind = KIND_TEMPERATURE ; dim = DIM_VELOCITY2
+      endselect
+   case('polar_diagnostics')
+      select case(option_name)
+      case('save_frequency', 'nr_bins', 'nz_bins', 'n_theta', 'm_max')
+         kind = KIND_NONE
+      case('r_min', 'r_max', 'z_flux_ref')
+         kind = KIND_SCALED ; dim = DIM_LENGTH
+      case('p_ref')
+         kind = KIND_SCALED ; dim = DIM_PRESSURE
+      case('interior_rotation_period')
+         kind = KIND_SCALED ; dim = DIM_TIME
+      case('interior_omega')
+         kind = KIND_SCALED ; dim = DIM_INV_TIME
       endselect
    case('mhd')
       select case(option_name)

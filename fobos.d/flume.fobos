@@ -1,5 +1,5 @@
 [modes]
-modes = flume-cpu-gnu flume-cpu-gnu-omp flume-cpu-gnu-debug flume-cpu-gnu-fft flume-cpu-gnu-fft-debug flume-fnl-nvf flume-fnl-nvf-debug flume-fnl-nvf-fft flume-fnl-nvf-fft-debug flume-fnl-omp-amd flume-fnl-omp-amd-debug test-flume-euler-library-gnu test-flume-euler-library-fnl-nvf test-flume-euler-library-fnl-omp-amd test-flume-mhd-library-gnu test-flume-mhd-library-fnl-nvf test-flume-mhd-library-fnl-omp-amd test-flume-silw-euler-gnu test-flume-silw-ns-gnu test-flume-silw-masks-gnu test-flume-silw-budget-gnu test-flume-mirror-projection-gnu test-flume-positivity-gnu test-flume-sensor-gnu test-flume-weno-weights-gnu test-flume-user-criterion-cpu-gnu test-flume-kolmogorov-marker-gnu test-flume-planetary-gnu
+modes = flume-cpu-gnu flume-cpu-gnu-omp flume-cpu-gnu-debug flume-cpu-gnu-fft flume-cpu-gnu-fft-debug flume-fnl-nvf flume-fnl-nvf-debug flume-fnl-nvf-fft flume-fnl-nvf-fft-debug flume-fnl-omp-amd flume-fnl-omp-amd-debug test-flume-euler-library-gnu test-flume-euler-library-fnl-nvf test-flume-euler-library-fnl-omp-amd test-flume-mhd-library-gnu test-flume-mhd-library-fnl-nvf test-flume-mhd-library-fnl-omp-amd test-flume-silw-euler-gnu test-flume-silw-ns-gnu test-flume-silw-masks-gnu test-flume-silw-budget-gnu test-flume-mirror-projection-gnu test-flume-positivity-gnu test-flume-sensor-gnu test-flume-weno-weights-gnu test-flume-user-criterion-cpu-gnu test-flume-kolmogorov-marker-gnu test-flume-planetary-gnu test-polar-diag-gnu test-polar-diag-fnl-nvf
 
 # Every application mode has its own mod_dir/obj_dir, ./mod/flume/<toolchain>/ (issue #72): PRISM and FLUME compile the
 # same library sources, and with one directory per compiler an incremental build of one app left the other's modules
@@ -187,4 +187,20 @@ target   = test_flume_kolmogorov_marker.F90
 template = template-gnu
 preproc  = -w
 target   = test_flume_planetary.F90
+
+[test-polar-diag-gnu]
+; issue #186 4.1: in-situ polar azimuthal FFT, dual-frame phase speed, 3-D Ertel PV, and Lorenz energy-budget diagnostics (CPU)
+template = template-gnu
+preproc  = -D_MPI_ $MOTION_SHARED -w
+target   = test_polar_diag.F90
+output   = test_polar_diag
+
+[test-polar-diag-fnl-nvf]
+; issue #186 4.1: in-situ GPU polar azimuthal FFT, dual-frame phase speed, 3-D Ertel PV, and Lorenz energy-budget diagnostics (FNL)
+template = template-nvf
+mod_dir  = ./mod/nvf/polar-diag/
+obj_dir  = ./obj/nvf/polar-diag/
+preproc  = -D_FNL -D_MPI_ $MOTION_SHARED -DDEV_OAC -DHERALD_OAC -DCOMPILER_NVF -w
+target   = test_polar_diag.F90
+output   = test_polar_diag_fnl
 

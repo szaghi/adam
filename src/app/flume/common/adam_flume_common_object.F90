@@ -43,6 +43,7 @@ use :: adam_flume_bc_object,          only : BC_HYDROSTATIC, BC_WALL_INVISCID, B
                                              flume_bc_object
 use :: adam_flume_hevi_object,        only : HEVI_NK_MAX
 use :: adam_flume_diagnostics_object, only : flume_diagnostics_object
+use :: adam_flume_polar_diag_object,  only : flume_polar_diag_object
 use :: adam_flume_dissipation_library, only : temperature_law
 use :: adam_flume_kolmogorov_library,  only : kolmogorov_block_max
 use :: adam_flume_forcing_object,      only : flume_forcing_object
@@ -204,6 +205,7 @@ type, extends(realm_object) :: flume_common_object
    ! FLUME classes
    type(flume_bc_object)          :: bc                  !< Boundary conditions.
    type(flume_diagnostics_object) :: diagnostics         !< Diagnostics.
+   type(flume_polar_diag_object)  :: polar_diag          !< In-situ polar FFT, Ertel PV, and energy budget (#186, 4.1).
    type(flume_ic_object)          :: ic                  !< Initial conditions.
    type(flume_numerics_object)    :: numerics            !< Numerics.
    type(flume_physics_object)     :: physics             !< Physics.
@@ -1656,6 +1658,7 @@ contains
    self%rho_eq_valid = .false.
    if (allocated(self%phi_grav))   deallocate(self%phi_grav)
    call self%elliptic%destroy
+   call self%polar_diag%destroy
    if (allocated(self%q_name))     deallocate(self%q_name)
    if (allocated(self%dq_name))    deallocate(self%dq_name)
    if (allocated(self%q_aux_name)) deallocate(self%q_aux_name)
@@ -1688,15 +1691,20 @@ contains
    endfunction is_equilibrium_balanced
 
    function hyperviscosity_lambda(self) result(lambda)
-   !< Return the explicit biharmonic stability bound `16 nu_4 m_map_max^4 max_b (sum_{d active} 1 / dx_d^2)^2` (#186, 1.2).
+   !< Return the explicit biharmonic stability bound `16 nu_4 m_map_max^4 max_b (sum_{d active} 1 / dx_d^2)^2` (#186, 1.2);
+   !< under vertical HEVI-IMEX (`[hevi] active = .true.`), `add_hyperviscosity` acts horizontally only (`null_z` effective).
    class(flume_common_object), intent(in) :: self   !< The equation.
    real(R8P)                              :: lambda !< Hyperviscosity spectral radius bound.
    real(R8P)                              :: w(3), k2_b, m4
+   logical                                :: is_null_hv(3)
    integer(I4P)                           :: b
 
    lambda = 0._R8P
    if (.not.self%physics%dissipation%has_hyperviscosity) return
-   w = merge(0._R8P, 1._R8P, self%adam%grid%null_xyz)
+   is_null_hv = [self%adam%grid%null_xyz(1), self%adam%grid%null_xyz(2),                                        &
+                 self%adam%grid%null_xyz(3) .or.                                                                &
+                 (self%physics%hevi%is_active .and. .not.(self%adam%grid%null_xyz(1) .and. self%adam%grid%null_xyz(2)))]
+   w = merge(0._R8P, 1._R8P, is_null_hv)
    do b=1, self%blocks_number
       k2_b   = sum(w / (self%adam%field%dxyz(:,b)**2))
       lambda = max(lambda, k2_b * k2_b)
@@ -1777,6 +1785,12 @@ contains
    call self%ic%initialize(file_parameters=file_parameters, physics=self%physics, &
                            length_ref=self%units%length, velocity_ref=self%units%velocity)
    call self%diagnostics%initialize(file_parameters=file_parameters)
+   call self%polar_diag%load_from_file(file_parameters=file_parameters, planetary=self%physics%planetary, &
+                                       model=self%physics%model, default_p_ref=self%ic%jet_p_base)
+   call self%polar_diag%setup_grid(domain_emin=self%adam%grid%domain_emin, domain_emax=self%adam%grid%domain_emax, &
+                                   null_xyz=self%adam%grid%null_xyz, nk_block=self%nk, ngc=self%ngc,               &
+                                   planetary=self%physics%planetary)
+   if (self%polar_diag%is_active) print '(A)', self%polar_diag%description()
    call ini_get(file_parameters, 'IO', 'save_auxiliary_fields', self%save_auxiliary_fields)
    call ini_check()
    call self%check_slices
