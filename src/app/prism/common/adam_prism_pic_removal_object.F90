@@ -6,18 +6,24 @@ module adam_prism_pic_removal_object
 !< A particle absorbed by a PML face is removed when it crosses the plane of the face (the PML interface moved inwards
 !< by [PIC] wall_margin cells), before it reaches the layer. Its charge leaves the interior Gauss law, so the field of the
 !< removed charge is taken away at once: the field D_c of a static equilibrium of the stretched (CFS) scheme with
-!< div D_c = rho_removed, and the auxiliary fields that equilibrium holds in the layers.
+!< rho_removed as the source of its stretched divergence, and the auxiliary fields that equilibrium holds in the layers.
 !<
 !< Static equilibrium of the CFS: psi' = gamma/kappa^2 D f - (alpha + gamma/kappa) psi rests at psi = c D f,
 !< c = gamma/(kappa (kappa alpha + gamma)), and the stretched derivative (1/kappa - 1) D f + D f + ... at h D f,
 !< h = alpha/(kappa alpha + gamma) (1 out of the layers). With D_c,d = -h_d D_d phi the stretched curl of D_c vanishes
-!< (h_d depends on x_d only), and the unstretched divergence is div D_c = sum_d D_d^e (-h_d D_d^o phi) = rho, i.e.
+!< (h_d depends on x_d only). The curl of the update is stretched in the same way, so at low frequency it is the
+!< stretched divergence sum_d h_d D_d^e D_d that the scheme conserves in the layers, not the plain one: D_c solves
 !<
-!<   sum_d A_d phi = rho,   A_d = (D_d^o)^T diag(h_d) D_d^o   (D^e = -(D^o)^T),
+!<   sum_d h_d A_d phi = rho,   A_d = (D_d^o)^T diag(h_d) D_d^o   (D^e = -(D^o)^T),
+!<
+!< the Poisson equation in the stretched coordinates (perfectly matched: Coulomb's field in the interior). With the plain
+!< divergence (no h_d in front) the layers act as an anisotropic dielectric: D_c is off in the interior by a nearly
+!< uniform field, and every removal leaves that error behind for good. The two divergences are the same where h = 1.
 !<
 !< D^o the first derivative of the field (GIDEON) with the odd extension of phi across a PEC face (the tangential D odd,
-!< the normal D even, as the PEC ghosts) or the circular one along a periodic axis. A_d is symmetric: its eigenvectors
-!< (Jacobi, at the start) give a direct separable solve, the null eigenvalues skipped.
+!< the normal D even, as the PEC ghosts) or the circular one along a periodic axis. The eigenvectors of h_d A_d come from
+!< the symmetric h_d^1/2 A_d h_d^1/2 (Jacobi, at the start): with its U, h_d A_d = V lam W^T, V = h_d^1/2 U and
+!< W = h_d^-1/2 U (W^T V = 1), a direct separable solve, the null eigenvalues skipped.
 !<
 !< Built once on the host; the solve is prism_pic_removal_slab_object (both backends). Uniform grid.
 use :: adam_mpih_global, only : mpih
@@ -36,8 +42,9 @@ type :: removal_axis
    real(R8P), allocatable    :: h(:)              !< Static stretching 1/s0 of the cells (1 out of the layers).
    real(R8P), allocatable    :: c(:)              !< Static auxiliary factor c of the cells (0 out of the layers).
    real(R8P), allocatable    :: dop(:,:)          !< First derivative with the odd (or circular) extension [n, n].
-   real(R8P), allocatable    :: v(:,:)            !< Eigenvectors of A [n, n] (columns).
-   real(R8P), allocatable    :: lam(:)            !< Eigenvalues of A.
+   real(R8P), allocatable    :: v(:,:)            !< Eigenvectors V of h A [n, n] (columns).
+   real(R8P), allocatable    :: w(:,:)            !< Their inverse transpose W [n, n] (columns).
+   real(R8P), allocatable    :: lam(:)            !< Eigenvalues of h A.
 endtype removal_axis
 
 type :: prism_pic_removal_object
@@ -51,8 +58,8 @@ endtype prism_pic_removal_object
 
 contains
    subroutine initialize(self, n, ds, periodic, h, c, half_stencil)
-   !< Build, for each axis, the first derivative of the field with the extension of phi, A = D^T diag(h) D and its
-   !< eigenvectors. The transpose identity D^e = -(D^o)^T, which makes the Gauss law of D_c exact, is checked.
+   !< Build, for each axis, the first derivative of the field with the extension of phi, A = D^T diag(h) D and the
+   !< eigenvectors of h A. The transpose identity D^e = -(D^o)^T, which makes the Gauss law of D_c exact, is checked.
    class(prism_pic_removal_object), intent(inout) :: self         !< Removal object.
    integer(I4P),                    intent(in)    :: n(3)         !< Cells of the global grid.
    real(R8P),                       intent(in)    :: ds(3)        !< Cell sizes.
@@ -78,11 +85,16 @@ contains
       allocate(a(n(d),n(d)))
       do i=1, n(d)
          do m=1, n(d)
-            a(m,i) = sum(x%dop(:,m) * x%h(:) * x%dop(:,i))
+            a(m,i) = sqrt(x%h(m) * x%h(i)) * sum(x%dop(:,m) * x%h(:) * x%dop(:,i))
          enddo
       enddo
-      allocate(x%v(n(d),n(d)), x%lam(n(d)))
+      if (any(x%h <= 0._R8P)) call mpih%error_stop(msg=': pic removal: the static stretching vanishes (alfa_min must be > 0)')
+      allocate(x%v(n(d),n(d)), x%w(n(d),n(d)), x%lam(n(d)))
       call jacobi_eigen(a=a, v=x%v, lam=x%lam)
+      do i=1, n(d)
+         x%w(:,i) = x%v(:,i) / sqrt(x%h(:))
+         x%v(:,i) = x%v(:,i) * sqrt(x%h(:))
+      enddo
       deallocate(a, dev)
       endassociate
    enddo

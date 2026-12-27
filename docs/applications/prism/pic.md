@@ -149,9 +149,10 @@ come back along a closed field line is lost.
 
 EXPERIMENTAL. With `[PIC] wall_absorb = plane` a particle that a PEC face with a CFS layer absorbs is removed when it
 crosses the plane of the face, before it enters the layer, and the field of its charge is taken away at once: the static
-equilibrium of the CFS scheme with the removed charge, D_c = −h ∇φ with Σ_d (D_d)ᵀ h_d D_d φ = ρ_removed (h = α/(κα+γ),
-1 out of the layers), is subtracted from D, and its part c D(D_c) from the auxiliary variables fed by D (c =
-γ/(κ(κα+γ))). The interior Gauss law holds after the removal, and no charge ever moves inside the layer, where the CFS
+equilibrium of the CFS scheme with the removed charge, D_c = −h ∇φ with Σ_d h_d (D_d)ᵀ h_d D_d φ = ρ_removed (h =
+α/(κα+γ), 1 out of the layers), is subtracted from D, and its part c D(D_c) from the auxiliary variables fed by D (c =
+γ/(κ(κα+γ))). The leading h_d makes it the stretched divergence, the one the layers conserve: D_c is then Coulomb's field
+in the interior, where the plain divergence would leave a uniform field behind at every removal. The interior Gauss law holds after the removal, and no charge ever moves inside the layer, where the CFS
 does not damp a static field. The problem is separable: the operators of the three axes and their eigenvectors are built
 once, and each step with removals is a direct solve, distributed in slabs of whole planes (all-to-all transpositions),
 the dense transforms as matrix products (cuBLAS on the NVIDIA FNL modes) and the derivatives applied as band operators;

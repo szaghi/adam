@@ -1,11 +1,12 @@
 !< PRISM: the separable static solve of the removal at the PML planes, distributed in slabs (outflow R1s, experimental).
 !<
-!< The operators (prism_pic_removal_object: first derivative with the odd or circular extension, h, c, eigenvectors of
-!< A = D^T diag(h) D) built on the host once. The removed charge on the blocks (rho_old, [nb, ni, nj, nk]) is solved as a
-!< slab-decomposed FFT: it goes from the blocks to slabs of whole k planes (rank r: k in [kz0(r)+1, kz0(r)+kzn(r)]), the
-!< x and y transforms run there, a transposition (all-to-all) brings slabs of whole j planes for the z transform and the
-!< eigenvalues, and back: phi = V Lambda^-1 V^T rho on the K slabs. phi goes back to the blocks once, with a halo of the
-!< half stencil on their faces and edges (pb), and its derivatives are taken there (bo, [nb, ni, nj, nk, 6]):
+!< The operators (prism_pic_removal_object: first derivative with the odd or circular extension, h, c, eigenvectors V
+!< and inverse transpose W of h A, A = D^T diag(h) D) built on the host once. The removed charge on the blocks
+!< (rho_old, [nb, ni, nj, nk]) is solved as a slab-decomposed FFT: it goes from the blocks to slabs of whole k planes
+!< (rank r: k in [kz0(r)+1, kz0(r)+kzn(r)]), the x and y transforms run there, a transposition (all-to-all) brings
+!< slabs of whole j planes for the z transform and the eigenvalues, and back: phi = V Lambda^-1 W^T rho on the K slabs.
+!< phi goes back to the blocks once, with a halo of the half stencil on their faces and edges (pb), and its derivatives
+!< are taken there (bo, [nb, ni, nj, nk, 6]):
 !<  g1 = D1 phi, g2 = D2 phi, g3 = D3 phi on every cell (h = 1 out of the layers), the mixed ones D1 D2, D1 D3, D2 D3 phi
 !< only where the c of their faces is not zero. The rows of the derivatives hold the odd (or circular) extension of phi,
 !< so the halo beyond a PEC face is never read and the one beyond a periodic face holds the images.
@@ -75,7 +76,8 @@ type :: prism_pic_removal_slab_object
    integer(I4P)                 :: sj = 0_I4P         !< Cells of the J slab, n1 mj n3.
    integer(I4P)                 :: nt(3) = 0_I4P      !< Band width (non-zeros per row) of the derivatives.
    integer(I4P)                 :: hs = 0_I4P         !< Halo of phi on the blocks (half stencil of the derivatives).
-   real(R8P), pointer, contiguous :: v1(:,:) => null(), v2(:,:) => null(), v3(:,:) => null() !< Eigenvectors [n, n].
+   real(R8P), pointer, contiguous :: v1(:,:) => null(), v2(:,:) => null(), v3(:,:) => null() !< Eigenvectors V [n, n].
+   real(R8P), pointer, contiguous :: w1(:,:) => null(), w2(:,:) => null(), w3(:,:) => null() !< Inverse transpose W of V [n, n].
    real(R8P), pointer, contiguous :: bv1(:,:) => null(), bv2(:,:) => null(), bv3(:,:) => null() !< Derivative rows: values [nt, n].
    integer(I4P), pointer, contiguous :: bc1(:,:) => null(), bc2(:,:) => null(), bc3(:,:) => null() !< Derivative rows: column minus row.
    real(R8P), pointer, contiguous :: l1(:) => null(), l2(:) => null(), l3(:) => null()       !< Eigenvalues.
@@ -134,6 +136,7 @@ contains
    self%n = n ; self%hs = half_stencil
    self%np = mpih%procs_number ; self%me = mpih%myrank
    call put2(self%v1, self%host%ax(1)%v) ; call put2(self%v2, self%host%ax(2)%v) ; call put2(self%v3, self%host%ax(3)%v)
+   call put2(self%w1, self%host%ax(1)%w) ; call put2(self%w2, self%host%ax(2)%w) ; call put2(self%w3, self%host%ax(3)%w)
    call band(self%host%ax(1)%dop, periodic(1), self%bv1, self%bc1, self%nt(1))
    call band(self%host%ax(2)%dop, periodic(2), self%bv2, self%bc2, self%nt(2))
    call band(self%host%ax(3)%dop, periodic(3), self%bv3, self%bc3, self%nt(3))
@@ -355,10 +358,10 @@ contains
    call self%exchange(self%cnt_b, self%dsp_b, self%cnt_s, self%dsp_s)
    call scatter(self%sk, self%smap, self%xr, kb(:,1))
    ! forward x, y (K slabs), z (J slabs); Lambda^-1
-   call self%gemm(.true., .false., n1, n2*mk, n1, self%v1, n1, 0, kb(:,1), n1, 0, kb(:,2), n1, 0, 1)
-   call self%gemm(.false., .false., n1, n2, n2, kb(:,2), n1, n1*n2, self%v2, n2, 0, kb(:,1), n1, n1*n2, mk)
+   call self%gemm(.true., .false., n1, n2*mk, n1, self%w1, n1, 0, kb(:,1), n1, 0, kb(:,2), n1, 0, 1)
+   call self%gemm(.false., .false., n1, n2, n2, kb(:,2), n1, n1*n2, self%w2, n2, 0, kb(:,1), n1, n1*n2, mk)
    call self%transpose_kj(forward=.true., f=kb(:,1), z=jb(:,1))
-   call self%gemm(.false., .false., n1*mj, n3, n3, jb(:,1), n1*mj, 0, self%v3, n3, 0, jb(:,2), n1*mj, 0, 1)
+   call self%gemm(.false., .false., n1*mj, n3, n3, jb(:,1), n1*mj, 0, self%w3, n3, 0, jb(:,2), n1*mj, 0, 1)
    call eigen_scale(self, jb(:,2))
    ! backward z (J slabs), y, x (K slabs): phi
    call self%gemm(.false., .true., n1*mj, n3, n3, jb(:,2), n1*mj, 0, self%v3, n3, 0, jb(:,1), n1*mj, 0, 1)
@@ -671,6 +674,7 @@ contains
 #endif
 
    call free2(self%v1) ; call free2(self%v2) ; call free2(self%v3)
+   call free2(self%w1) ; call free2(self%w2) ; call free2(self%w3)
    call free2(self%bv1) ; call free2(self%bv2) ; call free2(self%bv3)
    call free2i(self%bc1) ; call free2i(self%bc2) ; call free2i(self%bc3)
    call free1(self%l1) ; call free1(self%l2) ; call free1(self%l3)

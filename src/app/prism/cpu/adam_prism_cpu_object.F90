@@ -5886,8 +5886,8 @@ contains
 
    subroutine remove_at_planes_with_correction(self)
    !< EXPERIMENTAL (outflow R1s): remove the particles absorbed at the planes of the PML faces (end of a step, after the
-   !< end-of-step deposit) and take away the field of their charge: the static equilibrium of the CFS scheme with
-   !< div D_c = rho_removed, solved in slabs by prism_pic_removal_slab_object (the same object as the FNL backend),
+   !< end-of-step deposit) and take away the field of their charge: the static equilibrium of the CFS scheme whose
+   !< stretched divergence is rho_removed, solved in slabs by prism_pic_removal_slab_object (the same object as the FNL backend),
    !< D -= D_c and the auxiliary fields of the layers -= their static part, c D(D_c). The removed charge is the end-of-step
    !< charge minus that of the particles left (deposited again). Uniform grid, one realm.
    class(prism_cpu_object), intent(inout) :: self
