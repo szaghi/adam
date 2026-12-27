@@ -5807,7 +5807,7 @@ contains
                                            nk=self%nk, pml_fnl=self%pml_fnl, inv_eps_scale=inv_eps_scale, &
                                            t_solve=t_solve, gauss_rho=rmax)
    !$acc wait
-   if (self%pic%bc%removal_magnetic) call correct_removed_magnetic_dev(self)
+   if (self%pic%bc%removal_magnetic) call correct_removed_magnetic_dev(self, removed_all)
    if (mpih%myrank == 0) call mpih%print_message('PIC removed at the PML planes (FNL): '//trim(str(removed_all,.true.))// &
                                                  ' particles, max|rho| '//trim(str(rmax))//', in all '// &
                                                  trim(str(self%removal_fnl%removed,.true.))//'; time s: total '// &
@@ -5817,35 +5817,56 @@ contains
                                                  trim(str(self%removal_fnl%t_comm))//')')
    endsubroutine remove_at_planes_with_correction_dev
 
-   subroutine correct_removed_magnetic_dev(self)
-   !< [PIC] wall_removal_magnetic: the magnetic field of the removed particles taken away too, three solves on
-   !< their current (any number of particles). The deposit of the end-of-step charge runs on the removed particles alone, with
-   !< charge times velocity as their charge; the charge slot is put back at the end.
-   class(prism_fnl_object), intent(inout) :: self !< The equation.
+   subroutine correct_removed_magnetic_dev(self, removed_all)
+   !< [PIC] wall_removal_magnetic: the magnetic field of the removed particles taken away too, right after their static field
+   !< (solve_and_correct: its potential phi, of all of them, is still there). Two forms with the same result, the one with
+   !< fewer solves is taken: m <= 3 particles, B_c = mu (v_m x D_c + sum_p<m (v_p - v_m) x D_c,p), m - 1 solves on the charge
+   !< of one particle; more, three solves on their current, one per component. The deposit of the end-of-step charge runs on
+   !< the removed particles alone, their charge column weighted; the charge slot is put back at the end.
+   class(prism_fnl_object), intent(inout) :: self        !< The equation.
+   integer(I4P),            intent(in)    :: removed_all !< Particles removed in this step, all ranks.
    real(R8P),    pointer :: q_all(:,:)
    integer(I4P), pointer :: nl_all(:,:)
-   integer(I4P)          :: np_all, np_cc, d
-   real(R8P)             :: t0, t, t_solve
+   real(R8P), allocatable :: v(:,:)
+   integer(I4P)          :: np_all, np_cc, d, solves, first
+   real(R8P)             :: t0, t, t_solve, mu, w(3)
+   logical               :: single
 
-   t0 = MPI_WTIME() ; t_solve = 0._R8P
+   t0 = MPI_WTIME() ; t_solve = 0._R8P ; mu = 1._R8P / self%fd_inv_mu_scale
+   single = removed_all <= 3_I4P ; solves = merge(removed_all - 1_I4P, 3_I4P, single)
+   if (single) then
+      allocate(v(3,removed_all))
+      call self%removal_fnl%removed_velocities(removed_all=removed_all, first=first, v=v)
+      call self%removal_fnl%correct_magnetic(q_gpu=self%q_gpu, ngc=self%ngc, nv=self%nv, ni=self%ni, nj=self%nj, nk=self%nk, &
+                                             w=v(:,removed_all), mu=mu, t_solve=t, solved=.true.)
+   endif
+   if (solves > 0_I4P) then
    call self%removal_fnl%swap_charge_slot(q_gpu=self%q_gpu, nv=self%nv, save_slot=.true.)
    q_all => self%pic_fnl%q_pic_gpu ; nl_all => self%pic_fnl%neighbour_list_gpu
    np_all = self%pic_fnl%particle_number ; np_cc = self%conserving_fnl%particle_number
    self%pic_fnl%q_pic_gpu => self%removal_fnl%q_rem_gpu ; self%pic_fnl%neighbour_list_gpu => self%removal_fnl%nl_rem_gpu
    self%pic_fnl%particle_number = self%removal_fnl%removing ; self%conserving_fnl%particle_number = self%removal_fnl%removing
-   do d=1, 3
-      call self%removal_fnl%weigh_velocity(m=self%removal_fnl%removing, d=d)
+   do d=1, solves
+      if (single) then
+         call self%removal_fnl%weigh_single(m=self%removal_fnl%removing, p=d-first)
+         w = v(:,d) - v(:,removed_all)
+      else
+         call self%removal_fnl%weigh_velocity(m=self%removal_fnl%removing, d=d)
+         w = 0._R8P ; w(d) = 1._R8P
+      endif
       call deposit_end_of_step_charge_dev(self)
       call self%removal_fnl%correct_magnetic(q_gpu=self%q_gpu, ngc=self%ngc, nv=self%nv, ni=self%ni, nj=self%nj, nk=self%nk, &
-                                             d=d, mu=1._R8P/self%fd_inv_mu_scale, t_solve=t)
+                                             w=w, mu=mu, t_solve=t, solved=.false.)
       t_solve = t_solve + t
    enddo
    self%pic_fnl%q_pic_gpu => q_all ; self%pic_fnl%neighbour_list_gpu => nl_all
    self%pic_fnl%particle_number = np_all ; self%conserving_fnl%particle_number = np_cc
    call self%removal_fnl%swap_charge_slot(q_gpu=self%q_gpu, nv=self%nv, save_slot=.false.)
+   endif
    !$acc wait
    if (mpih%myrank == 0) call mpih%print_message('PIC removal, magnetic part (FNL): time s: total '// &
-                                                 trim(str(MPI_WTIME()-t0))//', three solves '//trim(str(t_solve)))
+                                                 trim(str(MPI_WTIME()-t0))//', '//trim(str(solves,.true.))//' solves '// &
+                                                 trim(str(t_solve)))
    endsubroutine correct_removed_magnetic_dev
 
    subroutine initialize_pic_conserving_current_time_zero(self)

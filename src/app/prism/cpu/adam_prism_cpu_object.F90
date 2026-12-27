@@ -5984,16 +5984,29 @@ contains
       endsubroutine stash_removed
 
       subroutine correct_magnetic
-      !< The magnetic field of the removed particles at first order in v/c, any number of them: A_d the potential of their
-      !< charge density times velocity d (three solves), B -= mu curl_s A (curl_s: h_d D_d). The deposit of the end-of-step
-      !< charge runs on the removed particles alone; the charge slot is put back. The auxiliary fields fed by B stay: they
-      !< decay into the static D already taken away (without them a spurious charge would stay in the layers).
-      real(R8P), allocatable :: q_all(:,:), rho_keep(:,:,:,:), charge(:)
-      integer(I4P)           :: np_all, m, d, b, i, j, k
-      real(R8P)              :: a1, a2, a3, mu, t
+      !< The magnetic field of the removed particles at first order in v/c, right after their static field (its potential phi
+      !< is still in bo). Two forms with the same result, the one with fewer solves is taken: m <= 3 particles,
+      !< B_c = mu (v_m x D_c + sum_p<m (v_p - v_m) x D_c,p), m - 1 solves on the charge of one particle; more, three solves on
+      !< their current, one per component. The deposit of the end-of-step charge runs on the removed particles alone, their
+      !< charge weighted; the charge slot is put back. The auxiliary fields fed by B stay: they decay into the static D
+      !< already taken away (without them a spurious charge would stay in the layers).
+      real(R8P), allocatable :: q_all(:,:), rho_keep(:,:,:,:), charge(:), v(:,:)
+      integer(I4P)           :: np_all, m, d, solves, first, b, i, j, k
+      real(R8P)              :: t, w(3)
+      logical                :: single
 
-      mu = 1._R8P / inv_mu_scale
       m = size(q_rem, dim=2)
+      single = removed_all <= 3_I4P ; solves = merge(removed_all - 1_I4P, 3_I4P, single)
+      if (single) then
+         first = 0_I4P
+         call MPI_EXSCAN(m, first, 1, MPI_INTEGER, MPI_SUM, MPI_COMM_WORLD, mpih%error)
+         if (mpih%myrank == 0) first = 0_I4P
+         allocate(v(3,removed_all)) ; v = 0._R8P
+         v(:,first+1:first+m) = q_rem(4:6,:)
+         call MPI_ALLREDUCE(MPI_IN_PLACE, v, 3*removed_all, MPI_REAL8, MPI_SUM, MPI_COMM_WORLD, mpih%error)
+         call subtract_magnetic(w=v(:,removed_all)/inv_mu_scale)
+      endif
+      if (solves == 0_I4P) return
       rho_keep = self%q(self%nv,:,:,:,:)
       charge = q_rem(7,:)
       np_all = self%pic%particle_number
@@ -6002,8 +6015,15 @@ contains
       self%q_pic(:,1:m) = q_rem
       self%pic%particle_number = m
       call self%pic%particle_cartesian_grid_index(field=self%adam%field, grid=self%adam%grid, q_pic=self%q_pic)
-      do d=1, 3
-         self%q_pic(7,1:m) = charge * q_rem(3+d,:)
+      do d=1, solves
+         if (single) then
+            self%q_pic(7,1:m) = 0._R8P
+            if (d > first .and. d <= first + m) self%q_pic(7,d-first) = charge(d-first)
+            w = v(:,d) - v(:,removed_all)
+         else
+            self%q_pic(7,1:m) = charge * q_rem(3+d,:)
+            w = 0._R8P ; w(d) = 1._R8P
+         endif
          call deposit_pic_modified_charge(self=self, q=self%q)
          do k=1, self%nk
             do j=1, self%nj
@@ -6016,37 +6036,36 @@ contains
          enddo
          call self%removal%solve(t_solve=t, first_only=.true.)
          t_solve = t_solve + t
-         associate(hx=>self%removal%host%ax(1)%h, hy=>self%removal%host%ax(2)%h, hz=>self%removal%host%ax(3)%h, &
-                   off=>self%removal%off)
-         do b=1, nb
-            do k=1, self%nk
-               do j=1, self%nj
-                  do i=1, self%ni
-                     a1 = mu * hx(off(b,1)+i) * bo(b,i,j,k,1)
-                     a2 = mu * hy(off(b,2)+j) * bo(b,i,j,k,2)
-                     a3 = mu * hz(off(b,3)+k) * bo(b,i,j,k,3)
-                     select case(d)
-                     case(1)   ! curl of (A, 0, 0) = (0, d3 A, -d2 A)
-                        self%q(VAR_BY,i,j,k,b) = self%q(VAR_BY,i,j,k,b) - a3
-                        self%q(VAR_BZ,i,j,k,b) = self%q(VAR_BZ,i,j,k,b) + a2
-                     case(2)   ! curl of (0, A, 0) = (-d3 A, 0, d1 A)
-                        self%q(VAR_BX,i,j,k,b) = self%q(VAR_BX,i,j,k,b) + a3
-                        self%q(VAR_BZ,i,j,k,b) = self%q(VAR_BZ,i,j,k,b) - a1
-                     case(3)   ! curl of (0, 0, A) = (d2 A, -d1 A, 0)
-                        self%q(VAR_BX,i,j,k,b) = self%q(VAR_BX,i,j,k,b) - a2
-                        self%q(VAR_BY,i,j,k,b) = self%q(VAR_BY,i,j,k,b) + a1
-                     endselect
-                  enddo
-               enddo
-            enddo
-         enddo
-         endassociate
+         call subtract_magnetic(w=w/inv_mu_scale)
       enddo
       call move_alloc(from=q_all, to=self%q_pic)
       self%pic%particle_number = np_all
       call self%pic%particle_cartesian_grid_index(field=self%adam%field, grid=self%adam%grid, q_pic=self%q_pic)
       self%q(self%nv,:,:,:,:) = rho_keep
       endsubroutine correct_magnetic
+
+      subroutine subtract_magnetic(w)
+      !< B -= curl_s (w phi) = w x D_c, D_c,d = -h_d D_d phi, phi the potential of the last solve.
+      real(R8P), intent(in) :: w(3) !< Velocity (or unit vector) times mu.
+      real(R8P)             :: a(3)
+      integer(I4P)          :: b, i, j, k
+
+      associate(hx=>self%removal%host%ax(1)%h, hy=>self%removal%host%ax(2)%h, hz=>self%removal%host%ax(3)%h, &
+                off=>self%removal%off)
+      do b=1, nb
+         do k=1, self%nk
+            do j=1, self%nj
+               do i=1, self%ni
+                  a = [hx(off(b,1)+i) * bo(b,i,j,k,1), hy(off(b,2)+j) * bo(b,i,j,k,2), hz(off(b,3)+k) * bo(b,i,j,k,3)]
+                  self%q(VAR_BX,i,j,k,b) = self%q(VAR_BX,i,j,k,b) + (w(2) * a(3) - w(3) * a(2))
+                  self%q(VAR_BY,i,j,k,b) = self%q(VAR_BY,i,j,k,b) + (w(3) * a(1) - w(1) * a(3))
+                  self%q(VAR_BZ,i,j,k,b) = self%q(VAR_BZ,i,j,k,b) + (w(1) * a(2) - w(2) * a(1))
+               enddo
+            enddo
+         enddo
+      enddo
+      endassociate
+      endsubroutine subtract_magnetic
 
       subroutine correct_x_faces(blocks, face, qf)
       integer(I4P), allocatable, intent(in)    :: blocks(:)

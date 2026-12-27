@@ -45,6 +45,8 @@ type, extends(prism_pic_removal_slab_object) :: prism_fnl_pic_removal_object
       procedure, pass(self) :: swap_charge_slot
       procedure, pass(self) :: weigh_velocity
       procedure, pass(self) :: correct_magnetic
+      procedure, pass(self) :: weigh_single
+      procedure, pass(self) :: removed_velocities
 endtype prism_fnl_pic_removal_object
 
 contains
@@ -491,45 +493,87 @@ contains
    enddo
    endsubroutine swap_charge_slot
 
-   subroutine correct_magnetic(self, q_gpu, ngc, nv, ni, nj, nk, d, mu, t_solve)
-   !< Magnetic part: q(nv) holds the density of the removed charges times their velocity d. The component d of
-   !< the potential, A_d = phi of that source, and B -= mu curl_s A (curl_s: h_d D_d), the field of the removed charges at
-   !< first order in v/c. The auxiliary fields fed by B stay: they decay into the static D that solve_and_correct removes
-   !< (taking them away leaves a spurious charge in the layers for ever).
+   subroutine weigh_single(self, m, p)
+   !< Magnetic part: the charge column of the stashed particles = the charge of particle p alone (0 = none on this rank).
    class(prism_fnl_pic_removal_object), intent(inout) :: self
-   integer(I4P), intent(in)    :: ngc, nv, ni, nj, nk, d
+   integer(I4P),                        intent(in)    :: m, p
+   real(R8P), pointer :: q_rem_gpu(:,:), charge_gpu(:)
+   integer(I4P)       :: k
+
+   if (m == 0_I4P) return
+   q_rem_gpu => self%q_rem_gpu ; charge_gpu => self%charge_gpu
+   !$acc parallel loop independent DEVICEVAR(q_rem_gpu, charge_gpu) firstprivate(p)
+   !$omp OMPLOOP DEVICEPTR(q_rem_gpu, charge_gpu) firstprivate(p)
+   do k=1, m
+      q_rem_gpu(k,7) = merge(charge_gpu(k), 0._R8P, k == p)
+   enddo
+   endsubroutine weigh_single
+
+   subroutine removed_velocities(self, removed_all, first, v)
+   !< Magnetic part: the velocities of the particles removed in this step on all the ranks (few of them), in rank order;
+   !< first is the number of those of the ranks before this one.
+   class(prism_fnl_pic_removal_object), intent(in)  :: self
+   integer(I4P),                        intent(in)  :: removed_all
+   integer(I4P),                        intent(out) :: first
+   real(R8P),                           intent(out) :: v(3,removed_all)
+   real(R8P), pointer :: q_rem_gpu(:,:)
+   integer(I4P)       :: k, m, p
+   real(R8P)          :: v1, v2, v3
+
+   first = 0_I4P ; v = 0._R8P ; m = self%removing
+   call MPI_EXSCAN(m, first, 1, MPI_INTEGER, MPI_SUM, MPI_COMM_WORLD, mpih%error)
+   if (mpih%myrank == 0) first = 0_I4P
+   q_rem_gpu => self%q_rem_gpu
+   do p=1, m
+      v1 = 0._R8P ; v2 = 0._R8P ; v3 = 0._R8P
+      !$acc parallel loop independent DEVICEVAR(q_rem_gpu) reduction(+:v1, v2, v3) firstprivate(p)
+      !$omp OMPLOOP DEVICEPTR(q_rem_gpu) reduction(+:v1, v2, v3) firstprivate(p)
+      do k=1, m
+         if (k == p) then
+            v1 = v1 + q_rem_gpu(k,4) ; v2 = v2 + q_rem_gpu(k,5) ; v3 = v3 + q_rem_gpu(k,6)
+         endif
+      enddo
+      v(:,first+p) = [v1, v2, v3]
+   enddo
+   call MPI_ALLREDUCE(MPI_IN_PLACE, v, 3*removed_all, MPI_REAL8, MPI_SUM, MPI_COMM_WORLD, mpih%error)
+   endsubroutine removed_velocities
+
+   subroutine correct_magnetic(self, q_gpu, ngc, nv, ni, nj, nk, w, mu, t_solve, solved)
+   !< Magnetic part: B -= mu curl_s (w phi) = mu w x D_c (curl_s: h_d D_d; D_c,d = -h_d D_d phi), the field at first order in
+   !< v/c of the charge density in q(nv) moving at w (a velocity, or a unit vector when the density already holds that
+   !< component), or of the charge of the last solve (solved). The auxiliary fields fed by B stay: they decay into the static
+   !< D that solve_and_correct removes (taking them away leaves a spurious charge in the layers for ever).
+   class(prism_fnl_pic_removal_object), intent(inout) :: self
+   integer(I4P), intent(in)    :: ngc, nv, ni, nj, nk
    real(R8P),    intent(inout) :: q_gpu(1:,1-ngc:,1-ngc:,1-ngc:,1:)
-   real(R8P),    intent(in)    :: mu
+   real(R8P),    intent(in)    :: w(3), mu
    real(R8P),    intent(out)   :: t_solve
+   logical,      intent(in)    :: solved !< bo already holds the derivatives of phi.
    real(R8P),    pointer :: bo(:,:,:,:,:), h1(:), h2(:), h3(:)
    integer(I4P), pointer :: off(:,:)
    integer(I4P)          :: b, i, j, k, nb
-   real(R8P)             :: a1, a2, a3
+   real(R8P)             :: a1, a2, a3, w1, w2, w3
 
-   call self%save_charge(q_gpu=q_gpu, ngc=ngc, nv=nv, ni=ni, nj=nj, nk=nk)
-   call self%solve(t_solve=t_solve, first_only=.true.)
+   t_solve = 0._R8P
+   if (.not.solved) then
+      call self%save_charge(q_gpu=q_gpu, ngc=ngc, nv=nv, ni=ni, nj=nj, nk=nk)
+      call self%solve(t_solve=t_solve, first_only=.true.)
+   endif
    bo => self%bo ; off => self%off ; h1 => self%h1 ; h2 => self%h2 ; h3 => self%h3
-   nb = size(bo, 1)
+   nb = size(bo, 1) ; w1 = mu * w(1) ; w2 = mu * w(2) ; w3 = mu * w(3)
    !$acc parallel loop gang vector collapse(4) independent DEVICEVAR(q_gpu, bo, h1, h2, h3, off) private(a1, a2, a3) &
-   !$acc& firstprivate(mu, d)
-   !$omp OMPLOOP collapse(4) DEVICEPTR(q_gpu, bo, h1, h2, h3, off) private(a1, a2, a3) firstprivate(mu, d)
+   !$acc& firstprivate(w1, w2, w3)
+   !$omp OMPLOOP collapse(4) DEVICEPTR(q_gpu, bo, h1, h2, h3, off) private(a1, a2, a3) firstprivate(w1, w2, w3)
    do k=1, nk
       do j=1, nj
          do i=1, ni
             do b=1, nb
-               a1 = mu * h1(off(b,1)+i) * bo(b,i,j,k,1)
-               a2 = mu * h2(off(b,2)+j) * bo(b,i,j,k,2)
-               a3 = mu * h3(off(b,3)+k) * bo(b,i,j,k,3)
-               if (d == 1_I4P) then       ! curl of (A, 0, 0) = (0, d3 A, -d2 A)
-                  q_gpu(b,i,j,k,VAR_BY) = q_gpu(b,i,j,k,VAR_BY) - a3
-                  q_gpu(b,i,j,k,VAR_BZ) = q_gpu(b,i,j,k,VAR_BZ) + a2
-               elseif (d == 2_I4P) then   ! (0, A, 0): (-d3 A, 0, d1 A)
-                  q_gpu(b,i,j,k,VAR_BX) = q_gpu(b,i,j,k,VAR_BX) + a3
-                  q_gpu(b,i,j,k,VAR_BZ) = q_gpu(b,i,j,k,VAR_BZ) - a1
-               else                       ! (0, 0, A): (d2 A, -d1 A, 0)
-                  q_gpu(b,i,j,k,VAR_BX) = q_gpu(b,i,j,k,VAR_BX) - a2
-                  q_gpu(b,i,j,k,VAR_BY) = q_gpu(b,i,j,k,VAR_BY) + a1
-               endif
+               a1 = h1(off(b,1)+i) * bo(b,i,j,k,1)
+               a2 = h2(off(b,2)+j) * bo(b,i,j,k,2)
+               a3 = h3(off(b,3)+k) * bo(b,i,j,k,3)
+               q_gpu(b,i,j,k,VAR_BX) = q_gpu(b,i,j,k,VAR_BX) + (w2 * a3 - w3 * a2)
+               q_gpu(b,i,j,k,VAR_BY) = q_gpu(b,i,j,k,VAR_BY) + (w3 * a1 - w1 * a3)
+               q_gpu(b,i,j,k,VAR_BZ) = q_gpu(b,i,j,k,VAR_BZ) + (w1 * a2 - w2 * a1)
             enddo
          enddo
       enddo
