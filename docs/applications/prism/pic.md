@@ -156,7 +156,17 @@ in the interior, where the plain divergence would leave a uniform field behind a
 does not damp a static field. The problem is separable: the operators of the three axes and their eigenvectors are built
 once, and each step with removals is a direct solve, distributed in slabs of whole planes (all-to-all transpositions),
 the dense transforms as matrix products (cuBLAS on the NVIDIA FNL modes) and the derivatives applied as band operators;
-its cost does not depend on the number of particles removed. It needs `[PML] alfa_min` > 0 (with α = 0 in the outer cell
+its cost does not depend on the number of particles removed.
+
+The magnetic field of the removed particles goes with it (`wall_removal_magnetic`, default on): B −= μ₀ Σ_d h_d D_d × A,
+A the potential of their charge density times velocity (one more solve per component, for any number of particles), exact
+at first order in v/c. The auxiliary variables fed by B are left alone: they decay into the static D already taken away,
+and without them a spurious charge would stay in the layers. Without this part the field left by a particle is a
+transient that leaves through the layers: for one particle in a box of 40 cells and a 24-cell layer, max |D| in the
+interior just after the exit goes from 47 % to 1.6 % of its initial value at 0.33 c, and from 0.8 % to 0.3 % at 0.05 c;
+about 150 steps later the two are the same. A step with removals costs about three times as much.
+
+The removal needs `[PML] alfa_min` > 0 (with α = 0 in the outer cell
 the problem is singular), a uniform grid and one realm; a particle on or beyond an absorbing plane at t0 stops the run.
 
 ## The fields at t0

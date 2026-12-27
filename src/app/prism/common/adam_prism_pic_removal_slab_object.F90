@@ -341,11 +341,12 @@ contains
       endsubroutine band
    endsubroutine initialize
 
-   subroutine solve(self, t_solve)
+   subroutine solve(self, t_solve, first_only)
    !< The removed charge on the blocks (rho_old) solved in slabs (see the module header): bo holds g1, g2, g3 on every
    !< cell and the mixed derivatives where the c of their faces is not zero.
    class(prism_pic_removal_slab_object), intent(inout) :: self
    real(R8P),    intent(out)   :: t_solve   !< Seconds of the solve (exchanges, transforms, derivatives).
+   logical,      intent(in), optional :: first_only !< The first derivatives only (bo(:,:,:,:,1:3)).
    real(R8P), pointer, contiguous :: rho_old(:,:,:,:), pb(:,:,:,:), kb(:,:), jb(:,:)
    integer(I4P) :: n1, n2, n3, mk, mj
    real(R8P)    :: t0
@@ -372,7 +373,7 @@ contains
    call gather(self%rns, self%rsmap, kb(:,1), self%xs)
    call self%exchange(self%rcnt_s, self%rdsp_s, self%rcnt_b, self%rdsp_b)
    call scatter(self%rnb, self%rbmap, self%xr, pb)
-   call self%differentiate
+   call self%differentiate(first_only=first_only)
    !$acc wait
    t_solve = MPI_WTIME() - t0
    self%events = self%events + 1_I4P
@@ -572,10 +573,11 @@ contains
    enddo
    endsubroutine scatter
 
-   subroutine differentiate(self)
+   subroutine differentiate(self, first_only)
    !< The derivatives of phi on the blocks (bo) from phi with its halo (pb): the first ones on every cell, the mixed ones
    !< where c of their faces is not zero (bo stays 0 elsewhere, multiplied by c = 0).
    class(prism_pic_removal_slab_object), intent(inout) :: self
+   logical, intent(in), optional :: first_only !< Skip the mixed derivatives.
    real(R8P),    pointer, contiguous :: pb(:,:,:,:), bo(:,:,:,:,:), bv1(:,:), bv2(:,:), bv3(:,:), c1(:), c2(:), c3(:)
    integer(I4P), pointer, contiguous :: bc1(:,:), bc2(:,:), bc3(:,:), off(:,:)
    integer(I4P) :: b, i, j, k, t, u, ig, jg, kg, nb, ni, nj, nk, nt1, nt2, nt3
@@ -612,6 +614,9 @@ contains
          enddo
       enddo
    enddo
+   if (present(first_only)) then
+      if (first_only) return
+   endif
    !$acc parallel loop gang vector collapse(4) independent &
    !$acc& DEVICEVAR(pb, bo, bv1, bv2, bv3, bc1, bc2, bc3, off, c1, c2, c3) private(ig, jg, kg, d12, d13, d23, r)
    !$omp OMPLOOP collapse(4) DEVICEPTR(pb, bo, bv1, bv2, bv3, bc1, bc2, bc3, off, c1, c2, c3) &

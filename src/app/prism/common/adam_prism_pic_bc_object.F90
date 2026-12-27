@@ -127,6 +127,8 @@ type :: prism_pic_bc_object
    logical      :: barrier_coulomb = .false.      !< Barrier from the potential of the particles (else wall_barrier).
    real(R8P)    :: softening = 0._R8P             !< Softening length of that potential, m: the cell size.
    real(R8P)    :: wall_margin = 0._R8P           !< Cells from the PML interface inwards to the reflection plane.
+   logical      :: removal_magnetic = .true.      !< [PIC] wall_removal_magnetic: the field B of the removed particles
+                                                  !< taken away with their D (absorb_at_plane).
    logical      :: absorb_at_plane = .false.      !< EXPERIMENTAL ([PIC] wall_absorb = plane, outflow R1s): the particles
                                                   !< a PML face absorbs are removed at its plane, with the static correction.
    logical      :: may_reflect(6) = .false.       !< Some particle can be reflected by the face.

@@ -1281,6 +1281,7 @@ contains
       if (self%bc%wall_margin < 0._R8P .or. abs(self%bc%wall_margin - anint(self%bc%wall_margin)) > 1.e-12_R8P) &
          call mpih%error_stop(msg=': ['//INI_SECTION_NAME//'].(wall_margin) must be a whole number of cells >= 0')
       model_buff = ''
+      call ini_get(file_parameters, INI_SECTION_NAME, 'wall_removal_magnetic', self%bc%removal_magnetic, default=.true.)
       call ini_get(file_parameters, INI_SECTION_NAME, 'wall_absorb', model_buff, default='layer')
       call ini_check()
       select case(trim(adjustl(model_buff)))

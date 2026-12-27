@@ -30,6 +30,10 @@ type, extends(prism_pic_removal_slab_object) :: prism_fnl_pic_removal_object
    !< Removal at the PML planes on the device.
    integer(I4P), pointer, contiguous :: index_gpu(:) => null()  !< Indexes of the removed particles, then the moves.
    real(R8P),    pointer, contiguous :: charge_gpu(:) => null() !< Charges of the removed particles.
+   real(R8P),    pointer             :: q_rem_gpu(:,:) => null()  !< Magnetic part: the removed particles [capacity, variable].
+   integer(I4P), pointer             :: nl_rem_gpu(:,:) => null() !< Magnetic part: their particle-cell map.
+   real(R8P),    pointer             :: rho_keep(:,:,:,:) => null() !< Magnetic part: the charge slot, ghosts included.
+   integer(I4P)                      :: capacity_rem = 0_I4P    !< Particles the two arrays hold.
    integer(I4P)                      :: capacity = 0_I4P        !< Removed particles the two arrays hold.
    integer(I4P)                      :: removing = 0_I4P        !< Particles of this rank removed in this step.
    contains
@@ -37,6 +41,10 @@ type, extends(prism_pic_removal_slab_object) :: prism_fnl_pic_removal_object
       procedure, pass(self) :: save_charge
       procedure, pass(self) :: remove_particles
       procedure, pass(self) :: solve_and_correct
+      procedure, pass(self) :: stash_removed
+      procedure, pass(self) :: swap_charge_slot
+      procedure, pass(self) :: weigh_velocity
+      procedure, pass(self) :: correct_magnetic
 endtype prism_fnl_pic_removal_object
 
 contains
@@ -199,6 +207,7 @@ contains
          charge_gpu(k) = q_pic_gpu(index_gpu(k),7)
       enddo
       call dev_memcpy_from_device(dst=charge, src=self%charge_gpu(1:m))
+      if (pic%bc%removal_magnetic) call self%stash_removed(q_pic_gpu=q_pic_gpu, m=m)
       do k=1, m
          pic%bc%absorbed_charge = pic%bc%absorbed_charge + charge(k)
       enddo
@@ -224,6 +233,7 @@ contains
       enddo
       pic_fnl%particle_number = np - m
    endif
+   if (pic%bc%removal_magnetic .and. m == 0_I4P) call self%stash_removed(q_pic_gpu=pic_fnl%q_pic_gpu, m=0_I4P)
    pic%particle_number = pic_fnl%particle_number
    self%removed = self%removed + removed_all
    endsubroutine remove_particles
@@ -401,4 +411,128 @@ contains
       enddo
       endsubroutine face_z
    endsubroutine solve_and_correct
+
+   subroutine stash_removed(self, q_pic_gpu, m)
+   !< Magnetic part: keep the rows of the m removed particles (index_gpu) before they are overwritten.
+   class(prism_fnl_pic_removal_object), intent(inout) :: self
+   real(R8P), pointer,                  intent(in)    :: q_pic_gpu(:,:)
+   integer(I4P),                        intent(in)    :: m
+   real(R8P),    pointer :: q_rem_gpu(:,:)
+   integer(I4P), pointer :: index_gpu(:)
+   integer(I4P)          :: k, v, ierr
+
+   if (m > self%capacity_rem .or. self%capacity_rem == 0_I4P) then
+      if (associated(self%q_rem_gpu))  call dev_free(self%q_rem_gpu, mydev)
+      if (associated(self%nl_rem_gpu)) call dev_free(self%nl_rem_gpu, mydev)
+      nullify(self%q_rem_gpu, self%nl_rem_gpu)
+      self%capacity_rem = max(1024_I4P, 2_I4P*m)
+      call dev_alloc(fptr_dev=self%q_rem_gpu, ubounds=[self%capacity_rem,PIC_VARIABLES_NUMBER], lbounds=[1,1], ierr=ierr)
+      if (ierr /= 0_I4P) call mpih%error_stop(msg=': pic removal: removed particles allocation failed')
+      call dev_alloc(fptr_dev=self%nl_rem_gpu, ubounds=[self%capacity_rem,PIC_NEIGHBOURS_NUMBER], lbounds=[1,1], ierr=ierr)
+      if (ierr /= 0_I4P) call mpih%error_stop(msg=': pic removal: removed particles map allocation failed')
+   endif
+   if (m == 0_I4P) return
+   q_rem_gpu => self%q_rem_gpu ; index_gpu => self%index_gpu
+   !$acc parallel loop independent collapse(2) DEVICEVAR(q_pic_gpu, q_rem_gpu, index_gpu)
+   !$omp OMPLOOP collapse(2) DEVICEPTR(q_pic_gpu, q_rem_gpu, index_gpu)
+   do v=1, PIC_VARIABLES_NUMBER
+      do k=1, m
+         q_rem_gpu(k,v) = q_pic_gpu(index_gpu(k),v)
+      enddo
+   enddo
+   endsubroutine stash_removed
+
+   subroutine weigh_velocity(self, m, d)
+   !< Magnetic part: the charge column of the stashed particles = charge times velocity d (d = 1..3; the
+   !< charge is kept in charge_gpu).
+   class(prism_fnl_pic_removal_object), intent(inout) :: self
+   integer(I4P),                        intent(in)    :: m, d
+   real(R8P), pointer :: q_rem_gpu(:,:), charge_gpu(:)
+   integer(I4P)       :: k
+
+   if (m == 0_I4P) return
+   q_rem_gpu => self%q_rem_gpu ; charge_gpu => self%charge_gpu
+   !$acc parallel loop independent DEVICEVAR(q_rem_gpu, charge_gpu)
+   !$omp OMPLOOP DEVICEPTR(q_rem_gpu, charge_gpu)
+   do k=1, m
+      q_rem_gpu(k,7) = charge_gpu(k) * q_rem_gpu(k,3+d)
+   enddo
+   endsubroutine weigh_velocity
+
+   subroutine swap_charge_slot(self, q_gpu, nv, save_slot)
+   !< Magnetic part: rho_keep <- q(nv) (save_slot) or q(nv) <- rho_keep, ghosts included.
+   class(prism_fnl_pic_removal_object), intent(inout) :: self
+   real(R8P),    intent(inout) :: q_gpu(1:,1:,1:,1:,1:)
+   integer(I4P), intent(in)    :: nv
+   logical,      intent(in)    :: save_slot
+   real(R8P), pointer :: rho_keep(:,:,:,:)
+   integer(I4P)       :: b, i, j, k, n1, n2, n3, n4, ierr
+
+   n1 = size(q_gpu,1) ; n2 = size(q_gpu,2) ; n3 = size(q_gpu,3) ; n4 = size(q_gpu,4)
+   if (.not.associated(self%rho_keep)) then
+      call dev_alloc(fptr_dev=self%rho_keep, ubounds=[n1,n2,n3,n4], lbounds=[1,1,1,1], ierr=ierr)
+      if (ierr /= 0_I4P) call mpih%error_stop(msg=': pic removal: rho_keep allocation failed')
+   endif
+   rho_keep => self%rho_keep
+   !$acc parallel loop gang vector collapse(4) independent DEVICEVAR(q_gpu, rho_keep) firstprivate(save_slot)
+   !$omp OMPLOOP collapse(4) DEVICEPTR(q_gpu, rho_keep) firstprivate(save_slot)
+   do k=1, n4
+      do j=1, n3
+         do i=1, n2
+            do b=1, n1
+               if (save_slot) then
+                  rho_keep(b,i,j,k) = q_gpu(b,i,j,k,nv)
+               else
+                  q_gpu(b,i,j,k,nv) = rho_keep(b,i,j,k)
+               endif
+            enddo
+         enddo
+      enddo
+   enddo
+   endsubroutine swap_charge_slot
+
+   subroutine correct_magnetic(self, q_gpu, ngc, nv, ni, nj, nk, d, mu, t_solve)
+   !< Magnetic part: q(nv) holds the density of the removed charges times their velocity d. The component d of
+   !< the potential, A_d = phi of that source, and B -= mu curl_s A (curl_s: h_d D_d), the field of the removed charges at
+   !< first order in v/c. The auxiliary fields fed by B stay: they decay into the static D that solve_and_correct removes
+   !< (taking them away leaves a spurious charge in the layers for ever).
+   class(prism_fnl_pic_removal_object), intent(inout) :: self
+   integer(I4P), intent(in)    :: ngc, nv, ni, nj, nk, d
+   real(R8P),    intent(inout) :: q_gpu(1:,1-ngc:,1-ngc:,1-ngc:,1:)
+   real(R8P),    intent(in)    :: mu
+   real(R8P),    intent(out)   :: t_solve
+   real(R8P),    pointer :: bo(:,:,:,:,:), h1(:), h2(:), h3(:)
+   integer(I4P), pointer :: off(:,:)
+   integer(I4P)          :: b, i, j, k, nb
+   real(R8P)             :: a1, a2, a3
+
+   call self%save_charge(q_gpu=q_gpu, ngc=ngc, nv=nv, ni=ni, nj=nj, nk=nk)
+   call self%solve(t_solve=t_solve, first_only=.true.)
+   bo => self%bo ; off => self%off ; h1 => self%h1 ; h2 => self%h2 ; h3 => self%h3
+   nb = size(bo, 1)
+   !$acc parallel loop gang vector collapse(4) independent DEVICEVAR(q_gpu, bo, h1, h2, h3, off) private(a1, a2, a3) &
+   !$acc& firstprivate(mu, d)
+   !$omp OMPLOOP collapse(4) DEVICEPTR(q_gpu, bo, h1, h2, h3, off) private(a1, a2, a3) firstprivate(mu, d)
+   do k=1, nk
+      do j=1, nj
+         do i=1, ni
+            do b=1, nb
+               a1 = mu * h1(off(b,1)+i) * bo(b,i,j,k,1)
+               a2 = mu * h2(off(b,2)+j) * bo(b,i,j,k,2)
+               a3 = mu * h3(off(b,3)+k) * bo(b,i,j,k,3)
+               if (d == 1_I4P) then       ! curl of (A, 0, 0) = (0, d3 A, -d2 A)
+                  q_gpu(b,i,j,k,VAR_BY) = q_gpu(b,i,j,k,VAR_BY) - a3
+                  q_gpu(b,i,j,k,VAR_BZ) = q_gpu(b,i,j,k,VAR_BZ) + a2
+               elseif (d == 2_I4P) then   ! (0, A, 0): (-d3 A, 0, d1 A)
+                  q_gpu(b,i,j,k,VAR_BX) = q_gpu(b,i,j,k,VAR_BX) + a3
+                  q_gpu(b,i,j,k,VAR_BZ) = q_gpu(b,i,j,k,VAR_BZ) - a1
+               else                       ! (0, 0, A): (d2 A, -d1 A, 0)
+                  q_gpu(b,i,j,k,VAR_BX) = q_gpu(b,i,j,k,VAR_BX) - a2
+                  q_gpu(b,i,j,k,VAR_BY) = q_gpu(b,i,j,k,VAR_BY) + a1
+               endif
+            enddo
+         enddo
+      enddo
+   enddo
+   endsubroutine correct_magnetic
 endmodule adam_prism_fnl_pic_removal_object

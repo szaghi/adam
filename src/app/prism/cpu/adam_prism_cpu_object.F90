@@ -5889,14 +5889,17 @@ contains
    !< end-of-step deposit) and take away the field of their charge: the static equilibrium of the CFS scheme whose
    !< stretched divergence is rho_removed, solved in slabs by prism_pic_removal_slab_object (the same object as the FNL backend),
    !< D -= D_c and the auxiliary fields of the layers -= their static part, c D(D_c). The removed charge is the end-of-step
-   !< charge minus that of the particles left (deposited again). Uniform grid, one realm.
+   !< charge minus that of the particles left (deposited again). Then their magnetic field (correct_magnetic, [PIC]
+   !< wall_removal_magnetic). Uniform grid, one realm.
    class(prism_cpu_object), intent(inout) :: self
    real(R8P), pointer                     :: rho_old(:,:,:,:), bo(:,:,:,:,:)
+   real(R8P), allocatable                 :: q_rem(:,:)
    integer(I4P)                           :: removed, removed_all, nb, b, i, j, k
    real(R8P)                              :: inv_eps_scale, inv_mu_scale, rloc, rmax
    real(R8P)                              :: t_start, t_deposit, t_solve, t_end
 
    t_start = MPI_WTIME()
+   if (self%pic%bc%removal_magnetic) call stash_removed
    call self%pic%remove_at_planes(q_pic=self%q_pic, removed=removed)
    call MPI_ALLREDUCE(removed, removed_all, 1, MPI_INTEGER, MPI_SUM, MPI_COMM_WORLD, mpih%error)
    if (removed_all == 0_I4P) return
@@ -5954,6 +5957,7 @@ contains
    call correct_y_faces(blocks=self%pml%blocks_y_p, face=PML_FACE_Y_P, qf=self%pml%q_pml_y_p)
    call correct_z_faces(blocks=self%pml%blocks_z_m, face=PML_FACE_Z_M, qf=self%pml%q_pml_z_m)
    call correct_z_faces(blocks=self%pml%blocks_z_p, face=PML_FACE_Z_P, qf=self%pml%q_pml_z_p)
+   if (self%pic%bc%removal_magnetic) call correct_magnetic
    t_end = MPI_WTIME()
    if (mpih%myrank == 0) call mpih%print_message('PIC removed at the PML planes: '//trim(str(removed_all,.true.))// &
                                                  ' particles, max|rho| '//trim(str(rmax))//', in all '// &
@@ -5962,6 +5966,88 @@ contains
                                                  trim(str(t_deposit-t_start))//', solve '//trim(str(t_solve))// &
                                                  ' of which exchanges '//trim(str(self%removal%t_comm))//')')
    contains
+      subroutine stash_removed
+      !< Keep the particles about to be removed (their velocities give the magnetic part).
+      integer(I4P) :: n, m
+
+      m = 0_I4P
+      do n=1, self%pic%particle_number
+         if (self%pic%bc%removed_at_plane(self%q_pic(:,n))) m = m + 1_I4P
+      enddo
+      allocate(q_rem(size(self%q_pic, dim=1),m))
+      m = 0_I4P
+      do n=1, self%pic%particle_number
+         if (.not.self%pic%bc%removed_at_plane(self%q_pic(:,n))) cycle
+         m = m + 1_I4P
+         q_rem(:,m) = self%q_pic(:,n)
+      enddo
+      endsubroutine stash_removed
+
+      subroutine correct_magnetic
+      !< The magnetic field of the removed particles at first order in v/c, any number of them: A_d the potential of their
+      !< charge density times velocity d (three solves), B -= mu curl_s A (curl_s: h_d D_d). The deposit of the end-of-step
+      !< charge runs on the removed particles alone; the charge slot is put back. The auxiliary fields fed by B stay: they
+      !< decay into the static D already taken away (without them a spurious charge would stay in the layers).
+      real(R8P), allocatable :: q_all(:,:), rho_keep(:,:,:,:), charge(:)
+      integer(I4P)           :: np_all, m, d, b, i, j, k
+      real(R8P)              :: a1, a2, a3, mu, t
+
+      mu = 1._R8P / inv_mu_scale
+      m = size(q_rem, dim=2)
+      rho_keep = self%q(self%nv,:,:,:,:)
+      charge = q_rem(7,:)
+      np_all = self%pic%particle_number
+      call move_alloc(from=self%q_pic, to=q_all)
+      allocate(self%q_pic(size(q_rem, dim=1),max(1_I4P,m))) ; self%q_pic = 0._R8P
+      self%q_pic(:,1:m) = q_rem
+      self%pic%particle_number = m
+      call self%pic%particle_cartesian_grid_index(field=self%adam%field, grid=self%adam%grid, q_pic=self%q_pic)
+      do d=1, 3
+         self%q_pic(7,1:m) = charge * q_rem(3+d,:)
+         call deposit_pic_modified_charge(self=self, q=self%q)
+         do k=1, self%nk
+            do j=1, self%nj
+               do i=1, self%ni
+                  do b=1, nb
+                     rho_old(b,i,j,k) = self%q(self%nv,i,j,k,b)
+                  enddo
+               enddo
+            enddo
+         enddo
+         call self%removal%solve(t_solve=t, first_only=.true.)
+         t_solve = t_solve + t
+         associate(hx=>self%removal%host%ax(1)%h, hy=>self%removal%host%ax(2)%h, hz=>self%removal%host%ax(3)%h, &
+                   off=>self%removal%off)
+         do b=1, nb
+            do k=1, self%nk
+               do j=1, self%nj
+                  do i=1, self%ni
+                     a1 = mu * hx(off(b,1)+i) * bo(b,i,j,k,1)
+                     a2 = mu * hy(off(b,2)+j) * bo(b,i,j,k,2)
+                     a3 = mu * hz(off(b,3)+k) * bo(b,i,j,k,3)
+                     select case(d)
+                     case(1)   ! curl of (A, 0, 0) = (0, d3 A, -d2 A)
+                        self%q(VAR_BY,i,j,k,b) = self%q(VAR_BY,i,j,k,b) - a3
+                        self%q(VAR_BZ,i,j,k,b) = self%q(VAR_BZ,i,j,k,b) + a2
+                     case(2)   ! curl of (0, A, 0) = (-d3 A, 0, d1 A)
+                        self%q(VAR_BX,i,j,k,b) = self%q(VAR_BX,i,j,k,b) + a3
+                        self%q(VAR_BZ,i,j,k,b) = self%q(VAR_BZ,i,j,k,b) - a1
+                     case(3)   ! curl of (0, 0, A) = (d2 A, -d1 A, 0)
+                        self%q(VAR_BX,i,j,k,b) = self%q(VAR_BX,i,j,k,b) - a2
+                        self%q(VAR_BY,i,j,k,b) = self%q(VAR_BY,i,j,k,b) + a1
+                     endselect
+                  enddo
+               enddo
+            enddo
+         enddo
+         endassociate
+      enddo
+      call move_alloc(from=q_all, to=self%q_pic)
+      self%pic%particle_number = np_all
+      call self%pic%particle_cartesian_grid_index(field=self%adam%field, grid=self%adam%grid, q_pic=self%q_pic)
+      self%q(self%nv,:,:,:,:) = rho_keep
+      endsubroutine correct_magnetic
+
       subroutine correct_x_faces(blocks, face, qf)
       integer(I4P), allocatable, intent(in)    :: blocks(:)
       integer(I4P),              intent(in)    :: face
