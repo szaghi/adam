@@ -1294,7 +1294,9 @@ contains
             t0_solved = .true.
          endif
       endif
-      if (.not.is_pic_model(self%physics%physical_model) .or. self%pic%magnetic_field_elliptic_initialization) then
+      ! (the static start of the layers has set the magnetic field of the current too)
+      if (.not.static_t0 .and. &
+          (.not.is_pic_model(self%physics%physical_model) .or. self%pic%magnetic_field_elliptic_initialization)) then
          if (self%has_current_density()) then
             call self%impose_pic_fields_time_zero(ivar=VAR_BX)
             t0_solved = .true.
@@ -6165,12 +6167,14 @@ contains
    endsubroutine correct_static_field
 
    subroutine start_layers_static(self)
-   !< [PIC] pml_static_t0: the t0 field of the charge, D and the auxiliary fields fed by D, from the static equilibrium of the
-   !< CFS layers (the solver of the removal at the planes): the plain t0 solve is not at rest there.
+   !< [PIC] pml_static_t0: the t0 fields of the plasma and the auxiliary fields of the CFS layers in the state the layers
+   !< hold with them (the solver of the removal at the planes): the static equilibrium of the charge, then, with the t0
+   !< magnetic solve on, the part of first order in v/c, the magnetic field of the current and the answer of the layers to
+   !< fields that change in time (prism_pic_removal_slab_object). The plain t0 solves are not at rest there.
    class(prism_cpu_object), intent(inout) :: self !< The equation.
    real(R8P), pointer                     :: rho_old(:,:,:,:)
-   integer(I4P)                           :: b, i, j, k
-   real(R8P)                              :: t_solve, rmax
+   integer(I4P)                           :: b, i, j, k, d
+   real(R8P)                              :: t_solve, rmax, inv_eps_scale, inv_mu_scale
 
    if (.not.self%removal%active) call build_removal_solver(self=self)
    rho_old => self%removal%rho_old
@@ -6189,13 +6193,95 @@ contains
    call correct_static_field(self=self, t_solve=t_solve)
    if (mpih%myrank == 0) call mpih%print_message('PIC: t0 field at the static equilibrium of the PML layers, max|rho| '// &
                                                  trim(str(rmax))//', solve '//trim(str(t_solve))//' s')
+   if (.not.(self%pic%magnetic_field_elliptic_initialization .and. self%has_current_density())) return
+   t_solve = 0._R8P
+   call select_pml_field_scales(self=self, inv_eps_scale=inv_eps_scale, inv_mu_scale=inv_mu_scale)
+   call self%removal%start_open
+   do d=1, 3
+      do k=1, self%nk
+         do j=1, self%nj
+            do i=1, self%ni
+               do b=1, self%adam%field%blocks_number
+                  rho_old(b,i,j,k) = self%q(self%physics%var_Jx+d-1,i,j,k,b)
+               enddo
+            enddo
+         enddo
+      enddo
+      call self%removal%start_current(axis=d, mu=1._R8P/inv_mu_scale, t_solve=t_solve)
+   enddo
+   call self%removal%start_magnetic
+   call add_start(var=VAR_BX, aux=2_I4P, scale=inv_mu_scale)
+   call self%removal%start_electric(t_solve=t_solve)
+   call add_start(var=VAR_DX, aux=0_I4P, scale=inv_eps_scale)
+   call self%removal%start_close
+   if (mpih%myrank == 0) call mpih%print_message('PIC: t0 magnetic field and first order in v/c of the PML layers, solves '// &
+                                                 trim(str(t_solve))//' s')
+   contains
+      subroutine add_start(var, aux, scale)
+      !< q(var:var+2) += sw(1:3) and the auxiliary fields aux+1, aux+2 of every face += scale sw(4:9).
+      integer(I4P), intent(in) :: var   !< First component of the field.
+      integer(I4P), intent(in) :: aux   !< Auxiliary fields before those of the field (0: fed by D, 2: by B).
+      real(R8P),    intent(in) :: scale !< D to E, B to H.
+      integer(I4P)             :: b, i, j, k
+
+      do b=1, self%adam%field%blocks_number
+         do k=1, self%nk
+            do j=1, self%nj
+               do i=1, self%ni
+                  self%q(var:var+2,i,j,k,b) = self%q(var:var+2,i,j,k,b) + self%removal%sw(b,i,j,k,1:3)
+               enddo
+            enddo
+         enddo
+      enddo
+      call face(axis=1_I4P, blocks=self%pml%blocks_x_m, range=self%pml%ni_pml(:,:,PML_FACE_X_M), aux=aux, scale=scale, &
+                qf=self%pml%q_pml_x_m)
+      call face(axis=1_I4P, blocks=self%pml%blocks_x_p, range=self%pml%ni_pml(:,:,PML_FACE_X_P), aux=aux, scale=scale, &
+                qf=self%pml%q_pml_x_p)
+      call face(axis=2_I4P, blocks=self%pml%blocks_y_m, range=self%pml%nj_pml(:,:,PML_FACE_Y_M), aux=aux, scale=scale, &
+                qf=self%pml%q_pml_y_m)
+      call face(axis=2_I4P, blocks=self%pml%blocks_y_p, range=self%pml%nj_pml(:,:,PML_FACE_Y_P), aux=aux, scale=scale, &
+                qf=self%pml%q_pml_y_p)
+      call face(axis=3_I4P, blocks=self%pml%blocks_z_m, range=self%pml%nk_pml(:,:,PML_FACE_Z_M), aux=aux, scale=scale, &
+                qf=self%pml%q_pml_z_m)
+      call face(axis=3_I4P, blocks=self%pml%blocks_z_p, range=self%pml%nk_pml(:,:,PML_FACE_Z_P), aux=aux, scale=scale, &
+                qf=self%pml%q_pml_z_p)
+      endsubroutine add_start
+
+      subroutine face(axis, blocks, range, aux, scale, qf)
+      !< The auxiliary fields of one face (the cells of the layer in the blocks that hold it).
+      integer(I4P),              intent(in)    :: axis
+      integer(I4P), allocatable, intent(in)    :: blocks(:)
+      integer(I4P),              intent(in)    :: range(:,:) !< First and last cell of the layer in the blocks [2,nb].
+      integer(I4P),              intent(in)    :: aux        !< Auxiliary fields before those of the field.
+      real(R8P),                 intent(in)    :: scale      !< D to E, B to H.
+      real(R8P),    allocatable, intent(inout) :: qf(:,:,:,:,:)
+      integer(I4P)                             :: lid, b, i, j, k, l(3), m(3)
+
+      if (.not.allocated(blocks)) return
+      do lid=1, size(blocks)
+         b = blocks(lid)
+         m = [self%ni, self%nj, self%nk]
+         m(axis) = range(2,b) - range(1,b) + 1_I4P
+         do k=1, m(3)
+            do j=1, m(2)
+               do i=1, m(1)
+                  l = [i, j, k]
+                  l(axis) = l(axis) + range(1,b) - 1_I4P
+                  qf(aux+1:aux+2,i,j,k,lid) = qf(aux+1:aux+2,i,j,k,lid) + &
+                                              scale * self%removal%sw(b,l(1),l(2),l(3),2*axis+2:2*axis+3)
+               enddo
+            enddo
+         enddo
+      enddo
+      endsubroutine face
    endsubroutine start_layers_static
 
    subroutine build_removal_solver(self)
    !< EXPERIMENTAL (outflow R1s): the static stretching of the CFS layers along each axis, h = alpha/(kappa alpha + gamma),
-   !< c = gamma/(kappa (kappa alpha + gamma)) (1 and 0 out of the layers), and the separable solver in slabs.
+   !< c = gamma/(kappa (kappa alpha + gamma)) (1 and 0 out of the layers), the rate h' = gamma/(kappa alpha + gamma)^2 of h
+   !< with the frequency, and the separable solver in slabs.
    class(prism_cpu_object), intent(inout) :: self
-   real(R8P),    allocatable :: hh(:,:), cc(:,:)
+   real(R8P),    allocatable :: hh(:,:), cc(:,:), hp(:,:)
    integer(I4P), allocatable :: off(:,:)
    integer(I4P)              :: n(3), b, i, ig, d, f, w, span_cells
    real(R8P)                 :: ds(3), gam, alp, kap, dist
@@ -6207,7 +6293,7 @@ contains
       if (any(abs(self%adam%field%dxyz(:,b) - ds) > 1.e-9_R8P*ds)) &
          call mpih%error_stop(msg=': [PIC] wall_absorb = plane needs a uniform grid')
    enddo
-   allocate(hh(maxval(n),3), cc(maxval(n),3)) ; hh = 1._R8P ; cc = 0._R8P
+   allocate(hh(maxval(n),3), cc(maxval(n),3), hp(maxval(n),3)) ; hh = 1._R8P ; cc = 0._R8P ; hp = 0._R8P
    do f=1, 6
       if (.not.(self%pml%enabled .and. self%pml%layer(f))) cycle
       d = (f + 1_I4P) / 2_I4P
@@ -6220,13 +6306,14 @@ contains
          ig = merge(i, n(d) + 1_I4P - i, mod(f, 2_I4P) == 1_I4P)
          hh(ig,d) = alp / (kap*alp + gam)
          cc(ig,d) = gam / (kap*(kap*alp + gam))
+         hp(ig,d) = gam / (kap*alp + gam)**2
       enddo
    enddo
    allocate(off(self%adam%field%blocks_number,3))
    do b=1, self%adam%field%blocks_number
       off(b,:) = nint((self%adam%field%emin(:,b) - self%adam%grid%domain_emin) / ds)
    enddo
-   call self%removal%initialize(n=n, ds=ds, periodic=self%pic%bc%is_periodic, h=hh, c=cc, &
+   call self%removal%initialize(n=n, ds=ds, periodic=self%pic%bc%is_periodic, h=hh, c=cc, hp=hp, &
                                 half_stencil=self%fdv_half_stencils(1), nb=self%adam%field%blocks_number, ni=self%ni, &
                                 nj=self%nj, nk=self%nk, off=off)
    if (mpih%myrank == 0) call mpih%print_message('PIC removal at the PML planes: static solver built, cells '// &

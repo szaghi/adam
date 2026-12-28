@@ -12,7 +12,19 @@
 !< so the halo beyond a PEC face is never read and the one beyond a periodic face holds the images.
 !< The dense transforms are (strided batched) GEMMs:
 !< cuBLAS on the NVIDIA FNL modes (_CUBLAS), a plain loop elsewhere (device loop on the device builds, OpenMP loop on the
-!< CPU ones, FUNDAL's macros). The exchanges are MPI_ALLTOALLV on the buffers (device buffers on the device builds,
+!< CPU ones, FUNDAL's macros).
+!<
+!< The start of the layers ([PIC] pml_static_t0) uses the same solve. For a charge at rest it is the static equilibrium. The
+!< fields of moving charges change in time, and the layers answer with the stretching at a small frequency s,
+!< h(s) = (alpha+s)/(kappa(alpha+s)+gamma) = h + s h', h' = gamma/(kappa alpha+gamma)^2, c(s) = 1/kappa - h(s) = c - s h'.
+!< At first order in the rate of change (first order in v/c), with J the current and rho_t = -div_h J:
+!<  B = mu curl_h A, -Lap_h A = J, psi_B = c D(B)                                      (start_current, start_magnetic)
+!<  D1 = -h' grad chi - h grad phi1, psi_D1 = c D(D1) - h' D(D_t), D_t = -h grad chi  (start_electric)
+!<  -Lap_h chi = rho_t, -Lap_h phi1 = sum_d (h'_d D_d h_d D_d + h_d D_d h'_d D_d) chi
+!< (Lap_h = sum_d h_d D_d h_d D_d). At a PEC face the potentials are odd, but the component of A normal to it, even. D1 is zero in the interior up to the images in the walls. psi_B alone, without D1, would
+!< leave a spurious charge in the layers: div_h(D + psi_B/(alpha+gamma/kappa)) - rho is constant in time.
+!<
+!< The exchanges are MPI_ALLTOALLV on the buffers (device buffers on the device builds,
 !< GPU-aware MPI as the ghost exchange); np 1 copies. Both backends use this object; the correction of the fields is theirs.
 #include "fundal.H"
 
@@ -83,6 +95,15 @@ type :: prism_pic_removal_slab_object
    real(R8P), pointer, contiguous :: l1(:) => null(), l2(:) => null(), l3(:) => null()       !< Eigenvalues.
    real(R8P), pointer, contiguous :: h1(:) => null(), h2(:) => null(), h3(:) => null()       !< Static stretching h.
    real(R8P), pointer, contiguous :: c1(:) => null(), c2(:) => null(), c3(:) => null()       !< Static auxiliary factor c.
+   real(R8P), pointer, contiguous :: e1(:) => null(), e2(:) => null(), e3(:) => null()       !< Rate h' of h with the frequency.
+   real(R8P), pointer, contiguous :: ev1(:,:) => null(), ev2(:,:) => null(), ev3(:,:) => null() !< Even derivative rows: values.
+   integer(I4P), pointer, contiguous :: ec1(:,:) => null(), ec2(:,:) => null(), ec3(:,:) => null() !< Even rows: column minus row.
+   integer(I4P)                 :: net(3) = 0_I4P     !< Band width of the even derivatives.
+   real(R8P), pointer, contiguous :: ve(:,:) => null(), we(:,:) => null(), le(:) => null() !< Start of the layers: V, W and the
+                                                                !< eigenvalues of the even axis of the current component.
+   real(R8P), pointer, contiguous :: sw(:,:,:,:,:) => null()    !< Start of the layers, on the blocks [nb,ni,nj,nk,0:9]: a charge
+                                                                !< density, a vector (1:3), its auxiliary fields (4:9: x face y,
+                                                                !< z components, y face x, z, z face x, y).
    real(R8P), pointer, contiguous :: kb(:,:) => null()          !< K slab buffers [sk, 2].
    real(R8P), pointer, contiguous :: jb(:,:) => null()          !< J slab buffers [sj, 2].
    real(R8P), pointer, contiguous :: xs(:) => null(), xr(:) => null() !< Exchange buffers (send, receive).
@@ -110,6 +131,11 @@ type :: prism_pic_removal_slab_object
    contains
       procedure, pass(self) :: initialize
       procedure, pass(self) :: solve
+      procedure, pass(self) :: start_open     !< Start of the layers: allocate the work array.
+      procedure, pass(self) :: start_current  !< Start of the layers: a component of the current (in rho_old).
+      procedure, pass(self) :: start_magnetic !< Start of the layers: B and its auxiliary fields in sw.
+      procedure, pass(self) :: start_electric !< Start of the layers: D1 and its auxiliary fields in sw.
+      procedure, pass(self) :: start_close    !< Start of the layers: free the work array.
       procedure, pass(self) :: destroy
       procedure, pass(self) :: exchange
       procedure, pass(self) :: transpose_kj
@@ -118,11 +144,12 @@ type :: prism_pic_removal_slab_object
 endtype prism_pic_removal_slab_object
 
 contains
-   subroutine initialize(self, n, ds, periodic, h, c, half_stencil, nb, ni, nj, nk, off)
+   subroutine initialize(self, n, ds, periodic, h, c, hp, half_stencil, nb, ni, nj, nk, off)
    !< Build the operators on the host (prism_pic_removal_object) and their device copies, the slabs, the exchange maps.
    class(prism_pic_removal_slab_object), intent(inout) :: self
    integer(I4P), intent(in) :: n(3), half_stencil, nb, ni, nj, nk
    real(R8P),    intent(in) :: ds(3), h(:,:), c(:,:)
+   real(R8P),    intent(in) :: hp(:,:)  !< h' of the cells [max(n), 3], s.
    logical,      intent(in) :: periodic(3)
    integer(I4P), intent(in) :: off(:,:) !< [nb, 3]
    integer(I4P), allocatable :: nbs(:), bdsp(:), offs(:), offall(:), hownk(:), hownj(:), hbmap(:), hsmap(:), pos(:)
@@ -140,6 +167,11 @@ contains
    call band(self%host%ax(1)%dop, periodic(1), self%bv1, self%bc1, self%nt(1))
    call band(self%host%ax(2)%dop, periodic(2), self%bv2, self%bc2, self%nt(2))
    call band(self%host%ax(3)%dop, periodic(3), self%bv3, self%bc3, self%nt(3))
+   ! the derivative with the even extension, D^e = -(D^o)^T
+   call band(-transpose(self%host%ax(1)%dop), periodic(1), self%ev1, self%ec1, self%net(1))
+   call band(-transpose(self%host%ax(2)%dop), periodic(2), self%ev2, self%ec2, self%net(2))
+   call band(-transpose(self%host%ax(3)%dop), periodic(3), self%ev3, self%ec3, self%net(3))
+   call put1(self%e1, hp(1:n(1),1)) ; call put1(self%e2, hp(1:n(2),2)) ; call put1(self%e3, hp(1:n(3),3))
    call put1(self%l1, self%host%ax(1)%lam) ; call put1(self%l2, self%host%ax(2)%lam) ; call put1(self%l3, self%host%ax(3)%lam)
    call put1(self%h1, self%host%ax(1)%h) ; call put1(self%h2, self%host%ax(2)%h) ; call put1(self%h3, self%host%ax(3)%h)
    call put1(self%c1, self%host%ax(1)%c) ; call put1(self%c2, self%host%ax(2)%c) ; call put1(self%c3, self%host%ax(3)%c)
@@ -341,17 +373,29 @@ contains
       endsubroutine band
    endsubroutine initialize
 
-   subroutine solve(self, t_solve, first_only)
+   subroutine solve(self, t_solve, first_only, even_axis)
    !< The removed charge on the blocks (rho_old) solved in slabs (see the module header): bo holds g1, g2, g3 on every
    !< cell and the mixed derivatives where the c of their faces is not zero.
    class(prism_pic_removal_slab_object), intent(inout) :: self
    real(R8P),    intent(out)   :: t_solve   !< Seconds of the solve (exchanges, transforms, derivatives).
    logical,      intent(in), optional :: first_only !< The first derivatives only (bo(:,:,:,:,1:3)).
+   integer(I4P), intent(in), optional :: even_axis  !< Axis along which phi is even about the PEC faces (its modes in ve, we,
+                                                    !< le; the derivative along it is not meaningful). Odd by default.
+   real(R8P), pointer, contiguous :: v1(:,:), v2(:,:), v3(:,:), w1(:,:), w2(:,:), w3(:,:), l1(:), l2(:), l3(:)
    real(R8P), pointer, contiguous :: rho_old(:,:,:,:), pb(:,:,:,:), kb(:,:), jb(:,:)
    integer(I4P) :: n1, n2, n3, mk, mj
    real(R8P)    :: t0
 
    rho_old => self%rho_old ; pb => self%pb ; kb => self%kb ; jb => self%jb
+   v1 => self%v1 ; v2 => self%v2 ; v3 => self%v3 ; w1 => self%w1 ; w2 => self%w2 ; w3 => self%w3
+   l1 => self%l1 ; l2 => self%l2 ; l3 => self%l3
+   if (present(even_axis)) then
+      select case (even_axis)
+      case (1) ; v1 => self%ve ; w1 => self%we ; l1 => self%le
+      case (2) ; v2 => self%ve ; w2 => self%we ; l2 => self%le
+      case (3) ; v3 => self%ve ; w3 => self%we ; l3 => self%le
+      endselect
+   endif
    n1 = self%n(1) ; n2 = self%n(2) ; n3 = self%n(3) ; mk = self%mk ; mj = self%mj
    t0 = MPI_WTIME() ; self%t_comm = 0._R8P
    ! blocks -> K slabs
@@ -359,16 +403,16 @@ contains
    call self%exchange(self%cnt_b, self%dsp_b, self%cnt_s, self%dsp_s)
    call scatter(self%sk, self%smap, self%xr, kb(:,1))
    ! forward x, y (K slabs), z (J slabs); Lambda^-1
-   call self%gemm(.true., .false., n1, n2*mk, n1, self%w1, n1, 0, kb(:,1), n1, 0, kb(:,2), n1, 0, 1)
-   call self%gemm(.false., .false., n1, n2, n2, kb(:,2), n1, n1*n2, self%w2, n2, 0, kb(:,1), n1, n1*n2, mk)
+   call self%gemm(.true., .false., n1, n2*mk, n1, w1, n1, 0, kb(:,1), n1, 0, kb(:,2), n1, 0, 1)
+   call self%gemm(.false., .false., n1, n2, n2, kb(:,2), n1, n1*n2, w2, n2, 0, kb(:,1), n1, n1*n2, mk)
    call self%transpose_kj(forward=.true., f=kb(:,1), z=jb(:,1))
-   call self%gemm(.false., .false., n1*mj, n3, n3, jb(:,1), n1*mj, 0, self%w3, n3, 0, jb(:,2), n1*mj, 0, 1)
-   call eigen_scale(self, jb(:,2))
+   call self%gemm(.false., .false., n1*mj, n3, n3, jb(:,1), n1*mj, 0, w3, n3, 0, jb(:,2), n1*mj, 0, 1)
+   call eigen_scale(self, jb(:,2), l1, l2, l3)
    ! backward z (J slabs), y, x (K slabs): phi
-   call self%gemm(.false., .true., n1*mj, n3, n3, jb(:,2), n1*mj, 0, self%v3, n3, 0, jb(:,1), n1*mj, 0, 1)
+   call self%gemm(.false., .true., n1*mj, n3, n3, jb(:,2), n1*mj, 0, v3, n3, 0, jb(:,1), n1*mj, 0, 1)
    call self%transpose_kj(forward=.false., f=kb(:,1), z=jb(:,1))
-   call self%gemm(.false., .true., n1, n2, n2, kb(:,1), n1, n1*n2, self%v2, n2, 0, kb(:,2), n1, n1*n2, mk)
-   call self%gemm(.false., .false., n1, n2*mk, n1, self%v1, n1, 0, kb(:,2), n1, 0, kb(:,1), n1, 0, 1)
+   call self%gemm(.false., .true., n1, n2, n2, kb(:,1), n1, n1*n2, v2, n2, 0, kb(:,2), n1, n1*n2, mk)
+   call self%gemm(.false., .false., n1, n2*mk, n1, v1, n1, 0, kb(:,2), n1, 0, kb(:,1), n1, 0, 1)
    ! K slabs -> blocks with their halo; the derivatives
    call gather(self%rns, self%rsmap, kb(:,1), self%xs)
    call self%exchange(self%rcnt_s, self%rdsp_s, self%rcnt_b, self%rdsp_b)
@@ -378,6 +422,291 @@ contains
    t_solve = MPI_WTIME() - t0
    self%events = self%events + 1_I4P
    endsubroutine solve
+
+   subroutine start_open(self)
+   !< Start of the layers: allocate the work array, zeroed (freed by start_close: it is used once, at t0).
+   class(prism_pic_removal_slab_object), intent(inout) :: self
+   integer(I4P) :: ierr
+
+   call dev_alloc(fptr_dev=self%sw, ubounds=[size(self%bo,1),size(self%bo,2),size(self%bo,3),size(self%bo,4),9], &
+                  lbounds=[1,1,1,1,0], init_value=0._R8P, ierr=ierr)
+   if (ierr /= 0_I4P) call mpih%error_stop(msg=': static start of the PML layers: work array allocation failed')
+   endsubroutine start_open
+
+   subroutine start_close(self)
+   !< Start of the layers: free the work array.
+   class(prism_pic_removal_slab_object), intent(inout) :: self
+
+   if (associated(self%sw)) then ; call dev_free(self%sw, mydev) ; nullify(self%sw) ; endif
+   endsubroutine start_close
+
+   subroutine start_current(self, axis, mu, t_solve)
+   !< Start of the layers: the component axis of the current, in rho_old: sw(0) -= h D J (the rate of the charge) and
+   !< sw(1:3) += mu curl_h(A e), -Lap_h A = J.
+   class(prism_pic_removal_slab_object), intent(inout) :: self
+   integer(I4P), intent(in)    :: axis    !< Component of the current.
+   real(R8P),    intent(in)    :: mu      !< Magnetic permeability.
+   real(R8P),    intent(inout) :: t_solve !< Seconds of the solves, accumulated.
+   real(R8P),    pointer, contiguous :: sw(:,:,:,:,:), bo(:,:,:,:,:), h1(:), h2(:), h3(:)
+   integer(I4P), pointer, contiguous :: off(:,:)
+   integer(I4P) :: b, i, j, k, nb, ni, nj, nk
+   real(R8P)    :: g1, g2, g3, w1, w2, w3, t
+
+   call spread_halo(self)
+   select case (axis)
+   case (1) ; call add_even_derivative(self, axis=1_I4P, weight=self%h1, factor=-1._R8P, m=0_I4P)
+   case (2) ; call add_even_derivative(self, axis=2_I4P, weight=self%h2, factor=-1._R8P, m=0_I4P)
+   case (3) ; call add_even_derivative(self, axis=3_I4P, weight=self%h3, factor=-1._R8P, m=0_I4P)
+   endselect
+   call even_open
+   call self%solve(t_solve=t, first_only=.true., even_axis=axis)
+   call even_close
+   t_solve = t_solve + t
+   sw => self%sw ; bo => self%bo ; h1 => self%h1 ; h2 => self%h2 ; h3 => self%h3 ; off => self%off
+   nb = size(bo, 1) ; ni = size(bo, 2) ; nj = size(bo, 3) ; nk = size(bo, 4)
+   w1 = merge(mu, 0._R8P, axis == 1_I4P) ; w2 = merge(mu, 0._R8P, axis == 2_I4P) ; w3 = merge(mu, 0._R8P, axis == 3_I4P)
+   !$acc parallel loop gang vector collapse(4) independent DEVICEVAR(sw, bo, h1, h2, h3, off) private(g1, g2, g3) &
+   !$acc& firstprivate(w1, w2, w3)
+   !$omp OMPLOOP collapse(4) DEVICEPTR(sw, bo, h1, h2, h3, off) private(g1, g2, g3) firstprivate(w1, w2, w3)
+   do k=1, nk
+      do j=1, nj
+         do i=1, ni
+            do b=1, nb
+               g1 = h1(off(b,1)+i) * bo(b,i,j,k,1)
+               g2 = h2(off(b,2)+j) * bo(b,i,j,k,2)
+               g3 = h3(off(b,3)+k) * bo(b,i,j,k,3)
+               sw(b,i,j,k,1) = sw(b,i,j,k,1) + (g2 * w3 - g3 * w2)
+               sw(b,i,j,k,2) = sw(b,i,j,k,2) + (g3 * w1 - g1 * w3)
+               sw(b,i,j,k,3) = sw(b,i,j,k,3) + (g1 * w2 - g2 * w1)
+            enddo
+         enddo
+      enddo
+   enddo
+   contains
+      subroutine even_open
+      !< The modes of the component along its own axis (even about the PEC faces).
+      real(R8P), allocatable :: v(:,:), w(:,:), lam(:)
+      integer(I4P)           :: n, ierr(3)
+
+      call self%host%even_modes(axis=axis, v=v, w=w, lam=lam)
+      n = size(lam)
+      call dev_alloc(fptr_dev=self%ve, ubounds=[n,n], lbounds=[1,1], ierr=ierr(1))
+      call dev_alloc(fptr_dev=self%we, ubounds=[n,n], lbounds=[1,1], ierr=ierr(2))
+      call dev_alloc(fptr_dev=self%le, ubounds=[n], lbounds=[1], ierr=ierr(3))
+      if (any(ierr /= 0_I4P)) call mpih%error_stop(msg=': static start of the PML layers: even modes allocation failed')
+      call dev_memcpy_to_device(dst=self%ve, src=v)
+      call dev_memcpy_to_device(dst=self%we, src=w)
+      call dev_memcpy_to_device(dst=self%le, src=lam)
+      endsubroutine even_open
+
+      subroutine even_close
+      call dev_free(self%ve, mydev) ; call dev_free(self%we, mydev) ; call dev_free(self%le, mydev)
+      nullify(self%ve, self%we, self%le)
+      endsubroutine even_close
+   endsubroutine start_current
+
+   subroutine start_magnetic(self)
+   !< Start of the layers, after the three components of the current: the auxiliary fields c D(B) of the field B in sw(1:3).
+   class(prism_pic_removal_slab_object), intent(inout) :: self
+
+   call load(self, 1_I4P)
+   call add_even_derivative(self, axis=2_I4P, weight=self%c2, factor=1._R8P, m=6_I4P)
+   call add_even_derivative(self, axis=3_I4P, weight=self%c3, factor=1._R8P, m=8_I4P)
+   call load(self, 2_I4P)
+   call add_even_derivative(self, axis=1_I4P, weight=self%c1, factor=1._R8P, m=4_I4P)
+   call add_even_derivative(self, axis=3_I4P, weight=self%c3, factor=1._R8P, m=9_I4P)
+   call load(self, 3_I4P)
+   call add_even_derivative(self, axis=1_I4P, weight=self%c1, factor=1._R8P, m=5_I4P)
+   call add_even_derivative(self, axis=2_I4P, weight=self%c2, factor=1._R8P, m=7_I4P)
+   contains
+      subroutine load(self, m)
+      !< rho_old = sw(m), then phi's halo array holds it.
+      class(prism_pic_removal_slab_object), intent(inout) :: self
+      integer(I4P), intent(in) :: m
+
+      call copy_to_source(self, m)
+      call spread_halo(self)
+      endsubroutine load
+   endsubroutine start_magnetic
+
+   subroutine start_electric(self, t_solve)
+   !< Start of the layers, after start_magnetic: the rate of the charge in sw(0) gives D1 in sw(1:3) and its auxiliary fields
+   !< in sw(4:9) (two solves).
+   class(prism_pic_removal_slab_object), intent(inout) :: self
+   real(R8P),    intent(inout) :: t_solve !< Seconds of the solves, accumulated.
+   real(R8P)    :: t
+
+   call copy_to_source(self, 0_I4P)
+   call self%solve(t_solve=t)
+   t_solve = t_solve + t
+   call apply_potential(self, rate=.true.)
+   ! the source of phi1
+   call scaled_gradient(self, 1_I4P, self%h1) ; call spread_halo(self)
+   call add_even_derivative(self, axis=1_I4P, weight=self%e1, factor=1._R8P, m=0_I4P)
+   call scaled_gradient(self, 1_I4P, self%e1) ; call spread_halo(self)
+   call add_even_derivative(self, axis=1_I4P, weight=self%h1, factor=1._R8P, m=0_I4P)
+   call scaled_gradient(self, 2_I4P, self%h2) ; call spread_halo(self)
+   call add_even_derivative(self, axis=2_I4P, weight=self%e2, factor=1._R8P, m=0_I4P)
+   call scaled_gradient(self, 2_I4P, self%e2) ; call spread_halo(self)
+   call add_even_derivative(self, axis=2_I4P, weight=self%h2, factor=1._R8P, m=0_I4P)
+   call scaled_gradient(self, 3_I4P, self%h3) ; call spread_halo(self)
+   call add_even_derivative(self, axis=3_I4P, weight=self%e3, factor=1._R8P, m=0_I4P)
+   call scaled_gradient(self, 3_I4P, self%e3) ; call spread_halo(self)
+   call add_even_derivative(self, axis=3_I4P, weight=self%h3, factor=1._R8P, m=0_I4P)
+   call copy_to_source(self, 0_I4P)
+   call self%solve(t_solve=t)
+   t_solve = t_solve + t
+   call apply_potential(self, rate=.false.)
+   endsubroutine start_electric
+
+   subroutine apply_potential(self, rate)
+   !< The part of a potential (its derivatives in bo) in D1 and in its auxiliary fields. rate: chi, sw(1:3) = -h' grad chi,
+   !< auxiliary fields of face p, component q, (h'_p h_q - c_p h'_q) D_p D_q chi, sw(0) = 0; else phi1, sw(1:3) -= h grad phi1,
+   !< auxiliary fields -= c_p h_q D_p D_q phi1.
+   class(prism_pic_removal_slab_object), intent(inout) :: self
+   logical,      intent(in) :: rate !< chi or phi1.
+   real(R8P),    pointer, contiguous :: sw(:,:,:,:,:), bo(:,:,:,:,:), h1(:), h2(:), h3(:), c1(:), c2(:), c3(:), e1(:), e2(:), e3(:)
+   integer(I4P), pointer, contiguous :: off(:,:)
+   integer(I4P) :: b, i, j, k, m, ig, jg, kg, nb, ni, nj, nk
+   real(R8P)    :: g1, g2, g3, d12, d13, d23, u1, u2, u3, a1, a2, a3, z, x
+
+   sw => self%sw ; bo => self%bo ; off => self%off
+   h1 => self%h1 ; h2 => self%h2 ; h3 => self%h3 ; c1 => self%c1 ; c2 => self%c2 ; c3 => self%c3
+   e1 => self%e1 ; e2 => self%e2 ; e3 => self%e3
+   nb = size(bo, 1) ; ni = size(bo, 2) ; nj = size(bo, 3) ; nk = size(bo, 4)
+   z = merge(0._R8P, 1._R8P, rate) ; x = 1._R8P - z
+   !$acc parallel loop gang vector collapse(4) independent DEVICEVAR(sw, bo, h1, h2, h3, c1, c2, c3, e1, e2, e3, off) &
+   !$acc& private(m, ig, jg, kg, g1, g2, g3, d12, d13, d23, u1, u2, u3, a1, a2, a3) firstprivate(z, x)
+   !$omp OMPLOOP collapse(4) DEVICEPTR(sw, bo, h1, h2, h3, c1, c2, c3, e1, e2, e3, off) &
+   !$omp& private(m, ig, jg, kg, g1, g2, g3, d12, d13, d23, u1, u2, u3, a1, a2, a3) firstprivate(z, x)
+   do k=1, nk
+      do j=1, nj
+         do i=1, ni
+            do b=1, nb
+               ig = off(b,1) + i ; jg = off(b,2) + j ; kg = off(b,3) + k
+               g1 = bo(b,i,j,k,1) ; g2 = bo(b,i,j,k,2) ; g3 = bo(b,i,j,k,3)
+               d12 = bo(b,i,j,k,4) ; d13 = bo(b,i,j,k,5) ; d23 = bo(b,i,j,k,6)
+               ! u the stretching in front of the gradient, a the factor of the rate of D
+               u1 = x * e1(ig) + z * h1(ig) ; u2 = x * e2(jg) + z * h2(jg) ; u3 = x * e3(kg) + z * h3(kg)
+               a1 = x * e1(ig) ; a2 = x * e2(jg) ; a3 = x * e3(kg)
+               !$acc loop seq
+               do m=0, 9
+                  sw(b,i,j,k,m) = z * sw(b,i,j,k,m)
+               enddo
+               sw(b,i,j,k,1) = sw(b,i,j,k,1) - u1 * g1
+               sw(b,i,j,k,2) = sw(b,i,j,k,2) - u2 * g2
+               sw(b,i,j,k,3) = sw(b,i,j,k,3) - u3 * g3
+               sw(b,i,j,k,4) = sw(b,i,j,k,4) + (a1 * h2(jg) - c1(ig) * u2) * d12
+               sw(b,i,j,k,5) = sw(b,i,j,k,5) + (a1 * h3(kg) - c1(ig) * u3) * d13
+               sw(b,i,j,k,6) = sw(b,i,j,k,6) + (a2 * h1(ig) - c2(jg) * u1) * d12
+               sw(b,i,j,k,7) = sw(b,i,j,k,7) + (a2 * h3(kg) - c2(jg) * u3) * d23
+               sw(b,i,j,k,8) = sw(b,i,j,k,8) + (a3 * h1(ig) - c3(kg) * u1) * d13
+               sw(b,i,j,k,9) = sw(b,i,j,k,9) + (a3 * h2(jg) - c3(kg) * u2) * d23
+            enddo
+         enddo
+      enddo
+   enddo
+   endsubroutine apply_potential
+
+   subroutine copy_to_source(self, m)
+   !< rho_old = sw(m).
+   class(prism_pic_removal_slab_object), intent(inout) :: self
+   integer(I4P), intent(in) :: m
+   real(R8P), pointer, contiguous :: sw(:,:,:,:,:), rho_old(:,:,:,:)
+   integer(I4P) :: b, i, j, k, nb, ni, nj, nk
+
+   sw => self%sw ; rho_old => self%rho_old
+   nb = size(rho_old, 1) ; ni = size(rho_old, 2) ; nj = size(rho_old, 3) ; nk = size(rho_old, 4)
+   !$acc parallel loop gang vector collapse(4) independent DEVICEVAR(sw, rho_old) firstprivate(m)
+   !$omp OMPLOOP collapse(4) DEVICEPTR(sw, rho_old) firstprivate(m)
+   do k=1, nk
+      do j=1, nj
+         do i=1, ni
+            do b=1, nb
+               rho_old(b,i,j,k) = sw(b,i,j,k,m)
+            enddo
+         enddo
+      enddo
+   enddo
+   endsubroutine copy_to_source
+
+   subroutine scaled_gradient(self, axis, weight)
+   !< rho_old = weight D_axis phi (the first derivatives of the last solve, in bo).
+   class(prism_pic_removal_slab_object), intent(inout) :: self
+   integer(I4P), intent(in) :: axis
+   real(R8P),    intent(in) :: weight(*) !< Of the global cells of the axis.
+   real(R8P),    pointer, contiguous :: bo(:,:,:,:,:), rho_old(:,:,:,:)
+   integer(I4P), pointer, contiguous :: off(:,:)
+   integer(I4P) :: b, i, j, k, ig, nb, ni, nj, nk
+
+   bo => self%bo ; rho_old => self%rho_old ; off => self%off
+   nb = size(rho_old, 1) ; ni = size(rho_old, 2) ; nj = size(rho_old, 3) ; nk = size(rho_old, 4)
+   !$acc parallel loop gang vector collapse(4) independent DEVICEVAR(bo, rho_old, off, weight) private(ig) firstprivate(axis)
+   !$omp OMPLOOP collapse(4) DEVICEPTR(bo, rho_old, off, weight) private(ig) firstprivate(axis)
+   do k=1, nk
+      do j=1, nj
+         do i=1, ni
+            do b=1, nb
+               ig = off(b,axis) + merge(i, merge(j, k, axis == 2_I4P), axis == 1_I4P)
+               rho_old(b,i,j,k) = weight(ig) * bo(b,i,j,k,axis)
+            enddo
+         enddo
+      enddo
+   enddo
+   endsubroutine scaled_gradient
+
+   subroutine spread_halo(self)
+   !< The field in rho_old on the blocks with its halo (pb), through the slabs as phi.
+   class(prism_pic_removal_slab_object), intent(inout) :: self
+
+   call gather(self%nl, self%bmap, self%rho_old, self%xs)
+   call self%exchange(self%cnt_b, self%dsp_b, self%cnt_s, self%dsp_s)
+   call scatter(self%sk, self%smap, self%xr, self%kb(:,1))
+   call gather(self%rns, self%rsmap, self%kb(:,1), self%xs)
+   call self%exchange(self%rcnt_s, self%rdsp_s, self%rcnt_b, self%rdsp_b)
+   call scatter(self%rnb, self%rbmap, self%xr, self%pb)
+   endsubroutine spread_halo
+
+   subroutine add_even_derivative(self, axis, weight, factor, m)
+   !< sw(m) += factor weight D^e_axis f, f the field in pb, D^e the derivative with the even extension at a PEC face.
+   class(prism_pic_removal_slab_object), intent(inout) :: self
+   integer(I4P), intent(in) :: axis, m
+   real(R8P),    intent(in) :: weight(*) !< Of the global cells of the axis.
+   real(R8P),    intent(in) :: factor
+   real(R8P),    pointer, contiguous :: sw(:,:,:,:,:), pb(:,:,:,:), ev(:,:)
+   integer(I4P), pointer, contiguous :: off(:,:), ec(:,:)
+   integer(I4P) :: b, i, j, k, t, ig, s, i1, j1, k1, nb, ni, nj, nk, nt
+   real(R8P)    :: g
+
+   sw => self%sw ; pb => self%pb ; off => self%off
+   select case (axis)
+   case (1)      ; ev => self%ev1 ; ec => self%ec1
+   case (2)      ; ev => self%ev2 ; ec => self%ec2
+   case default  ; ev => self%ev3 ; ec => self%ec3
+   endselect
+   nt = self%net(axis) ; nb = size(sw, 1) ; ni = size(sw, 2) ; nj = size(sw, 3) ; nk = size(sw, 4)
+   i1 = merge(1_I4P, 0_I4P, axis == 1_I4P) ; j1 = merge(1_I4P, 0_I4P, axis == 2_I4P) ; k1 = merge(1_I4P, 0_I4P, axis == 3_I4P)
+   !$acc parallel loop gang vector collapse(4) independent DEVICEVAR(sw, pb, ev, ec, off, weight) private(ig, s, g) &
+   !$acc& firstprivate(axis, m, factor, nt, i1, j1, k1)
+   !$omp OMPLOOP collapse(4) DEVICEPTR(sw, pb, ev, ec, off, weight) private(ig, s, g) &
+   !$omp& firstprivate(axis, m, factor, nt, i1, j1, k1)
+   do k=1, nk
+      do j=1, nj
+         do i=1, ni
+            do b=1, nb
+               ig = off(b,axis) + i1*i + j1*j + k1*k
+               g = 0._R8P
+               !$acc loop seq
+               do t=1, nt
+                  s = ec(t,ig)
+                  g = g + ev(t,ig) * pb(b,i+i1*s,j+j1*s,k+k1*s)
+               enddo
+               sw(b,i,j,k,m) = sw(b,i,j,k,m) + factor * weight(ig) * g
+            enddo
+         enddo
+      enddo
+   enddo
+   endsubroutine add_even_derivative
 
    subroutine exchange(self, scnt, sdsp, rcnt, rdsp)
    !< xr <- xs, all to all (np 1: a device copy). The buffers are on the device (GPU-aware MPI, as the ghost exchange).
@@ -519,15 +848,14 @@ contains
 #endif
    endsubroutine gemm
 
-   subroutine eigen_scale(self, w)
+   subroutine eigen_scale(self, w, l1, l2, l3)
    !< w /= lambda1(i) + lambda2(j) + lambda3(k) on the J slab (the null eigenvalues dropped).
    class(prism_pic_removal_slab_object), intent(in) :: self
    real(R8P), intent(inout) :: w(self%n(1),max(1,self%mj),*)
-   real(R8P), pointer, contiguous :: l1(:), l2(:), l3(:)
+   real(R8P), intent(in)    :: l1(*), l2(*), l3(*) !< Eigenvalues of the axes.
    integer(I4P) :: i, j, k, n1, mj, n3, j0
    real(R8P)    :: s, lmax
 
-   l1 => self%l1 ; l2 => self%l2 ; l3 => self%l3
    n1 = self%n(1) ; mj = self%mj ; n3 = self%n(3) ; j0 = self%j0 ; lmax = self%lmax
    !$acc parallel loop gang vector collapse(3) independent DEVICEVAR(w, l1, l2, l3) private(s)
    !$omp OMPLOOP collapse(3) DEVICEPTR(w, l1, l2, l3) private(s)
@@ -685,6 +1013,10 @@ contains
    call free1(self%l1) ; call free1(self%l2) ; call free1(self%l3)
    call free1(self%h1) ; call free1(self%h2) ; call free1(self%h3)
    call free1(self%c1) ; call free1(self%c2) ; call free1(self%c3)
+   call free1(self%e1) ; call free1(self%e2) ; call free1(self%e3)
+   call free2(self%ev1) ; call free2(self%ev2) ; call free2(self%ev3)
+   call free2i(self%ec1) ; call free2i(self%ec2) ; call free2i(self%ec3)
+   call self%start_close
    call free2(self%kb) ; call free2(self%jb) ; call free1(self%xs) ; call free1(self%xr)
    call free1i(self%bmap) ; call free1i(self%smap) ; call free1i(self%ownk) ; call free1i(self%ownj)
    call free1i(self%rbmap) ; call free1i(self%rsmap)

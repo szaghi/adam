@@ -54,6 +54,7 @@ type :: prism_pic_removal_object
    integer(I4P)       :: removed = 0_I4P  !< Particles removed at the planes (all ranks) since the start.
    contains
       procedure, pass(self) :: initialize  !< Build the operators of the axes.
+      procedure, pass(self) :: even_modes  !< Eigenvectors of an axis with the even extension.
 endtype prism_pic_removal_object
 
 contains
@@ -100,6 +101,33 @@ contains
    enddo
    self%active = .true.
    endsubroutine initialize
+
+   subroutine even_modes(self, axis, v, w, lam)
+   !< The eigenvectors of h_d A^e_d, A^e_d = (D_d^e)^T diag(h_d) D_d^e, along an axis: those of a potential even about a PEC
+   !< face, as the component of the vector potential normal to it (the tangential ones are odd, as phi). V, W as in the type.
+   class(prism_pic_removal_object), intent(in)  :: self     !< Removal object.
+   integer(I4P),                    intent(in)  :: axis     !< Axis.
+   real(R8P), allocatable,          intent(out) :: v(:,:)   !< Eigenvectors V [n, n] (columns).
+   real(R8P), allocatable,          intent(out) :: w(:,:)   !< Their inverse transpose W [n, n] (columns).
+   real(R8P), allocatable,          intent(out) :: lam(:)   !< Eigenvalues.
+   real(R8P), allocatable                       :: a(:,:)
+   integer(I4P)                                 :: i, m, n
+
+   associate(x=>self%ax(axis))
+   n = x%n
+   allocate(a(n,n), v(n,n), w(n,n), lam(n))
+   do i=1, n
+      do m=1, n
+         a(m,i) = sqrt(x%h(m) * x%h(i)) * sum(x%dop(m,:) * x%h(:) * x%dop(i,:)) ! D^e = -(D^o)^T
+      enddo
+   enddo
+   call jacobi_eigen(a=a, v=v, lam=lam)
+   do i=1, n
+      w(:,i) = v(:,i) / sqrt(x%h(:))
+      v(:,i) = v(:,i) * sqrt(x%h(:))
+   enddo
+   endassociate
+   endsubroutine even_modes
 
    ! private procedures
    subroutine derivative_matrix(n, ds, s1, periodic, parity, dmat)

@@ -2211,7 +2211,9 @@ contains
             t0_solved = .true.
          endif
       endif
-      if (.not.is_pic_model(self%physics%physical_model) .or. self%pic%magnetic_field_elliptic_initialization) then
+      ! (the static start of the layers sets the magnetic field of the current too)
+      if (.not.static_t0 .and. &
+          (.not.is_pic_model(self%physics%physical_model) .or. self%pic%magnetic_field_elliptic_initialization)) then
          if (self%has_current_density()) then
             call self%impose_pic_fields_time_zero(ivar=VAR_BX)
             t0_solved = .true.
@@ -2262,22 +2264,29 @@ contains
    endif
    contains
       subroutine start_layers_static
-      !< [PIC] pml_static_t0: the t0 field of the charge, D and the auxiliary fields fed by D, from the static equilibrium of
-      !< the CFS layers (the solver of the removal at the planes). On the device, where the auxiliary fields are.
-      real(R8P) :: inv_eps_scale, t_solve, rho_max
+      !< [PIC] pml_static_t0: the t0 fields of the plasma and the auxiliary fields of the CFS layers in the state the layers
+      !< hold with them (the solver of the removal at the planes): the static equilibrium of the charge, then, with the t0
+      !< magnetic solve on, the part of first order in v/c (as the CPU). On the device, where the auxiliary fields are.
+      real(R8P) :: inv_eps_scale, mu, t_solve, rho_max
 
       if (.not.self%removal_fnl%active) call build_removal_solver_dev(self)
       select case (self%physics%physical_model)
       case (ADIM_EM_PHYSICAL_MODEL, ADIM_PIC_PHYSICAL_MODEL)
-         inv_eps_scale = 1._R8P
+         inv_eps_scale = 1._R8P ; mu = 1._R8P
       case default
-         inv_eps_scale = 1._R8P / EPS0
+         inv_eps_scale = 1._R8P / EPS0 ; mu = MU0
       endselect
       call self%removal_fnl%static_start(q_gpu=self%q_gpu, ngc=self%ngc, nv=self%nv, ni=self%ni, nj=self%nj, nk=self%nk, &
                                          pml_fnl=self%pml_fnl, inv_eps_scale=inv_eps_scale, t_solve=t_solve, &
                                          rho_max=rho_max)
       if (mpih%myrank == 0) call mpih%print_message('PIC: t0 field at the static equilibrium of the PML layers (FNL), '// &
                                                     'max|rho| '//trim(str(rho_max))//', solve '//trim(str(t_solve))//' s')
+      if (.not.(self%pic%magnetic_field_elliptic_initialization .and. self%has_current_density())) return
+      call self%removal_fnl%moving_start(q_gpu=self%q_gpu, ngc=self%ngc, ni=self%ni, nj=self%nj, nk=self%nk, &
+                                         var_J=self%physics%var_Jx, pml_fnl=self%pml_fnl, inv_eps_scale=inv_eps_scale, mu=mu, &
+                                         t_solve=t_solve)
+      if (mpih%myrank == 0) call mpih%print_message('PIC: t0 magnetic field and first order in v/c of the PML layers (FNL), '// &
+                                                    'solves '//trim(str(t_solve))//' s')
       endsubroutine start_layers_static
 
       subroutine fill_external_ghosts
@@ -5752,10 +5761,10 @@ contains
 
    subroutine build_removal_solver_dev(self)
    !< EXPERIMENTAL (outflow R1s): the static stretching of the CFS layers along each axis, h = alpha/(kappa alpha + gamma),
-   !< c = gamma/(kappa (kappa alpha + gamma)) (1 and 0 out of the layers), with the CPU formulas,
+   !< c = gamma/(kappa (kappa alpha + gamma)) (1 and 0 out of the layers), and the rate h' of h, with the CPU formulas,
    !< and the separable solver of prism_fnl_pic_removal_object.
    class(prism_fnl_object), intent(inout) :: self !< The equation.
-   real(R8P), allocatable :: hh(:,:), cc(:,:)
+   real(R8P), allocatable :: hh(:,:), cc(:,:), hp(:,:)
    integer(I4P), allocatable :: off(:,:)
    integer(I4P) :: n(3), f, d, w, i, ig, b
    real(R8P)    :: ds(3), dist, span, depth, gam, alp, kap
@@ -5767,7 +5776,7 @@ contains
       if (any(abs(self%adam%field%dxyz(:,b) - ds) > 1.e-9_R8P*ds)) &
          call mpih%error_stop(msg=': [PIC] wall_absorb = plane needs a uniform grid')
    enddo
-   allocate(hh(maxval(n),3), cc(maxval(n),3)) ; hh = 1._R8P ; cc = 0._R8P
+   allocate(hh(maxval(n),3), cc(maxval(n),3), hp(maxval(n),3)) ; hh = 1._R8P ; cc = 0._R8P ; hp = 0._R8P
    do f=1, 6
       if (.not.(self%pml%enabled .and. self%pml%layer(f))) cycle
       d = (f + 1_I4P) / 2_I4P
@@ -5783,13 +5792,14 @@ contains
          ig = merge(i, n(d) + 1_I4P - i, mod(f, 2_I4P) == 1_I4P)
          hh(ig,d) = alp / (kap*alp + gam)
          cc(ig,d) = gam / (kap*(kap*alp + gam))
+         hp(ig,d) = gam / (kap*alp + gam)**2
       enddo
    enddo
    allocate(off(self%adam%field%blocks_number,3)) ; off = 0_I4P
    do b=1, self%adam%field%blocks_number
       off(b,:) = nint((self%adam%field%emin(:,b) - self%adam%grid%domain_emin) / ds)
    enddo
-   call self%removal_fnl%initialize(n=n, ds=ds, periodic=self%pic%bc%is_periodic, h=hh, c=cc, &
+   call self%removal_fnl%initialize(n=n, ds=ds, periodic=self%pic%bc%is_periodic, h=hh, c=cc, hp=hp, &
                                     half_stencil=self%fdv_half_stencils(1), nb=self%adam%field%blocks_number, ni=self%ni, &
                                     nj=self%nj, nk=self%nk, off=off)
    if (mpih%myrank == 0) call mpih%print_message('PIC removal at the PML planes (FNL): static solver built, cells '// &

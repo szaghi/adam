@@ -42,6 +42,7 @@ type, extends(prism_pic_removal_slab_object) :: prism_fnl_pic_removal_object
       procedure, pass(self) :: remove_particles
       procedure, pass(self) :: solve_and_correct
       procedure, pass(self) :: static_start
+      procedure, pass(self) :: moving_start    !< t0: the current's field and the first order in v/c of the layers.
       procedure, pass(self) :: stash_removed
       procedure, pass(self) :: swap_charge_slot
       procedure, pass(self) :: weigh_velocity
@@ -443,6 +444,153 @@ contains
    call self%solve_and_correct(q_gpu=q_gpu, ngc=ngc, nv=nv, ni=ni, nj=nj, nk=nk, pml_fnl=pml_fnl, &
                                inv_eps_scale=inv_eps_scale, t_solve=t_solve, gauss_rho=rho_max)
    endsubroutine static_start
+
+   subroutine moving_start(self, q_gpu, ngc, ni, nj, nk, var_J, pml_fnl, inv_eps_scale, mu, t_solve)
+   !< [PIC] pml_static_t0, after static_start: the magnetic field of the current in q(var_J:var_J+2), the part of D that the
+   !< layers add at first order in v/c and the auxiliary fields of both (prism_pic_removal_slab_object).
+   class(prism_fnl_pic_removal_object), intent(inout) :: self
+   integer(I4P), intent(in)    :: ngc, ni, nj, nk, var_J
+   real(R8P),    intent(inout) :: q_gpu(1:,1-ngc:,1-ngc:,1-ngc:,1:)
+   type(prism_fnl_pml_object), intent(in) :: pml_fnl
+   real(R8P),    intent(in)    :: inv_eps_scale, mu
+   real(R8P),    intent(out)   :: t_solve !< Seconds of the solves.
+   real(R8P), pointer :: rho_old(:,:,:,:)
+   integer(I4P)       :: b, i, j, k, d, v, nb
+
+   rho_old => self%rho_old ; nb = size(rho_old, 1) ; t_solve = 0._R8P
+   call self%start_open
+   do d=1, 3
+      v = var_J + d - 1_I4P
+      !$acc parallel loop gang vector collapse(4) independent DEVICEVAR(q_gpu, rho_old) firstprivate(v)
+      !$omp OMPLOOP collapse(4) DEVICEPTR(q_gpu, rho_old) firstprivate(v)
+      do k=1, nk
+         do j=1, nj
+            do i=1, ni
+               do b=1, nb
+                  rho_old(b,i,j,k) = q_gpu(b,i,j,k,v)
+               enddo
+            enddo
+         enddo
+      enddo
+      call self%start_current(axis=d, mu=mu, t_solve=t_solve)
+   enddo
+   call self%start_magnetic
+   call add_start(var=VAR_BX, aux=2_I4P, scale=1._R8P/mu)
+   call self%start_electric(t_solve=t_solve)
+   call add_start(var=VAR_DX, aux=0_I4P, scale=inv_eps_scale)
+   call self%start_close
+   contains
+      subroutine add_start(var, aux, scale)
+      !< q(var:var+2) += sw(1:3) and the auxiliary fields aux+1, aux+2 of every face += scale sw(4:9).
+      integer(I4P), intent(in) :: var   !< First component of the field.
+      integer(I4P), intent(in) :: aux   !< Auxiliary fields before those of the field (0: fed by D, 2: by B).
+      real(R8P),    intent(in) :: scale !< D to E, B to H.
+      real(R8P), pointer :: sw(:,:,:,:,:)
+      integer(I4P)       :: b, i, j, k, m
+
+      sw => self%sw
+      !$acc parallel loop gang vector collapse(5) independent DEVICEVAR(q_gpu, sw) firstprivate(var)
+      !$omp OMPLOOP collapse(5) DEVICEPTR(q_gpu, sw) firstprivate(var)
+      do m=1, 3
+         do k=1, nk
+            do j=1, nj
+               do i=1, ni
+                  do b=1, nb
+                     q_gpu(b,i,j,k,var+m-1) = q_gpu(b,i,j,k,var+m-1) + sw(b,i,j,k,m)
+                  enddo
+               enddo
+            enddo
+         enddo
+      enddo
+      if (associated(pml_fnl%q_pml_x_m_gpu)) &
+         call face_x(pml_fnl%q_pml_x_m_gpu, pml_fnl%blocks_x_m_gpu, pml_fnl%start_x_m_gpu, pml_fnl%cells_x_m_gpu, aux, scale)
+      if (associated(pml_fnl%q_pml_x_p_gpu)) &
+         call face_x(pml_fnl%q_pml_x_p_gpu, pml_fnl%blocks_x_p_gpu, pml_fnl%start_x_p_gpu, pml_fnl%cells_x_p_gpu, aux, scale)
+      if (associated(pml_fnl%q_pml_y_m_gpu)) &
+         call face_y(pml_fnl%q_pml_y_m_gpu, pml_fnl%blocks_y_m_gpu, pml_fnl%start_y_m_gpu, pml_fnl%cells_y_m_gpu, aux, scale)
+      if (associated(pml_fnl%q_pml_y_p_gpu)) &
+         call face_y(pml_fnl%q_pml_y_p_gpu, pml_fnl%blocks_y_p_gpu, pml_fnl%start_y_p_gpu, pml_fnl%cells_y_p_gpu, aux, scale)
+      if (associated(pml_fnl%q_pml_z_m_gpu)) &
+         call face_z(pml_fnl%q_pml_z_m_gpu, pml_fnl%blocks_z_m_gpu, pml_fnl%start_z_m_gpu, pml_fnl%cells_z_m_gpu, aux, scale)
+      if (associated(pml_fnl%q_pml_z_p_gpu)) &
+         call face_z(pml_fnl%q_pml_z_p_gpu, pml_fnl%blocks_z_p_gpu, pml_fnl%start_z_p_gpu, pml_fnl%cells_z_p_gpu, aux, scale)
+      endsubroutine add_start
+
+      subroutine face_x(qf, blocks, start, cells, aux, scale)
+      real(R8P),    intent(inout) :: qf(:,:,:,:,:)   ! [lid, li, j, k, var]
+      integer(I4P), intent(in)    :: blocks(:), start(:), cells(:), aux
+      real(R8P),    intent(in)    :: scale
+      real(R8P), pointer :: sw(:,:,:,:,:)
+      integer(I4P) :: lid, li, j, k, b, il
+      sw => self%sw
+      !$acc parallel loop gang vector collapse(4) independent DEVICEVAR(qf, blocks, start, cells, sw) &
+      !$acc& firstprivate(aux, scale) private(b, il)
+      !$omp OMPLOOP collapse(4) DEVICEPTR(qf, blocks, start, cells, sw) firstprivate(aux, scale) private(b, il)
+      do k=1, nk
+         do j=1, nj
+            do li=1, ubound(qf, dim=2)
+               do lid=1, size(blocks)
+                  if (li <= cells(lid)) then
+                     b = blocks(lid) ; il = start(lid) + li - 1_I4P
+                     qf(lid,li,j,k,aux+1) = qf(lid,li,j,k,aux+1) + scale * sw(b,il,j,k,4)
+                     qf(lid,li,j,k,aux+2) = qf(lid,li,j,k,aux+2) + scale * sw(b,il,j,k,5)
+                  endif
+               enddo
+            enddo
+         enddo
+      enddo
+      endsubroutine face_x
+
+      subroutine face_y(qf, blocks, start, cells, aux, scale)
+      real(R8P),    intent(inout) :: qf(:,:,:,:,:)   ! [lid, i, lj, k, var]
+      integer(I4P), intent(in)    :: blocks(:), start(:), cells(:), aux
+      real(R8P),    intent(in)    :: scale
+      real(R8P), pointer :: sw(:,:,:,:,:)
+      integer(I4P) :: lid, lj, i, k, b, jl
+      sw => self%sw
+      !$acc parallel loop gang vector collapse(4) independent DEVICEVAR(qf, blocks, start, cells, sw) &
+      !$acc& firstprivate(aux, scale) private(b, jl)
+      !$omp OMPLOOP collapse(4) DEVICEPTR(qf, blocks, start, cells, sw) firstprivate(aux, scale) private(b, jl)
+      do k=1, nk
+         do lj=1, ubound(qf, dim=3)
+            do i=1, ni
+               do lid=1, size(blocks)
+                  if (lj <= cells(lid)) then
+                     b = blocks(lid) ; jl = start(lid) + lj - 1_I4P
+                     qf(lid,i,lj,k,aux+1) = qf(lid,i,lj,k,aux+1) + scale * sw(b,i,jl,k,6)
+                     qf(lid,i,lj,k,aux+2) = qf(lid,i,lj,k,aux+2) + scale * sw(b,i,jl,k,7)
+                  endif
+               enddo
+            enddo
+         enddo
+      enddo
+      endsubroutine face_y
+
+      subroutine face_z(qf, blocks, start, cells, aux, scale)
+      real(R8P),    intent(inout) :: qf(:,:,:,:,:)   ! [lid, i, j, lk, var]
+      integer(I4P), intent(in)    :: blocks(:), start(:), cells(:), aux
+      real(R8P),    intent(in)    :: scale
+      real(R8P), pointer :: sw(:,:,:,:,:)
+      integer(I4P) :: lid, lk, i, j, b, kl
+      sw => self%sw
+      !$acc parallel loop gang vector collapse(4) independent DEVICEVAR(qf, blocks, start, cells, sw) &
+      !$acc& firstprivate(aux, scale) private(b, kl)
+      !$omp OMPLOOP collapse(4) DEVICEPTR(qf, blocks, start, cells, sw) firstprivate(aux, scale) private(b, kl)
+      do lk=1, ubound(qf, dim=4)
+         do j=1, nj
+            do i=1, ni
+               do lid=1, size(blocks)
+                  if (lk <= cells(lid)) then
+                     b = blocks(lid) ; kl = start(lid) + lk - 1_I4P
+                     qf(lid,i,j,lk,aux+1) = qf(lid,i,j,lk,aux+1) + scale * sw(b,i,j,kl,8)
+                     qf(lid,i,j,lk,aux+2) = qf(lid,i,j,lk,aux+2) + scale * sw(b,i,j,kl,9)
+                  endif
+               enddo
+            enddo
+         enddo
+      enddo
+      endsubroutine face_z
+   endsubroutine moving_start
 
    subroutine stash_removed(self, q_pic_gpu, m)
    !< Magnetic part: keep the rows of the m removed particles (index_gpu) before they are overwritten.

@@ -181,10 +181,22 @@ in the auxiliary variables fed by D. A D assigned by the initial conditions is k
 The interior Gauss law holds as after the plain solve.
 
 One charge at rest in a box of 40 cells and a 24-cell layer: after 900 steps max |D(t) − D(0)| is 0.44 % of the initial
-maximum with the plain solve and round-off with the static start. The start only removes that defect: a charge that
-leaves at a sizeable fraction of c leaves the residual of its removal in both cases, and the two can add up or partly
-cancel, depending on where the charge started. The magnetic field at t0 is that of the plain solve, its auxiliary variables
-at zero.
+maximum with the plain solve and round-off with the static start.
+
+A moving charge needs more: its field changes in time, and the layers answer to it with the stretching at a small frequency
+s, h(s) = h + s h', h' = γ/(κα+γ)². With `magnetic_field_elliptic_initialization` (default on) the start is completed at first
+order in the rate of change (first order in v/c), J the current at t0 and ∂ρ/∂t = −∇ₕ·J:
+
+- the magnetic field of the current is that of the stretched scheme, B = μ₀ ∇ₕ×A with −∇ₕ²A = J, instead of the plain solve, and
+  the auxiliary variables fed by B start at c D(B). At a PEC face the component of A normal to it is even, the others odd;
+- D gets D₁ = −h' ∇χ − h ∇φ₁, with −∇ₕ²χ = ∂ρ/∂t and −∇ₕ²φ₁ = Σ_d (h'_d D_d h_d D_d + h_d D_d h'_d D_d) χ, and the
+  auxiliary variables fed by D get c D(D₁) − h' D(∂D/∂t). D₁ lives in the layers: the interior field does not change at t0.
+
+The two go together. The auxiliary variables of B alone would put a spurious charge in the layers, because
+∇ₕ·(D + ψ_B/(α+γ/κ)) − ρ is constant in time, and its uniform field would never decay. It takes five more solves, once.
+
+One electron leaving the same box at 0.8 c: 900 steps after the start max |D| in the interior is 0.26 % of the initial maximum
+when only the charge starts in equilibrium, 0.0075 % with the start above.
 
 It needs `[PML] alfa_min` > 0 in CFS layers, a uniform grid, one realm, the `fd_centered` operators, PEC or periodic faces
 and the `grounded` closure; elsewhere the plain solve is kept and the log says why.
