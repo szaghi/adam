@@ -4826,7 +4826,7 @@ contains
    !< the decision, is the same on every rank).
    class(prism_fnl_pic_conserving_object), intent(inout) :: self  !< Conserving current object.
    integer(I4P),                           intent(in)    :: stage !< Stage slot.
-   real(R8P), pointer                                    :: hb(:,:,:,:,:,:), wb(:,:,:,:), buf(:,:,:,:)
+   real(R8P), pointer                                    :: hb(:,:,:,:,:,:), wb(:,:,:,:)
    integer(I4P), pointer                                 :: widx(:,:)
    integer(I4P)                                          :: d, t1, t2, n1, n2, base, pass, m, nw
 
@@ -4842,12 +4842,12 @@ contains
       do m=1, nw
          wb(1,m,1,1) = hb(1,widx(2,m),widx(3,m),1,widx(1,m),stage)
       enddo
-      ! staged through the host as reduce_virtual4, on the first nw packed cells only
+      ! staged through the host as reduce_virtual4, on the first nw packed cells only: a rank-1 section, because the
+      ! compilers report the rank-4 one, wb(:,1:nw,:,:), as not contiguous (nw < size(wb,2)) and FUNDAL warns at each copy
       call grow_virtual_host_buffer(n=int(nw, I8P))
-      buf(1:1,1:nw,1:1,1:1) => virtual_host_buffer(1:nw)
-      call dev_memcpy_from_device(dst=buf, src=self%wb_gpu(:,1:nw,:,:))
-      call MPI_ALLREDUCE(MPI_IN_PLACE, buf, nw, MPI_REAL8, MPI_SUM, MPI_COMM_WORLD, mpih%error)
-      call dev_memcpy_to_device(dst=self%wb_gpu(:,1:nw,:,:), src=buf)
+      call dev_memcpy_from_device(dst=virtual_host_buffer(1:nw), src=wb(1,1:nw,1,1))
+      call MPI_ALLREDUCE(MPI_IN_PLACE, virtual_host_buffer, nw, MPI_REAL8, MPI_SUM, MPI_COMM_WORLD, mpih%error)
+      call dev_memcpy_to_device(dst=wb(1,1:nw,1,1), src=virtual_host_buffer(1:nw))
       !$acc parallel loop independent gang vector DEVICEVAR(hb,wb,widx) firstprivate(stage)
       !$omp OMPLOOP DEVICEPTR(hb,wb,widx) firstprivate(stage)
       do m=1, nw
