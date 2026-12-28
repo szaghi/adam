@@ -143,6 +143,7 @@ type, extends(realm_object) :: prism_common_object
       procedure, pass(self) :: compute_auxiliary_fields !< Compute auxiliary fields.
       procedure, pass(self) :: compute_fields_number    !< Compute the block-sized fields allocated per block.
       procedure, pass(self) :: initialize               !< Initialize the equation common data.
+      procedure, pass(self) :: static_t0_applies          !< Whether the t0 field starts from the equilibrium of the layers.
       procedure, pass(self) :: initialize_block_face_data !< (Re)build the per-block face data on the current grid.
       procedure, pass(self) :: fold_deposited_ghosts !< Fold PIC deposits spilled into ghosts, locally and across ranks.
       procedure, pass(self) :: initialize_pic_time_zero !< Host-side PIC particle injection plus charge/current deposition at t=0.
@@ -778,6 +779,48 @@ contains
       if (active(f)) shapes(:,f) = shape(q, kind=I4P)
       endsubroutine face
    endsubroutine initialize_block_face_data
+
+   function static_t0_applies(self) result(applies)
+   !< Whether the t0 field of the plasma charge is the static equilibrium of the CFS layers ([PIC] pml_static_t0, default on)
+   !< instead of the plain t0 solve, which is not at rest in the layers (their auxiliary fields start from zero). The
+   !< equilibrium needs alpha > 0 everywhere in CFS layers, and the solver a uniform grid, one realm, the FD centered
+   !< operators and PEC or periodic faces: elsewhere the plain solve stays, and the log says why. Collective call.
+   class(prism_common_object), intent(in) :: self    !< The equation.
+   logical                                :: applies !< The static start replaces the t0 solve of D.
+   character(len=:), allocatable          :: why     !< What rules it out.
+   real(R8P)                              :: ds(6)   !< Smallest and minus largest cell sizes of all ranks.
+   integer(I4P)                           :: b       !< Counter.
+
+   applies = .false.
+   if (.not.is_pic_model(self%physics%physical_model)) return
+   if (.not.(self%pml%enabled .and. any(self%pml%layer))) return
+   if (.not.(self%pic%bc%static_t0 .and. self%pic%electric_field_elliptic_initialization)) return
+   ds = huge(1._R8P)
+   do b=1, self%adam%field%blocks_number
+      ds(1:3) = min(ds(1:3),  self%adam%field%dxyz(:,b))
+      ds(4:6) = min(ds(4:6), -self%adam%field%dxyz(:,b))
+   enddo
+   call MPI_ALLREDUCE(MPI_IN_PLACE, ds, 6, MPI_REAL8, MPI_MIN, MPI_COMM_WORLD, mpih%error)
+   why = ''
+   if (trim(self%pml%pml_type) /= 'CFS') then
+      why = 'the PML is not CFS'
+   elseif (self%pml%alpha_min <= 0._R8P) then
+      why = '[PML] alfa_min is zero'
+   elseif (self%realms_number > 1_I4P) then
+      why = 'more than one realm'
+   elseif (any(-ds(4:6) - ds(1:3) > 1.e-9_R8P*ds(1:3))) then
+      why = 'the grid is refined'
+   elseif (self%numerics%scheme_space /= NUM_SCHEME_SPACE_FD_CENTERED) then
+      why = 'the space scheme is not fd_centered'
+   elseif (.not.all(self%bc%bc_type == BC_PEC .or. self%bc%bc_type == BC_PERIODIC)) then
+      why = 'a face is neither PEC nor periodic'
+   elseif (self%pic%elliptic_initialization_closure == ELLIPTIC_CLOSURE_ISOLATED) then
+      why = 'elliptic_initialization_closure = isolated'
+   endif
+   applies = len(why) == 0
+   if (mpih%myrank == 0_I4P .and. .not.applies) &
+      call mpih%print_message('PIC: no static start of the PML layers ('//why//'), plain t0 solve')
+   endfunction static_t0_applies
 
    subroutine initialize_pic_time_zero(self)
    !< Initialize PIC particles and deposit host-side charge/current sources at t=0.

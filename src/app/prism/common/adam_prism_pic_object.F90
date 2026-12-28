@@ -1282,6 +1282,7 @@ contains
          call mpih%error_stop(msg=': ['//INI_SECTION_NAME//'].(wall_margin) must be a whole number of cells >= 0')
       model_buff = ''
       call ini_get(file_parameters, INI_SECTION_NAME, 'wall_removal_magnetic', self%bc%removal_magnetic, default=.true.)
+      call ini_get(file_parameters, INI_SECTION_NAME, 'pml_static_t0', self%bc%static_t0, default=.true.)
       call ini_get(file_parameters, INI_SECTION_NAME, 'wall_absorb', model_buff, default='layer')
       call ini_check()
       select case(trim(adjustl(model_buff)))

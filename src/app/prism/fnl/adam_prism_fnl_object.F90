@@ -2184,6 +2184,7 @@ contains
    class(prism_fnl_object), intent(inout) :: self       !< The equation.
    logical,                 intent(in)    :: is_restart !< Branching sentinel for restart/non restart path.
    logical                                :: t0_solved  !< A t0 elliptic solve corrected the field.
+   logical                                :: static_t0  !< The t0 D is the static equilibrium of the CFS layers.
 
    if (.not.is_restart) call self%ic%set_initial_conditions(physics=self%physics, field=self%adam%field, grid=self%adam%grid, &
                                                             q=self%q)
@@ -2199,12 +2200,13 @@ contains
    if (self%coil%external_coils_number > 0_I4P) call fill_external_ghosts
    call self%coil_fnl%push_external(coil=self%coil)
    t0_solved = .false.
+   static_t0 = .false. ; if (.not.is_restart) static_t0 = self%static_t0_applies()
    if (.not.is_restart) then
       call self%compute_coils_current_time_zero()
       ! PIC: each t0 elliptic solve can be switched off ([PIC] *_field_elliptic_initialization), the field then stays
       ! the IC one
       if (is_pic_model(self%physics%physical_model)) then
-         if (self%pic%electric_field_elliptic_initialization) then
+         if (self%pic%electric_field_elliptic_initialization .and. .not.static_t0) then
             call self%impose_pic_fields_time_zero(ivar=VAR_DX)
             t0_solved = .true.
          endif
@@ -2218,6 +2220,10 @@ contains
    endif
 
    call self%copy_cpu_gpu
+   if (static_t0) then
+      call start_layers_static
+      t0_solved = .true.
+   endif
    ! the t0 solves correct the interior cells only: refresh the ghosts as a stage does (exchange and boundary conditions;
    ! no coil re-stamp, the coil current is stamped already), before the t0 gather and diagnostics read them
    if (t0_solved) then
@@ -2255,6 +2261,25 @@ contains
       endif
    endif
    contains
+      subroutine start_layers_static
+      !< [PIC] pml_static_t0: the t0 field of the charge, D and the auxiliary fields fed by D, from the static equilibrium of
+      !< the CFS layers (the solver of the removal at the planes). On the device, where the auxiliary fields are.
+      real(R8P) :: inv_eps_scale, t_solve, rho_max
+
+      if (.not.self%removal_fnl%active) call build_removal_solver_dev(self)
+      select case (self%physics%physical_model)
+      case (ADIM_EM_PHYSICAL_MODEL, ADIM_PIC_PHYSICAL_MODEL)
+         inv_eps_scale = 1._R8P
+      case default
+         inv_eps_scale = 1._R8P / EPS0
+      endselect
+      call self%removal_fnl%static_start(q_gpu=self%q_gpu, ngc=self%ngc, nv=self%nv, ni=self%ni, nj=self%nj, nk=self%nk, &
+                                         pml_fnl=self%pml_fnl, inv_eps_scale=inv_eps_scale, t_solve=t_solve, &
+                                         rho_max=rho_max)
+      if (mpih%myrank == 0) call mpih%print_message('PIC: t0 field at the static equilibrium of the PML layers (FNL), '// &
+                                                    'max|rho| '//trim(str(rho_max))//', solve '//trim(str(t_solve))//' s')
+      endsubroutine start_layers_static
+
       subroutine fill_external_ghosts
       !< The ghost cells of the split DC coils field, as a stage fills those of B: exchange and boundary conditions on the
       !< device (they are linear in the field, so the ghosts of the total field are those of the evolved one plus these),

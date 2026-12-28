@@ -1263,6 +1263,7 @@ contains
    real(R8P)                              :: max_div_B
    real(R8P)                              :: max_div_J
    logical                                :: t0_solved !< A t0 elliptic solve corrected the field.
+   logical                                :: static_t0 !< The t0 D is the static equilibrium of the CFS layers.
 
    if (.not.is_restart) call self%ic%set_initial_conditions(physics=self%physics, field=self%adam%field, &
                                                             grid=self%adam%grid, q=self%q)
@@ -1283,8 +1284,12 @@ contains
       ! PIC: each t0 elliptic solve can be switched off ([PIC] *_field_elliptic_initialization), the field then stays
       ! the IC one
       t0_solved = .false.
+      static_t0 = self%static_t0_applies()
       if (is_pic_model(self%physics%physical_model)) then
-         if (self%pic%electric_field_elliptic_initialization) then
+         if (static_t0) then
+            call start_layers_static(self=self)
+            t0_solved = .true.
+         elseif (self%pic%electric_field_elliptic_initialization) then
             call self%impose_pic_fields_time_zero(ivar=VAR_DX)
             t0_solved = .true.
          endif
@@ -5933,30 +5938,8 @@ contains
       enddo
    enddo
    call MPI_ALLREDUCE(rloc, rmax, 1, MPI_REAL8, MPI_MAX, MPI_COMM_WORLD, mpih%error)
-   call self%removal%solve(t_solve=t_solve)
    call select_pml_field_scales(self=self, inv_eps_scale=inv_eps_scale, inv_mu_scale=inv_mu_scale)
-   associate(hx=>self%removal%host%ax(1)%h, hy=>self%removal%host%ax(2)%h, hz=>self%removal%host%ax(3)%h, &
-             off=>self%removal%off)
-   ! D -= D_c, D_c,d = -h_d D_d phi
-   do b=1, nb
-      do k=1, self%nk
-         do j=1, self%nj
-            do i=1, self%ni
-               self%q(VAR_DX,i,j,k,b) = self%q(VAR_DX,i,j,k,b) + hx(off(b,1)+i) * bo(b,i,j,k,1)
-               self%q(VAR_DY,i,j,k,b) = self%q(VAR_DY,i,j,k,b) + hy(off(b,2)+j) * bo(b,i,j,k,2)
-               self%q(VAR_DZ,i,j,k,b) = self%q(VAR_DZ,i,j,k,b) + hz(off(b,3)+k) * bo(b,i,j,k,3)
-            enddo
-         enddo
-      enddo
-   enddo
-   endassociate
-   ! the auxiliary fields fed by D (q_face 1, 2 of each face) -= c D_n(D_c,t) (their static part)
-   call correct_x_faces(blocks=self%pml%blocks_x_m, face=PML_FACE_X_M, qf=self%pml%q_pml_x_m)
-   call correct_x_faces(blocks=self%pml%blocks_x_p, face=PML_FACE_X_P, qf=self%pml%q_pml_x_p)
-   call correct_y_faces(blocks=self%pml%blocks_y_m, face=PML_FACE_Y_M, qf=self%pml%q_pml_y_m)
-   call correct_y_faces(blocks=self%pml%blocks_y_p, face=PML_FACE_Y_P, qf=self%pml%q_pml_y_p)
-   call correct_z_faces(blocks=self%pml%blocks_z_m, face=PML_FACE_Z_M, qf=self%pml%q_pml_z_m)
-   call correct_z_faces(blocks=self%pml%blocks_z_p, face=PML_FACE_Z_P, qf=self%pml%q_pml_z_p)
+   call correct_static_field(self=self, t_solve=t_solve)
    if (self%pic%bc%removal_magnetic) call correct_magnetic
    t_end = MPI_WTIME()
    if (mpih%myrank == 0) call mpih%print_message('PIC removed at the PML planes: '//trim(str(removed_all,.true.))// &
@@ -6066,7 +6049,45 @@ contains
       enddo
       endassociate
       endsubroutine subtract_magnetic
+   endsubroutine remove_at_planes_with_correction
 
+   subroutine correct_static_field(self, t_solve)
+   !< The static field D_c of the charge in removal%rho_old, at the equilibrium of the CFS layers, taken away: D -= D_c and the
+   !< auxiliary fields fed by D -= c D(D_c). The removal at the planes gives the charge removed, the start of a run
+   !< (start_layers_static) minus the whole charge.
+   class(prism_cpu_object), intent(inout) :: self    !< The equation.
+   real(R8P),               intent(out)   :: t_solve !< Seconds of the solve.
+   real(R8P), pointer                     :: bo(:,:,:,:,:)
+   integer(I4P)                           :: nb, b, i, j, k
+   real(R8P)                              :: inv_eps_scale, inv_mu_scale
+
+   nb = self%adam%field%blocks_number
+   bo => self%removal%bo
+   call self%removal%solve(t_solve=t_solve)
+   call select_pml_field_scales(self=self, inv_eps_scale=inv_eps_scale, inv_mu_scale=inv_mu_scale)
+   associate(hx=>self%removal%host%ax(1)%h, hy=>self%removal%host%ax(2)%h, hz=>self%removal%host%ax(3)%h, &
+             off=>self%removal%off)
+   ! D -= D_c, D_c,d = -h_d D_d phi
+   do b=1, nb
+      do k=1, self%nk
+         do j=1, self%nj
+            do i=1, self%ni
+               self%q(VAR_DX,i,j,k,b) = self%q(VAR_DX,i,j,k,b) + hx(off(b,1)+i) * bo(b,i,j,k,1)
+               self%q(VAR_DY,i,j,k,b) = self%q(VAR_DY,i,j,k,b) + hy(off(b,2)+j) * bo(b,i,j,k,2)
+               self%q(VAR_DZ,i,j,k,b) = self%q(VAR_DZ,i,j,k,b) + hz(off(b,3)+k) * bo(b,i,j,k,3)
+            enddo
+         enddo
+      enddo
+   enddo
+   endassociate
+   ! the auxiliary fields fed by D (q_face 1, 2 of each face) -= c D_n(D_c,t) (their static part)
+   call correct_x_faces(blocks=self%pml%blocks_x_m, face=PML_FACE_X_M, qf=self%pml%q_pml_x_m)
+   call correct_x_faces(blocks=self%pml%blocks_x_p, face=PML_FACE_X_P, qf=self%pml%q_pml_x_p)
+   call correct_y_faces(blocks=self%pml%blocks_y_m, face=PML_FACE_Y_M, qf=self%pml%q_pml_y_m)
+   call correct_y_faces(blocks=self%pml%blocks_y_p, face=PML_FACE_Y_P, qf=self%pml%q_pml_y_p)
+   call correct_z_faces(blocks=self%pml%blocks_z_m, face=PML_FACE_Z_M, qf=self%pml%q_pml_z_m)
+   call correct_z_faces(blocks=self%pml%blocks_z_p, face=PML_FACE_Z_P, qf=self%pml%q_pml_z_p)
+   contains
       subroutine correct_x_faces(blocks, face, qf)
       integer(I4P), allocatable, intent(in)    :: blocks(:)
       integer(I4P),              intent(in)    :: face
@@ -6141,7 +6162,34 @@ contains
       enddo
       endassociate
       endsubroutine correct_z_faces
-   endsubroutine remove_at_planes_with_correction
+   endsubroutine correct_static_field
+
+   subroutine start_layers_static(self)
+   !< [PIC] pml_static_t0: the t0 field of the charge, D and the auxiliary fields fed by D, from the static equilibrium of the
+   !< CFS layers (the solver of the removal at the planes): the plain t0 solve is not at rest there.
+   class(prism_cpu_object), intent(inout) :: self !< The equation.
+   real(R8P), pointer                     :: rho_old(:,:,:,:)
+   integer(I4P)                           :: b, i, j, k
+   real(R8P)                              :: t_solve, rmax
+
+   if (.not.self%removal%active) call build_removal_solver(self=self)
+   rho_old => self%removal%rho_old
+   rmax = 0._R8P
+   do k=1, self%nk
+      do j=1, self%nj
+         do i=1, self%ni
+            do b=1, self%adam%field%blocks_number
+               rho_old(b,i,j,k) = -self%q(self%nv,i,j,k,b)
+               rmax = max(rmax, abs(rho_old(b,i,j,k)))
+            enddo
+         enddo
+      enddo
+   enddo
+   call MPI_ALLREDUCE(MPI_IN_PLACE, rmax, 1, MPI_REAL8, MPI_MAX, MPI_COMM_WORLD, mpih%error)
+   call correct_static_field(self=self, t_solve=t_solve)
+   if (mpih%myrank == 0) call mpih%print_message('PIC: t0 field at the static equilibrium of the PML layers, max|rho| '// &
+                                                 trim(str(rmax))//', solve '//trim(str(t_solve))//' s')
+   endsubroutine start_layers_static
 
    subroutine build_removal_solver(self)
    !< EXPERIMENTAL (outflow R1s): the static stretching of the CFS layers along each axis, h = alpha/(kappa alpha + gamma),

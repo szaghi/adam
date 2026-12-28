@@ -170,6 +170,25 @@ the two are the same.
 The removal needs `[PML] alfa_min` > 0 (with α = 0 in the outer cell
 the problem is singular), a uniform grid and one realm; a particle on or beyond an absorbing plane at t0 stops the run.
 
+### Static start of the layers
+
+The plain t0 solve gives the free-space field of the charge and leaves the auxiliary variables of the layers at zero. That
+is not a static state of the layers: they relax to their own equilibrium in the first few hundred steps, and a nearly
+uniform field, proportional to the dipole of the initial charge, is left in the interior. With `[PIC] pml_static_t0`
+(default on) the field of the charge is that equilibrium from the start, the D_c of the
+[removal at the planes](#removal-at-the-planes) with the whole charge in place of the removed one: D += D_c, and c D(D_c)
+in the auxiliary variables fed by D. A D assigned by the initial conditions is kept, and the charge field is added to it.
+The interior Gauss law holds as after the plain solve.
+
+One charge at rest in a box of 40 cells and a 24-cell layer: after 900 steps max |D(t) − D(0)| is 0.44 % of the initial
+maximum with the plain solve and round-off with the static start. The start only removes that defect: a charge that
+leaves at a sizeable fraction of c leaves the residual of its removal in both cases, and the two can add up or partly
+cancel, depending on where the charge started. The magnetic field at t0 is that of the plain solve, its auxiliary variables
+at zero.
+
+It needs `[PML] alfa_min` > 0 in CFS layers, a uniform grid, one realm, the `fd_centered` operators, PEC or periodic faces
+and the `grounded` closure; elsewhere the plain solve is kept and the log says why.
+
 ## The fields at t0
 
 `[PIC] initialization = coherent` (the only value) builds the initial field from the initial particles: their charge is

@@ -143,6 +143,7 @@ When the initial state has a charge or a current, PRISM solves for the fields th
 
 - **Electric field** (PIC models, `[PIC] electric_field_elliptic_initialization`, default on):
   $\mathcal D(\mathcal G)\,\varphi = -\rho/\varepsilon_0$, then $\mathbf D \leftarrow \mathbf D - \varepsilon_0\,\mathcal G\varphi$.
+  With CFS layers the [static equilibrium of the layers](./pic#static-start-of-the-layers) takes its place.
 - **Magnetic field** (when $\mathbf J \ne 0$ at t0: PIC currents, or coils with `time_delay <= 0`; under PIC also
   `magnetic_field_elliptic_initialization`): $\mathcal D(\mathcal G)\,A_d = -\mu_0 J_d$ per component, then
   $\mathbf B \leftarrow \mathbf B + \nabla_h\times\mathbf A$.

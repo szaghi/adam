@@ -41,6 +41,7 @@ type, extends(prism_pic_removal_slab_object) :: prism_fnl_pic_removal_object
       procedure, pass(self) :: save_charge
       procedure, pass(self) :: remove_particles
       procedure, pass(self) :: solve_and_correct
+      procedure, pass(self) :: static_start
       procedure, pass(self) :: stash_removed
       procedure, pass(self) :: swap_charge_slot
       procedure, pass(self) :: weigh_velocity
@@ -413,6 +414,35 @@ contains
       enddo
       endsubroutine face_z
    endsubroutine solve_and_correct
+
+   subroutine static_start(self, q_gpu, ngc, nv, ni, nj, nk, pml_fnl, inv_eps_scale, t_solve, rho_max)
+   !< [PIC] pml_static_t0: the static equilibrium of the CFS layers with the charge in q(nv) added to D and to the auxiliary
+   !< fields fed by D: what solve_and_correct takes away for a removed charge, put in for all of it (removed 0 - q(nv)).
+   class(prism_fnl_pic_removal_object), intent(inout) :: self
+   integer(I4P), intent(in)    :: ngc, nv, ni, nj, nk
+   real(R8P),    intent(inout) :: q_gpu(1:,1-ngc:,1-ngc:,1-ngc:,1:)
+   type(prism_fnl_pml_object), intent(in) :: pml_fnl
+   real(R8P),    intent(in)    :: inv_eps_scale
+   real(R8P),    intent(out)   :: t_solve !< Seconds of the solve.
+   real(R8P),    intent(out)   :: rho_max !< max|rho| (all ranks).
+   real(R8P), pointer :: rho_old(:,:,:,:)
+   integer(I4P)       :: b, i, j, k, nb
+
+   rho_old => self%rho_old ; nb = size(rho_old, 1)
+   !$acc parallel loop gang vector collapse(4) independent DEVICEVAR(rho_old)
+   !$omp OMPLOOP collapse(4) DEVICEPTR(rho_old)
+   do k=1, nk
+      do j=1, nj
+         do i=1, ni
+            do b=1, nb
+               rho_old(b,i,j,k) = 0._R8P
+            enddo
+         enddo
+      enddo
+   enddo
+   call self%solve_and_correct(q_gpu=q_gpu, ngc=ngc, nv=nv, ni=ni, nj=nj, nk=nk, pml_fnl=pml_fnl, &
+                               inv_eps_scale=inv_eps_scale, t_solve=t_solve, gauss_rho=rho_max)
+   endsubroutine static_start
 
    subroutine stash_removed(self, q_pic_gpu, m)
    !< Magnetic part: keep the rows of the m removed particles (index_gpu) before they are overwritten.

@@ -129,6 +129,8 @@ type :: prism_pic_bc_object
    real(R8P)    :: wall_margin = 0._R8P           !< Cells from the PML interface inwards to the reflection plane.
    logical      :: removal_magnetic = .true.      !< [PIC] wall_removal_magnetic: the field B of the removed particles
                                                   !< taken away with their D (absorb_at_plane).
+   logical      :: static_t0 = .true.             !< [PIC] pml_static_t0: with CFS layers the t0 field of the charge is the
+                                                  !< static equilibrium of the layers, where it exists (static_t0_applies).
    logical      :: absorb_at_plane = .false.      !< EXPERIMENTAL ([PIC] wall_absorb = plane, outflow R1s): the particles
                                                   !< a PML face absorbs are removed at its plane, with the static correction.
    logical      :: may_reflect(6) = .false.       !< Some particle can be reflected by the face.

@@ -94,7 +94,8 @@ to a ELISHA face kind (`solve_time_zero`):
 
 A face covered by a `[PML]` layer takes the exact/open kind in every t0 solve (the plasma's $\phi$ and $\mathbf A$, a
 split DC coil's $\mathbf A$), whatever its `[bc_*] type`: the layer stands for open space, so the wall behind it does not
-shape the t0 field (`pic-pml-t0`).
+shape the t0 field (`pic-pml-t0`). The electric solve is replaced by the equilibrium of the layers where that exists
+([static start of the layers](./pic#static-start-of-the-layers)).
 
 The map is total, but it runs **only when a solve first touches the faces**. An input with an `extrapolation` face
 passes load and initialization, and stops at t0 if a PIC field or a t0 current needs a solve. A null axis takes the
